@@ -1363,6 +1363,12 @@ void test_registry_and_hook_arbitration_lua() {
     ark::tests::TestLuaHost lua(std::move(sb));
 
     std::string err;
+    // A presentation claim cannot confer authority to mutate the native UI.
+    ARK_CHECK(lua.execute_script("mod.beta", 20, R"LUA(
+        assert(not ark.song_select.set_native_ui_visible(false))
+        assert(ark.song_select.is_native_ui_visible())
+    )LUA", &err));
+    lua.set_mod_capabilities("mod.alpha", ARK_CAP_SONG_SELECT);
     // 1. Registry: built-ins, host_profile, qualification, namespace protection, base check & note mirroring
     ARK_CHECK(lua.execute_script("mod.alpha", 10, R"LUA(
         local prof = ark.registry.host_profile()
@@ -1480,6 +1486,8 @@ void test_registry_and_hook_arbitration_lua() {
             on_release = function(why) beta_released = why end
         })
         assert(c_win.ok == true and c_win.superseded_owner == "mod.alpha")
+        assert(not ark.song_select.set_native_ui_visible(true))
+        assert(not ark.song_select.is_native_ui_visible())
         assert(ark.dispatch.call("mod.alpha:get_released", {}) == "superseded")
         local handled, res = ark.hooks.invoke_replacement("ark:song_select.presentation", "songs")
         assert(handled == true and res == "beta_ui:songs")

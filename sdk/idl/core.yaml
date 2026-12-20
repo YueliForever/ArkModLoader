@@ -783,6 +783,39 @@ c_api:
       return_type: void
       params: void
 lua:
+  types:
+    - name: ArkNode
+      alias: integer
+      doc: "Borrowed node handle. Zero means invalid. Recheck with ark.ui.is_valid before use and discard on scene exit."
+    - name: ArkEventFilter
+      fields:
+        - ["scene_name?", string]
+        - ["node_id?", string]
+        - ["topic_prefix?", string]
+        - ["song_id?", string]
+    - name: ArkEventOptions
+      fields:
+        - ["priority?", integer]
+        - ["filter?", ArkEventFilter]
+      doc: "A second table enables interception. Signed 32-bit priority defaults to zero."
+    - name: ArkEventResult
+      alias: "boolean|0|1|2|3|nil"
+      doc: "With interception, false cancels default and integers 0..3 are ArkEventResult flags. Nil propagates."
+    - name: ArkSceneCallback
+      alias: "fun(scene_name: string, root: ArkNode): ArkEventResult"
+      doc: "Main/GL callback. The root belongs to the scene. A scene event alone does not confirm a launch."
+    - name: ArkFrameCallback
+      alias: "fun(dt: number, state: ArkFrameState): ArkEventResult"
+      doc: "Delta in seconds and a copied snapshot. Registration lasts until instance teardown."
+    - name: ArkJudgementCallback
+      alias: "fun(judge_type: integer, early_late: integer, stats: ArkEventTelemetry, detail: ArkEventJudgement): ArkEventResult"
+    - name: ArkDispatchOptions
+      fields:
+        - ["signature_hash?", integer]
+      doc: "Unsigned 32-bit hash. Absent or zero disables signature matching."
+    - name: ArkDispatchHandler
+      alias: "fun(payload: any): any"
+      doc: "Synchronous JSON request and one JSON response. Encode opaque identifiers as decimal strings for JS consumers."
   codecs:
     encoders:
       - name: push_reload_summary_table
@@ -1041,6 +1074,8 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkGameplayAPI.subscribe_note_judged
+          signature: "(callback: ArkJudgementCallback, options?: ArkEventOptions) -> void"
+          doc: "Registers an instance-owned callback. No token or return values. With options, callback flags control propagation."
         - name: on_gl_ready
           bind:
             host_event: "gl_ready"
@@ -1051,6 +1086,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(callback: fun(): ArkEventResult, options?: ArkEventOptions) -> void"
+          doc: "Registers an instance-owned callback. No token or return values. With options, callback flags control propagation."
         - name: on_scene_init
           bind:
             host_event: "scene_init"
@@ -1061,6 +1098,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(callback: ArkSceneCallback, options?: ArkEventOptions) -> void"
+          doc: "Registers an instance-owned callback. No token or return values. With options, callback flags control propagation."
         - name: on_scene_enter
           bind:
             host_event: "scene_enter"
@@ -1072,6 +1111,8 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkHostLifecycleAPI.subscribe_scene_enter
+          signature: "(callback: ArkSceneCallback, options?: ArkEventOptions) -> void"
+          doc: "Registers an instance-owned callback. No token or return values. With options, callback flags control propagation."
         - name: on_scene_exit
           bind:
             host_event: "scene_exit"
@@ -1083,6 +1124,8 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkHostLifecycleAPI.subscribe_scene_exit
+          signature: "(callback: ArkSceneCallback, options?: ArkEventOptions) -> void"
+          doc: "Registers an instance-owned callback. No token or return values. With options, callback flags control propagation."
         - name: on_frame
           bind:
             host_event: "frame_tick"
@@ -1094,6 +1137,8 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkHostLifecycleAPI.subscribe_frame_tick
+          signature: "(callback: ArkFrameCallback, options?: ArkEventOptions) -> void"
+          doc: "Registers an instance-owned callback. No token or return values. With options, callback flags control propagation."
     - path: dispatch
       since: "2.1"
       doc: "Synchronous JSON request and response between Mods"
@@ -1111,8 +1156,9 @@ lua:
           thread: main_gl
           since: "2.1"
           stability: stable
-          signature: "(channel: string, handler: function, opts?: table) -> boolean"
+          signature: "(channel: string, handler: ArkDispatchHandler, opts?: ArkDispatchOptions) -> boolean"
           c_equiv: ArkDispatchAPI.register_handler
+          dynamic: "Channel owners choose the JSON schema. The handler is retained until owner teardown."
         - name: call
           c_fn: lua_dispatch_call
           capability: ARK_CAP_NONE
@@ -1120,8 +1166,9 @@ lua:
           thread: main_gl
           since: "2.1"
           stability: stable
-          signature: "(channel: string, payload: any, opts?: table) -> any, string?"
+          signature: "(channel: string, payload: any, opts?: ArkDispatchOptions) -> any, string?"
           c_equiv: ArkDispatchAPI.call
+          dynamic: "Channel-specific JSON values. Success returns one value, including nil for null. Failure returns nil and a code."
     - path: wasm
       since: "2.5"
       doc: "Call a metered export in this Mod's WebAssembly instance with an optional binary payload"
@@ -1166,6 +1213,7 @@ lua:
           auto_gate: false
           signature: "(json_text: string) -> any, string?"
           doc: "Parse a JSON string (up to 16 MiB) into Lua values"
+          dynamic: "The JSON document determines the value shape."
         - name: decode_lenient
           c_fn: lua_json_decode_lenient
           capability: ARK_CAP_NONE
@@ -1176,6 +1224,7 @@ lua:
           auto_gate: false
           signature: "(json_text: string, opts?: table) -> any, table|string?"
           doc: "Parse a JSON string (up to 16 MiB) tolerating BOM, C/JS comments, trailing commas, and optional array item salvaging"
+          dynamic: "The JSON document determines the value shape."
         - name: encode
           c_fn: lua_json_encode
           capability: ARK_CAP_NONE
@@ -1186,6 +1235,7 @@ lua:
           auto_gate: false
           signature: "(value: any) -> string?, string?"
           doc: "Serialize a JSON-compatible Lua value to a JSON string"
+          dynamic: "The JSON document determines the value shape."
     - path: vfs
       since: "0.1"
       doc: "Virtual file system asset mounting and resolution"
@@ -1213,6 +1263,7 @@ lua:
             before_service: 2
             result: bool
           c_fn: lua_vfs_mount_file
+          signature: "(virtual_path: string, file: string) -> boolean"
           capability: ARK_CAP_VFS_OVERLAY
           tier: standard
           thread: main_gl

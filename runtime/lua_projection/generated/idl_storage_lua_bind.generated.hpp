@@ -276,21 +276,21 @@ static int lua_storage_clear_dir(lua_State* L) {
 
 static void idl_register_storage(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_storage_functions[] = {
-        {"get", lua_storage_get, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set", lua_storage_set, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_num", lua_storage_get_num, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_num", lua_storage_set_num, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_bool", lua_storage_get_bool, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_bool", lua_storage_set_bool, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"remove", lua_storage_remove, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"save", lua_storage_save, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"data_dir", lua_storage_data_dir, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"dir_stats", lua_storage_dir_stats, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"list_files", lua_storage_list_files, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"read_file", lua_storage_read_file, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"write_file", lua_storage_write_file, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"delete_file", lua_storage_delete_file, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"clear_dir", lua_storage_clear_dir, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
+        {"get", lua_storage_get, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(key: string, default?: string) -> string?", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set", lua_storage_set, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(key: string, value: string) -> boolean", "0.1", "Changes the owner store in memory. Use save to request persistence.", false, LuaApiStability::Stable},
+        {"get_num", lua_storage_get_num, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(key: string, default?: number) -> number?", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_num", lua_storage_set_num, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(key: string, value: number) -> boolean", "0.1", "Changes the owner store in memory. Use save to request persistence.", false, LuaApiStability::Stable},
+        {"get_bool", lua_storage_get_bool, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(key: string, default?: boolean) -> boolean?", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_bool", lua_storage_set_bool, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(key: string, value: boolean) -> boolean", "0.1", "Changes the owner store in memory. Use save to request persistence.", false, LuaApiStability::Stable},
+        {"remove", lua_storage_remove, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(key: string) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"save", lua_storage_save, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean", "0.1", "Explicit persistence result for the caller store. False without a service.", false, LuaApiStability::Stable},
+        {"data_dir", lua_storage_data_dir, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> string?", "2.1", nullptr, false, LuaApiStability::Stable},
+        {"dir_stats", lua_storage_dir_stats, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(path?: string) -> ArkDirectoryStats?", "2.1", nullptr, false, LuaApiStability::Stable},
+        {"list_files", lua_storage_list_files, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(path?: string) -> ArkStorageFile[]", "2.1", nullptr, false, LuaApiStability::Stable},
+        {"read_file", lua_storage_read_file, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(path: string, max_bytes?: integer) -> string?, string?", "2.1", "Byte string, default limit 16777216 bytes. Nil and error on failure.", false, LuaApiStability::Stable},
+        {"write_file", lua_storage_write_file, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(path: string, data: string) -> boolean, string?", "2.1", nullptr, false, LuaApiStability::Stable},
+        {"delete_file", lua_storage_delete_file, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(path: string) -> boolean, string?", "2.1", nullptr, false, LuaApiStability::Stable},
+        {"clear_dir", lua_storage_clear_dir, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(path?: string) -> boolean, string?", "2.1", nullptr, false, LuaApiStability::Stable},
     };
     reg.register_namespace({"storage", k_storage_functions, std::size(k_storage_functions), "0.1", "Per-mod sandboxed persistent key-value storage", LuaApiStability::Stable});
 }

@@ -1,5 +1,7 @@
 #include <algorithm>
 #include <array>
+#include <filesystem>
+#include <iostream>
 #include <memory>
 #include <string>
 #include <thread>
@@ -234,6 +236,22 @@ void test_manifest_lua_registrar_table_and_narrow_gameplay_port() {
         ARK_CHECK(!full_lua.list_bindings("unlocks").empty());
         ARK_CHECK(!full_lua.list_bindings("song_select").empty());
         ARK_CHECK(!full_lua.list_bindings("scenes").empty());
+        std::string err;
+        const auto sample = files::read_text_file(std::filesystem::path(__FILE__).parent_path() /
+                                                  "fixtures/luals/valid.lua");
+        ARK_CHECK(!sample.empty());
+        const bool valid = full_lua.execute_script("contract.absent", 0, sample, &err);
+        if (!valid) std::cerr << err << '\n';
+        ARK_CHECK(valid);
+        ARK_CHECK(full_lua.execute_script("contract.absent", 0, R"LUA(
+            local g = ark.game
+            assert(not pcall(g.set_clock_rate, {}))
+            assert(select("#", g.get_clock_sample()) == 1 and g.get_clock_sample() == nil)
+            assert(select("#", ark.audio.is_ready()) == 1)
+            assert(select("#", ark.events.on_frame(function() end)) == 0)
+            local sentinel = {}
+            assert(ark.storage.get_num("absent", sentinel) == sentinel)
+        )LUA", &err));
     }
 
     // 2. Narrow IGameplayPort bridge convergence: Lua camera, 3D track mesh, track lanes,

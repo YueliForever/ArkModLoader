@@ -3,8 +3,8 @@
 
 static void idl_register_dispatch(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_dispatch_functions[] = {
-        {"register", lua_dispatch_register, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(channel: string, handler: function, opts?: table) -> boolean", "2.1", nullptr, false, LuaApiStability::Stable},
-        {"call", lua_dispatch_call, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(channel: string, payload: any, opts?: table) -> any, string?", "2.1", nullptr, false, LuaApiStability::Stable},
+        {"register", lua_dispatch_register, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(channel: string, handler: ArkDispatchHandler, opts?: ArkDispatchOptions) -> boolean", "2.1", nullptr, false, LuaApiStability::Stable},
+        {"call", lua_dispatch_call, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(channel: string, payload: any, opts?: ArkDispatchOptions) -> any, string?", "2.1", nullptr, false, LuaApiStability::Stable},
     };
     reg.register_namespace({"dispatch", k_dispatch_functions, std::size(k_dispatch_functions), "2.1", "Synchronous JSON request and response between Mods", LuaApiStability::Stable});
 }

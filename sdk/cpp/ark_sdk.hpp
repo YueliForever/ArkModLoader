@@ -141,7 +141,9 @@ template <typename Table>
                                              const char* owner_mod_id,
                                              const char* api_name,
                                              uint32_t min_version) noexcept {
-    if (!host || !host->import_mod_api || !owner_mod_id || !api_name) return nullptr;
+    if (!ARK_API_HAS_FIELD(host, ArkHostAPI, import_mod_api) ||
+        ARK_API_VERSION_MAJOR_OF(host->api_version) != ARK_API_VERSION_MAJOR ||
+        !host->import_mod_api || !owner_mod_id || !api_name) return nullptr;
     ArkModApiExport exp{};
     if (!host->import_mod_api(owner_mod_id, api_name, min_version, &exp) || !exp.api_table) {
         return nullptr;
@@ -150,8 +152,17 @@ template <typename Table>
     if constexpr (requires { ApiTraits<Table>::kMinSize; }) {
         if (min_version <= ApiTraits<Table>::kMinVersion) minimum = ApiTraits<Table>::kMinSize;
     }
-    if (exp.struct_size < minimum) return nullptr;
-    return static_cast<const Table*>(exp.api_table);
+    if (exp.struct_size < minimum || exp.api_version < min_version ||
+        reinterpret_cast<uintptr_t>(exp.api_table) % alignof(Table) != 0) return nullptr;
+    const auto* table = static_cast<const Table*>(exp.api_table);
+    // Raw third-party payloads need not carry a versioned table header.
+    if constexpr (requires { table->api_version; table->struct_size; }) {
+        if ((min_version && ARK_API_VERSION_MAJOR_OF(exp.api_version) != ARK_API_VERSION_MAJOR_OF(min_version)) ||
+            table->api_version != exp.api_version || table->struct_size < minimum ||
+            table->struct_size > exp.struct_size) return nullptr;
+    }
+    // Borrowed only while this provider is active. Re-import after withdrawal.
+    return table;
 }
 
 template <typename Table>
@@ -1062,32 +1073,36 @@ public:
                                                 uint32_t api_version,
                                                 const void* api_table,
                                                 uint32_t struct_size) const {
-        if (!ctx_ || !host_ || !host_->export_mod_api || !api_name || !api_table) return {};
+        if (!ctx_ || !host_ || !host_->export_mod_api ||
+            !host_->unexport_mod_api || !api_name || !api_table) return {};
         if (!host_->export_mod_api(ctx_, api_name, api_version, api_table, struct_size)) return {};
         return ScopedModApiExport(ctx_, host_, api_name);
     }
 
     [[nodiscard]] ScopedSceneEnterSub on_scene_enter(ArkSceneCallback cb, void* user_data) const noexcept {
-        if (!ctx_ || !lifecycle_ || !lifecycle_->subscribe_scene_enter || !cb) return {};
+        if (!ctx_ || !lifecycle_ || !lifecycle_->subscribe_scene_enter ||
+            !lifecycle_->unsubscribe_scene_enter || !cb) return {};
         const uint64_t h = lifecycle_->subscribe_scene_enter(ctx_, cb, user_data);
         return h ? ScopedSceneEnterSub(ctx_, lifecycle_, h) : ScopedSceneEnterSub{};
     }
 
     [[nodiscard]] ScopedSceneEnterSub on_scene_init(ArkSceneCallback cb, void* user_data) const noexcept {
         if (!ctx_ || !cb || !ARK_API_HAS_FIELD(lifecycle_, ArkHostLifecycleAPI, unsubscribe_scene_init) ||
-            !lifecycle_->subscribe_scene_init) return {};
+            !lifecycle_->subscribe_scene_init || !lifecycle_->unsubscribe_scene_init) return {};
         const auto handle = lifecycle_->subscribe_scene_init(ctx_, cb, user_data);
         return {ctx_, lifecycle_->unsubscribe_scene_init, handle};
     }
 
     [[nodiscard]] ScopedSceneExitSub on_scene_exit(ArkSceneCallback cb, void* user_data) const noexcept {
-        if (!ctx_ || !lifecycle_ || !lifecycle_->subscribe_scene_exit || !cb) return {};
+        if (!ctx_ || !lifecycle_ || !lifecycle_->subscribe_scene_exit ||
+            !lifecycle_->unsubscribe_scene_exit || !cb) return {};
         const uint64_t h = lifecycle_->subscribe_scene_exit(ctx_, cb, user_data);
         return h ? ScopedSceneExitSub(ctx_, lifecycle_, h) : ScopedSceneExitSub{};
     }
 
     [[nodiscard]] ScopedFrameTickSub on_frame_tick(ArkFrameTickCallback cb, void* user_data) const noexcept {
-        if (!ctx_ || !lifecycle_ || !lifecycle_->subscribe_frame_tick || !cb) return {};
+        if (!ctx_ || !lifecycle_ || !lifecycle_->subscribe_frame_tick ||
+            !lifecycle_->unsubscribe_frame_tick || !cb) return {};
         const uint64_t h = lifecycle_->subscribe_frame_tick(ctx_, cb, user_data);
         return h ? ScopedFrameTickSub(ctx_, lifecycle_, h) : ScopedFrameTickSub{};
     }
@@ -1095,7 +1110,8 @@ public:
     [[nodiscard]] ScopedModEventSub on_mod_event(const char* topic,
                                                  ArkModBusCallback cb,
                                                  void* user_data) const noexcept {
-        if (!ctx_ || !host_ || !host_->subscribe_mod_event || !topic || !cb) return {};
+        if (!ctx_ || !host_ || !host_->subscribe_mod_event ||
+            !host_->unsubscribe_mod_event || !topic || !cb) return {};
         const uint64_t h = host_->subscribe_mod_event(ctx_, topic, cb, user_data);
         return h ? ScopedModEventSub(ctx_, host_, h) : ScopedModEventSub{};
     }
@@ -1103,7 +1119,8 @@ public:
     [[nodiscard]] ScopedBinaryEventSub on_binary_event(const char* topic,
                                                        ArkModBinaryEventCallback cb,
                                                        void* user_data) const noexcept {
-        if (!ctx_ || !host_ || !host_->subscribe_binary_event || !topic || !cb) return {};
+        if (!ctx_ || !host_ || !host_->subscribe_binary_event ||
+            !host_->unsubscribe_binary_event || !topic || !cb) return {};
         const uint64_t h = host_->subscribe_binary_event(ctx_, topic, cb, user_data);
         return h ? ScopedBinaryEventSub(ctx_, host_, h) : ScopedBinaryEventSub{};
     }
@@ -1111,7 +1128,8 @@ public:
     [[nodiscard]] ScopedNativeHook hook_vtable(void** vtable_slot_addr,
                                                void* detour_fn,
                                                int32_t priority = 0) const noexcept {
-        if (!ctx_ || !hook_ || !hook_->hook_vtable_slot || !vtable_slot_addr || !detour_fn) return {};
+        if (!ctx_ || !hook_ || !hook_->hook_vtable_slot ||
+            !hook_->unhook_native || !vtable_slot_addr || !detour_fn) return {};
         ArkHookResult res{};
         if (!hook_->hook_vtable_slot(ctx_, vtable_slot_addr, detour_fn, priority, &res) || res.handle == 0) {
             return {};
@@ -1124,7 +1142,8 @@ public:
                                                const uint8_t* expected_16_bytes,
                                                void* detour_fn,
                                                int32_t priority = 0) const noexcept {
-        if (!ctx_ || !hook_ || !hook_->hook_inline_verified || !expected_16_bytes || !detour_fn) return {};
+        if (!ctx_ || !hook_ || !hook_->hook_inline_verified ||
+            !hook_->unhook_native || !expected_16_bytes || !detour_fn) return {};
         ArkHookResult res{};
         if (!hook_->hook_inline_verified(ctx_, rva_or_addr, is_rva, expected_16_bytes, detour_fn, priority, &res) ||
             res.handle == 0) {
@@ -1134,7 +1153,8 @@ public:
     }
 
     [[nodiscard]] ScopedCodePatch apply_code_patch(const char* patch_key) const {
-        if (!ctx_ || !binding_ || !binding_->apply_code_patch || !patch_key || !patch_key[0]) return {};
+        if (!ctx_ || !binding_ || !binding_->apply_code_patch ||
+            !binding_->restore_code_patch || !patch_key || !patch_key[0]) return {};
         if (!binding_->apply_code_patch(ctx_, patch_key)) return {};
         return ScopedCodePatch(ctx_, binding_, patch_key);
     }
@@ -1143,7 +1163,7 @@ public:
                                                        int32_t priority,
                                                        const char* virtual_path,
                                                        const char* host_file_path) const {
-        if (!ctx_ || !vfs_ || !vfs_->mount_file_scoped || !sub_owner || !sub_owner[0] ||
+        if (!ctx_ || !vfs_ || !vfs_->mount_file_scoped || !vfs_->unmount_scoped || !sub_owner || !sub_owner[0] ||
             !virtual_path || !host_file_path) {
             return {};
         }
@@ -1155,7 +1175,7 @@ public:
 
     [[nodiscard]] ScopedLuaCallback retain_lua_callback(ArkLuaCallContext* call,
                                                         ArkLuaCallbackRef transient_ref) const noexcept {
-        if (!ctx_ || !lua_ || !lua_->lua_retain_callback || !call ||
+        if (!ctx_ || !lua_ || !lua_->lua_retain_callback || !lua_->lua_release_callback || !call ||
             transient_ref == ARK_INVALID_LUA_CALLBACK_REF) {
             return {};
         }
@@ -1166,7 +1186,7 @@ public:
     }
 
     [[nodiscard]] ScopedLuaNamespace register_lua_namespace(const ArkNativeLuaNamespaceSpec& spec) const {
-        if (!ctx_ || !lua_ || !lua_->register_lua_namespace || !spec.namespace_path || !spec.namespace_path[0]) {
+        if (!ctx_ || !lua_ || !lua_->register_lua_namespace || !lua_->unregister_lua_namespace || !spec.namespace_path || !spec.namespace_path[0]) {
             return {};
         }
         if (!lua_->register_lua_namespace(ctx_, &spec)) return {};
@@ -1174,7 +1194,7 @@ public:
     }
 
     [[nodiscard]] ScopedLuaSceneRole register_lua_scene_role(const ArkNativeLuaSceneRoleSpec& spec) const {
-        if (!ctx_ || !lua_ || !lua_->register_lua_scene_role || !spec.role_name || !spec.role_name[0]) {
+        if (!ctx_ || !lua_ || !lua_->register_lua_scene_role || !lua_->unregister_lua_scene_role || !spec.role_name || !spec.role_name[0]) {
             return {};
         }
         if (!lua_->register_lua_scene_role(ctx_, &spec)) return {};
@@ -1182,7 +1202,7 @@ public:
     }
 
     [[nodiscard]] ScopedLuaHookPayload register_lua_hook_payload(const ArkNativeLuaHookPayloadSpec& spec) const {
-        if (!ctx_ || !lua_ || !lua_->register_lua_hook_payload || !spec.type_tag || !spec.type_tag[0]) {
+        if (!ctx_ || !lua_ || !lua_->register_lua_hook_payload || !lua_->unregister_lua_hook_payload || !spec.type_tag || !spec.type_tag[0]) {
             return {};
         }
         if (!lua_->register_lua_hook_payload(ctx_, &spec)) return {};

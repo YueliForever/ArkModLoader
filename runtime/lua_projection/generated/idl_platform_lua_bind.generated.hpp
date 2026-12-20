@@ -765,9 +765,9 @@ static int lua_platform_poll_store_watches(lua_State* L) {
 static void idl_register_platform(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_platform_functions[] = {
         {"status", lua_platform_status, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},
-        {"show_alert", lua_platform_show_alert, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},
-        {"show_confirm", lua_platform_show_confirm, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},
-        {"show_input", lua_platform_show_input, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},
+        {"show_alert", lua_platform_show_alert, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(title: string, message: string, ok?: string, callback?: ArkDialogCallback) -> integer?, string?", "0.5", nullptr, false, LuaApiStability::Stable},
+        {"show_confirm", lua_platform_show_confirm, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(title: string, message: string, ok?: string, cancel?: string, callback?: ArkDialogCallback) -> integer?, string?", "0.5", nullptr, false, LuaApiStability::Stable},
+        {"show_input", lua_platform_show_input, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(title: string, hint?: string, initial?: string, ok?: string, cancel?: string, callback?: ArkDialogCallback) -> integer?, string?", "0.5", nullptr, false, LuaApiStability::Stable},
         {"show_form", lua_platform_show_form, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
         {"pick_directory", lua_platform_pick_directory, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},
         {"pick_file", lua_platform_pick_file, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},

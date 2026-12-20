@@ -430,6 +430,28 @@ int main(int argc, char** argv) {
         results.push_back(run_bench("Judgement bus + projections", 200, 10000, [&] {
             modules.events().publish(NoteJudgedBusEvent{&note, &stats});
         }));
+        // Keep the same two background listeners and active run for both samples.
+        auto& lua = *host.lua_host();
+        for (bool encode : {false, true}) {
+            const std::string id = encode ? "bench.receipt" : "bench.arguments";
+            const auto body = encode
+                ? "assert(ark.game.get_not_saved_state(0).receipt.song_id == 'bench')"
+                : "assert(type(ark.game.get_clock_rate()) == 'number' and type(ark.audio.is_ready()) == 'boolean')";
+            std::string err;
+            if (!lua.execute_script(id, 0, std::string("ark.events.on_frame(function(dt) ") + body + " end)", &err)) {
+                std::cerr << err << '\n';
+                return 1;
+            }
+            lua.reset_mod_metrics(id);
+            results.push_back(run_bench(encode ? "Lua frame + receipt(0)" : "Lua frame + clock and audio",
+                200, lua_iters, [&] { lua.dispatch_frame(1.0f / 120.0f); }));
+            const auto metrics = lua.mod_metrics(id);
+            if (!metrics || metrics->error_count || metrics->frame_callback_count != lua_iters + 200) return 1;
+            lua.remove_callbacks_for_mod(id);
+            lua.collect_garbage();
+            std::cout << id << " allocated=" << metrics->total_alloc_bytes
+                      << " host_live_after=" << lua.vm_memory_bytes() << '\n';
+        }
         leave(scene.data());
         FmodAudioService audio;
         AudioProviderApiTable ap{};

@@ -216,17 +216,17 @@ public:
     [[nodiscard]] int32_t get_partner() const override;
 
     /* PackSelect / SongSelect View Model: filter, sort, visible lists & display overrides */
-    void set_filter(SongSelectFilter filter);
+    bool set_filter(SongSelectFilter filter);
     [[nodiscard]] SongSelectFilter get_filter() const;
-    void clear_filter();
-    void set_sort(SongSortKey key, bool ascending = true);
+    bool clear_filter();
+    bool set_sort(SongSortKey key, bool ascending = true);
     [[nodiscard]] std::pair<SongSortKey, bool> get_sort() const;
     [[nodiscard]] std::vector<PackViewEntry> get_visible_packs() const;
     [[nodiscard]] std::vector<SongViewEntry> get_visible_songs(std::string_view pack_id_override = {},
                                                                int32_t difficulty_for_score = -1) const;
 
-    void set_display_override(std::string mod_id, std::string song_id, SongDisplayOverride ov) override;
-    void clear_display_override(std::string_view mod_id, std::string_view song_id = {}) override;
+    bool set_display_override(std::string mod_id, std::string song_id, SongDisplayOverride ov) override;
+    bool clear_display_override(std::string_view mod_id, std::string_view song_id = {}) override;
     [[nodiscard]] std::optional<SongDisplayOverride> get_display_override(std::string_view song_id) const;
 
     /* Live SelectedSongLayer presentation overrides (`SongSelect.Presentation`) */

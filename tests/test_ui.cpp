@@ -361,8 +361,13 @@ void test_lua54_custom_gauge_overlay_mod_end_to_end() {
         local x, y, visible_width, visible_height = ark.ui.get_visible_rect()
         assert(x == 0 and y == 0 and visible_width == 1280 and visible_height == 720)
         assert(not pcall(ark.ui.get_content_size, {}))
+        assert(ark.ui.set_opacity(handle, math.maxinteger))
+        assert(ark.ui.set_color(handle, 4294967296, -4294967295, 128))
     )";
+    lua.set_mod_capabilities("demo.ui_marshalling", ARK_CAP_HUD_OVERLAY);
     ARK_CHECK(lua.execute_script("demo.ui_marshalling", 0, probe, &err));
+    ARK_CHECK(main_menu->opacity == 255 && main_menu->color.r == 255 &&
+              main_menu->color.g == 0 && main_menu->color.b == 128);
     lua.dispatch_scene_enter("MainMenuScene", mm_root);
     ARK_CHECK(fx.active_count() == 1);
     fx.cancel_for_scene(main_menu);
@@ -874,7 +879,9 @@ void test_settings_ui_injector_and_extended_settings_lua() {
     ARK_CHECK(lua.execute_script("demo.settings_mod", 50, R"(
         _G.change_log = {}
         _G.action_hits = 0
+        assert(not ark.settings.add_category("overflow", "Bad", 4294967296))
         assert(ark.settings.add_category("mods", "Mod 设定", 80))
+        assert(not ark.settings.add_toggle("overflow", "mods", "Bad", "", {"A", "B"}, -4294967295))
         assert(ark.settings.add_toggle("s.theme", "mods", "主题风格", "切换预设皮肤", {"原版", "暗夜", "极简"}, 0))
         assert(ark.settings.add_slider("s.bar_alpha", "mods", "判定条透明度", "0.0 ~ 1.0", 0.0, 1.0, 0.5))
         assert(ark.settings.add_action("s.reset", "mods", "重置布局", "恢复默认坐标", function()

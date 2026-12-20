@@ -5,7 +5,9 @@ static int lua_settings_add_category(lua_State* L) {
     SettingCategorySpec arg2{};
     arg2.id = luaL_checkstring(L, 1);
     arg2.label = luaL_checkstring(L, 2);
-    arg2.order = static_cast<int32_t>(luaL_optinteger(L, 3, 100));
+    const auto arg2_raw_3 = luaL_optinteger(L, 3, 100);
+    if (!std::in_range<int32_t>(arg2_raw_3)) { lua_pushboolean(L, false); return 1; }
+    arg2.order = static_cast<int32_t>(arg2_raw_3);
     arg2.target = SettingTarget::ModConfig;
     arg2.owner_mod_id = lua_bind::caller_mod_id(L);
     auto* host = lua_bind::get_host(L);
@@ -36,7 +38,9 @@ static int lua_settings_add_toggle(lua_State* L) {
             lua_pop(L, 1);
         }
     }
-    arg1.default_option = static_cast<int32_t>(luaL_optinteger(L, 6, 0));
+    const auto arg1_raw_6 = luaL_optinteger(L, 6, 0);
+    if (!std::in_range<int32_t>(arg1_raw_6)) { lua_pushboolean(L, false); return 1; }
+    arg1.default_option = static_cast<int32_t>(arg1_raw_6);
     arg1.submenu_id = luaL_optstring(L, 7, "");
     auto* host = lua_bind::get_host(L);
     auto* service = settings_ports(host).settings;
@@ -295,7 +299,11 @@ static int lua_settings_get_option(lua_State* L) {
 
 static int lua_settings_set_option(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
-    const auto arg3 = static_cast<int32_t>(luaL_checkinteger(L, 2));
+    const auto arg3 = luaL_checkinteger(L, 2);
+    if (!std::in_range<int32_t>(arg3)) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
     const auto& arg1_p1 = lua_bind::caller_mod_id(L);
     const auto arg1_p2 = 3;
     const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
@@ -305,7 +313,7 @@ static int lua_settings_set_option(lua_State* L) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
-    lua_pushboolean(L, static_cast<bool>(service->set_mod_option(arg1, arg2, arg3)));
+    lua_pushboolean(L, static_cast<bool>(service->set_mod_option(arg1, arg2, static_cast<int32_t>(arg3))));
     return 1;
 }
 
@@ -580,36 +588,36 @@ static int lua_settings_native_page_status(lua_State* L) {
 
 static void idl_register_settings(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_settings_functions[] = {
-        {"add_category", lua_settings_add_category, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"add_toggle", lua_settings_add_toggle, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"add_slider", lua_settings_add_slider, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"add_action", lua_settings_add_action, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"add_text", lua_settings_add_text, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"add_text_input", lua_settings_add_text_input, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"add_submenu", lua_settings_add_submenu, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"remove_item", lua_settings_remove_item, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
+        {"add_category", lua_settings_add_category, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: string, label: string, order?: integer) -> boolean", "0.1", "Default order 100. Outside signed 32-bit range returns false without registering.", false, LuaApiStability::Stable},
+        {"add_toggle", lua_settings_add_toggle, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: string, category: string, title: string, description?: string, options?: string[], default_option?: integer, submenu?: string) -> boolean", "0.1", "Zero-based selection, default 0. Outside signed 32-bit range returns false without registering.", false, LuaApiStability::Stable},
+        {"add_slider", lua_settings_add_slider, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: string, category: string, title: string, description: string|nil, minimum: number, maximum: number, initial?: number, submenu?: string) -> boolean", "0.1", "Initial value defaults to minimum.", false, LuaApiStability::Stable},
+        {"add_action", lua_settings_add_action, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: string, category: string, title: string, description?: string, callback?: fun(), button_label?: string, submenu?: string) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"add_text", lua_settings_add_text, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: string, category: string, title: string, description?: string, text?: string, submenu?: string) -> boolean", "2.1", nullptr, false, LuaApiStability::Stable},
+        {"add_text_input", lua_settings_add_text_input, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: string, category: string, title: string, description?: string, text?: string, callback?: fun(value: string), hint?: string, submenu?: string) -> boolean", "2.1", nullptr, false, LuaApiStability::Stable},
+        {"add_submenu", lua_settings_add_submenu, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: string, category: string, title: string, description: string|nil, target: string, callback?: fun(), label?: string, submenu?: string) -> boolean", "2.1", nullptr, false, LuaApiStability::Stable},
+        {"remove_item", lua_settings_remove_item, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: string, owner?: string) -> boolean", "2.1", nullptr, false, LuaApiStability::Stable},
         {"update_item", lua_settings_update_item, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"clear_items", lua_settings_clear_items, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"refresh", lua_settings_refresh, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"open_submenu", lua_settings_open_submenu, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"go_back", lua_settings_go_back, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"get_text", lua_settings_get_text, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"set_text", lua_settings_set_text, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"get_option", lua_settings_get_option, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_option", lua_settings_set_option, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_float", lua_settings_get_float, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_float", lua_settings_set_float, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"on_change", lua_settings_on_change, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"off_change", lua_settings_off_change, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"trigger_action", lua_settings_trigger_action, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"has_config", lua_settings_has_config, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"list_categories", lua_settings_list_categories, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"list_items", lua_settings_list_items, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"open_config", lua_settings_open_config, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"close_config", lua_settings_close_config, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"is_config_open", lua_settings_is_config_open, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"enable_native_page_injection", lua_settings_enable_native_page_injection, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"native_page_status", lua_settings_native_page_status, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"clear_items", lua_settings_clear_items, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(category?: string, submenu?: string, owner?: string) -> integer", "2.1", nullptr, false, LuaApiStability::Stable},
+        {"refresh", lua_settings_refresh, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> void", "2.1", nullptr, false, LuaApiStability::Stable},
+        {"open_submenu", lua_settings_open_submenu, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: string, submenu?: string) -> boolean", "2.1", nullptr, false, LuaApiStability::Stable},
+        {"go_back", lua_settings_go_back, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean", "2.1", nullptr, false, LuaApiStability::Stable},
+        {"get_text", lua_settings_get_text, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: string, owner?: string) -> string?", "2.1", nullptr, false, LuaApiStability::Stable},
+        {"set_text", lua_settings_set_text, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: string, text: string, owner?: string) -> boolean", "2.1", nullptr, false, LuaApiStability::Stable},
+        {"get_option", lua_settings_get_option, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: string, owner?: string) -> integer?", "0.1", "Missing option returns nil. Zero is a valid option.", false, LuaApiStability::Stable},
+        {"set_option", lua_settings_set_option, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: string, option: integer, owner?: string) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_float", lua_settings_get_float, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: string, owner?: string) -> number?", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_float", lua_settings_set_float, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: string, value: number, owner?: string) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"on_change", lua_settings_on_change, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: string, callback: ArkSettingCallback) -> integer", "0.1", "Zero if unavailable.", false, LuaApiStability::Stable},
+        {"off_change", lua_settings_off_change, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(token: integer) -> boolean", "0.1", "True indicates a removal call on a live service. Zero or a negative token returns false.", false, LuaApiStability::Stable},
+        {"trigger_action", lua_settings_trigger_action, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: string, owner?: string) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"has_config", lua_settings_has_config, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(owner?: string) -> boolean", "0.6", nullptr, false, LuaApiStability::Stable},
+        {"list_categories", lua_settings_list_categories, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(owner?: string) -> ArkCategory[]", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"list_items", lua_settings_list_items, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(owner?: string, category?: string) -> ArkSetting[]", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"open_config", lua_settings_open_config, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(owner: string, parent: ArkNode, submenu?: string, on_close?: fun()) -> boolean", "0.6", nullptr, false, LuaApiStability::Stable},
+        {"close_config", lua_settings_close_config, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(apply?: boolean) -> void", "0.6", nullptr, false, LuaApiStability::Stable},
+        {"is_config_open", lua_settings_is_config_open, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean, string?", "0.6", nullptr, false, LuaApiStability::Stable},
+        {"enable_native_page_injection", lua_settings_enable_native_page_injection, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(enabled: boolean) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"native_page_status", lua_settings_native_page_status, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkSettingsPage", "0.1", nullptr, false, LuaApiStability::Stable},
     };
     reg.register_namespace({"settings", k_settings_functions, std::size(k_settings_functions), "0.1", "Unified per-mod declarative & imperative configuration API (replaces legacy dual settings/mod_settings)", LuaApiStability::Stable});
 }

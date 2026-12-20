@@ -1,0 +1,12 @@
+{
+  "runtime.version": "Lua 5.4",
+  "diagnostics.neededFileStatus": {
+    "need-check-nil": "Any",
+    "undefined-field": "Any",
+    "assign-type-mismatch": "Any",
+    "param-type-mismatch": "Any",
+    "return-type-mismatch": "Any"
+  },
+  "type.weakUnionCheck": false,
+  "workspace.checkThirdParty": false
+}

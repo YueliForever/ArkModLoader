@@ -67,15 +67,23 @@ void test_wasm_fuel_and_traps() {
     ARK_EXPECT(host.call_i32("good", "run", {}, value, trapped, error));
 }
 
-std::vector<uint8_t> import_module(std::string_view import_name, bool out_of_bounds = false) {
+std::vector<uint8_t> import_module(std::string_view import_name, bool out_of_bounds = false,
+                                   std::initializer_list<uint8_t> body = {}) {
     auto bytes = wasm_header;
     // (i32, i32) -> i32 import and () -> i32 export.
     bytes.insert(bytes.end(), {1, 11, 2, 0x60, 2, 0x7f, 0x7f, 1, 0x7f, 0x60, 0, 1, 0x7f});
     bytes.insert(bytes.end(), {2, static_cast<uint8_t>(8 + import_name.size()), 1, 3, 'a', 'r', 'k',
                                static_cast<uint8_t>(import_name.size())});
     bytes.insert(bytes.end(), import_name.begin(), import_name.end());
-    bytes.insert(bytes.end(), {0, 0, 3, 2, 1, 1, 5, 4, 1, 1, 1, 1, 7, 7, 1, 3, 'r', 'u', 'n', 0, 1});
-    if (out_of_bounds) {
+    // Reserve a second page for the growth fixture.
+    const uint8_t max_pages = body.size() ? 2 : 1;
+    bytes.insert(bytes.end(), {0, 0, 3, 2, 1, 1, 5, 4, 1, 1, 1, max_pages, 7, 7, 1, 3, 'r', 'u', 'n', 0, 1});
+    if (body.size()) {
+        bytes.insert(bytes.end(), {10, static_cast<uint8_t>(body.size() + 4), 1,
+                                   static_cast<uint8_t>(body.size() + 2), 0});
+        bytes.insert(bytes.end(), body);
+        bytes.push_back(0x0b);
+    } else if (out_of_bounds) {
         bytes.insert(bytes.end(), {10, 12, 1, 10, 0, 0x41, 0xff, 0xff, 0x03, 0x41, 3, 0x10, 0, 0x0b});
     } else {
         bytes.insert(bytes.end(), {10, 10, 1, 8, 0, 0x41, 0, 0x41, 3, 0x10, 0, 0x0b});
@@ -161,6 +169,25 @@ void test_generated_wasm_imports() {
     ARK_EXPECT(output.empty());
     ARK_EXPECT((!oob_ran && trapped) || (oob_ran && static_cast<int32_t>(result) == -2));
 
+    // WAMR sets an exception during range validation, before the import can return -2.
+    const auto overflow = import_module("dispatch_write", false, {0x41, 0x7f, 0x41, 3, 0x10, 0});
+    ARK_CHECK(host.load_bytes("overflow", overflow, 1, error));
+    ARK_CHECK(!host.exchange("overflow", "run", {}, {}, result, output, trapped, error));
+    ARK_CHECK(trapped && !error.empty() && output.empty());
+    host.unload("overflow");
+
+    auto write = [&](const char* id, std::initializer_list<uint8_t> body) {
+        auto module = import_module("dispatch_write", false, body);
+        ARK_CHECK(host.load_bytes(id, std::move(module), 1, error));
+        ARK_CHECK(host.exchange(id, "run", {}, {}, result, output, trapped, error));
+        host.unload(id);
+    };
+    write("empty", {0x41, 0, 0x41, 0, 0x10, 0});
+    ARK_CHECK(result == 0 && output.empty());
+    // memory.grow(1), drop previous size, read from the new page at 65536.
+    write("grow", {0x41, 1, 0x40, 0, 0x1a, 0x41, 0x80, 0x80, 4, 0x41, 3, 0x10, 0});
+    ARK_CHECK(result == 3 && output == std::string(3, '\0'));
+
     ARK_CHECK(host.load_bytes("denied", import_module("vfs_exists"), 1, error));
     ARK_CHECK(host.call_i32("denied", "run", {}, result, trapped, error));
     ARK_EXPECT(static_cast<int32_t>(result) == -1 && !dispatched);
@@ -182,6 +209,9 @@ void test_generated_wasm_imports() {
         OwnerScope scope(lua_child);
         host.unload("binary");
         ARK_CHECK(lua.execute_script("binary", 0, R"(
+            assert(not pcall(ark.wasm.call, "run", "", 4294967296))
+            assert(not pcall(ark.wasm.call, "run", "", -2147483649))
+            assert(not pcall(ark.wasm.call, "run", "", 1.5))
             local count, payload = ark.wasm.call("run")
             assert(count == 3 and #payload == 3 and payload:byte(2) == 0)
         )", &error));

@@ -259,6 +259,8 @@ lua:
           bind:
             constant_result: true
             result: bool
+          signature: "() -> boolean?, string?"
+          doc: "Provider presence only. After unload a captured closure returns nil and an error."
         - name: set_auto_record
           c_fn: lua_replay_set_auto_record
           capability: ARK_CAP_NONE
@@ -412,6 +414,8 @@ lua:
           bind:
             method: stop_playback
             result: void
+          signature: "() -> void"
+          doc: "No results while live. Resolve ark.replay again after unload."
         - name: seek_playback
           c_fn: lua_replay_seek_playback
           capability: ARK_CAP_NONE

@@ -67,10 +67,10 @@ public:
                                           const PlayLaunchOptions& options,
                                           std::string* out_error = nullptr) = 0;
 
-    virtual void set_display_override(std::string mod_id,
+    virtual bool set_display_override(std::string mod_id,
                                       std::string song_id,
                                       SongDisplayOverride ov) = 0;
-    virtual void clear_display_override(std::string_view mod_id,
+    virtual bool clear_display_override(std::string_view mod_id,
                                         std::string_view song_id = {}) = 0;
 };
 

@@ -65,10 +65,10 @@ static int lua_ui_remove_pause_button(lua_State* L) {
 
 static void idl_register_pause_ui(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_pause_ui_functions[] = {
-        {"on_pause_overlay", lua_ui_on_pause_overlay, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},
-        {"unregister_pause_overlay", lua_ui_unregister_pause_overlay, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},
-        {"add_pause_button", lua_ui_add_pause_button, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},
-        {"remove_pause_button", lua_ui_remove_pause_button, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},
+        {"on_pause_overlay", lua_ui_on_pause_overlay, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(callback: fun(root: ArkNode)) -> integer", "0.5", "Callback receives a borrowed overlay root only. Unregister or release with owner.", false, LuaApiStability::Stable},
+        {"unregister_pause_overlay", lua_ui_unregister_pause_overlay, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(token: integer) -> boolean", "0.5", nullptr, false, LuaApiStability::Stable},
+        {"add_pause_button", lua_ui_add_pause_button, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: string, label: string, callback: fun(clicked_id: string)) -> integer", "0.5", "Instance-owned token, zero without a service. Remove with remove_pause_button.", false, LuaApiStability::Stable},
+        {"remove_pause_button", lua_ui_remove_pause_button, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(token: integer) -> boolean", "0.5", nullptr, false, LuaApiStability::Stable},
     };
     reg.register_namespace({"ui", k_pause_ui_functions, std::size(k_pause_ui_functions), "0.5", "Pause menu overlay callbacks and custom pause buttons", LuaApiStability::Stable});
 }

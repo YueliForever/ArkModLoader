@@ -4,7 +4,7 @@
 static void idl_register_scenes(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_scenes_functions[] = {
         {"of", lua_scenes_of, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(root_handle: integer) -> table?", "0.2", "Inspect an active scene handle (returns lightweight scene metadata or custom scene proxy)", false, LuaApiStability::Stable},
-        {"current", lua_scenes_current, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> table?", "0.2", "Inspect the currently active top scene (returns scene info table or custom scene proxy)", false, LuaApiStability::Stable},
+        {"current", lua_scenes_current, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkActiveScene?", "0.2", "Inspect the currently active top scene (returns scene info table or custom scene proxy)", false, LuaApiStability::Stable},
         {"list", lua_scenes_list, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> table[]", "0.2", "List active primary and custom scenes", false, LuaApiStability::Stable},
         {"register_type", lua_scenes_register_type, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(local_name: string, spec: table) -> string?, string?", "0.2", "Register a mod-owned custom scene type", false, LuaApiStability::Stable},
         {"unregister_type", lua_scenes_unregister_type, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(type_id: string) -> boolean", "0.2", "Unregister a mod-owned custom scene type", false, LuaApiStability::Stable},

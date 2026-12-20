@@ -125,11 +125,6 @@ std::optional<CustomSongScorePolicy> parse_custom_score_policy(std::string_view 
     if (sv == "isolated_native") return CustomSongScorePolicy::IsolatedNative;
     return sv == "not_saved" ? std::optional{CustomSongScorePolicy::NotSaved} : std::nullopt;
 }
-const char* custom_score_policy_name(CustomSongScorePolicy pol) noexcept {
-    if (pol == CustomSongScorePolicy::LocalOnly) return "local_only";
-    if (pol == CustomSongScorePolicy::IsolatedNative) return "isolated_native";
-    return "not_saved";
-}
 
 } // namespace
 

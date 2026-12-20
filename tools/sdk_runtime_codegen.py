@@ -89,7 +89,7 @@ def lua_arg(arg: list) -> str:
         return f"lua_bind::arg_sv(L, {idx})"
     if kind == "byte":
         expr = f"luaL_optinteger(L, {idx}, {default})" if defaults else f"luaL_checkinteger(L, {idx})"
-        return f"static_cast<uint8_t>(std::clamp(static_cast<int>({expr}), 0, 255))"
+        return f"static_cast<uint8_t>(std::clamp<lua_Integer>({expr}, 0, 255))"
     if kind in INTEGER_ARGS or kind == "checked_i32":
         expr = f"luaL_optinteger(L, {idx}, {default})" if defaults else f"luaL_checkinteger(L, {idx})"
         return expr if kind == "checked_i32" else f"static_cast<{INTEGER_ARGS[kind]}>({expr})"
@@ -156,10 +156,15 @@ def _emit_kernel_decode_field(
             return [f"{_kernel_field_expr(dst_var, member)} = luaL_optstring(L, {idx}, {cpp_string(fspec[3])});"]
         return [f"{_kernel_field_expr(dst_var, member)} = luaL_checkstring(L, {idx});"]
     if kind == "arg_i32":
+        if fail_kind != "bool":
+            raise ValueError("arg_i32 requires a boolean rejection result")
         idx, member = fspec[1], fspec[2]
-        if len(fspec) > 3:
-            return [f"{_kernel_field_expr(dst_var, member)} = static_cast<int32_t>(luaL_optinteger(L, {idx}, {cpp_literal(fspec[3])}));"]
-        return [f"{_kernel_field_expr(dst_var, member)} = static_cast<int32_t>(luaL_checkinteger(L, {idx}));"]
+        raw = f"{dst_var}_raw_{idx}"
+        return [
+            f"const auto {raw} = {lua_arg(['checked_i32', idx, *fspec[3:]])};",
+            f"if (!std::in_range<int32_t>({raw})) {{ lua_pushboolean(L, false); return 1; }}",
+            f"{_kernel_field_expr(dst_var, member)} = static_cast<int32_t>({raw});",
+        ]
     if kind == "arg_float":
         idx, member = fspec[1], fspec[2]
         if len(fspec) > 3:
@@ -378,9 +383,9 @@ def _emit_kernel_decode_field(
             "    auto ch_ = [&](const char* ck_, int ci_) -> uint8_t {",
             "        lua_getfield(L, -1, ck_);",
             "        if (lua_isnil(L, -1)) { lua_pop(L, 1); lua_rawgeti(L, -1, ci_); }",
-            "        const int cv_ = lua_isnumber(L, -1) ? static_cast<int>(lua_tointeger(L, -1)) : 255;",
+            "        const lua_Integer cv_ = lua_isnumber(L, -1) ? lua_tointeger(L, -1) : 255;",
             "        lua_pop(L, 1);",
-            "        return static_cast<uint8_t>(std::clamp(cv_, 0, 255));",
+            "        return static_cast<uint8_t>(std::clamp<lua_Integer>(cv_, 0, 255));",
             "    };",
             f"    {dst} = Color3u8{{ch_(\"r\", 1), ch_(\"g\", 2), ch_(\"b\", 3)}};",
             "}",
@@ -1269,7 +1274,7 @@ def lua_wrapper(callback: str, binding: dict, lua_event_slots: dict[str, str] | 
                 *, domain: str = "binding") -> list[str]:
     allowed = {
         "service", "host_method", "function", "method", "args", "before_service", "result", "missing",
-        "fields", "element", "error_encoding", "pusher", "encoder", "missing_arg", "missing_value",
+        "fields", "element", "error_encoding", "pusher", "encoder", "missing_arg", "missing_value", "range_error",
         "read_order", "host_event", "host_guard", "capability_guard", "host_capability_guard", "caller_guard",
         "missing_record_fields", "missing_error", "missing_nil_error", "fail_error", "convert_result", "nil_error_kind",
         "error_after_args", "error_at", "valid_field", "ok_field", "err_field", "ok_values",
@@ -1344,8 +1349,32 @@ def lua_wrapper(callback: str, binding: dict, lua_event_slots: dict[str, str] | 
         else:
             call_exprs[index - 1] = cexpr
 
-    if checked and kind != "bool" and not kind.startswith("optional_"):
-        raise ValueError("checked_i32 arguments require a boolean or optional result")
+    if "range_error" in binding and not checked:
+        raise ValueError("range_error requires checked_i32")
+    if checked:
+        # Validate immediately after the last numeric read, before acquiring a callback.
+        end = max(i for i, idx in enumerate(read_order) if args[idx - 1][0] == "checked_i32")
+        if any(args[idx - 1][0] == "lua_cb" for idx in read_order[:end]):
+            raise ValueError("validate checked_i32 arguments before acquiring callbacks")
+        rejection = {"bool": "lua_pushboolean(L, false);", "bool_error": "lua_pushboolean(L, false);"}
+        if "range_error" in binding:
+            if (kind, binding["range_error"]) == ("integer", "zero"):
+                rejection[kind] = "lua_pushinteger(L, 0);"
+            elif (kind, binding["range_error"]) == ("array", "empty"):
+                rejection[kind] = "lua_newtable(L);"
+            else:
+                raise ValueError("invalid range_error for result type")
+        fail_push = "lua_pushnil(L);" if kind.startswith("optional_") else rejection.get(kind)
+        if not fail_push:
+            raise ValueError("checked_i32 argument needs a defined rejection result")
+        condition = " || ".join(f"!std::in_range<int32_t>({arg})" for arg in checked)
+        block = read_blocks[end]
+        block.extend([f"if ({condition}) {{", f"    {fail_push}"])
+        if kind == "bool_error":
+            block.extend(['    lua_pushliteral(L, "integer out of int32 range");', "    return 2;"])
+        else:
+            block.append("    return 1;")
+        block.append("}")
 
     receiver = ("service->" if service and not function else "host->" if host_method else "")
     call_args = list(call_exprs)
@@ -1453,12 +1482,6 @@ def lua_wrapper(callback: str, binding: dict, lua_event_slots: dict[str, str] | 
         lines.append("    }")
     for block in read_blocks[before:]:
         lines.extend(f"    {line}" for line in block)
-    if checked:
-        condition = " || ".join(f"!std::in_range<int32_t>({arg})" for arg in checked)
-        fail_push = "lua_pushnil(L);" if kind.startswith("optional_") else "lua_pushboolean(L, false);"
-        lines.extend([
-            f"    if ({condition}) {{", f"        {fail_push}", "        return 1;", "    }",
-        ])
     if needs_error:
         lines.append("    std::string error;")
     for line in lua_result(binding, kind, fields, call):

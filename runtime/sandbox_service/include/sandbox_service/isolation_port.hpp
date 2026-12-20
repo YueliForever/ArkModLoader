@@ -35,6 +35,12 @@ enum class CustomSongScorePolicy : uint8_t {
     IsolatedNative = 2
 };
 
+inline const char* custom_score_policy_name(CustomSongScorePolicy pol) noexcept {
+    if (pol == CustomSongScorePolicy::LocalOnly) return "local_only";
+    if (pol == CustomSongScorePolicy::IsolatedNative) return "isolated_native";
+    return "not_saved";
+}
+
 enum class Destination : uint8_t { Unknown, Planned, Blocked, Memory, Written, Failed, Unchanged };
 inline const char* destination_name(Destination state) noexcept {
     switch (state) {

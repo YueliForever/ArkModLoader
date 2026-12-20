@@ -482,6 +482,31 @@ c_api:
           lua_equiv: ark.ui.purge_unused_textures
           doc: "Reclaim unreferenced tracked mod textures and invoke Cocos TextureCache::removeUnusedTextures."
 lua:
+  types:
+    - name: ArkDragCallback
+      alias: "fun(phase: integer, x: number, y: number, dx: number, dy: number): boolean?"
+      doc: "Design coordinates and deltas. Only false explicitly declines."
+    - name: ArkModalOptions
+      fields:
+        - ["owner?", ArkNode]
+        - ["block_back_key?", boolean]
+        - ["allow_nodes?", "ArkNode[]"]
+        - ["on_back_key?", "fun()"]
+      doc: "Scene-owned focus. At most 128 allowed nodes. Back key blocked by default."
+    - name: ArkPoint
+      fields:
+        - [x, number]
+        - [y, number]
+    - name: ArkSettingCallback
+      alias: "fun(id: string, option: integer, value: number)"
+      doc: "Main/GL notification, retained until off_change or removal of its owner."
+    - name: ArkCategory
+      result: ark.settings.list_categories
+    - name: ArkSetting
+      result: ark.settings.list_items
+    - name: ArkSettingsPage
+      result: ark.settings.native_page_status
+      partial: true
   codecs:
     encoders:
       - name: encode_platform_key_event
@@ -575,6 +600,8 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/pause_ui_lua_bind.cpp
+          signature: "(callback: fun(root: ArkNode)) -> integer"
+          doc: "Callback receives a borrowed overlay root only. Unregister or release with owner."
         - name: unregister_pause_overlay
           bind:
             service: NativeMenuService
@@ -591,6 +618,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/pause_ui_lua_bind.cpp
+          signature: "(token: integer) -> boolean"
         - name: add_pause_button
           bind:
             service: NativeMenuService
@@ -615,6 +643,8 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/pause_ui_lua_bind.cpp
+          signature: "(id: string, label: string, callback: fun(clicked_id: string)) -> integer"
+          doc: "Instance-owned token, zero without a service. Remove with remove_pause_button."
         - name: remove_pause_button
           bind:
             service: NativeMenuService
@@ -631,6 +661,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/pause_ui_lua_bind.cpp
+          signature: "(token: integer) -> boolean"
         - name: find_child
           bind:
             service: IUiBridgePort
@@ -649,6 +680,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(parent: ArkNode, name: string) -> ArkNode"
         - name: find_child_recursive
           bind:
             service: IUiBridgePort
@@ -668,6 +700,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(parent: ArkNode, name: string, max_depth?: integer) -> ArkNode"
         - name: get_parent
           bind:
             service: IUiBridgePort
@@ -684,6 +717,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode) -> ArkNode"
         - name: get_customize_button
           bind:
             service: IUiBridgePort
@@ -731,6 +765,8 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "() -> number, number"
+          doc: "Design width and height, fallback 1280 and 720."
         - name: get_visible_rect
           bind:
             service: "IUiBridgePort"
@@ -747,6 +783,8 @@ lua:
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
           c_equiv: ArkUiTreeAPI.get_visible_rect
+          signature: "() -> number, number, number, number"
+          doc: "Origin x and y, width and height in design coordinates."
         - name: play_sfx
           bind:
             service: IUiBridgePort
@@ -855,6 +893,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode, width: number, height: number) -> boolean"
         - name: register_button
           bind:
             service: ITouchRouterPort
@@ -1000,6 +1039,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode, x: number, y: number, width: number, height: number, modal_only: boolean, callback: ArkDragCallback) -> integer"
         - name: unregister_scroll_area
           bind:
             service: ITouchRouterPort
@@ -1016,6 +1056,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(token: integer) -> boolean"
         - name: unregister_drag_area
           c_fn: lua_ui_unregister_scroll_area
           capability: ARK_CAP_HUD_OVERLAY
@@ -1025,6 +1066,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(token: integer) -> boolean"
         - name: create_sprite
           bind:
             service: "IUiBridgePort"
@@ -1046,6 +1088,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(parent: ArkNode, path: string, z?: integer) -> ArkNode"
         - name: load_csb
           bind:
             service: "IUiBridgePort"
@@ -1090,6 +1133,8 @@ lua:
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
           c_equiv: ArkUiTreeAPI.create_label
+          signature: "(parent: ArkNode, text: string, scale?: number, z?: integer) -> ArkNode"
+          doc: "Scale defaults to 1 and z to 10. Returns zero on failure."
         - name: set_text
           bind:
             service: IUiBridgePort
@@ -1108,6 +1153,7 @@ lua:
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
           c_equiv: ArkUiTreeAPI.set_handle_text
+          signature: "(node: ArkNode, text: string) -> boolean"
         - name: set_font
           bind:
             service: IUiBridgePort
@@ -1174,6 +1220,8 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(parent: ArkNode, texture: string, label: string, x: number, y: number, width: number, height: number, z: integer|nil, callback: fun(), modal_only?: boolean) -> ArkNode"
+          doc: "Nil z selects 20. Zero on failure."
         - name: create_native_button
           bind:
             service: IUiBridgePort
@@ -1222,6 +1270,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(id: string, owner_or_options?: ArkNode|ArkModalOptions) -> boolean"
         - name: pop_modal
           bind:
             service: "ITouchRouterPort"
@@ -1238,6 +1287,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(id: string) -> void"
         - name: create_bar
           bind:
             service: "IUiBridgePort"
@@ -1312,6 +1362,7 @@ lua:
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
           c_equiv: ArkUiTreeAPI.remove_handle_node
+          signature: "(node: ArkNode) -> boolean"
         - name: is_valid
           bind:
             service: IUiBridgePort
@@ -1328,6 +1379,7 @@ lua:
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
           c_equiv: ArkUiTreeAPI.is_handle_valid
+          signature: "(node: ArkNode) -> boolean"
         - name: fields
           c_fn: lua_ui_fields
           capability: ARK_CAP_HUD_OVERLAY
@@ -1339,6 +1391,7 @@ lua:
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
           signature: "(node: integer) -> table|nil"
           doc: "Get the calling Mod's state table for a live node handle. The host releases its reference when the node is invalidated or the Mod unloads."
+          dynamic: "Caller-defined fields are associated with the node lifetime."
         - name: set_pos
           bind:
             service: IUiBridgePort
@@ -1356,6 +1409,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode, x: number, y: number) -> boolean"
         - name: get_pos
           bind:
             service: IUiBridgePort
@@ -1473,6 +1527,7 @@ lua:
               - [float, 3]
             result: bool
           c_fn: lua_ui_set_anchor
+          signature: "(node: ArkNode, x: number, y: number) -> boolean"
           capability: ARK_CAP_HUD_OVERLAY
           tier: standard
           thread: main_gl
@@ -1490,6 +1545,7 @@ lua:
               - [float, 3]
             result: bool
           c_fn: lua_ui_set_size
+          signature: "(node: ArkNode, width: number, height: number) -> boolean"
           capability: ARK_CAP_HUD_OVERLAY
           tier: standard
           thread: main_gl
@@ -1513,6 +1569,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode, visible: boolean) -> boolean"
         - name: set_opacity
           bind:
             service: "IUiBridgePort"
@@ -1531,6 +1588,8 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode, alpha: integer) -> boolean"
+          doc: "Integer alpha clamps to 0..255 before byte conversion."
         - name: set_cascade_opacity
           bind:
             service: IUiBridgePort
@@ -1565,6 +1624,8 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode, red: integer, green: integer, blue: integer) -> boolean"
+          doc: "RGB bytes in 0..255."
         - name: set_z
           bind:
             service: IUiBridgePort
@@ -1668,6 +1729,7 @@ lua:
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
           c_equiv: ArkUiTreeAPI.create_draw_node
+          signature: "(parent: ArkNode, z?: integer) -> ArkNode"
         - name: draw_clear
           bind:
             service: IUiBridgePort
@@ -1683,6 +1745,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode) -> boolean"
         - name: draw_solid_rect
           bind:
             service: "IUiBridgePort"
@@ -1704,6 +1767,7 @@ lua:
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
           c_equiv: ArkUiTreeAPI.draw_solid_rect
+          signature: "(node: ArkNode, x1: number, y1: number, x2: number, y2: number, r: integer, g: integer, b: integer, a?: integer) -> boolean"
         - name: draw_rect
           bind:
             service: "IUiBridgePort"
@@ -1726,6 +1790,7 @@ lua:
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
           c_equiv: ArkUiTreeAPI.draw_rect
+          signature: "(node: ArkNode, x1: number, y1: number, x2: number, y2: number, width: number, r: integer, g: integer, b: integer, a?: integer) -> boolean"
         - name: draw_line
           bind:
             service: "IUiBridgePort"
@@ -1747,6 +1812,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode, x1: number, y1: number, x2: number, y2: number, width: number, r: integer, g: integer, b: integer, a?: integer) -> boolean"
         - name: draw_circle
           bind:
             service: "IUiBridgePort"
@@ -1788,6 +1854,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode, points: ArkPoint[]|number[][], r: integer, g: integer, b: integer, a?: integer) -> boolean"
         - name: draw_poly_outline
           bind:
             service: IUiBridgePort
@@ -2362,6 +2429,7 @@ lua:
             missing: cpp:kInvalidNodeHandle
             result: integer
           c_fn: lua_ui_tree_running_scene
+          signature: "() -> ArkNode"
           capability: ARK_CAP_HUD_OVERLAY
           tier: standard
           thread: main_gl
@@ -3182,6 +3250,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(id: string, label: string, order?: integer) -> boolean"
+          doc: "Default order 100. Outside signed 32-bit range returns false without registering."
         - name: add_toggle
           bind:
             service: ISettingsPort
@@ -3209,6 +3279,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(id: string, category: string, title: string, description?: string, options?: string[], default_option?: integer, submenu?: string) -> boolean"
+          doc: "Zero-based selection, default 0. Outside signed 32-bit range returns false without registering."
         - name: add_slider
           bind:
             service: ISettingsPort
@@ -3237,6 +3309,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(id: string, category: string, title: string, description: string|nil, minimum: number, maximum: number, initial?: number, submenu?: string) -> boolean"
+          doc: "Initial value defaults to minimum."
         - name: add_action
           bind:
             service: ISettingsPort
@@ -3266,6 +3340,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(id: string, category: string, title: string, description?: string, callback?: fun(), button_label?: string, submenu?: string) -> boolean"
         - name: add_text
           bind:
             service: ISettingsPort
@@ -3292,6 +3367,7 @@ lua:
           since: "2.1"
           stability: stable
           auto_gate: false
+          signature: "(id: string, category: string, title: string, description?: string, text?: string, submenu?: string) -> boolean"
         - name: add_text_input
           bind:
             service: ISettingsPort
@@ -3323,6 +3399,7 @@ lua:
           since: "2.1"
           stability: stable
           auto_gate: false
+          signature: "(id: string, category: string, title: string, description?: string, text?: string, callback?: fun(value: string), hint?: string, submenu?: string) -> boolean"
         - name: add_submenu
           bind:
             service: ISettingsPort
@@ -3353,6 +3430,7 @@ lua:
           since: "2.1"
           stability: stable
           auto_gate: false
+          signature: "(id: string, category: string, title: string, description: string|nil, target: string, callback?: fun(), label?: string, submenu?: string) -> boolean"
         - name: remove_item
           bind:
             service: ISettingsPort
@@ -3370,6 +3448,7 @@ lua:
           since: "2.1"
           stability: stable
           auto_gate: false
+          signature: "(id: string, owner?: string) -> boolean"
         - name: update_item
           c_fn: lua_settings_update_item
           capability: ARK_CAP_NONE
@@ -3396,6 +3475,7 @@ lua:
           since: "2.1"
           stability: stable
           auto_gate: false
+          signature: "(category?: string, submenu?: string, owner?: string) -> integer"
         - name: refresh
           bind:
             service: SettingsUiInjector
@@ -3408,6 +3488,7 @@ lua:
           since: "2.1"
           stability: stable
           auto_gate: false
+          signature: "() -> void"
         - name: open_submenu
           bind:
             service: SettingsUiInjector
@@ -3424,6 +3505,7 @@ lua:
           since: "2.1"
           stability: stable
           auto_gate: false
+          signature: "(id: string, submenu?: string) -> boolean"
         - name: go_back
           bind:
             service: SettingsUiInjector
@@ -3436,6 +3518,7 @@ lua:
           since: "2.1"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean"
         - name: get_text
           bind:
             service: ISettingsPort
@@ -3453,6 +3536,7 @@ lua:
           since: "2.1"
           stability: stable
           auto_gate: false
+          signature: "(id: string, owner?: string) -> string?"
         - name: set_text
           bind:
             service: ISettingsPort
@@ -3471,6 +3555,7 @@ lua:
           since: "2.1"
           stability: stable
           auto_gate: false
+          signature: "(id: string, text: string, owner?: string) -> boolean"
         - name: get_option
           bind:
             service: ISettingsPort
@@ -3488,6 +3573,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(id: string, owner?: string) -> integer?"
+          doc: "Missing option returns nil. Zero is a valid option."
         - name: set_option
           bind:
             service: ISettingsPort
@@ -3495,7 +3582,7 @@ lua:
             args:
               - [call_fn, resolve_settings_owner, [lua_state], [mod_id], [constant, 3]]
               - [cstr, 1]
-              - [i32, 2]
+              - [checked_i32, 2]
             read_order: [2, 3, 1]
             before_service: 3
             result: bool
@@ -3506,6 +3593,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(id: string, option: integer, owner?: string) -> boolean"
         - name: get_float
           bind:
             service: ISettingsPort
@@ -3523,6 +3611,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(id: string, owner?: string) -> number?"
         - name: set_float
           bind:
             service: ISettingsPort
@@ -3541,6 +3630,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(id: string, value: number, owner?: string) -> boolean"
         - name: on_change
           bind:
             service: ISettingsPort
@@ -3567,6 +3657,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(id: string, callback: ArkSettingCallback) -> integer"
+          doc: "Zero if unavailable."
         - name: off_change
           bind:
             service: ISettingsPort
@@ -3582,6 +3674,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(token: integer) -> boolean"
+          doc: "True indicates a removal call on a live service. Zero or a negative token returns false."
         - name: trigger_action
           bind:
             service: ISettingsPort
@@ -3599,6 +3693,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(id: string, owner?: string) -> boolean"
         - name: has_config
           bind:
             service: ISettingsPort
@@ -3614,6 +3709,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(owner?: string) -> boolean"
         - name: list_categories
           bind:
             service: ISettingsPort
@@ -3633,6 +3729,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(owner?: string) -> ArkCategory[]"
         - name: list_items
           bind:
             service: ISettingsPort
@@ -3679,6 +3776,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(owner?: string, category?: string) -> ArkSetting[]"
         - name: open_config
           bind:
             service: SettingsUiInjector
@@ -3704,6 +3802,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(owner: string, parent: ArkNode, submenu?: string, on_close?: fun()) -> boolean"
         - name: close_config
           bind:
             service: SettingsUiInjector
@@ -3719,6 +3818,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(apply?: boolean) -> void"
         - name: is_config_open
           bind:
             service: SettingsUiInjector
@@ -3736,6 +3836,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean, string?"
         - name: enable_native_page_injection
           bind:
             service: NativeMenuService
@@ -3753,6 +3854,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(enabled: boolean) -> boolean"
         - name: native_page_status
           bind:
             service: "NativeMenuService"
@@ -3769,6 +3871,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkSettingsPage"
 
 wasm_imports:
   - name: ui_get_by_id

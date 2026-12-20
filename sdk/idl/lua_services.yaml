@@ -5,6 +5,109 @@ domain: lua_services
 summary: "Lua-Primary Kernel Services (Audio, IPC, Song Select, Scenes, History)"
 stability: stable
 lua:
+  types:
+    - name: ArkActiveScene
+      fields:
+        - [name, string]
+        - [custom, boolean]
+        - [valid, boolean]
+        - ["root?", ArkNode]
+      doc: "Primary scene snapshot or a live custom proxy. A retired proxy loses its root. No launch confirmation."
+    - name: ArkAudioRate
+      encoder: encode_audio_rate_status
+      doc: "Requested and applied multipliers can differ. Check fallback_active and diagnostic_code."
+    - name: ArkWaveSource
+      fields:
+        - ["song_id?", string]
+        - ["difficulty?", integer]
+        - ["path?", string]
+      doc: "Supply a logical song ID or a resolvable path. Difficulty defaults to -1."
+    - name: ArkWaveOptions
+      fields:
+        - ["bins?", integer]
+        - ["start_ms?", integer]
+        - ["end_ms?", integer]
+        - ["mode?", "'peak'|'rms'"]
+      doc: "256 bins clamped to 16..4096. Default window starts at 0 ms and ends at -1 (entire source)."
+    - name: ArkWaveResult
+      encoder: encode_waveform_result
+      types:
+        bins: "number[]"
+    - name: ArkWaveCallback
+      alias: "fun(result: ArkWaveResult)"
+      doc: "Main-thread completion for a live owner. Discard stale requests when changing songs."
+    - name: ArkSongSelection
+      encoder: push_song_selection_table
+      doc: "Copied model, not launch evidence. No service yields active=false, empty IDs and difficulty=2. No revision or sequence is exported here."
+      notes:
+        song_id: Logical ID, never a visible row index.
+        difficulty: Rating class 0..4. Check active and song_id before interpreting it.
+    - name: ArkSongFilter
+      result: ark.song_select.get_filter
+      doc: "Side and difficulty use -1 for any. Rating bounds default to 0 and 99."
+    - name: ArkSongFilterOptions
+      result: ark.song_select.get_filter
+      partial: true
+      doc: "Omitted fields use new filter defaults. Invalid integer fields are ignored."
+    - name: ArkSongSortKey
+      alias: "'default'|'title'|'artist'|'rating'|'date'|'score'|'clear_lamp'"
+    - name: ArkSongSort
+      result: ark.song_select.get_sort
+      types:
+        key: ArkSongSortKey
+    - name: ArkDisplayOverride
+      fields:
+        - ["title?", string]
+        - ["artist?", string]
+        - ["difficulty_text?", string]
+        - ["jacket?", string]
+    - name: ArkVisibleSong
+      result: ark.song_select.get_visible_songs
+      base_encoder: encode_catalog_song
+      types:
+        difficulties: "ArkSongDifficulty[]"
+      fields:
+        - [title, string]
+    - name: ArkSongDifficulty
+      element: "encode_catalog_song.difficulties"
+      fields:
+        - ["rating_class_alias?", integer]
+    - name: ArkVisiblePack
+      result: ark.song_select.get_visible_packs
+      base_encoder: encode_catalog_pack
+      fields:
+        - [name, string]
+    - name: ArkSelectionCallback
+      alias: "fun(selection: ArkSongSelection)"
+      doc: "Main/GL model notification. Owned by the registering instance. No public per-token unsubscribe for this entry."
+    - name: ArkLaunchOptions
+      fields:
+        - ["game_mode?", integer]
+        - ["partner_id?", integer]
+        - ["side?", integer]
+        - ["scroll_speed?", number]
+        - ["aff_override?", string]
+        - ["track_texture?", string]
+        - ["background?", string]
+        - ["title?", string]
+        - ["artist?", string]
+        - ["difficulty_text?", string]
+        - ["jacket?", string]
+      doc: "Mode defaults to 0. Gameplay overrides also require offline eligibility and timeline_control."
+    - name: ArkLaunchRequest
+      encoder: encode_play_launch_request
+    - name: ArkLastLaunch
+      result: ark.play.get_last_session
+      doc: "Default-initialized record if unavailable. Does not provide a run ID or final outcome."
+    - name: ArkPlayResult
+      encoder: push_play_result_hook_table
+      doc: "Generated play result, without confirmation of saving or delivery."
+    - name: ArkIntro
+      fields:
+        - [layer, string]
+        - [root, ArkNode]
+        - [song_id, string]
+        - [difficulty, integer]
   codecs:
     encoders:
       - name: encode_completed_run
@@ -147,12 +250,15 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "() -> boolean"
+          doc: "True if the native backend or provider is ready. False without a service. Read-only, no automatic gate."
         - name: play_sfx
           bind:
             service: IUiBridgePort
             method: play_ui_sfx
             args:
-              - [int, 1, 13]
+              - [checked_i32, 1, 13]
             before_service: 1
             result: bool
           c_fn: lua_audio_play_sfx
@@ -163,6 +269,8 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkGameplayAPI.play_sfx
+          verify_bind: true
+          signature: "(id?: integer) -> boolean"
         - name: play_sfx_file
           bind:
             service: IAudioPort
@@ -180,6 +288,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(path: string, loop?: boolean, volume?: number) -> boolean"
         - name: stop_sfx_file
           bind:
             service: IAudioPort
@@ -194,6 +303,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(path: string) -> boolean"
         - name: preload_sfx_file
           bind:
             service: IAudioPort
@@ -208,6 +319,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(path: string) -> boolean"
         - name: set_sfx_volume
           bind:
             service: FmodAudioService
@@ -223,6 +336,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(path: string, volume: number) -> boolean"
         - name: load_bgm
           bind:
             service: "IAudioPort"
@@ -233,7 +348,7 @@ lua:
               - ["host"]
               - ["constant", "lua_audio_load_bgm"]
               - ["cstr", 1]
-              - ["int", 2, 0]
+              - ["checked_i32", 2, 0]
             read_order: [4, 5, 1, 2, 3]
             before_service: 2
             result: "bool"
@@ -244,6 +359,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(path: string, channel?: integer) -> boolean"
         - name: play_bgm
           bind:
             service: "IAudioPort"
@@ -254,8 +371,8 @@ lua:
               - ["host"]
               - ["constant", "lua_audio_play_bgm"]
               - ["bool", 1, true]
-              - ["int", 2, 0]
-              - ["int", 3, 0]
+              - ["checked_i32", 2, 0]
+              - ["checked_i32", 3, 0]
             read_order: [4, 5, 6, 1, 2, 3]
             before_service: 3
             result: "bool"
@@ -266,6 +383,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(loop?: boolean, start_ms?: integer, channel?: integer) -> boolean"
         - name: unload_bgm
           bind:
             service: "IAudioPort"
@@ -275,7 +394,7 @@ lua:
               - ["member", "IAudioPort::unload_bgm"]
               - ["host"]
               - ["constant", "lua_audio_unload_bgm"]
-              - ["int", 1, 0]
+              - ["checked_i32", 1, 0]
             read_order: [4, 1, 2, 3]
             before_service: 1
             result: "bool"
@@ -286,13 +405,15 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(channel?: integer) -> boolean"
         - name: set_bgm_volume
           bind:
             service: IAudioPort
             method: set_bgm_volume
             args:
               - [float, 1]
-              - [int, 2, 0]
+              - [checked_i32, 2, 0]
             before_service: 2
             result: bool
           c_fn: lua_audio_set_bgm_volume
@@ -302,6 +423,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(volume: number, channel?: integer) -> boolean"
         - name: set_bgm_paused
           bind:
             service: "IAudioPort"
@@ -312,7 +435,7 @@ lua:
               - ["host"]
               - ["constant", "lua_audio_set_bgm_paused"]
               - ["bool", 1]
-              - ["int", 2, 0]
+              - ["checked_i32", 2, 0]
             read_order: [4, 5, 1, 2, 3]
             before_service: 2
             result: "bool"
@@ -323,12 +446,15 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(paused: boolean, channel?: integer) -> boolean"
         - name: get_bgm_position
           bind:
+            range_error: zero
             service: IAudioPort
             method: get_bgm_position
             args:
-              - [int, 1, 0]
+              - [checked_i32, 1, 0]
             before_service: 1
             result: integer
           c_fn: lua_audio_get_bgm_position
@@ -338,6 +464,9 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(channel?: integer) -> integer"
+          doc: "Channel defaults to 0. Position in milliseconds, zero also represents missing service."
         - name: set_bgm_position
           bind:
             service: "IAudioPort"
@@ -347,8 +476,8 @@ lua:
               - ["member", "IAudioPort::set_bgm_position"]
               - ["host"]
               - ["constant", "lua_audio_set_bgm_position"]
-              - ["i32", 1]
-              - ["int", 2, 0]
+              - ["checked_i32", 1]
+              - ["checked_i32", 2, 0]
             read_order: [4, 5, 1, 2, 3]
             before_service: 2
             result: "bool"
@@ -359,6 +488,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(position_ms: integer, channel?: integer) -> boolean"
         - name: set_rate
           bind:
             service: "FmodAudioService"
@@ -379,6 +510,9 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(rate: number) -> boolean"
+          doc: "Active BGM only. Requires audio_control, rechecked before mutation. Not a chart rate setter."
         - name: get_length_ms
           bind:
             service: FmodAudioService
@@ -393,6 +527,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(song_id?: string) -> integer"
+          doc: "Active BGM without ID or loaded custom song with ID. Zero when unavailable."
         - name: get_song_length_ms
           bind:
             service: FmodAudioService
@@ -407,8 +543,11 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(song_id?: string) -> integer"
+          doc: "Same source selection and millisecond fallback as get_length_ms."
         - name: add_sfx_resolver
           bind:
+            range_error: zero
             service: IAudioPort
             method: add_sfx_path_resolver
             args:
@@ -421,7 +560,7 @@ lua:
                     - [std::string_view, raw_path, string]
                   ret:
                     kind: opt_nonempty_string
-              - [i32, 2, 0]
+              - [checked_i32, 2, 0]
             read_order: [3, 1, 2]
             before_service: 1
             result: integer
@@ -432,6 +571,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(callback: fun(path: string): string?, priority?: integer) -> integer"
         - name: remove_sfx_resolver
           bind:
             service: IAudioPort
@@ -447,6 +587,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(token: integer) -> boolean"
         - name: has_sfx_hook
           bind:
             service: FmodAudioService
@@ -459,6 +600,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "() -> boolean"
         - name: set_pitch_preserve
           bind:
             service: FmodAudioService
@@ -509,7 +652,7 @@ lua:
           since: "2.3"
           stability: stable
           auto_gate: false
-          signature: "() -> table"
+          signature: "() -> ArkAudioRate"
           doc: "Return requested and applied timeline rates, source_override, source_rate (source ms per media ms), PitchShift stages and fallback diagnostics"
         - name: extract_waveform
           c_fn: lua_audio_extract_waveform
@@ -519,8 +662,9 @@ lua:
           since: "1.1"
           stability: stable
           auto_gate: false
-          signature: "(source: table, opts?: table, callback: fun(res: table)) -> integer?, string?"
-          doc: "Asynchronously extract normalized peak/RMS audio waveform envelope on a background worker with LRU caching"
+          signature: "(source: ArkWaveSource, opts: ArkWaveOptions|nil, callback: ArkWaveCallback) -> integer?, string?"
+          doc: "Returns a request ID on acceptance or nil and an error. No public cancel method. Owner teardown invalidates delivery."
+          overload: "fun(source: ArkWaveSource, callback: ArkWaveCallback): integer?, string?"
         - name: set_bgm_source_override
           bind:
             service: FmodAudioService
@@ -529,7 +673,7 @@ lua:
             args:
               - [owner]
               - [cstr, 1]
-              - [i32, 2]
+              - [checked_i32, 2]
               - [float, 3]
               - [cstr, 4, ""]
             read_order: [2, 3, 4, 5, 1]
@@ -822,6 +966,7 @@ lua:
           auto_gate: false
           signature: "(method: string, params?: any, client_id?: integer) -> integer"
           doc: "Send a JSON-RPC 2.0 notification to a specific client or broadcast to all connected clients"
+          dynamic: "The RPC method defines its serialized payload."
         - name: pairing_info
           bind:
             service: IpcBridgeService
@@ -925,6 +1070,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean"
         - name: get_selection
           bind:
             service: "SongSelectService"
@@ -939,6 +1085,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkSongSelection"
         - name: select_pack
           bind:
             service: SongSelectService
@@ -954,6 +1101,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(pack_id: string) -> boolean"
+          doc: "Requests a logical pack. A true return alone does not prove presentation."
         - name: get_selected_pack
           bind:
             service: ISongSelectPort
@@ -966,53 +1115,63 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> string"
+          doc: "Empty if unavailable."
         - name: select_song
           bind:
             service: ISongSelectPort
             method: select_song
             args:
               - [cstr, 1]
-              - [i32, 2, 2]
+              - [checked_i32, 2, 2]
               - [bool, 3, true]
             before_service: 3
             result: bool
           c_fn: lua_song_select_select_song
+          verify_bind: true
           capability: ARK_CAP_SONG_SELECT
           tier: standard
           thread: main_gl
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(song_id: string, difficulty?: integer, play_preview?: boolean) -> boolean"
+          doc: "Logical ID, difficulty defaults to 2 and clamps to 0..4. Preview defaults to true. No launch."
         - name: set_difficulty
           bind:
             service: ISongSelectPort
             method: set_difficulty
             args:
-              - [i32, 1]
+              - [checked_i32, 1]
             before_service: 1
             result: bool
           c_fn: lua_song_select_set_difficulty
+          verify_bind: true
           capability: ARK_CAP_SONG_SELECT
           tier: standard
           thread: main_gl
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(difficulty: integer) -> boolean"
+          doc: "Signed 32-bit rating class clamped to 0..4."
         - name: set_partner
           bind:
             service: ISongSelectPort
             method: set_partner
             args:
-              - [i32, 1]
+              - [checked_i32, 1]
             before_service: 1
             result: bool
           c_fn: lua_song_select_set_partner
+          verify_bind: true
           capability: ARK_CAP_SONG_SELECT
           tier: standard
           thread: main_gl
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(partner_id: integer) -> boolean"
         - name: get_partner
           bind:
             service: ISongSelectPort
@@ -1025,6 +1184,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> integer"
+          doc: "Zero if unavailable."
         - name: get_layer
           bind:
             service: SongSelectService
@@ -1041,6 +1202,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(layer: string) -> ArkNode"
+          doc: "Borrowed from the current scene. Zero if unavailable."
         - name: set_native_ui_visible
           bind:
             service: SongSelectService
@@ -1056,6 +1219,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(visible: boolean) -> boolean"
         - name: is_native_ui_visible
           bind:
             service: "SongSelectService"
@@ -1069,6 +1233,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean"
+          doc: "Defaults to true without a service."
         - name: set_pack_list_visible
           bind:
             service: SongSelectService
@@ -1084,6 +1250,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(visible: boolean) -> boolean"
         - name: is_pack_list_visible
           bind:
             service: "SongSelectService"
@@ -1097,6 +1264,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean"
+          doc: "Defaults to true without a service."
         - name: set_filter
           bind:
             service: SongSelectService
@@ -1115,7 +1284,7 @@ lua:
                     - [bool, custom_only, custom_only]
                     - [bool, cleared_only, cleared_only]
                     - [bool, uncleared_only, uncleared_only]
-            result: success
+            result: bool
           c_fn: lua_song_select_set_filter
           capability: ARK_CAP_SONG_SELECT
           tier: standard
@@ -1123,6 +1292,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(filter?: ArkSongFilterOptions) -> boolean"
+          doc: "Replaces the model filter. Failed service lookup returns false."
         - name: get_filter
           bind:
             service: "SongSelectService"
@@ -1146,11 +1317,12 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkSongFilter"
         - name: clear_filter
           bind:
             service: "SongSelectService"
             method: "clear_filter"
-            result: "success"
+            result: "bool"
             missing: true
           c_fn: lua_song_select_clear_filter
           capability: ARK_CAP_SONG_SELECT
@@ -1159,6 +1331,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean"
+          doc: "Idempotent. True even without a service."
         - name: set_sort
           bind:
             service: SongSelectService
@@ -1167,7 +1341,7 @@ lua:
               - [convert, parse_song_sort_key, [cstr, 1]]
               - [bool, 2, true]
             before_service: 2
-            result: success
+            result: bool
           c_fn: lua_song_select_set_sort
           capability: ARK_CAP_SONG_SELECT
           tier: standard
@@ -1175,6 +1349,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(key: ArkSongSortKey, ascending?: boolean) -> boolean"
+          doc: "Ascending by default. Unrecognized strings select default order."
         - name: get_sort
           bind:
             service: SongSelectService
@@ -1193,6 +1369,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkSongSort"
+          doc: "Default ascending sort without a service."
         - name: get_visible_packs
           bind:
             service: SongSelectService
@@ -1209,13 +1387,16 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkVisiblePack[]"
+          doc: "Fresh array. Empty on unavailable service. No cursor."
         - name: get_visible_songs
           bind:
+            range_error: empty
             service: SongSelectService
             method: get_visible_songs
             args:
               - [cstr, 1, ""]
-              - [i32, 2, -1]
+              - [checked_i32, 2, -1]
             before_service: 2
             result: array
             fields:
@@ -1236,6 +1417,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(pack_id?: string, difficulty_for_score?: integer) -> ArkVisibleSong[]"
+          doc: "Fresh array. Empty pack uses the model filter, score difficulty defaults to -1."
         - name: set_display_override
           bind:
             service: ISongSelectPort
@@ -1253,7 +1436,7 @@ lua:
                     - [string, jacket, jacket_path]
             read_order: [2, 3, 1]
             before_service: 2
-            result: success
+            result: bool
           c_fn: lua_song_select_set_display_override
           capability: ARK_CAP_SONG_SELECT
           tier: standard
@@ -1261,6 +1444,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(song_id: string, display: ArkDisplayOverride) -> boolean"
         - name: clear_display_override
           bind:
             service: "ISongSelectPort"
@@ -1270,7 +1454,7 @@ lua:
               - ["cstr", 1, ""]
             read_order: [2, 1]
             before_service: 1
-            result: "success"
+            result: "bool"
             missing: true
           c_fn: lua_song_select_clear_display_override
           capability: ARK_CAP_SONG_SELECT
@@ -1279,6 +1463,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(song_id?: string) -> boolean"
+          doc: "Empty ID clears caller overrides. True even without a service."
         - name: on_selection_changed
           bind:
             service: SongSelectService
@@ -1300,6 +1486,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(callback: ArkSelectionCallback) -> integer"
+          doc: "Subscription token, zero without a service. Removed with the instance."
     - path: play
       since: "0.1"
       doc: "Programmatic play launch, intro cutscene hooks, and result listeners"
@@ -1316,7 +1504,7 @@ lua:
             method: launch_song_with_options
             args:
               - [cstr, 1]
-              - [i32, 2, 2]
+              - [checked_i32, 2, 2]
               - [call_fn, decode_play_launch_options, [lua_state]]
             before_service: 2
             missing: "SongSelectService unavailable"
@@ -1329,6 +1517,8 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkGameplayAPI.launch_song
+          signature: "(song_id: string, difficulty?: integer, options?: ArkLaunchOptions|integer) -> boolean, string?"
+          doc: "Acceptance returns true alone. Rejection returns false and an error. Default difficulty 2. Legacy integer mode accepted. Entry, cancellation and expiry are separate internal facts."
         - name: retry
           bind:
             service: SongSelectService
@@ -1342,6 +1532,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean, string?"
+          doc: "One true on acceptance. False and an error on rejection."
         - name: on_before_launch
           bind:
             service: SongSelectService
@@ -1365,6 +1557,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(callback: fun(request: ArkLaunchRequest): boolean?) -> integer"
+          doc: "Return false to veto. Token expires at owner teardown."
         - name: on_intro_cutscene
           bind:
             service: SongSelectService
@@ -1394,6 +1588,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(callback: fun(intro: ArkIntro): boolean?) -> integer"
         - name: on_result
           bind:
             service: SongSelectService
@@ -1415,6 +1610,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(callback: fun(result: ArkPlayResult)) -> integer"
+          doc: "Observes the result once. Does not write or confirm persistence."
         - name: get_last_session
           bind:
             service: "SongSelectService"
@@ -1436,6 +1633,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkLastLaunch"
     - path: results
       since: "0.2"
       doc: "Independent Results scene snapshot and return routing"
@@ -1543,7 +1741,7 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
-          signature: "() -> table?"
+          signature: "() -> ArkActiveScene?"
           doc: "Inspect the currently active top scene (returns scene info table or custom scene proxy)"
         - name: list
           c_fn: lua_scenes_list
@@ -1595,6 +1793,7 @@ lua:
           auto_gate: false
           signature: "(type_id: string, params?: any, mode?: 'push' | 'replace') -> table?, string?"
           doc: "Instantiate and present a custom scene"
+          dynamic: "The registered scene type defines its initialization data."
         - name: close
           c_fn: lua_scenes_close
           capability: ARK_CAP_NONE

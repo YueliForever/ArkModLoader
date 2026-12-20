@@ -310,7 +310,7 @@ static int lua_gfx_mask_song_info(lua_State* L) {
 
 static int lua_gfx_set_ui_group_opacity(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
-    const auto arg2 = static_cast<uint8_t>(std::clamp(static_cast<int>(luaL_checkinteger(L, 2)), 0, 255));
+    const auto arg2 = static_cast<uint8_t>(std::clamp<lua_Integer>(luaL_checkinteger(L, 2), 0, 255));
     auto* host = lua_bind::get_host(L);
     auto* service = gfx_ports(host).graphics_media_service;
     if (!service) {

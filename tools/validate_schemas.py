@@ -143,6 +143,8 @@ def validate_instance(
     if isinstance(value, list):
         if "minItems" in schema and len(value) < schema["minItems"]:
             errors.append(f"{path}: array length {len(value)} < minItems {schema['minItems']}")
+        if "maxItems" in schema and len(value) > schema["maxItems"]:
+            errors.append(f"{path}: array length {len(value)} > maxItems {schema['maxItems']}")
         if "items" in schema and isinstance(schema["items"], dict):
             item_schema = schema["items"]
             for idx, item in enumerate(value):
@@ -388,6 +390,15 @@ def run_self_test() -> int:
     valid_idl = {"domain": "demo", "summary": "Demo domain"}
     assert validate_instance(valid_idl, idl_schema) == []
     assert validate_instance({"domain": "demo", "summary": "Bad", "bogus": 1}, idl_schema)
+    record = {"name": "ArkStatus", "fields": [["ready", "boolean"]]}
+    lua = {"types": [record], "namespaces": [{"path": "demo", "functions": [
+        {"name": "status", "signature": "() -> ArkStatus", "verify_bind": False}]}]}
+    assert not validate_instance({**valid_idl, "lua": lua}, idl_schema)
+    for invalid in ({"name": "Empty"}, {**record, "alias": "string"}, {**record, "typo": "ready"},
+                    {**record, "fields": [["ready"]]}, {**record, "fields": [["ready", "boolean", 1]]}):
+        assert validate_instance({**valid_idl, "lua": {"types": [invalid]}}, idl_schema)
+    lua["namespaces"][0]["functions"][0]["dynamic"] = ""
+    assert validate_instance({**valid_idl, "lua": lua}, idl_schema)
 
     # 5. SBOM schema negative check
     assert validate_instance({"sbom_format": "wrong", "schema_version": 1}, sbom_schema)

@@ -3,7 +3,7 @@
 
 Reads authoritative domain contracts from `sdk/idl/manifest.yaml` and `sdk/idl/*.yaml`
 and generates / verifies:
-  1. All 15 pure C11 public ABI headers under `sdk/c_api/*.h`
+  1. All pure C11 public ABI headers under `sdk/c_api/*.h`
   2. `sdk/lua_meta/ark.meta.lua`  — LuaLS (`---@meta`) IDE stubs
   3. `docs/API_REFERENCE.md`      — Unified Lua + C-ABI Markdown API reference
   4. `docs/SDK_PARITY_REPORT.md`  — Automated Lua <-> C-ABI parity coverage report
@@ -19,13 +19,13 @@ Usage:
   python tools/sdk_idl.py --emit-lua-skeleton replay
   python tools/sdk_idl.py --report-runtime-coverage
   python tools/sdk_idl.py --self-test        # Run generator & negative contract tests
-  python tools/sdk_idl.py --bootstrap-idl    # Re-extract sdk/idl/*.yaml from C/C++ sources
 """
 
 from __future__ import annotations
 
 import argparse
 import copy
+import json
 import pathlib
 import re
 import sys
@@ -46,6 +46,7 @@ if str(TOOLS_DIR) not in sys.path:
 import check_c_abi  # noqa: E402
 import gen_lua_api_docs  # noqa: E402
 import mini_yaml  # noqa: E402
+import sdk_lua_contracts as contracts  # noqa: E402
 import sdk_runtime_codegen  # noqa: E402
 import sdk_wasm_codegen  # noqa: E402
 
@@ -90,748 +91,6 @@ STABILITY_TO_CPP = {
     "deprecated": "LuaApiStability::Deprecated",
 }
 
-# Domain layout grouping all 15 C-ABI headers & 44 Lua namespaces cleanly
-DOMAIN_PLAN: List[Dict[str, Any]] = [
-    {
-        "domain": "core",
-        "summary": "Core Kernel Host API, Mod Lifecycle, VFS, Registry, Hooks & Event Bus",
-        "c_header": "ark_api.h",
-        "lua_namespaces": ["", "events", "json", "vfs", "manager", "registry", "hooks"],
-        "stability": "stable",
-    },
-    {
-        "domain": "host_vfs",
-        "summary": "Layered Host Virtual File System Overlay Service (ark:vfs)",
-        "c_header": "ark_host_vfs_api.h",
-        "lua_namespaces": [],
-        "parity_lua_namespaces": ["vfs"],
-        "stability": "stable",
-    },
-    {
-        "domain": "host_lifecycle",
-        "summary": "Layered Host Scene & Frame Lifecycle Subscription Service (ark:lifecycle)",
-        "c_header": "ark_host_lifecycle_api.h",
-        "lua_namespaces": [],
-        "parity_lua_namespaces": ["events"],
-        "stability": "stable",
-    },
-    {
-        "domain": "host_hook",
-        "summary": "Layered Host Native Hooking, RTTI Discovery & Module Introspection Service (ark:hook)",
-        "c_header": "ark_host_hook_api.h",
-        "lua_namespaces": [],
-        "stability": "stable",
-    },
-    {
-        "domain": "host_binding",
-        "summary": "Layered Host Binding Profile Queries & Key-Addressed Code Patches Service (ark:binding)",
-        "c_header": "ark_host_binding_api.h",
-        "lua_namespaces": [],
-        "stability": "stable",
-    },
-    {
-        "domain": "host_binding_meta",
-        "summary": "Read-only binding class and static bridge metadata (ark:binding_meta)",
-        "c_header": "ark_host_binding_meta_api.h",
-        "lua_namespaces": [],
-        "stability": "stable",
-    },
-    {
-        "domain": "host_lua_bridge",
-        "summary": "Layered Host Native-to-Lua Marshalling Bridge Service (ark:lua_bridge)",
-        "c_header": "ark_host_lua_bridge_api.h",
-        "lua_namespaces": [],
-        "stability": "stable",
-    },
-    {
-        "domain": "host_json",
-        "summary": "Layered Host RFC 8259 UTF-8 JSON Parser & String Escaper Service (ark:json)",
-        "c_header": "ark_host_json_api.h",
-        "lua_namespaces": [],
-        "parity_lua_namespaces": ["json"],
-        "stability": "stable",
-    },
-    {
-        "domain": "capabilities",
-        "summary": "Extensible String Capability IDs & 32-bit Legacy Bitmask Projection Service (ark:capabilities)",
-        "c_header": "ark_capabilities_api.h",
-        "lua_namespaces": [],
-        "stability": "stable",
-    },
-    {
-        "domain": "gameplay",
-        "summary": "Gameplay State Snapshot, Telemetry, Timing, Custom Note Pipeline & Anomalies",
-        "c_header": "ark_gameplay_api.h",
-        "lua_namespaces": ["game", "notes", "anomaly"],
-        "stability": "stable",
-    },
-    {
-        "domain": "geometry",
-        "summary": "3D Camera Projection, Tilted Track Lanes, Meshes & Custom Note Types",
-        "c_header": "ark_geometry_api.h",
-        "lua_namespaces": [],
-        "parity_lua_namespaces": ["game"],
-        "stability": "stable",
-    },
-    {
-        "domain": "chart_pipeline",
-        "summary": "4-Stage Native Chart Compilation Pipeline, AFF AST, Unlocks & Parser Takeover",
-        "c_header": "ark_chart_pipeline_api.h",
-        "lua_namespaces": ["chart_pipeline", "aff", "charts", "unlocks", "parser", "object"],
-        "stability": "stable",
-    },
-    {
-        "domain": "live_catalog",
-        "summary": "Live SongDatabase & PackList Hot Registration",
-        "c_header": "ark_live_catalog_api.h",
-        "lua_namespaces": ["catalog"],
-        "stability": "stable",
-    },
-    {
-        "domain": "input_pipeline",
-        "summary": "Multi-Touch Gestures, Dynamic Hitboxes & Input Arbitration",
-        "c_header": "ark_input_pipeline_api.h",
-        "lua_namespaces": ["input_pipeline"],
-        "stability": "stable",
-    },
-    {
-        "domain": "ui_tree",
-        "summary": "Cocos2d-x UI Tree Inspector, .csb Patcher, Overlay HUD, FX & Native Settings",
-        "c_header": "ark_ui_tree_api.h",
-        "lua_namespaces": ["ui", "ui.tree", "ui.csb", "fx", "settings"],
-        "stability": "stable",
-    },
-    {
-        "domain": "graphics_media",
-        "summary": "GLSL Shaders, Framebuffer Passes, Video & SpecialScene Timeline",
-        "c_header": "ark_graphics_media_api.h",
-        "lua_namespaces": ["gfx"],
-        "stability": "stable",
-    },
-    {
-        "domain": "platform_bridge",
-        "summary": "Native OS Dialogs, SAF Pickers, Asset Import & Key-Value Storage",
-        "c_header": "ark_platform_bridge_api.h",
-        "lua_namespaces": ["platform", "storage"],
-        "stability": "stable",
-    },
-    {
-        "domain": "i18n_theme",
-        "summary": ".mo Localization, Translation Overrides, Fonts & Themes",
-        "c_header": "ark_i18n_theme_api.h",
-        "lua_namespaces": ["i18n", "theme"],
-        "stability": "stable",
-    },
-    {
-        "domain": "runtime_services",
-        "summary": "Kernel Storage, Descriptor Registry, Hook Arbitration, Settings, Catalog, Audio & Game String Services",
-        "c_header": "ark_runtime_services_api.h",
-        "lua_namespaces": [],
-        "parity_lua_namespaces": ["storage", "registry", "hooks", "settings", "audio"],
-        "stability": "stable",
-    },
-    {
-        "domain": "live_art",
-        "summary": "Multi-Backend Live-Art Engine & Animation Controllers",
-        "c_header": "ark_live_art_api.h",
-        "lua_namespaces": ["live_art"],
-        "stability": "stable",
-    },
-    {
-        "domain": "partners",
-        "summary": "Custom Partners & Polymorphic CharacterAbility Skill Engine",
-        "c_header": "ark_partner_api.h",
-        "lua_namespaces": ["partners"],
-        "stability": "stable",
-    },
-    {
-        "domain": "story_vn",
-        "summary": "Story Mode, VNScene Extensions & Offline World Mode",
-        "c_header": "ark_story_vn_api.h",
-        "lua_namespaces": ["story", "world"],
-        "stability": "stable",
-    },
-    {
-        "domain": "modes",
-        "summary": "Custom Courses, Composable Gameplay Modifiers & Skill Trials",
-        "c_header": "ark_modes_api.h",
-        "lua_namespaces": ["modes"],
-        "stability": "stable",
-    },
-    {
-        "domain": "replay",
-        "summary": "Deterministic Replay Recorder, Offline Playback & Ghost Pace Delta",
-        "c_header": "ark_replay_api.h",
-        "lua_namespaces": ["replay"],
-        "stability": "stable",
-    },
-    {
-        "domain": "net",
-        "summary": "Sandboxed HTTP Client, Streaming Downloads, Community Server Routing & Server Classification (ark:net)",
-        "c_header": "ark_net_api.h",
-        "lua_namespaces": ["net"],
-        "stability": "stable",
-    },
-    {
-        "domain": "diagnostics",
-        "summary": "First-Party Session Logging, Crash Diagnostics Export & Chunked Community Reporter (ark.diagnostics)",
-        "c_header": "ark_diagnostics_api.h",
-        "lua_namespaces": ["diagnostics"],
-        "stability": "stable",
-    },
-    {
-        "domain": "updater",
-        "summary": "First-Party Ed25519-Verified Community Self-Updater & On-Device Repackager (ark.updater)",
-        "c_header": "ark_updater_api.h",
-        "lua_namespaces": ["updater"],
-        "stability": "stable",
-    },
-    {
-        "domain": "reflect",
-        "summary": "Whitelist-Driven Controlled Engine Reflection & Shadow VTable Hooks (ark.reflect)",
-        "c_header": None,
-        "lua_namespaces": ["reflect"],
-        "stability": "stable",
-    },
-    {
-        "domain": "lua_services",
-        "summary": "Lua-Primary Kernel Services (Audio, IPC, Song Select, Scenes, History)",
-        "c_header": None,
-        "lua_namespaces": [
-            "audio", "ipc", "song_select", "play", "results", "scenes", "history", "profile",
-        ],
-        "stability": "stable",
-    },
-]
-
-# Explicit curated C-method -> Lua-function parity overrides where names differ idiomatically
-EXPLICIT_C_TO_LUA_PARITY: Dict[Tuple[str, str], str] = {
-    # ArkHostAPI (v2.0 bootstrap) & layered host tables
-    ("ArkHostAPI", "log"): "ark.log",
-    ("ArkHostAPI", "get_sandbox_mode"): "ark.get_sandbox_mode",
-    ("ArkHostAPI", "get_network_mode"): "ark.net.get_mode",
-    ("ArkHostVfsAPI", "mount_file"): "ark.vfs.mount_file",
-    ("ArkHostVfsAPI", "mount_directory"): "ark.vfs.mount_dir",
-    ("ArkHostVfsAPI", "unmount_mod"): "ark.vfs.clear",
-    ("ArkHostLifecycleAPI", "subscribe_scene_enter"): "ark.events.on_scene_enter",
-    ("ArkHostLifecycleAPI", "subscribe_scene_exit"): "ark.events.on_scene_exit",
-    ("ArkHostLifecycleAPI", "subscribe_frame_tick"): "ark.events.on_frame",
-    # ArkGameplayAPI
-    ("ArkGameplayAPI", "get_gameplay_snapshot"): "ark.game.get_state",
-    ("ArkGameplayAPI", "subscribe_note_judged"): "ark.events.on_note_judged",
-    ("ArkGameplayAPI", "play_sfx"): "ark.audio.play_sfx",
-    ("ArkGameplayAPI", "launch_song"): "ark.play.launch",
-    ("ArkGameplayAPI", "apply_chart_aff"): "ark.game.apply_chart",
-    ("ArkGameplayAPI", "seek_to_ms"): "ark.game.seek",
-    ("ArkGameplayAPI", "latch_chart_not_saved"): "ark.game.latch_not_saved",
-    # ArkGeometryAPI -> ark.game.*
-    ("ArkGeometryAPI", "get_viewport"): "ark.game.get_viewport",
-    ("ArkGeometryAPI", "project_world_to_screen"): "ark.game.world_to_screen",
-    ("ArkGeometryAPI", "screen_to_world_ray"): "ark.game.screen_to_ray",
-    ("ArkGeometryAPI", "register_track_lane"): "ark.game.register_track_lane",
-    ("ArkGeometryAPI", "remove_track_lane"): "ark.game.remove_track_lane",
-    ("ArkGeometryAPI", "set_track_lane_mesh"): "ark.game.set_track_lane_mesh",
-    ("ArkGeometryAPI", "set_track_lane_mesh_3d"): "ark.game.set_track_lane_mesh_3d",
-    ("ArkGeometryAPI", "clear_track_lane_mesh"): "ark.game.clear_track_lane_mesh",
-    ("ArkGeometryAPI", "clear_mod_track_lanes"): "ark.game.clear_track_lanes",
-    ("ArkGeometryAPI", "get_track_lane_bounds"): "ark.game.get_track_lane_bounds",
-    ("ArkGeometryAPI", "get_track_lane_surface_point"): "ark.game.get_track_lane_surface_point",
-    ("ArkGeometryAPI", "raycast_track_lanes"): "ark.game.raycast_track_lanes",
-    ("ArkGeometryAPI", "unregister_mod_custom_note_types"): "ark.game.clear_custom_note_types",
-    # ArkUiTreeAPI
-    ("ArkUiTreeAPI", "get_visible_rect"): "ark.ui.get_visible_rect",
-    ("ArkUiTreeAPI", "is_handle_valid"): "ark.ui.is_valid",
-    ("ArkUiTreeAPI", "create_draw_node"): "ark.ui.create_draw_node",
-    ("ArkUiTreeAPI", "draw_solid_rect"): "ark.ui.draw_solid_rect",
-    ("ArkUiTreeAPI", "draw_rect"): "ark.ui.draw_rect",
-    ("ArkUiTreeAPI", "create_label"): "ark.ui.create_label",
-    ("ArkUiTreeAPI", "set_handle_position"): "ark.ui.set_position",
-    ("ArkUiTreeAPI", "set_handle_text"): "ark.ui.set_text",
-    ("ArkUiTreeAPI", "remove_handle_node"): "ark.ui.remove",
-    ("ArkUiTreeAPI", "is_csb_hook_installed"): "ark.ui.csb.is_hooked",
-    ("ArkUiTreeAPI", "register_csb_callback"): "ark.ui.csb.on_load",
-    ("ArkUiTreeAPI", "unregister_csb_callback"): "ark.ui.csb.off_load",
-    # ArkI18nThemeAPI
-    ("ArkI18nThemeAPI", "lookup_translation"): "ark.i18n.tr",
-    ("ArkI18nThemeAPI", "set_translation"): "ark.i18n.set",
-    ("ArkI18nThemeAPI", "load_mo_bytes"): "ark.i18n.load_mo",
-    ("ArkI18nThemeAPI", "register_font_override"): "ark.theme.set_font",
-    ("ArkI18nThemeAPI", "activate_theme"): "ark.theme.activate",
-    ("ArkI18nThemeAPI", "deactivate_theme"): "ark.theme.deactivate",
-    # ArkReplayAPI
-    ("ArkReplayAPI", "is_auto_record_enabled"): "ark.replay.is_auto_record",
-    ("ArkReplayAPI", "stop_and_save_recording"): "ark.replay.stop_recording",
-    ("ArkReplayAPI", "seek_playback"): "ark.replay.seek",
-    ("ArkReplayAPI", "get_playback_snapshot"): "ark.replay.get_playback_state",
-    ("ArkReplayAPI", "get_ghost_pace"): "ark.replay.get_ghost_pace",
-    ("ArkReplayAPI", "get_pb_replay_id"): "ark.replay.get_pb",
-    # ArkStoryVnAPI
-    ("ArkStoryVnAPI", "is_story_hooked"): "ark.story.is_hooked",
-    ("ArkStoryVnAPI", "set_vn_speed"): "ark.story.set_speed",
-    ("ArkStoryVnAPI", "get_vn_speed"): "ark.story.get_speed",
-    # ArkPartnerSkillAPI
-    ("ArkPartnerSkillAPI", "get_status"): "ark.partners.status",
-    ("ArkPartnerSkillAPI", "select_custom_partner"): "ark.partners.select_custom",
-    ("ArkPartnerSkillAPI", "clear_selected_custom_partner"): "ark.partners.clear_custom_selection",
-    ("ArkPartnerSkillAPI", "trigger_cutin"): "ark.partners.trigger_cutin",
-    # ArkPlatformBridgeAPI
-    ("ArkPlatformBridgeAPI", "show_notice"): "ark.platform.notice",
-    ("ArkPlatformBridgeAPI", "show_confirm"): "ark.platform.confirm",
-    ("ArkPlatformBridgeAPI", "show_text_input"): "ark.platform.prompt_text",
-    ("ArkPlatformBridgeAPI", "pick_directory"): "ark.platform.pick_directory",
-    ("ArkPlatformBridgeAPI", "pick_file"): "ark.platform.pick_file",
-    ("ArkPlatformBridgeAPI", "extract_zip"): "ark.platform.extract_zip",
-    ("ArkPlatformBridgeAPI", "sha256_file"): "ark.platform.sha256_file",
-    # ArkModesAPI
-    ("ArkModesAPI", "register_course"): "ark.modes.register_course",
-    ("ArkModesAPI", "start_course"): "ark.modes.start_course",
-    ("ArkModesAPI", "abort_course"): "ark.modes.abort_course",
-    ("ArkModesAPI", "register_modifier"): "ark.modes.register_modifier",
-    ("ArkModesAPI", "set_modifier_enabled"): "ark.modes.set_modifier",
-    ("ArkModesAPI", "is_modifier_enabled"): "ark.modes.is_modifier_enabled",
-    ("ArkModesAPI", "clear_active_modifiers"): "ark.modes.clear_modifiers",
-    ("ArkModesAPI", "get_score_multiplier"): "ark.modes.get_score_multiplier",
-    ("ArkModesAPI", "get_course_state"): "ark.modes.get_course_state",
-    # ArkGraphicsMediaAPI
-    ("ArkGraphicsMediaAPI", "register_shader"): "ark.gfx.register_shader",
-    ("ArkGraphicsMediaAPI", "apply_shader"): "ark.gfx.apply_shader",
-    ("ArkGraphicsMediaAPI", "clear_shader"): "ark.gfx.clear_shader",
-    # ArkLiveCatalogAPI
-    ("ArkLiveCatalogAPI", "register_song"): "ark.catalog.register_song",
-    ("ArkLiveCatalogAPI", "unregister_song"): "ark.catalog.unregister_song",
-    ("ArkLiveCatalogAPI", "register_pack"): "ark.catalog.register_pack",
-    ("ArkLiveCatalogAPI", "unregister_pack"): "ark.catalog.unregister_pack",
-    # ArkInputPipelineAPI
-    ("ArkInputPipelineAPI", "set_timing_window"): "ark.input_pipeline.set_timing_window",
-    ("ArkInputPipelineAPI", "clear_timing_window"): "ark.input_pipeline.clear_timing_window",
-}
-
-
-# -----------------------------------------------------------------------------
-# C Header Ordered Extractor (used by --bootstrap-idl to preserve exact layout)
-# -----------------------------------------------------------------------------
-
-def _extract_c_header_to_idl(path: pathlib.Path, freeze_v1: bool = False) -> Dict[str, Any]:
-    """Losslessly extract a C11 ABI header into ordered IDL declaration entries."""
-    raw = path.read_text(encoding="utf-8")
-    lines = raw.replace("\r\n", "\n").split("\n")
-
-    guard = ""
-    includes: List[str] = []
-    doc_lines: List[str] = []
-
-    # Extract header guard, includes, and top-level /** ... */ doc comment
-    for ln in lines:
-        m_g = re.match(r"^\s*#\s*ifndef\s+(ARK_[A-Z0-9_]+_H)\b", ln)
-        if m_g and not guard:
-            guard = m_g.group(1)
-        m_inc = re.match(r"^\s*#\s*include\s+<([^>]+)>", ln)
-        if m_inc:
-            includes.append(m_inc.group(1))
-
-    m_doc = re.search(r'extern\s+"C"\s*\{\s*/\*\*(.*?)\*/', raw, re.S)
-    if m_doc:
-        for dln in m_doc.group(1).split("\n"):
-            cleaned = re.sub(r"^\s*\*\s?", "", dln).rstrip()
-            doc_lines.append(cleaned)
-        while doc_lines and not doc_lines[0]:
-            doc_lines.pop(0)
-        while doc_lines and not doc_lines[-1]:
-            doc_lines.pop()
-
-    # Scan tokens in exact source order after `extern "C" {`
-    m_ec = re.search(r'extern\s+"C"\s*\{', raw)
-    if not m_ec:
-        raise ValueError(f"{path.name}: missing extern \"C\" block")
-    body = raw[m_ec.end() :]
-    end_idx = body.rfind("#ifdef __cplusplus")
-    if end_idx >= 0:
-        body = body[:end_idx]
-
-    # Join line continuations and strip comments while scanning top-level items in order
-    clean = check_c_abi.join_continued_lines(check_c_abi.strip_c_comments(body))
-
-    decls: List[Dict[str, Any]] = []
-    mod_id: Optional[str] = None
-    api_name: Optional[str] = None
-    is_core = path.name == "ark_api.h"
-
-    # Walk line-by-line preserving exact relative order of #define and C statements
-    stmt_buf: List[str] = []
-    brace_depth = 0
-
-    def flush_statements() -> None:
-        nonlocal stmt_buf
-        text = "\n".join(stmt_buf).strip()
-        stmt_buf = []
-        if not text:
-            return
-        for stmt in check_c_abi.split_top_level(text, ";"):
-            stmt = stmt.strip()
-            if not stmt:
-                continue
-            # 1. typedef enum
-            em = re.match(r"^typedef\s+enum\s+([A-Za-z_]\w*)\s*\{(.*)\}\s*([A-Za-z_]\w*)$", stmt, re.S)
-            if em:
-                ename = em.group(3)
-                items: List[Dict[str, Any]] = []
-                for it in check_c_abi.split_top_level(em.group(2), ","):
-                    it = it.strip()
-                    if not it:
-                        continue
-                    if "=" in it:
-                        k, expr = it.split("=", 1)
-                        items.append({"name": k.strip(), "value": expr.strip()})
-                    else:
-                        items.append({"name": it})
-                decls.append({"kind": "enum", "name": ename, "values": items})
-                continue
-
-            # 2. typedef struct { ... } Name
-            sm = re.match(r"^typedef\s+struct\s+([A-Za-z_]\w*)\s*\{(.*)\}\s*([A-Za-z_]\w*)$", stmt, re.S)
-            if sm:
-                sname = sm.group(3)
-                raw_fields = _extract_struct_fields_preserving_names(sm.group(2))
-                is_api_table = (
-                    len(raw_fields) >= 2
-                    and raw_fields[0].get("name") == "api_version"
-                    and raw_fields[0].get("type") == "uint32_t"
-                    and raw_fields[1].get("name") == "struct_size"
-                    and raw_fields[1].get("type") == "uint32_t"
-                )
-                if is_api_table:
-                    methods: List[Dict[str, Any]] = []
-                    for f in raw_fields[2:]:
-                        methods.append({
-                            "name": f["name"],
-                            "return_type": f["return_type"],
-                            "params": f["params"],
-                        })
-                    decls.append({"kind": "api_table", "name": sname, "methods": methods})
-                else:
-                    decls.append({"kind": "struct", "name": sname, "fields": raw_fields})
-                continue
-
-            # 3. typedef ret (*Name)(params)
-            fm = re.match(r"^typedef\s+(.+?)\(\s*\*\s*([A-Za-z_]\w*)\s*\)\s*\((.*)\)$", stmt, re.S)
-            if fm:
-                decls.append({
-                    "kind": "callback",
-                    "name": fm.group(2),
-                    "return_type": check_c_abi.normalize_ws(fm.group(1)),
-                    "params": _normalize_param_list(fm.group(3)),
-                })
-                continue
-
-            # 4. typedef struct Foo Foo (opaque)
-            om = re.match(r"^typedef\s+struct\s+([A-Za-z_]\w*)\s+([A-Za-z_]\w*)$", stmt)
-            if om:
-                decls.append({"kind": "opaque", "name": om.group(2)})
-                continue
-
-            # 5. typedef <type> Alias
-            am = re.match(r"^typedef\s+([A-Za-z_][\w\s\*]*?)\s+([A-Za-z_]\w*)$", stmt)
-            if am:
-                decls.append({
-                    "kind": "alias",
-                    "name": am.group(2),
-                    "target": check_c_abi.normalize_ws(am.group(1)),
-                })
-                continue
-
-            raise ValueError(f"{path.name}: unhandled declaration: {stmt[:80]}")
-
-    for line in clean.splitlines():
-        s = line.strip()
-        if not s:
-            continue
-        if brace_depth == 0 and s.startswith("#"):
-            flush_statements()
-            m_def = re.match(r"^#\s*define\s+(ARK_[A-Z0-9_]+)(\([^)]*\))?(?:\s+(.*))?$", s)
-            if m_def:
-                mname = m_def.group(1)
-                mparams = m_def.group(2)
-                mval = (m_def.group(3) or "").strip()
-                if mname.endswith("_H") and not mval and mparams is None:
-                    continue
-                if mname.endswith("_API_MOD_ID") and mval.startswith('"') and mval.endswith('"'):
-                    mod_id = mval[1:-1]
-                if mname.endswith("_API_NAME") and mval.startswith('"') and mval.endswith('"'):
-                    api_name = mval[1:-1]
-                if freeze_v1 and is_core:
-                    if mname == "ARK_API_VERSION_MAJOR":
-                        mval = "1u"
-                    elif mname == "ARK_API_VERSION_MINOR":
-                        mval = "0u"
-                entry: Dict[str, Any] = {"kind": "macro", "name": mname}
-                if mparams is not None:
-                    entry["params"] = mparams[1:-1].strip()
-                entry["value"] = check_c_abi.normalize_ws(mval)
-                decls.append(entry)
-            continue
-        brace_depth += s.count("{") - s.count("}")
-        stmt_buf.append(line)
-        if brace_depth == 0 and s.endswith(";"):
-            flush_statements()
-    flush_statements()
-
-    header_doc = "\n".join(doc_lines)
-    if freeze_v1 and is_core:
-        header_doc = header_doc.replace(
-            "Core C-ABI Contract (v0.7, pre-1.0 evolving)",
-            "Core C-ABI Contract (v1.0 — Frozen Stable ABI, M8.6)",
-        ).replace(
-            "Freeze to v1.0 remains deferred until post-dogfooding & IDL convergence (`M8.6`); C11\n   hygiene and compile-time layout assertions (`ark_abi_assertions.h`) stay enforced continuously.",
-            "Frozen at v1.0 (`0x00010000`) via single-source contract IDL (`sdk/idl/core.yaml`, M8.6).\n   All future 1.x changes are strictly additive with monotonic minor version bumps.",
-        )
-
-    out: Dict[str, Any] = {
-        "header": path.name,
-        "guard": guard,
-        "includes": includes,
-    }
-    if is_core:
-        out["is_core_header"] = True
-        out["version"] = "1.0" if freeze_v1 else "0.7"
-    else:
-        if mod_id is not None:
-            out["mod_id"] = mod_id
-        if api_name is not None:
-            out["api_name"] = api_name
-        # Derive version string from macro
-        ver_val = None
-        for d in decls:
-            if d["kind"] == "macro" and d["name"].endswith("_API_VERSION"):
-                ver_val = check_c_abi.eval_c_int_expr(d["value"], {})
-                break
-        if isinstance(ver_val, int):
-            out["version"] = f"{ver_val >> 16}.{ver_val & 0xFFFF}"
-    if header_doc:
-        out["doc"] = header_doc
-    out["declarations"] = decls
-    return out
-
-
-def _normalize_param_list(raw: str) -> str:
-    s = re.sub(r"\s+", " ", raw.strip())
-    s = re.sub(r"\s*,\s*", ", ", s)
-    s = re.sub(r"\s*\*\s*", "* ", s)
-    s = re.sub(r"\*\s+\*", "**", s)
-    s = re.sub(r"\*\s+const\b", "* const", s)
-    s = re.sub(r"\s+\)", ")", s)
-    s = re.sub(r"\(\s+", "(", s)
-    return s.strip() or "void"
-
-
-def _extract_struct_fields_preserving_names(body: str) -> List[Dict[str, Any]]:
-    fields: List[Dict[str, Any]] = []
-    for stmt in check_c_abi.split_top_level(body, ";"):
-        stmt = stmt.strip()
-        if not stmt:
-            continue
-        fn_m = re.match(r"^(.+?)\(\s*\*\s*([A-Za-z_]\w*)\s*\)\s*\((.*)\)$", stmt, re.S)
-        if fn_m:
-            fields.append({
-                "name": fn_m.group(2),
-                "kind": "fnptr",
-                "return_type": check_c_abi.normalize_ws(fn_m.group(1)),
-                "params": _normalize_param_list(fn_m.group(3)),
-            })
-            continue
-        decls = check_c_abi.split_top_level(stmt, ",")
-        if len(decls) > 1:
-            first = decls[0].strip()
-            m0 = re.match(r"^(.+?)\s+(\**\s*)([A-Za-z_]\w*)(\[[^\]]*\])?$", first)
-            if not m0:
-                raise ValueError(f"Cannot parse multi-declarator field: {stmt}")
-            base_type = check_c_abi.normalize_ws(m0.group(1))
-            for idx, d in enumerate(decls):
-                d = d.strip()
-                if idx == 0:
-                    stars, fname, arr = m0.group(2).strip(), m0.group(3), m0.group(4) or ""
-                else:
-                    md = re.match(r"^(\**\s*)([A-Za-z_]\w*)(\[[^\]]*\])?$", d)
-                    if not md:
-                        raise ValueError(f"Cannot parse multi-declarator tail: {stmt}")
-                    stars, fname, arr = md.group(1).strip(), md.group(2), md.group(3) or ""
-                full_t = check_c_abi.normalize_ws(f"{base_type} {stars}".strip())
-                entry: Dict[str, Any] = {"name": fname, "type": full_t}
-                if arr:
-                    entry["array"] = arr[1:-1].strip()
-                fields.append(entry)
-            continue
-        m = re.match(r"^(.+?)\s*(\**\s*)([A-Za-z_]\w*)\s*(\[[^\]]*\])?$", stmt)
-        if not m:
-            raise ValueError(f"Cannot parse struct field: {stmt}")
-        full_t = check_c_abi.normalize_ws(f"{m.group(1).strip()} {m.group(2).strip()}".strip())
-        entry = {"name": m.group(3), "type": full_t}
-        if m.group(4):
-            entry["array"] = m.group(4)[1:-1].strip()
-        fields.append(entry)
-    return fields
-
-
-# -----------------------------------------------------------------------------
-# Bootstrap IDL Writer (`--bootstrap-idl`)
-# -----------------------------------------------------------------------------
-
-def bootstrap_idl(freeze_v1: bool = True) -> int:
-    _, current, _ = load_idl()
-    if any(ns.get("registrations") for mod in current for ns in mod.get("lua", {}).get("namespaces", [])):
-        print("[FAIL] SDK IDL now defines runtime bindings. Edit sdk/idl and regenerate with tools/sdk_idl.py.",
-              file=sys.stderr)
-        return 1
-    IDL_DIR.mkdir(parents=True, exist_ok=True)
-    lua_namespaces, root_constants = gen_lua_api_docs.parse_bindings()
-
-    # Build lookup of all Lua full names ("ark.<ns>.<fn>" or "ark.<fn>")
-    all_lua_fns: Set[str] = set()
-    lua_fns_by_ns: Dict[str, Set[str]] = {}
-    for ns_path, ns in lua_namespaces.items():
-        prefix = "ark" if ns_path == "" else f"ark.{ns_path}"
-        fn_set = {f.name for f in ns.functions}
-        lua_fns_by_ns[ns_path] = fn_set
-        for fn in fn_set:
-            all_lua_fns.add(f"{prefix}.{fn}")
-
-    # Verify DOMAIN_PLAN covers every C header and every Lua namespace cleanly
-    planned_headers = {d["c_header"] for d in DOMAIN_PLAN if d["c_header"]}
-    actual_headers = {p.name for p in C_API_DIR.glob("ark_*.h") if p.name != "ark_abi_assertions.h"}
-    if planned_headers != actual_headers:
-        print(f"[FAIL] Header mismatch: planned={planned_headers ^ actual_headers}", file=sys.stderr)
-        return 1
-
-    planned_ns = {ns for d in DOMAIN_PLAN for ns in d["lua_namespaces"]}
-    actual_ns = set(lua_namespaces.keys())
-    if planned_ns != actual_ns:
-        print(f"[FAIL] Lua namespace mismatch: {planned_ns ^ actual_ns}", file=sys.stderr)
-        return 1
-
-    manifest_modules: List[str] = []
-    # Pass 1: extract all C-ABI sections and build the complete lua_to_c reverse index
-    lua_to_c: Dict[str, str] = {}
-    extracted_c_apis: Dict[str, Dict[str, Any]] = {}
-    for spec in DOMAIN_PLAN:
-        dom = spec["domain"]
-        manifest_modules.append(f"{dom}.yaml")
-        if not spec["c_header"]:
-            continue
-        c_idl = _extract_c_header_to_idl(C_API_DIR / spec["c_header"], freeze_v1=freeze_v1)
-        candidate_ns = list(spec["lua_namespaces"]) + list(spec.get("parity_lua_namespaces", []))
-        for decl in c_idl["declarations"]:
-            if decl["kind"] != "api_table":
-                continue
-            tname = decl["name"]
-            for m in decl["methods"]:
-                mname = m["name"]
-                matched_lua: Optional[str] = EXPLICIT_C_TO_LUA_PARITY.get((tname, mname))
-                if matched_lua and matched_lua not in all_lua_fns:
-                    matched_lua = None
-                if not matched_lua:
-                    for nsp in candidate_ns:
-                        if mname in lua_fns_by_ns.get(nsp, set()):
-                            prefix = "ark" if nsp == "" else f"ark.{nsp}"
-                            matched_lua = f"{prefix}.{mname}"
-                            break
-                if matched_lua:
-                    m["lua_equiv"] = matched_lua
-                    lua_to_c.setdefault(matched_lua, f"{tname}.{mname}")
-        extracted_c_apis[dom] = c_idl
-
-    # Pass 2: assemble domain YAML documents with complete cross-domain c_equiv back-links
-    domain_docs: List[Tuple[str, Dict[str, Any]]] = []
-    for spec in DOMAIN_PLAN:
-        dom = spec["domain"]
-        doc: Dict[str, Any] = {
-            "domain": dom,
-            "summary": spec["summary"],
-            "stability": spec["stability"],
-        }
-        if dom in extracted_c_apis:
-            doc["c_api"] = extracted_c_apis[dom]
-
-        if spec["lua_namespaces"]:
-            lua_block: Dict[str, Any] = {}
-            if dom == "core" and root_constants:
-                lua_block["root_constants"] = [
-                    {"name": cname, "type": ctype} for cname, ctype in root_constants
-                ]
-            ns_entries: List[Dict[str, Any]] = []
-            for nsp in spec["lua_namespaces"]:
-                ns = lua_namespaces[nsp]
-                ns_dict: Dict[str, Any] = {
-                    "path": nsp,
-                    "since": ns.since,
-                    "doc": ns.doc,
-                    "source_files": list(ns.source_files),
-                }
-                if dom in extracted_c_apis:
-                    for decl in doc["c_api"]["declarations"]:
-                        if decl["kind"] == "api_table":
-                            ns_dict["c_abi_table"] = decl["name"]
-                            break
-                else:
-                    ns_dict["c_abi_status"] = "lua_only"
-                if ns.extra_fields:
-                    ns_dict["extra_fields"] = [
-                        {"name": n, "type": t, "doc": d} for n, t, d in ns.extra_fields
-                    ]
-                fn_list: List[Dict[str, Any]] = []
-                prefix = "ark" if nsp == "" else f"ark.{nsp}"
-                for f in ns.functions:
-                    fdict: Dict[str, Any] = {
-                        "name": f.name,
-                        "c_fn": f.c_fn,
-                        "capability": f.capability,
-                        "tier": f.tier,
-                        "thread": f.thread,
-                        "since": f.since,
-                        "stability": f.stability,
-                        "auto_gate": f.auto_gate,
-                    }
-                    if f.signature:
-                        fdict["signature"] = f.signature
-                    if f.doc:
-                        fdict["doc"] = f.doc
-                    if len(ns.source_files) > 1:
-                        fdict["source_file"] = f.source_file
-                    full_name = f"{prefix}.{f.name}"
-                    if full_name in lua_to_c:
-                        fdict["c_equiv"] = lua_to_c[full_name]
-                    fn_list.append(fdict)
-                ns_dict["functions"] = fn_list
-                ns_entries.append(ns_dict)
-            lua_block["namespaces"] = ns_entries
-            doc["lua"] = lua_block
-
-        domain_docs.append((dom, doc))
-
-    manifest = {
-        "idl_schema": 1,
-        "c_abi_version": "1.0" if freeze_v1 else "0.7",
-        "c_abi_frozen": bool(freeze_v1),
-        "lua_sdk_version": "1.0" if freeze_v1 else "0.7",
-        "modules": manifest_modules,
-    }
-    MANIFEST_PATH.write_text(
-        "# ArkModLoader Single-Source SDK Contract IDL Manifest (M8.6)\n"
-        "# Edit domain files in sdk/idl/*.yaml, then run `python tools/sdk_idl.py`.\n\n"
-        + mini_yaml.dump_yaml(manifest),
-        encoding="utf-8",
-    )
-    for dom, doc in domain_docs:
-        out_path = IDL_DIR / f"{dom}.yaml"
-        out_path.write_text(
-            f"# ArkModLoader SDK Contract IDL — Domain: {dom}\n"
-            f"# Authoritative source for C-ABI header, LuaLS stubs, API docs & parity checks.\n\n"
-            + mini_yaml.dump_yaml(doc),
-            encoding="utf-8",
-        )
-    print(f"[BOOTSTRAP] Wrote sdk/idl/manifest.yaml and {len(domain_docs)} domain YAML files.")
-    return 0
-
-
-# -----------------------------------------------------------------------------
 # IDL Loader & Contract Validator
 # -----------------------------------------------------------------------------
 
@@ -947,6 +206,13 @@ def validate_idl(manifest: Dict[str, Any], modules: List[Dict[str, Any]]) -> Lis
                     if not fname or fname in seen_f:
                         errors.append(f"{dom}: invalid/duplicate Lua function '{prefix}.{fname}'")
                     seen_f.add(fname)
+                    sig = fn.get("signature")
+                    try:
+                        gen_lua_api_docs._parse_sig_for_luals(sig)
+                        if sig and sig.startswith("ark.") and not sig.startswith(f"{prefix}.{fname}("):
+                            raise ValueError("qualified signature names a different function")
+                    except ValueError as exc:
+                        errors.append(f"{dom}: {prefix}.{fname} invalid signature: {exc}")
                     lua_fns_index.add(f"{prefix}.{fname}")
                     cap = fn.get("capability", "ARK_CAP_NONE")
                     if cap not in VALID_CAPABILITIES:
@@ -983,6 +249,10 @@ def validate_idl(manifest: Dict[str, Any], modules: List[Dict[str, Any]]) -> Lis
                     if ceq and ceq not in c_methods_index:
                         errors.append(f"{dom}: {prefix}.{fn['name']} has dangling c_equiv '{ceq}'")
 
+    try:
+        contracts.type_definitions(modules)
+    except (KeyError, ValueError, TypeError) as exc:
+        errors.append(f"Lua value contract: {exc}")
     return errors
 
 
@@ -1174,6 +444,8 @@ def render_luals_meta_from_idl(modules: List[Dict[str, Any]]) -> str:
         parent = path.rsplit(".", 1)[0] if "." in path else ""
         children_of.setdefault(parent, []).append(path)
 
+    specs = {key: fn for key, _, _, fn in contracts.functions(modules)}
+    lines.extend(contracts.render_types(modules))
     lines.append("---@class ark")
     for cname, ctype in root_constants:
         lines.append(f"---@field {cname} {ctype}")
@@ -1193,6 +465,13 @@ def render_luals_meta_from_idl(modules: List[Dict[str, Any]]) -> str:
         lines.append(f"---[{', '.join(meta_bits)}]")
         if stab == "deprecated":
             lines.append("---@deprecated")
+        spec = specs[full]
+        if note := contracts.default_note(spec):
+            lines.append("---" + note)
+        if spec.get("dynamic"):
+            lines.append("---" + spec["dynamic"])
+        if spec.get("overload"):
+            lines.append("---@overload " + spec["overload"])
         params, returns = gen_lua_api_docs._parse_sig_for_luals(fn.signature)
         for pname, ptype in params:
             lines.append(f"---@param {pname} {ptype}")
@@ -1323,6 +602,9 @@ def render_api_reference_from_idl(manifest: Dict[str, Any], modules: List[Dict[s
             lines.append(f"| `ark.{cname}` | `{ctype}` |")
         lines.append("")
 
+    specs = {key: fn for key, _, _, fn in contracts.functions(modules)}
+    providers = {ns["path"]: contracts.provider(ns, fn) for _, _, ns, fn in contracts.functions(modules)}
+    lines.extend(contracts.render_types(modules, markdown=True))
     for path in sorted_paths:
         ns = namespaces[path]
         display = "ark" if path == "" else f"ark.{path}"
@@ -1331,6 +613,10 @@ def render_api_reference_from_idl(manifest: Dict[str, Any], modules: List[Dict[s
         if ns.doc:
             lines.append(f"{ns.doc} *(since `{ns.since}`)*")
             lines.append("")
+        owner = providers[path]
+        if owner != "host":
+            lines.extend([f"Requires the optional {owner} provider. Check the namespace before use. "
+                          "Captured functions return nil and an error after unload. Resolve again after reload.", ""])
         if ns.extra_fields:
             lines.append("**Fields**:")
             lines.append("")
@@ -1350,6 +636,15 @@ def render_api_reference_from_idl(manifest: Dict[str, Any], modules: List[Dict[s
                 note_parts.append(f"`{signature}`")
             if fn.doc:
                 note_parts.append(fn.doc.replace("|", "\\|"))
+            spec = specs[full]
+            if note := contracts.default_note(spec):
+                note_parts.append(note)
+            if spec.get("dynamic"):
+                note_parts.append(spec["dynamic"].replace("|", "\\|"))
+            if spec.get("overload"):
+                note_parts.append("Overload " + spec["overload"].replace("|", "\\|"))
+            if fn.auto_gate:
+                note_parts.append("Capability gate returns nil and an error on denial.")
             notes = " — ".join(note_parts)
             lines.append(
                 f"| `{full}` | `{stab}` | `{fn.tier}` | {cap_str} | `{fn.thread}` | `{fn.since}` | {ceq} | {notes} |"
@@ -1563,6 +858,8 @@ def run_generate_or_check(check_only: bool) -> int:
         return 1
 
     val_errs = validate_idl(manifest, modules)
+    if check_only and not val_errs:
+        val_errs.extend(contracts.check_floor(modules))
     if val_errs:
         for e in val_errs:
             print(f"[FAIL] IDL validation: {e}", file=sys.stderr)
@@ -1645,11 +942,41 @@ def run_self_test() -> int:
     # 1. mini_yaml self-test
     assert mini_yaml._self_test() == 0
 
+    parse = gen_lua_api_docs._parse_sig_for_luals
+    assert parse(None) == ([("...", "any")], ["any"])
+    assert parse("ark.old.call(x, opts?: table<string, integer>) -> boolean, string?") == (
+        [("x", "any"), ("opts?", "table<string, integer>")], ["boolean", "string?"])
+    callback = "fun(a: table<string, integer[]>, cb: fun(n: number)): boolean?"
+    assert parse(f"(fn: {callback}, mode?: 'a,b' | 'c') -> string|nil, integer") == (
+        [("fn", callback), ("mode?", "'a,b' | 'c'")], ["string|nil", "integer"])
+    assert parse("() -> void") == ([], [])
+    for bad in ("", "bad", "(x:)", "(a: int,, b)", "(a, a?)", "(..., n)", "(in: string)",
+                "(f: fun(x: string)", "() -> string|", "() ->", "(t: table<string,>)", "() -> a,"):
+        try:
+            parse(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted malformed Lua signature {bad!r}")
+
     # 2. Load real IDL and verify positive validation
     manifest, modules, load_errs = load_idl(IDL_DIR, verify_pyyaml=True)
     assert not load_errs, f"IDL load errors: {load_errs}"
     assert not validate_idl(manifest, modules), "Valid IDL must pass validation"
 
+    delta = contracts.compare({"ark.a": ">2", "ark.b": "-", "ark.c": "2>22", "ark.d": "2>1"},
+                              {"ark.a": "-", "ark.b": ">2", "ark.c": "2>2", "ark.e": "22>2"})
+    assert delta == {"regressed": ["ark.a", "ark.c"], "improved": ["ark.b"], "removed": ["ark.d"], "added": ["ark.e"]}
+    assert contracts.compare({"cb": "22>2"}, {"cb": "21>2"}) == {"regressed": ["cb"]}
+    bad_lua = copy.deepcopy(modules)
+    cases = {k: f for k, _, _, f in contracts.functions(bad_lua)}
+    reader = cases["ark.game.get_clock_rate"]
+    reader.pop("signature")
+    reader.pop("verify_bind")
+    assert any("ark.game.get_clock_rate" in err for err in contracts.check_floor(bad_lua))
+    writer = cases["ark.game.set_clock_rate"]
+    writer["signature"] = "(owner: string, rate: number) -> boolean"
+    assert any("ark.game.set_clock_rate" in err for err in validate_idl(manifest, bad_lua))
+    assert contracts.defaults(cases["ark.song_select.select_song"]) == {"difficulty": 2, "play_preview": True}
     # 3. Verify every generated C header passes check_c_abi.parse_header with 0 hygiene errors
     for mod in modules:
         if not mod.get("c_api"):
@@ -1919,18 +1246,30 @@ def report_runtime_coverage(modules: List[Dict[str, Any]]) -> None:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="ArkModLoader Single-Source Contract SDK IDL Engine (M8.6)")
     ap.add_argument("--check", action="store_true", help="Verify all generated artifacts and C++ bindings match sdk/idl/")
-    ap.add_argument("--bootstrap-idl", action="store_true", help="Extract sdk/idl/*.yaml from current C headers & Lua bindings")
-    ap.add_argument("--no-freeze-v1", action="store_true", help="When bootstrapping, keep pre-1.0 version instead of v1.0")
     ap.add_argument("--emit-lua-skeleton", metavar="TARGET", help="Print C++ LuaFunctionSpec skeleton for a domain or Lua namespace")
     ap.add_argument("--report-runtime-coverage", action="store_true",
                     help="Report the share of unique kernel Lua callbacks generated from IDL recipes")
     ap.add_argument("--self-test", action="store_true", help="Run internal IDL parser, generator & validator self-tests")
+    ap.add_argument("--report-lua-types", action="store_true", help="Emit a per-function JSON inventory")
+    ap.add_argument("--compare-lua-types", type=pathlib.Path, help="Compare against a previous JSON inventory")
+    ap.add_argument("--print-lua-floor", action="store_true", help="Print candidate minimum grades for review")
     args = ap.parse_args(argv)
 
     if args.self_test:
         return run_self_test()
-    if args.bootstrap_idl:
-        return bootstrap_idl(freeze_v1=not args.no_freeze_v1)
+    if args.report_lua_types or args.compare_lua_types or args.print_lua_floor:
+        manifest, modules, errors = load_idl(IDL_DIR)
+        errors = errors or validate_idl(manifest, modules)
+        if errors:
+            print(*errors, sep="\n", file=sys.stderr)
+            return 1
+        previous = None
+        if args.compare_lua_types:
+            rows = json.loads(args.compare_lua_types.read_bytes())["functions"]
+            previous = {k: r["shape"] for k, r in rows.items()}
+        data = contracts.minimum_grades(modules) if args.print_lua_floor else contracts.report(modules, previous)
+        print(json.dumps(data, sort_keys=True, indent=2))
+        return 0
     if args.emit_lua_skeleton or args.report_runtime_coverage:
         _, modules, errs = load_idl(IDL_DIR)
         if errs:

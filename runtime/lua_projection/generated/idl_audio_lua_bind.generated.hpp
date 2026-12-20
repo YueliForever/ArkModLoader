@@ -51,14 +51,18 @@ static int lua_audio_is_ready(lua_State* L) {
 }
 
 static int lua_audio_play_sfx(lua_State* L) {
-    const auto arg1 = static_cast<int>(luaL_optinteger(L, 1, 13));
+    const auto arg1 = luaL_optinteger(L, 1, 13);
+    if (!std::in_range<int32_t>(arg1)) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
     auto* host = lua_bind::get_host(L);
     auto* service = audio_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
-    lua_pushboolean(L, static_cast<bool>(service->play_ui_sfx(arg1)));
+    lua_pushboolean(L, static_cast<bool>(service->play_ui_sfx(static_cast<int32_t>(arg1))));
     return 1;
 }
 
@@ -120,7 +124,11 @@ static int lua_audio_load_bgm(lua_State* L) {
         return 1;
     }
     const auto arg4 = luaL_checkstring(L, 1);
-    const auto arg5 = static_cast<int>(luaL_optinteger(L, 2, 0));
+    const auto arg5 = luaL_optinteger(L, 2, 0);
+    if (!std::in_range<int32_t>(arg5)) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
     auto* service = audio_ports(host).audio;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
@@ -129,7 +137,7 @@ static int lua_audio_load_bgm(lua_State* L) {
     const auto arg1 = &IAudioPort::load_bgm;
     const auto arg2 = host;
     const auto arg3 = "lua_audio_load_bgm";
-    lua_pushboolean(L, static_cast<bool>(change_gameplay_audio(*service, arg1, arg2, arg3, arg4, arg5)));
+    lua_pushboolean(L, static_cast<bool>(change_gameplay_audio(*service, arg1, arg2, arg3, arg4, static_cast<int32_t>(arg5))));
     return 1;
 }
 
@@ -140,8 +148,12 @@ static int lua_audio_play_bgm(lua_State* L) {
         return 1;
     }
     const auto arg4 = lua_isnoneornil(L, 1) ? true : (lua_toboolean(L, 1) != 0);
-    const auto arg5 = static_cast<int>(luaL_optinteger(L, 2, 0));
-    const auto arg6 = static_cast<int>(luaL_optinteger(L, 3, 0));
+    const auto arg5 = luaL_optinteger(L, 2, 0);
+    const auto arg6 = luaL_optinteger(L, 3, 0);
+    if (!std::in_range<int32_t>(arg5) || !std::in_range<int32_t>(arg6)) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
     auto* service = audio_ports(host).audio;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
@@ -150,7 +162,7 @@ static int lua_audio_play_bgm(lua_State* L) {
     const auto arg1 = &IAudioPort::play_bgm;
     const auto arg2 = host;
     const auto arg3 = "lua_audio_play_bgm";
-    lua_pushboolean(L, static_cast<bool>(change_gameplay_audio(*service, arg1, arg2, arg3, arg4, arg5, arg6)));
+    lua_pushboolean(L, static_cast<bool>(change_gameplay_audio(*service, arg1, arg2, arg3, arg4, static_cast<int32_t>(arg5), static_cast<int32_t>(arg6))));
     return 1;
 }
 
@@ -160,7 +172,11 @@ static int lua_audio_unload_bgm(lua_State* L) {
         lua_pushboolean(L, false);
         return 1;
     }
-    const auto arg4 = static_cast<int>(luaL_optinteger(L, 1, 0));
+    const auto arg4 = luaL_optinteger(L, 1, 0);
+    if (!std::in_range<int32_t>(arg4)) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
     auto* service = audio_ports(host).audio;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
@@ -169,20 +185,24 @@ static int lua_audio_unload_bgm(lua_State* L) {
     const auto arg1 = &IAudioPort::unload_bgm;
     const auto arg2 = host;
     const auto arg3 = "lua_audio_unload_bgm";
-    lua_pushboolean(L, static_cast<bool>(change_gameplay_audio(*service, arg1, arg2, arg3, arg4)));
+    lua_pushboolean(L, static_cast<bool>(change_gameplay_audio(*service, arg1, arg2, arg3, static_cast<int32_t>(arg4))));
     return 1;
 }
 
 static int lua_audio_set_bgm_volume(lua_State* L) {
     const auto arg1 = static_cast<float>(luaL_checknumber(L, 1));
-    const auto arg2 = static_cast<int>(luaL_optinteger(L, 2, 0));
+    const auto arg2 = luaL_optinteger(L, 2, 0);
+    if (!std::in_range<int32_t>(arg2)) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
     auto* host = lua_bind::get_host(L);
     auto* service = audio_ports(host).audio;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
-    lua_pushboolean(L, static_cast<bool>(service->set_bgm_volume(arg1, arg2)));
+    lua_pushboolean(L, static_cast<bool>(service->set_bgm_volume(arg1, static_cast<int32_t>(arg2))));
     return 1;
 }
 
@@ -193,7 +213,11 @@ static int lua_audio_set_bgm_paused(lua_State* L) {
         return 1;
     }
     const auto arg4 = lua_toboolean(L, 1) != 0;
-    const auto arg5 = static_cast<int>(luaL_optinteger(L, 2, 0));
+    const auto arg5 = luaL_optinteger(L, 2, 0);
+    if (!std::in_range<int32_t>(arg5)) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
     auto* service = audio_ports(host).audio;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
@@ -202,19 +226,23 @@ static int lua_audio_set_bgm_paused(lua_State* L) {
     const auto arg1 = &IAudioPort::set_bgm_paused;
     const auto arg2 = host;
     const auto arg3 = "lua_audio_set_bgm_paused";
-    lua_pushboolean(L, static_cast<bool>(change_gameplay_audio(*service, arg1, arg2, arg3, arg4, arg5)));
+    lua_pushboolean(L, static_cast<bool>(change_gameplay_audio(*service, arg1, arg2, arg3, arg4, static_cast<int32_t>(arg5))));
     return 1;
 }
 
 static int lua_audio_get_bgm_position(lua_State* L) {
-    const auto arg1 = static_cast<int>(luaL_optinteger(L, 1, 0));
+    const auto arg1 = luaL_optinteger(L, 1, 0);
+    if (!std::in_range<int32_t>(arg1)) {
+        lua_pushinteger(L, 0);
+        return 1;
+    }
     auto* host = lua_bind::get_host(L);
     auto* service = audio_ports(host).audio;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
     }
-    lua_pushinteger(L, static_cast<lua_Integer>(service->get_bgm_position(arg1)));
+    lua_pushinteger(L, static_cast<lua_Integer>(service->get_bgm_position(static_cast<int32_t>(arg1))));
     return 1;
 }
 
@@ -224,8 +252,12 @@ static int lua_audio_set_bgm_position(lua_State* L) {
         lua_pushboolean(L, false);
         return 1;
     }
-    const auto arg4 = static_cast<int32_t>(luaL_checkinteger(L, 1));
-    const auto arg5 = static_cast<int>(luaL_optinteger(L, 2, 0));
+    const auto arg4 = luaL_checkinteger(L, 1);
+    const auto arg5 = luaL_optinteger(L, 2, 0);
+    if (!std::in_range<int32_t>(arg4) || !std::in_range<int32_t>(arg5)) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
     auto* service = audio_ports(host).audio;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
@@ -234,7 +266,7 @@ static int lua_audio_set_bgm_position(lua_State* L) {
     const auto arg1 = &IAudioPort::set_bgm_position;
     const auto arg2 = host;
     const auto arg3 = "lua_audio_set_bgm_position";
-    lua_pushboolean(L, static_cast<bool>(change_gameplay_audio(*service, arg1, arg2, arg3, arg4, arg5)));
+    lua_pushboolean(L, static_cast<bool>(change_gameplay_audio(*service, arg1, arg2, arg3, static_cast<int32_t>(arg4), static_cast<int32_t>(arg5))));
     return 1;
 }
 
@@ -270,7 +302,11 @@ static int lua_audio_get_length_ms(lua_State* L) {
 
 static int lua_audio_add_sfx_resolver(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    const auto arg3 = static_cast<int32_t>(luaL_optinteger(L, 2, 0));
+    const auto arg3 = luaL_optinteger(L, 2, 0);
+    if (!std::in_range<int32_t>(arg3)) {
+        lua_pushinteger(L, 0);
+        return 1;
+    }
     luaL_checktype(L, 1, LUA_TFUNCTION);
     auto* service = audio_ports(host).audio;
     if (!service) {
@@ -285,7 +321,7 @@ static int lua_audio_add_sfx_resolver(lua_State* L) {
         lua_bind::invoke_lua_callback_ret(host, arg2_ref, arg2_owner, "SFX resolver error", 1, 1, [&](lua_State* vm_) { lua_pushlstring(vm_, raw_path.data(), raw_path.size()); }, [&](lua_State* vm_) { if (lua_isstring(vm_, -1)) { size_t n_ = 0; if (const char* s_ = lua_tolstring(vm_, -1, &n_); s_ && n_ > 0) out_.emplace(s_, n_); } });
         return out_;
     };
-    lua_pushinteger(L, static_cast<lua_Integer>(service->add_sfx_path_resolver(arg1, std::move(arg2), arg3)));
+    lua_pushinteger(L, static_cast<lua_Integer>(service->add_sfx_path_resolver(arg1, std::move(arg2), static_cast<int32_t>(arg3))));
     return 1;
 }
 
@@ -362,7 +398,11 @@ static int lua_audio_set_bgm_source_override(lua_State* L) {
         return 1;
     }
     const auto arg2 = luaL_checkstring(L, 1);
-    const auto arg3 = static_cast<int32_t>(luaL_checkinteger(L, 2));
+    const auto arg3 = luaL_checkinteger(L, 2);
+    if (!std::in_range<int32_t>(arg3)) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
     const auto arg4 = static_cast<float>(luaL_checknumber(L, 3));
     const auto arg5 = luaL_optstring(L, 4, "");
     auto* service = audio_ports(host).fmod_audio_service;
@@ -371,35 +411,35 @@ static int lua_audio_set_bgm_source_override(lua_State* L) {
         return 1;
     }
     const auto arg1 = lua_bind::caller_mod_id(L).empty() ? "unknown" : lua_bind::caller_mod_id(L);
-    lua_pushboolean(L, static_cast<bool>(service->register_bgm_source_override(arg1, arg2, arg3, arg4, arg5)));
+    lua_pushboolean(L, static_cast<bool>(service->register_bgm_source_override(arg1, arg2, static_cast<int32_t>(arg3), arg4, arg5)));
     return 1;
 }
 
 static void idl_register_audio(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_audio_functions[] = {
-        {"is_ready", lua_audio_is_ready, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"play_sfx", lua_audio_play_sfx, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"play_sfx_file", lua_audio_play_sfx_file, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"stop_sfx_file", lua_audio_stop_sfx_file, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"preload_sfx_file", lua_audio_preload_sfx_file, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_sfx_volume", lua_audio_set_sfx_volume, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"load_bgm", lua_audio_load_bgm, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"play_bgm", lua_audio_play_bgm, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"unload_bgm", lua_audio_unload_bgm, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_bgm_volume", lua_audio_set_bgm_volume, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_bgm_paused", lua_audio_set_bgm_paused, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_bgm_position", lua_audio_get_bgm_position, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_bgm_position", lua_audio_set_bgm_position, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_rate", lua_audio_set_rate, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_length_ms", lua_audio_get_length_ms, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_song_length_ms", lua_audio_get_length_ms, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"add_sfx_resolver", lua_audio_add_sfx_resolver, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"remove_sfx_resolver", lua_audio_remove_sfx_resolver, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"has_sfx_hook", lua_audio_has_sfx_hook, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"is_ready", lua_audio_is_ready, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean", "0.1", "True if the native backend or provider is ready. False without a service. Read-only, no automatic gate.", false, LuaApiStability::Stable},
+        {"play_sfx", lua_audio_play_sfx, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id?: integer) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"play_sfx_file", lua_audio_play_sfx_file, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(path: string, loop?: boolean, volume?: number) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"stop_sfx_file", lua_audio_stop_sfx_file, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(path: string) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"preload_sfx_file", lua_audio_preload_sfx_file, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(path: string) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_sfx_volume", lua_audio_set_sfx_volume, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(path: string, volume: number) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"load_bgm", lua_audio_load_bgm, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(path: string, channel?: integer) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"play_bgm", lua_audio_play_bgm, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(loop?: boolean, start_ms?: integer, channel?: integer) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"unload_bgm", lua_audio_unload_bgm, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(channel?: integer) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_bgm_volume", lua_audio_set_bgm_volume, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(volume: number, channel?: integer) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_bgm_paused", lua_audio_set_bgm_paused, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(paused: boolean, channel?: integer) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_bgm_position", lua_audio_get_bgm_position, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(channel?: integer) -> integer", "0.1", "Channel defaults to 0. Position in milliseconds, zero also represents missing service.", false, LuaApiStability::Stable},
+        {"set_bgm_position", lua_audio_set_bgm_position, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(position_ms: integer, channel?: integer) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_rate", lua_audio_set_rate, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(rate: number) -> boolean", "0.1", "Active BGM only. Requires audio_control, rechecked before mutation. Not a chart rate setter.", false, LuaApiStability::Stable},
+        {"get_length_ms", lua_audio_get_length_ms, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(song_id?: string) -> integer", "0.1", "Active BGM without ID or loaded custom song with ID. Zero when unavailable.", false, LuaApiStability::Stable},
+        {"get_song_length_ms", lua_audio_get_length_ms, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(song_id?: string) -> integer", "0.1", "Same source selection and millisecond fallback as get_length_ms.", false, LuaApiStability::Stable},
+        {"add_sfx_resolver", lua_audio_add_sfx_resolver, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(callback: fun(path: string): string?, priority?: integer) -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"remove_sfx_resolver", lua_audio_remove_sfx_resolver, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(token: integer) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"has_sfx_hook", lua_audio_has_sfx_hook, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
         {"set_pitch_preserve", lua_audio_set_pitch_preserve, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(enabled: boolean) -> boolean", "1.1", "Enable or disable FMOD PitchShift DSP pitch preservation (auto-cascades dual DSP below 0.5x and above 2.0x up to 2.50x)", false, LuaApiStability::Stable},
         {"is_pitch_preserve", lua_audio_is_pitch_preserve, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean", "1.1", "Return whether pitch preservation is currently enabled", false, LuaApiStability::Stable},
-        {"get_rate_status", lua_audio_get_rate_status, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> table", "2.3", "Return requested and applied timeline rates, source_override, source_rate (source ms per media ms), PitchShift stages and fallback diagnostics", false, LuaApiStability::Stable},
-        {"extract_waveform", lua_audio_extract_waveform, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(source: table, opts?: table, callback: fun(res: table)) -> integer?, string?", "1.1", "Asynchronously extract normalized peak/RMS audio waveform envelope on a background worker with LRU caching", false, LuaApiStability::Stable},
+        {"get_rate_status", lua_audio_get_rate_status, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkAudioRate", "2.3", "Return requested and applied timeline rates, source_override, source_rate (source ms per media ms), PitchShift stages and fallback diagnostics", false, LuaApiStability::Stable},
+        {"extract_waveform", lua_audio_extract_waveform, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(source: ArkWaveSource, opts: ArkWaveOptions|nil, callback: ArkWaveCallback) -> integer?, string?", "1.1", "Returns a request ID on acceptance or nil and an error. No public cancel method. Owner teardown invalidates delivery.", false, LuaApiStability::Stable},
         {"set_bgm_source_override", lua_audio_set_bgm_source_override, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(song_id: string, difficulty: integer, rate: number, host_audio_path?: string) -> boolean", "1.1", "Register or clear a pre-rendered local BGM asset on the original source timeline for a song, difficulty, and playback rate", false, LuaApiStability::Experimental},
         {"acquire_bgm_control", lua_audio_acquire_bgm_control, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean", "3.2", "Acquire exclusive BGM control, suppressing native menu/song-select BGM overlaps until released", false, LuaApiStability::Stable},
         {"release_bgm_control", lua_audio_release_bgm_control, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean", "3.2", "Release exclusive BGM control held by the calling mod", false, LuaApiStability::Stable},

@@ -57,9 +57,9 @@
         auto ch_ = [&](const char* ck_, int ci_) -> uint8_t {
             lua_getfield(L, -1, ck_);
             if (lua_isnil(L, -1)) { lua_pop(L, 1); lua_rawgeti(L, -1, ci_); }
-            const int cv_ = lua_isnumber(L, -1) ? static_cast<int>(lua_tointeger(L, -1)) : 255;
+            const lua_Integer cv_ = lua_isnumber(L, -1) ? lua_tointeger(L, -1) : 255;
             lua_pop(L, 1);
-            return static_cast<uint8_t>(std::clamp(cv_, 0, 255));
+            return static_cast<uint8_t>(std::clamp<lua_Integer>(cv_, 0, 255));
         };
         out.color = Color3u8{ch_("r", 1), ch_("g", 2), ch_("b", 3)};
     }
@@ -658,7 +658,7 @@ static void idl_register_ui_tree(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_ui_tree_functions[] = {
         {"is_ready", lua_ui_tree_is_ready, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
         {"status", lua_ui_tree_status, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"running_scene", lua_ui_tree_running_scene, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
+        {"running_scene", lua_ui_tree_running_scene, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkNode", "0.6", nullptr, false, LuaApiStability::Stable},
         {"inspect", lua_ui_tree_inspect, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
         {"children", lua_ui_tree_children, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
         {"dump", lua_ui_tree_dump, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},

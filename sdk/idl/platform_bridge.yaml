@@ -302,6 +302,15 @@ c_api:
           params: "const char* owner_mod_id, const char* src_path, const char* suggested_name, const char* mime_type, ArkPickerResultFn cb, void* user_data"
           lua_equiv: ark.platform.export_file_to_directory
 lua:
+  types:
+    - name: ArkDialogCallback
+      alias: "fun(accepted: boolean, text: string, request_id: integer)"
+      doc: "Main/GL completion for this instance. A request ID alone does not indicate user confirmation."
+    - name: ArkDirectoryStats
+      result: ark.storage.dir_stats
+    - name: ArkStorageFile
+      result: ark.storage.list_files
+      doc: "Relative path and size in bytes."
   codecs:
     encoders:
       - name: push_asset_record
@@ -466,6 +475,7 @@ lua:
             missing_nil_error: "platform_bridge unavailable"
             result: integer
           c_fn: lua_platform_show_alert
+          signature: "(title: string, message: string, ok?: string, callback?: ArkDialogCallback) -> integer?, string?"
           capability: ARK_CAP_PLATFORM_UI
           tier: privileged
           thread: main_gl
@@ -499,6 +509,7 @@ lua:
             missing_nil_error: "platform_bridge unavailable"
             result: integer
           c_fn: lua_platform_show_confirm
+          signature: "(title: string, message: string, ok?: string, cancel?: string, callback?: ArkDialogCallback) -> integer?, string?"
           capability: ARK_CAP_PLATFORM_UI
           tier: privileged
           thread: main_gl
@@ -533,6 +544,7 @@ lua:
             missing_nil_error: "platform_bridge unavailable"
             result: integer
           c_fn: lua_platform_show_input
+          signature: "(title: string, hint?: string, initial?: string, ok?: string, cancel?: string, callback?: ArkDialogCallback) -> integer?, string?"
           capability: ARK_CAP_PLATFORM_UI
           tier: privileged
           thread: main_gl
@@ -1088,6 +1100,9 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          dynamic: "On a missing key or unavailable service returns the actual second argument unchanged, even a different type, or nil."
+          overload: "fun(key: string, default: any): any"
+          signature: "(key: string, default?: string) -> string?"
         - name: set
           bind:
             service: "IModStoragePort"
@@ -1102,6 +1117,9 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(key: string, value: string) -> boolean"
+          doc: "Changes the owner store in memory. Use save to request persistence."
         - name: get_num
           bind:
             service: "IModStoragePort"
@@ -1120,6 +1138,9 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          dynamic: "On a missing key or unavailable service returns the actual second argument unchanged, even a different type, or nil."
+          overload: "fun(key: string, default: any): any"
+          signature: "(key: string, default?: number) -> number?"
         - name: set_num
           bind:
             service: "IModStoragePort"
@@ -1134,6 +1155,9 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(key: string, value: number) -> boolean"
+          doc: "Changes the owner store in memory. Use save to request persistence."
         - name: get_bool
           bind:
             service: "IModStoragePort"
@@ -1152,6 +1176,9 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          dynamic: "On a missing key or unavailable service returns the actual second argument unchanged, even a different type, or nil."
+          overload: "fun(key: string, default: any): any"
+          signature: "(key: string, default?: boolean) -> boolean?"
         - name: set_bool
           bind:
             service: "IModStoragePort"
@@ -1166,6 +1193,9 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(key: string, value: boolean) -> boolean"
+          doc: "Changes the owner store in memory. Use save to request persistence."
         - name: remove
           bind:
             service: "IModStoragePort"
@@ -1180,6 +1210,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(key: string) -> boolean"
         - name: save
           bind:
             service: IModStoragePort
@@ -1194,6 +1225,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean"
+          doc: "Explicit persistence result for the caller store. False without a service."
         - name: data_dir
           bind:
             service: IModStoragePort
@@ -1208,6 +1241,7 @@ lua:
           since: "2.1"
           stability: stable
           auto_gate: false
+          signature: "() -> string?"
         - name: dir_stats
           bind:
             service: IModStoragePort
@@ -1228,6 +1262,7 @@ lua:
           since: "2.1"
           stability: stable
           auto_gate: false
+          signature: "(path?: string) -> ArkDirectoryStats?"
         - name: list_files
           bind:
             service: IModStoragePort
@@ -1249,6 +1284,7 @@ lua:
           since: "2.1"
           stability: stable
           auto_gate: false
+          signature: "(path?: string) -> ArkStorageFile[]"
         - name: read_file
           bind:
             service: IModStoragePort
@@ -1269,6 +1305,8 @@ lua:
           since: "2.1"
           stability: stable
           auto_gate: false
+          signature: "(path: string, max_bytes?: integer) -> string?, string?"
+          doc: "Byte string, default limit 16777216 bytes. Nil and error on failure."
         - name: write_file
           bind:
             service: IModStoragePort
@@ -1288,6 +1326,7 @@ lua:
           since: "2.1"
           stability: stable
           auto_gate: false
+          signature: "(path: string, data: string) -> boolean, string?"
         - name: delete_file
           bind:
             service: IModStoragePort
@@ -1306,6 +1345,7 @@ lua:
           since: "2.1"
           stability: stable
           auto_gate: false
+          signature: "(path: string) -> boolean, string?"
         - name: clear_dir
           bind:
             service: IModStoragePort
@@ -1324,3 +1364,4 @@ lua:
           since: "2.1"
           stability: stable
           auto_gate: false
+          signature: "(path?: string) -> boolean, string?"

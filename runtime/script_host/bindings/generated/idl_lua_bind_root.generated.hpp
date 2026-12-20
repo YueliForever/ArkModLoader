@@ -80,12 +80,12 @@ static void idl_register_root(ILuaBindingRegistrar& reg) {
 
 static void idl_register_events(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_events_functions[] = {
-        {"on_note_judged", lua_events_on_note_judged, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"on_gl_ready", lua_events_on_gl_ready, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"on_scene_init", lua_events_on_scene_init, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"on_scene_enter", lua_events_on_scene_enter, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"on_scene_exit", lua_events_on_scene_exit, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"on_frame", lua_events_on_frame, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"on_note_judged", lua_events_on_note_judged, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(callback: ArkJudgementCallback, options?: ArkEventOptions) -> void", "0.1", "Registers an instance-owned callback. No token or return values. With options, callback flags control propagation.", false, LuaApiStability::Stable},
+        {"on_gl_ready", lua_events_on_gl_ready, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(callback: fun(): ArkEventResult, options?: ArkEventOptions) -> void", "0.1", "Registers an instance-owned callback. No token or return values. With options, callback flags control propagation.", false, LuaApiStability::Stable},
+        {"on_scene_init", lua_events_on_scene_init, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(callback: ArkSceneCallback, options?: ArkEventOptions) -> void", "0.1", "Registers an instance-owned callback. No token or return values. With options, callback flags control propagation.", false, LuaApiStability::Stable},
+        {"on_scene_enter", lua_events_on_scene_enter, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(callback: ArkSceneCallback, options?: ArkEventOptions) -> void", "0.1", "Registers an instance-owned callback. No token or return values. With options, callback flags control propagation.", false, LuaApiStability::Stable},
+        {"on_scene_exit", lua_events_on_scene_exit, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(callback: ArkSceneCallback, options?: ArkEventOptions) -> void", "0.1", "Registers an instance-owned callback. No token or return values. With options, callback flags control propagation.", false, LuaApiStability::Stable},
+        {"on_frame", lua_events_on_frame, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(callback: ArkFrameCallback, options?: ArkEventOptions) -> void", "0.1", "Registers an instance-owned callback. No token or return values. With options, callback flags control propagation.", false, LuaApiStability::Stable},
     };
     reg.register_namespace({"events", k_events_functions, std::size(k_events_functions), "0.1", "Lifecycle, scene, note judgement, and per-frame event hooks", LuaApiStability::Stable});
 }

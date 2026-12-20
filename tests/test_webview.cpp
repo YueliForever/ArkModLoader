@@ -1124,6 +1124,11 @@ void test_webview_document_request_retirement_and_reentrancy() {
     const auto command = R"({"type":"invoke","id":1,"method":"save","document":"100-old"})";
     views.post_js_message(h, bootstrap);
     ARK_CHECK(dispatcher.drain() == 1);
+    for (auto invalid : {"1.5", "1.00000000000000001", "9007199254740992", "9007199254740993", "18446744073709551615", "0", "-1"}) {
+        views.post_js_message(h, std::string(R"({"type":"invoke","id":)") + invalid +
+                                 R"(,"method":"save","document":"100-old"})");
+        ARK_CHECK(dispatcher.drain() == 1 && requests.empty() && recorder.evals.empty());
+    }
     views.post_js_message(h, command);
     ARK_CHECK(dispatcher.drain() == 1 && requests.size() == 1);
     auto before = dispatcher.find_request(requests.front());
@@ -1154,6 +1159,8 @@ void test_webview_document_request_retirement_and_reentrancy() {
     dispatcher.drain();
     ARK_CHECK(requests.size() == 2);
     ARK_CHECK(dispatcher.post([] {}) != 0);
+    views.post_js_message(h, R"({"type":"invoke","id":3.5,"method":"save","document":"200-new"})");
+    ARK_CHECK(recorder.evals.size() == 1);
     views.post_js_message(h, R"({"type":"invoke","id":3,"method":"save","document":"200-new"})");
     ARK_CHECK(recorder.evals.size() == 2 && recorder.evals.back().second.find("id:3,ok:false") != std::string::npos);
     views.post_closed(h, "OS dismissed");

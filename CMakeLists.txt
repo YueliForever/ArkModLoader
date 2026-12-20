@@ -753,6 +753,8 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
         tests/test_backup_restore.cpp
         tests/test_ux_layout_settings.cpp
     )
+    # This standalone C11 consumer supplies helpers to the registered SDK cases.
+    target_sources(ark_test_sdk_audit PRIVATE tests/support/sdk_c_consumer.c)
     target_link_libraries(ark_test_sdk_audit PRIVATE ark_miniz)
 
     # Frame-hot host microbenchmark executable (TypedEventBus FastChannel, ModBus binary, Lua frame dispatch)

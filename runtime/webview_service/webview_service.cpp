@@ -1524,6 +1524,13 @@ static void reject_invoke(const WebViewBackend& backend, uint64_t handle, uint64
     backend.eval_js(handle, js);
 }
 
+// Page ids are positive JSON integer tokens round-trippable through a JS Number.
+// Reject decimal tokens before a rounded double can alias another request.
+static uint64_t page_invocation_id(const core::json::JsonVal* id) {
+    if (!id || !id->has_exact_i64 || id->exact_i64 <= 0 || id->exact_i64 > 9007199254740991LL) return 0;
+    return static_cast<uint64_t>(id->exact_i64);
+}
+
 void WebViewService::post_js_message(uint64_t handle, std::string raw_json) {
     if (raw_json.empty() || raw_json.size() > kMaxMessageBytes) return;
     auto msg = std::make_shared<std::string>(std::move(raw_json));
@@ -1536,8 +1543,8 @@ void WebViewService::post_js_message(uint64_t handle, std::string raw_json) {
     auto parsed = core::json::parse(*msg);
     if (!parsed || !parsed->is_obj()) return;
     const auto* type = parsed->find("type");
-    const auto* id = parsed->find("id");
-    if (!type || type->as_str() != "invoke" || !id || id->as_int(0) <= 0) return;
+    const auto page_id = page_invocation_id(parsed->find("id"));
+    if (!type || type->as_str() != "invoke" || !page_id) return;
     WebViewBackend backend;
     {
         std::lock_guard lock(mutex_);
@@ -1545,7 +1552,7 @@ void WebViewService::post_js_message(uint64_t handle, std::string raw_json) {
         backend = backend_;
     }
     const auto* page = parsed->find("document");
-    reject_invoke(backend, handle, static_cast<uint64_t>(id->as_int(0)), page ? page->as_str() : "");
+    reject_invoke(backend, handle, page_id, page ? page->as_str() : "");
 }
 
 static uint64_t document_epoch(std::string_view document) {
@@ -1637,12 +1644,9 @@ void WebViewService::dispatch_js_message_on_main(uint64_t handle, const std::str
     }
 
     if (type == "invoke") {
-        const auto* id_val = parsed->find("id");
+        const auto page_id = page_invocation_id(parsed->find("id"));
         const auto* method_val = parsed->find("method");
-        if (!id_val || !method_val || !method_val->is_str()) return;
-        const int64_t raw_id = id_val->as_int(0);
-        if (raw_id <= 0) return;
-        const uint64_t page_id = static_cast<uint64_t>(raw_id);
+        if (!page_id || !method_val || !method_val->is_str()) return;
         AsyncRequest request;
         WebViewBackend backend;
         std::string document;

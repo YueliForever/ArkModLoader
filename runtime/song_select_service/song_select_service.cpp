@@ -648,8 +648,15 @@ ArkNodeHandle SongSelectService::get_layer_handle(std::string_view layer_name) c
     return kInvalidNodeHandle;
 }
 
+// Native observation and internal cleanup can run outside a mod activation.
+// External writes are authorized here, including calls through legacy Lua aliases.
+static bool selection_write_allowed() {
+    const auto& owner = core::current_owner();
+    return !owner || owner->permits(ARK_CAP_SONG_SELECT);
+}
+
 bool SongSelectService::set_native_ui_visible(bool visible) {
-    if (!dispatcher_->is_main_thread() || !bridge_) return false;
+    if (!dispatcher_->is_main_thread() || !selection_write_allowed() || !bridge_) return false;
     ArkNodeHandle p = kInvalidNodeHandle, s = kInvalidNodeHandle, sel = kInvalidNodeHandle;
     {
         auto& st = *state_;
@@ -674,7 +681,7 @@ bool SongSelectService::is_native_ui_visible() const {
 }
 
 bool SongSelectService::set_pack_list_visible(bool visible) {
-    if (!dispatcher_->is_main_thread() || !bridge_) return false;
+    if (!dispatcher_->is_main_thread() || !selection_write_allowed() || !bridge_) return false;
     ArkNodeHandle p = kInvalidNodeHandle;
     {
         auto& st = *state_;
@@ -822,7 +829,7 @@ SongSelectionState SongSelectService::current_selection() const {
 }
 
 bool SongSelectService::select_pack(std::string_view pack_id) {
-    if (!dispatcher_->is_main_thread() || pack_id.empty()) return false;
+    if (!dispatcher_->is_main_thread() || !selection_write_allowed() || pack_id.empty()) return false;
     if (catalog_ && !catalog_->get_pack(pack_id).has_value()) {
         return false;
     }
@@ -841,7 +848,7 @@ std::string SongSelectService::selected_pack() const {
 }
 
 bool SongSelectService::set_partner(int32_t partner_id) {
-    if (!dispatcher_->is_main_thread() || partner_id < 0) return false;
+    if (!dispatcher_->is_main_thread() || !selection_write_allowed() || partner_id < 0) return false;
     if (history_) history_->set_selected_partner(partner_id);
     {
         std::lock_guard lock(state_->mutex);
@@ -865,9 +872,11 @@ int32_t SongSelectService::get_partner() const {
     return partner_selection().id;
 }
 
-void SongSelectService::set_filter(SongSelectFilter filter) {
+bool SongSelectService::set_filter(SongSelectFilter filter) {
+    if (!dispatcher_->is_main_thread() || !selection_write_allowed()) return false;
     std::lock_guard lock(state_->mutex);
     state_->filter = std::move(filter);
+    return true;
 }
 
 SongSelectFilter SongSelectService::get_filter() const {
@@ -875,15 +884,16 @@ SongSelectFilter SongSelectService::get_filter() const {
     return state_->filter;
 }
 
-void SongSelectService::clear_filter() {
-    std::lock_guard lock(state_->mutex);
-    state_->filter = SongSelectFilter{};
+bool SongSelectService::clear_filter() {
+    return set_filter({});
 }
 
-void SongSelectService::set_sort(SongSortKey key, bool ascending) {
+bool SongSelectService::set_sort(SongSortKey key, bool ascending) {
+    if (!dispatcher_->is_main_thread() || !selection_write_allowed()) return false;
     std::lock_guard lock(state_->mutex);
     state_->sort_key = key;
     state_->sort_ascending = ascending;
+    return true;
 }
 
 std::pair<SongSortKey, bool> SongSelectService::get_sort() const {
@@ -891,21 +901,23 @@ std::pair<SongSortKey, bool> SongSelectService::get_sort() const {
     return {state_->sort_key, state_->sort_ascending};
 }
 
-void SongSelectService::set_display_override(std::string mod_id, std::string song_id, SongDisplayOverride ov) {
-    if (!track_owner(mod_id)) return;
-    if (song_id.empty()) return;
+bool SongSelectService::set_display_override(std::string mod_id, std::string song_id, SongDisplayOverride ov) {
+    if (!dispatcher_->is_main_thread() || !selection_write_allowed()) return false;
+    if (!track_owner(mod_id)) return false;
+    if (song_id.empty()) return true;
     std::lock_guard lock(state_->mutex);
     auto& vec = state_->display_overrides;
     for (auto& e : vec) {
         if (core::same_owner(e.activation) && e.mod_id == mod_id && e.song_id == song_id) {
             e.ov = std::move(ov);
-            return;
+            return true;
         }
     }
     vec.push_back(DisplayOverrideRecord{std::move(mod_id), std::move(song_id), std::move(ov)});
+    return true;
 }
 
-void SongSelectService::clear_display_override(std::string_view mod_id, std::string_view song_id) {
+bool SongSelectService::clear_display_override(std::string_view mod_id, std::string_view song_id) {
     std::lock_guard lock(state_->mutex);
     auto& vec = state_->display_overrides;
     vec.erase(std::remove_if(vec.begin(), vec.end(), [&](const DisplayOverrideRecord& e) {
@@ -914,6 +926,7 @@ void SongSelectService::clear_display_override(std::string_view mod_id, std::str
                   return true;
               }),
               vec.end());
+    return true;
 }
 
 std::optional<SongDisplayOverride> SongSelectService::get_display_override(std::string_view song_id) const {
@@ -1275,7 +1288,7 @@ void* SongSelectService::resolve_native_song(std::string_view song_id) const {
 }
 
 bool SongSelectService::select_song(std::string_view song_id, int32_t difficulty, bool play_preview) {
-    if (!dispatcher_->is_main_thread()) return false;
+    if (!dispatcher_->is_main_thread() || !selection_write_allowed()) return false;
     auto& st = *state_;
     void* scene = nullptr;
     uint64_t scene_seq, selection_seq;
@@ -1298,7 +1311,7 @@ bool SongSelectService::select_song(std::string_view song_id, int32_t difficulty
 }
 
 bool SongSelectService::set_difficulty(int32_t difficulty) {
-    if (!dispatcher_->is_main_thread()) return false;
+    if (!dispatcher_->is_main_thread() || !selection_write_allowed()) return false;
     auto& st = *state_;
     void* scene = nullptr;
     {

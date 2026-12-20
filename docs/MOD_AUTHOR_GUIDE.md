@@ -2,6 +2,8 @@
 
 > 提示：ArkModLoader 当前处于 `3.2.1-beta` 测试阶段（新增内核离线 WebView UI 子系统，Android `arm64-v8a` 主力测试，iOS `arm64` 已提供初步可用性），SDK 行为与部分边缘接口仍可能微调。Lua Mod 可直接 `require("ark_stdlib.event_helpers")` / `layout_presets` / `ui_components` / `theme_kit` / `practice_kit` / `text_edits` / `data` / `parser_kit` 复用内置只读标准库；现代前端弹窗/配置/场景开发请参考 [WebView UI 开发指南](WEBVIEW_UI_GUIDE.md)；跨端高性能算力可优先选用纯解释态 [Wasm Mod](WASM_MODS.md)。
 
+使用 Lua 5.4 开发时，参见 [SDK 契约、LuaLS 配置与兼容示例](SDK_LUA_CONTRACTS.md)。其中说明可选扩展、权限、回调、选曲请求和逐局结果的判读方式。
+
 仓库提供了 Lua、WebAssembly（C++20 / Rust）与 C++ 原生模板。Lua 与 Wasm Mod 均支持免重签部署与无线热重载（`ark dev --watch`）；C++ 模板使用公开的 `ark_sdk_cpp`，适合需要原生 C-ABI 的 Mod。
 
 | 模板 | 清单 | 入口 |

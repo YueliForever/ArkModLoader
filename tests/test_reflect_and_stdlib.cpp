@@ -1,4 +1,5 @@
 #include "support/test_assert.hpp"
+#include "support/test_files.hpp"
 #include "support/test_host_fixtures.hpp"
 #include "support/test_lua_host.hpp"
 #include "support/test_nodes.hpp"
@@ -465,6 +466,7 @@ void test_ark_stdlib_readonly_sandbox_and_capability_enforcement() {
         assert(not pcall(require, "ark_stdlib/../../etc/passwd"))
 
         -- Pure Lua helpers work cleanly
+        assert(not pk.apply_practice_state({}))
         assert(pk.format_time_ms(83400) == "1:23.4")
         local a, b = pk.clamp_ab_range(1000, 1200, 60000, 2000)
         assert(a == 1000 and b == 3000)
@@ -474,6 +476,24 @@ void test_ark_stdlib_readonly_sandbox_and_capability_enforcement() {
         local card = ui.create_card(1, { title = "Blocked" })
         assert(card == nil)
     )LUA", &err));
+
+    // The helper reports readiness, even if the optional operations fail or are missing.
+    const auto helper = files::read_text_file(std::filesystem::path(__FILE__).parent_path().parent_path() /
+                                               "runtime/lua_stdlib/practice_kit.lua");
+    ARK_CHECK(!helper.empty());
+    const std::string composite = R"LUA(
+        local writes = 0
+        local ark = { get_sandbox_mode = function() return "offline" end, game = {
+            timeline_ready = function() return true end,
+            set_clock_rate = function(rate) writes = writes + 1; assert(rate == 1.25); return false end
+        }}
+        local kit = (function()
+    )LUA" + helper + R"LUA(
+        end)()
+        assert(kit.apply_practice_state({rate = 1.25, loop_enabled = true, a_ms = 0, b_ms = 5000}))
+        assert(writes == 1)
+    )LUA";
+    ARK_CHECK(lua.execute_script("mod.unpriv_stdlib", 0, composite, &err));
 
     // Mod B has HUD capability: ui_components.create_modal + layout_presets + theme_kit.scene_state work end-to-end
     lua.set_mod_capabilities("mod.priv_stdlib", ARK_CAP_HUD_OVERLAY);

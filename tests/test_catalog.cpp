@@ -827,6 +827,18 @@ struct SongSelectResultsFixture {
 
 void test_result_destinations_and_retry() {
     using namespace ark::runtime;
+    {
+        OnlineSyncIsolator window;
+        int scene = 0;
+        for (uint64_t run = 1; run <= 102; ++run) {
+            window.begin_gameplay_session("window", &scene);
+            window.bind_result_run(&scene, run, run, 2, 1);
+            if (run < 102) window.end_gameplay_session(&scene);
+        }
+        ARK_CHECK(!window.result_receipt(1) && window.result_receipt(2)->ended);
+        ARK_CHECK(window.result_receipt(0)->run_id == 102 && !window.result_receipt(102)->ended);
+        ARK_CHECK(!OnlineSyncIsolator{}.result_receipt(102));
+    }
     SongSelectResultsFixture fx("ark_run_destinations");
     fx.ss_svc.bind_isolation(&fx.isolator);
     CustomUnlockRule rule;
@@ -896,7 +908,16 @@ void test_result_destinations_and_retry() {
         assert(prior.modified and prior.ended and prior.history == "memory_only" and prior.best == "blocked")
         local current = assert(ark.game.get_not_saved_state().receipt)
         assert(current.run_id ~= prior.run_id and current.best == "written" and current.submitted == "unknown")
-        assert(not ark.game.get_not_saved_state(-1).receipt)
+        local state = ark.game.get_not_saved_state
+        assert(select("#", state()) == 1 and state(0).receipt.run_id == current.run_id)
+        assert(state("old").receipt.run_id == current.run_id and state(1.5).receipt.run_id == current.run_id)
+        assert(not state(-1).receipt and not state(math.maxinteger).receipt)
+        assert(current.generated and current.aggregate == "written" and current.native == "unknown")
+        assert(current.progress == "written" and current.progress_saved == 1 and current.progress_failed == 0)
+        assert(math.type(prior.first_protection_us) == "integer" and prior.first_protection_us > 0)
+        assert(state(prior.run_id).active_song_id == state().active_song_id)
+        prior.best = "written"
+        assert(state(prior.run_id).receipt.best == "blocked")
     )LUA";
     const auto snapshot = files::read_text_file(file);
     ARK_CHECK(fx.lua->execute_script("receipt.reader", 0, query, &err));
@@ -1085,6 +1106,14 @@ void test_pack_song_select_view_model_and_overrides() {
     ARK_CHECK(fx.hook_arb.describe_point("ark:results.before_show").has_value());
 
     std::string err;
+    ARK_CHECK(fx.lua->execute_script("mod_denied", 0, R"LUA(
+        local s = ark.song_select
+        local before = s.get_selection()
+        assert(not s.select_pack("base") and not s.set_partner(100))
+        assert(not s.set_filter({query = "forbidden"}) and not s.set_sort("artist"))
+        assert(not s.set_display_override("fairytale", {title = "forbidden"}))
+        assert(s.get_selection().pack_id == before.pack_id and s.get_partner() == before.partner_id)
+    )LUA", &err));
     fx.lua->set_mod_capabilities("mod_m25_ui", ARK_CAP_SONG_SELECT | ARK_CAP_TIMELINE_CONTROL);
     const bool ui_ok = fx.lua->execute_script("mod_m25_ui", 20, R"LUA(
         assert(ark.song_select.is_pack_list_visible() == true)
@@ -1101,6 +1130,13 @@ void test_pack_song_select_view_model_and_overrides() {
         assert(ark.song_select.select_pack("base") == true)
         assert(ark.song_select.get_selection().pack_id == "base")
         assert(ark.song_select.get_partner() == 42)
+        local s = ark.song_select
+        assert(not s.set_partner(4294967296 + 1) and s.get_partner() == 42)
+        assert(not s.select_song("fairytale", 4294967296 + 2))
+        assert(not s.set_difficulty(-4294967296))
+        assert(#s.get_visible_songs("base", 4294967296 + 2) == 0)
+        local ok, why = ark.play.launch("fairytale", 4294967296 + 2)
+        assert(ok == false and type(why) == "string")
         assert(ark.profile.get().display_name == "ArcTester")
 
         ark.song_select.set_sort("score", false)
@@ -1391,7 +1427,8 @@ void test_launch_request_attribution_and_reentry() {
         worker_accepted = songs.launch_song("fairytale", 2) ||
                           songs.select_song("fairytale", 2, false) || songs.set_difficulty(3) ||
                           songs.set_partner(7) || songs.select_pack("base") ||
-                          songs.set_native_ui_visible(false);
+                          songs.set_native_ui_visible(false) || songs.set_filter({}) ||
+                          songs.set_sort(SongSortKey::Title, true);
         songs.poll_live_selection();
         observed_partner = songs.current_selection().partner_id;
     });

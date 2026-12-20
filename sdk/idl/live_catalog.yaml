@@ -169,6 +169,22 @@ c_api:
           params: "const char* owner_mod_id, const char* pack_id, const char* host_image_path, char* out_err, size_t out_err_cap"
           lua_equiv: ark.catalog.set_pack_cover
 lua:
+  types:
+    - name: ArkLiveCatalog
+      result: ark.catalog.live_status
+      partial: true
+      doc: "Empty table when unavailable. Revision describes the list, independent of asset and parsed chart epochs."
+    - name: ArkScoreIsolation
+      fields:
+        - [policy, ArkScorePolicy]
+        - [native_isolated_scores_hooked, boolean]
+        - [isolated_score_count, integer]
+        - [sqlite_ready, boolean]
+        - [custom_st3_song_count, integer]
+        - ["get_score_hooked?", boolean]
+        - ["get_clear_hooked?", boolean]
+        - ["save_score_hooked?", boolean]
+        - ["save_clear_hooked?", boolean]
   codecs:
     encoders:
       - name: encode_collision_report
@@ -508,7 +524,7 @@ lua:
           since: "3.2.1"
           stability: stable
           auto_gate: false
-          signature: "() -> table"
+          signature: "() -> ArkScoreIsolation"
           doc: "Inspect native ScoreManager isolated-score hook status, active policy, and st3 custom-row diagnostics"
         - name: purge_custom_scores
           bind:
@@ -1021,6 +1037,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkLiveCatalog"
         - name: set_pack_order
           c_fn: lua_catalog_set_pack_order
           capability: ARK_CAP_NONE

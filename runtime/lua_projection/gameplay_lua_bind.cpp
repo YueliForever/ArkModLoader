@@ -68,27 +68,12 @@ static int32_t current_chart_time(const LuaScriptHost* host) {
                                             : (game ? game->current_time_ms() : 0);
 }
 
-static void push_telemetry_table(lua_State* L, const GameplayTelemetry& stats);
-static void push_live_game_state(lua_State* L, const LiveGameplayState& st);
+static const char* telemetry_source_name(const GameplayTelemetry& stats) {
+    if (!stats.available) return "unavailable";
+    return stats.source == JudgementSource::Delegate ? "delegate" : "scene";
+}
 
 #include "generated/idl_gameplay_lua_bind.generated.hpp"
-
-static void push_telemetry_table(lua_State* L, const GameplayTelemetry& stats) {
-    encode_telemetry(L, stats);
-    lua_pushboolean(L, stats.available);
-    lua_setfield(L, -2, "available");
-    lua_pushinteger(L, static_cast<lua_Integer>(stats.run_id));
-    lua_setfield(L, -2, "run_id");
-    lua_pushinteger(L, static_cast<lua_Integer>(stats.sequence));
-    lua_setfield(L, -2, "sequence");
-    lua_pushstring(L, !stats.available ? "unavailable" :
-                      stats.source == JudgementSource::Delegate ? "delegate" : "scene");
-    lua_setfield(L, -2, "source");
-}
-
-static void push_live_game_state(lua_State* L, const LiveGameplayState& st) {
-    encode_live_game_state(L, st);
-}
 
 static void push_active_note(lua_State* L, const LiveNoteSnapshot& n) {
     encode_active_note(L, n);
@@ -229,7 +214,7 @@ int lua_game_get_scene(lua_State* L) {
     lua_pushinteger(L, static_cast<lua_Integer>(game->track_layer_handle()));      lua_setfield(L, -2, "track");
     lua_pushinteger(L, static_cast<lua_Integer>(game->background_layer_handle())); lua_setfield(L, -2, "background");
     lua_pushinteger(L, static_cast<lua_Integer>(game->hp_bar_handle()));           lua_setfield(L, -2, "hp_bar");
-    push_live_game_state(L, game->read_state());                                   lua_setfield(L, -2, "state");
+    encode_live_game_state(L, game->read_state());                                   lua_setfield(L, -2, "state");
 
     lua_createtable(L, 0, 4);
     const auto identity = game->chart_identity();
@@ -261,39 +246,7 @@ int lua_game_get_not_saved_state(lua_State* L) {
     encode_isolation_status(L, st);
     const auto requested = lua_isinteger(L, 1) ? static_cast<uint64_t>(lua_tointeger(L, 1)) : 0;
     if (const auto r = iso->result_receipt(requested)) {
-        lua_newtable(L);
-        const auto number = [&](const char* name, uint64_t n) {
-            lua_pushinteger(L, static_cast<lua_Integer>(n));
-            lua_setfield(L, -2, name);
-        };
-        number("run_id", r->run_id);
-        number("profile_scope", r->profile_scope);
-        number("scene_generation", r->scene_generation);
-        number("progress_saved", r->progress_saved);
-        number("progress_failed", r->progress_failed);
-        lua_pushboolean(L, r->ended); lua_setfield(L, -2, "ended");
-        lua_pushboolean(L, r->modified); lua_setfield(L, -2, "modified");
-        lua_pushboolean(L, r->isolation_ready); lua_setfield(L, -2, "isolation_ready");
-        lua_pushboolean(L, r->custom); lua_setfield(L, -2, "custom");
-        lua_bind::set_string_field(L, "policy", r->policy == CustomSongScorePolicy::IsolatedNative ?
-            "isolated_native" : r->policy == CustomSongScorePolicy::LocalOnly ? "local_only" : "not_saved");
-        lua_bind::set_string_field(L, "aggregate", destination_name(r->aggregate));
-        number("difficulty", r->difficulty);
-        number("chart_revision", r->chart_revision);
-        number("first_protection_us", r->first_protection_us);
-        if (r->request_id) number("request_id", r->request_id);
-        if (r->catalog_revision) number("catalog_revision", r->catalog_revision);
-        if (r->asset_revision) number("asset_revision", r->asset_revision);
-        lua_bind::set_string_field(L, "song_id", r->song_id);
-        lua_bind::set_string_field(L, "reason", r->reason);
-        lua_pushboolean(L, r->generated); lua_setfield(L, -2, "generated");
-        lua_pushboolean(L, r->not_saved); lua_setfield(L, -2, "not_saved");
-        lua_bind::set_string_field(L, "native", destination_name(r->native));
-        lua_bind::set_string_field(L, "history", destination_name(r->history));
-        lua_bind::set_string_field(L, "best", destination_name(r->best));
-        lua_bind::set_string_field(L, "progress", destination_name(r->progress));
-        lua_bind::set_string_field(L, "official_sync", destination_name(r->official_sync));
-        lua_bind::set_string_field(L, "submitted", destination_name(r->submitted));
+        encode_result_receipt(L, *r);
         lua_setfield(L, -2, "receipt");
     }
     lua_pushboolean(L, iso->should_force_result_not_saved(sid) ? 1 : 0); lua_setfield(L, -2, "not_saved");
@@ -576,19 +529,38 @@ static IGameplayPort* preview_port(lua_State* L, PreviewSeekResult& res) {
     return nullptr;
 }
 
+static int invalid_preview_argument(lua_State* L) {
+    PreviewSeekResult result{};
+    result.error_code = "invalid_argument";
+    result.error = "Expected signed 32-bit milliseconds or an exact nonnegative integer ID";
+    encode_preview_seek_result(L, result);
+    return 1;
+}
+
 int lua_game_preview_seek(lua_State* L) {
     PreviewSeekRequest req{};
     if (lua_istable(L, 1)) {
-        req.target_ms = lua_bind::int_field(L, 1, "target_ms", 0);
-        lua_getfield(L, 1, "preview_id");
-        if (lua_isnumber(L, -1) && lua_tointeger(L, -1) > 0) req.preview_id = static_cast<uint64_t>(lua_tointeger(L, -1));
+        lua_getfield(L, 1, "target_ms");
+        if (!lua_isnil(L, -1)) {
+            int valid = 0;
+            const auto target = lua_tointegerx(L, -1, &valid);
+            if (!valid || !std::in_range<int32_t>(target)) {
+                lua_pop(L, 1);
+                return invalid_preview_argument(L);
+            }
+            req.target_ms = static_cast<int32_t>(target);
+        }
         lua_pop(L, 1);
-        lua_getfield(L, 1, "scene_generation");
-        if (lua_isnumber(L, -1) && lua_tointeger(L, -1) > 0) req.expected_scene_generation = static_cast<uint64_t>(lua_tointeger(L, -1));
-        lua_pop(L, 1);
-        lua_getfield(L, 1, "chart_revision");
-        if (lua_isnumber(L, -1) && lua_tointeger(L, -1) > 0) req.expected_chart_revision = static_cast<uint64_t>(lua_tointeger(L, -1));
-        lua_pop(L, 1);
+        const auto read_id = [L](const char* name, uint64_t& id) {
+            lua_getfield(L, 1, name);
+            const bool valid = lua_isnil(L, -1) || (lua_isinteger(L, -1) && lua_tointeger(L, -1) >= 0);
+            if (valid) id = static_cast<uint64_t>(lua_tointeger(L, -1));
+            lua_pop(L, 1);
+            return valid;
+        };
+        if (!read_id("preview_id", req.preview_id) ||
+            !read_id("scene_generation", req.expected_scene_generation) ||
+            !read_id("chart_revision", req.expected_chart_revision)) return invalid_preview_argument(L);
         lua_getfield(L, 1, "keep_audio_paused");
         if (!lua_isnil(L, -1)) req.keep_audio_paused = (lua_toboolean(L, -1) != 0);
         lua_pop(L, 1);
@@ -596,8 +568,13 @@ int lua_game_preview_seek(lua_State* L) {
         if (!lua_isnil(L, -1)) req.reset_notes = (lua_toboolean(L, -1) != 0);
         lua_pop(L, 1);
     } else {
-        req.target_ms = static_cast<int32_t>(luaL_checkinteger(L, 1));
-        if (lua_isnumber(L, 2) && lua_tointeger(L, 2) > 0) req.preview_id = static_cast<uint64_t>(lua_tointeger(L, 2));
+        const auto target = luaL_checkinteger(L, 1);
+        if (!std::in_range<int32_t>(target)) return invalid_preview_argument(L);
+        req.target_ms = static_cast<int32_t>(target);
+        if (!lua_isnoneornil(L, 2)) {
+            if (!lua_isinteger(L, 2) || lua_tointeger(L, 2) < 0) return invalid_preview_argument(L);
+            req.preview_id = static_cast<uint64_t>(lua_tointeger(L, 2));
+        }
     }
     PreviewSeekResult res{};
     if (auto* game = preview_port(L, res)) res = game->execute_preview_transaction(req);
@@ -608,7 +585,9 @@ int lua_game_preview_seek(lua_State* L) {
 int lua_game_cancel_preview(lua_State* L) {
     std::optional<int32_t> restore_ms;
     if (!lua_isnoneornil(L, 1)) {
-        restore_ms = static_cast<int32_t>(luaL_checkinteger(L, 1));
+        const auto target = luaL_checkinteger(L, 1);
+        if (!std::in_range<int32_t>(target)) return invalid_preview_argument(L);
+        restore_ms = static_cast<int32_t>(target);
     }
     PreviewSeekResult res{};
     if (auto* game = preview_port(L, res)) res = game->cancel_preview(restore_ms);
@@ -625,7 +604,7 @@ void register_game(ILuaBindingRegistrar& reg) {
         host->set_event_payload_pusher(idl::LuaEventSlot::FrameTick, [host](lua_State* L, const void* raw) {
             lua_pushnumber(L, static_cast<lua_Number>(raw ? *static_cast<const float*>(raw) : 0.0f));
             auto* gp = gameplay_ports(host).gameplay;
-            push_live_game_state(L, gp ? gp->read_state() : LiveGameplayState{});
+            encode_live_game_state(L, gp ? gp->read_state() : LiveGameplayState{});
         });
         host->set_event_payload_pusher(idl::LuaEventSlot::NoteJudged, [](lua_State* L, const void* raw) {
             const auto* p = static_cast<const NoteJudgedLuaPayload*>(raw);
@@ -634,7 +613,7 @@ void register_game(ILuaBindingRegistrar& reg) {
             lua_pushinteger(L, judge_type);
             lua_pushinteger(L, early_late);
             const GameplayTelemetry empty_stats{};
-            push_telemetry_table(L, (p && p->stats) ? *p->stats : empty_stats);
+            encode_telemetry(L, (p && p->stats) ? *p->stats : empty_stats);
             push_note_judged_event_table(L, judge_type, early_late, p ? p->detail : nullptr);
         });
     }

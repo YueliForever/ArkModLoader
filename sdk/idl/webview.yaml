@@ -269,6 +269,7 @@ lua:
           signature: "(handle: integer, event_name: string, payload?: any) -> boolean, string?"
           doc: "Sends a JSON-encoded event message to a WebView owned by the calling Mod."
           c_equiv: ArkWebViewAPI.post_message
+          dynamic: "The page and mod agree on the JSON message shape."
         - name: reply
           c_fn: lua_webview_reply
           capability: ARK_CAP_PLATFORM_UI
@@ -281,6 +282,7 @@ lua:
           signature: "(handle: integer, req_id: integer, ok: boolean, payload?: any) -> boolean, string?"
           doc: "Resolves or rejects an in-flight window.arkWeb.invoke() Promise on a WebView owned by the calling Mod."
           c_equiv: ArkWebViewAPI.reply
+          dynamic: "The page and mod agree on the JSON message shape."
         - name: set_visible
           c_fn: lua_webview_set_visible
           capability: ARK_CAP_PLATFORM_UI

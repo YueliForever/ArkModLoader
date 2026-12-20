@@ -147,6 +147,782 @@
 | `ark.CAP_COMMUNITY_SERVER` | `integer` |
 | `ark.CAP_ENGINE_REFLECT` | `integer` |
 
+## Lua value types
+
+### `ArkNode`
+
+Borrowed node handle. Zero means invalid. Recheck with ark.ui.is_valid before use and discard on scene exit.
+
+`integer`
+
+### `ArkEventFilter`
+
+
+
+- `scene_name?` (`string`)
+- `node_id?` (`string`)
+- `topic_prefix?` (`string`)
+- `song_id?` (`string`)
+
+### `ArkEventOptions`
+
+A second table enables interception. Signed 32-bit priority defaults to zero.
+
+- `priority?` (`integer`)
+- `filter?` (`ArkEventFilter`)
+
+### `ArkEventResult`
+
+With interception, false cancels default and integers 0..3 are ArkEventResult flags. Nil propagates.
+
+`boolean|0|1|2|3|nil`
+
+### `ArkSceneCallback`
+
+Main/GL callback. The root belongs to the scene. A scene event alone does not confirm a launch.
+
+`fun(scene_name: string, root: ArkNode): ArkEventResult`
+
+### `ArkFrameCallback`
+
+Delta in seconds and a copied snapshot. Registration lasts until instance teardown.
+
+`fun(dt: number, state: ArkFrameState): ArkEventResult`
+
+### `ArkJudgementCallback`
+
+
+
+`fun(judge_type: integer, early_late: integer, stats: ArkEventTelemetry, detail: ArkEventJudgement): ArkEventResult`
+
+### `ArkDispatchOptions`
+
+Unsigned 32-bit hash. Absent or zero disables signature matching.
+
+- `signature_hash?` (`integer`)
+
+### `ArkDispatchHandler`
+
+Synchronous JSON request and one JSON response. Encode opaque identifiers as decimal strings for JS consumers.
+
+`fun(payload: any): any`
+
+### `ArkClockSample`
+
+Copy of the last sample. All *_ms fields are milliseconds. Sequence is local to the clock history.
+
+- `sequence` (`integer`)
+- `monotonic_ms` (`integer`) Process monotonic time, never a wall clock.
+- `chart_ms` (`integer`) Signed chart position including pre-roll.
+- `audio_ms` (`integer`)
+- `audio_origin_ms` (`integer`)
+- `drift_ms` (`integer`)
+- `correction_ms` (`integer`)
+- `rejected` (`boolean`) A rejected observation is not evidence of an applied correction.
+
+### `ArkAvailability`
+
+Diagnostic snapshot only. The domain rechecks the current instance and resource ownership before mutation.
+
+- `supported` (`boolean`)
+- `ready` (`boolean`)
+- `permitted` (`boolean`)
+- `eligible` (`boolean`)
+- `busy` (`boolean`)
+- `reason` (`string`)
+- `retryable` (`boolean`)
+
+### `ArkEligibility`
+
+Scene and chart identifiers are process-local. Busy and permission failures are distinct.
+
+- `active` (`boolean`)
+- `mode` (`string`)
+- `offline_sandbox` (`boolean`)
+- `isolation_ready` (`boolean`)
+- `timeline_ready` (`boolean`)
+- `practice_eligible` (`boolean`)
+- `preview_eligible` (`boolean`)
+- `scene_generation` (`integer`)
+- `chart_revision` (`integer`)
+- `deny_code` (`string`)
+- `deny_reason` (`string`)
+- `capability_version` (`integer`)
+- `preview` (`ArkAvailability`)
+- `practice` (`ArkAvailability`)
+- `no_fail` (`ArkAvailability`)
+
+### `ArkGameState`
+
+
+
+- `active` (`boolean`)
+- `time_ms` (`integer`)
+- `hp` (`number`)
+- `score` (`integer`)
+- `combo` (`integer`)
+- `max_pure` (`integer`)
+- `pure` (`integer`)
+- `far` (`integer`)
+- `lost` (`integer`)
+- `paused` (`boolean`)
+- `finished` (`boolean`)
+
+### `ArkFrameState`
+
+Only paused and finished are guaranteed without a gameplay payload provider.
+
+- `active?` (`boolean`)
+- `time_ms?` (`integer`)
+- `hp?` (`number`)
+- `score?` (`integer`)
+- `combo?` (`integer`)
+- `max_pure?` (`integer`)
+- `pure?` (`integer`)
+- `far?` (`integer`)
+- `lost?` (`integer`)
+- `paused` (`boolean`)
+- `finished` (`boolean`)
+
+### `ArkTelemetry`
+
+Copied counters and timing in milliseconds. Check available before using counters.
+
+- `max_pure` (`integer`)
+- `pure` (`integer`)
+- `far` (`integer`)
+- `lost` (`integer`)
+- `early` (`integer`)
+- `late` (`integer`)
+- `combo` (`integer`)
+- `max_combo` (`integer`)
+- `elapsed_ms` (`number`)
+- `paused` (`boolean`)
+- `timed_hits` (`integer`)
+- `last_delta_ms` (`integer`)
+- `mean_delta_ms` (`number`)
+- `unstable_rate` (`number`)
+- `available` (`boolean`)
+- `run_id` (`integer`)
+- `sequence` (`integer`)
+- `source` (`'unavailable'|'delegate'|'scene'`)
+
+### `ArkEventTelemetry`
+
+Empty without a gameplay payload provider.
+
+- `max_pure?` (`integer`)
+- `pure?` (`integer`)
+- `far?` (`integer`)
+- `lost?` (`integer`)
+- `early?` (`integer`)
+- `late?` (`integer`)
+- `combo?` (`integer`)
+- `max_combo?` (`integer`)
+- `elapsed_ms?` (`number`)
+- `paused?` (`boolean`)
+- `timed_hits?` (`integer`)
+- `last_delta_ms?` (`integer`)
+- `mean_delta_ms?` (`number`)
+- `unstable_rate?` (`number`)
+- `available?` (`boolean`)
+- `run_id?` (`integer`)
+- `sequence?` (`integer`)
+- `source?` (`'unavailable'|'delegate'|'scene'`)
+
+### `ArkNoteJudgement`
+
+
+
+- `note_kind` (`string`)
+- `note_id` (`integer`)
+- `timing_group` (`integer`)
+- `note_time_ms` (`integer`)
+- `note_end_ms` (`integer`)
+- `hit_time_ms` (`integer`)
+- `delta_ms` (`integer`)
+- `has_timing_delta` (`boolean`)
+- `lane` (`number`)
+- `x` (`number`)
+- `y` (`number`)
+- `judge_type` (`integer`)
+- `early_late` (`integer`)
+
+### `ArkEventJudgement`
+
+Empty without a gameplay payload provider.
+
+- `note_kind?` (`string`)
+- `note_id?` (`integer`)
+- `timing_group?` (`integer`)
+- `note_time_ms?` (`integer`)
+- `note_end_ms?` (`integer`)
+- `hit_time_ms?` (`integer`)
+- `delta_ms?` (`integer`)
+- `has_timing_delta?` (`boolean`)
+- `lane?` (`number`)
+- `x?` (`number`)
+- `y?` (`number`)
+- `judge_type?` (`integer`)
+- `early_late?` (`integer`)
+
+### `ArkChartIdentity`
+
+
+
+- `difficulty` (`integer`)
+- `mirror` (`boolean`)
+- `song_id?` (`string`)
+- `bpm_base?` (`number`)
+
+### `ArkGameScene`
+
+
+
+- `root` (`ArkNode`)
+- `hud` (`ArkNode`)
+- `track` (`ArkNode`)
+- `background` (`ArkNode`)
+- `hp_bar` (`ArkNode`)
+- `state` (`ArkGameState`)
+- `chart` (`ArkChartIdentity`)
+
+### `ArkPreviewOptions`
+
+Signed 32-bit target in ms, default zero. Both flags default to true. Positive IDs are process-local.
+
+- `target_ms?` (`integer`)
+- `preview_id?` (`integer`)
+- `scene_generation?` (`integer`)
+- `chart_revision?` (`integer`)
+- `keep_audio_paused?` (`boolean`)
+- `reset_notes?` (`boolean`)
+
+### `ArkPreviewResult`
+
+
+
+- `ok` (`boolean`)
+- `stale_rejected` (`boolean`)
+- `rolled_back` (`boolean`)
+- `audio_paused` (`boolean`)
+- `not_saved_latched` (`boolean`)
+- `preview_id` (`integer`)
+- `settled_ms` (`integer`)
+- `scene_generation` (`integer`)
+- `chart_revision` (`integer`)
+- `error_code` (`string`)
+- `error` (`string`)
+
+### `ArkTimingPolicy`
+
+
+
+- `scale_device_offset` (`boolean`)
+- `smooth_audio_sync` (`boolean`)
+- `sample_interval_ms` (`integer`)
+- `deadband_ms` (`integer`)
+- `max_step_ms` (`integer`)
+- `hard_sync_ms` (`integer`)
+- `reject_drift_ms` (`integer`)
+- `sample_at_unity` (`boolean`)
+
+### `ArkTimingPatch`
+
+Only specified options change. Durations and thresholds are milliseconds.
+
+- `scale_device_offset?` (`boolean`)
+- `smooth_audio_sync?` (`boolean`)
+- `sample_interval_ms?` (`integer`)
+- `deadband_ms?` (`integer`)
+- `max_step_ms?` (`integer`)
+- `hard_sync_ms?` (`integer`)
+- `reject_drift_ms?` (`integer`)
+- `sample_at_unity?` (`boolean`)
+
+### `ArkSandboxOptions`
+
+
+
+- `song_id?` (`string`)
+- `difficulty?` (`integer`)
+- `side?` (`integer`)
+- `track_texture?` (`string`)
+- `background?` (`string`)
+- `title?` (`string`)
+- `artist?` (`string`)
+- `difficulty_text?` (`string`)
+- `jacket?` (`string`)
+- `blank?` (`boolean`)
+- `suppress_finish?` (`boolean`)
+- `frozen_ms?` (`integer`)
+
+### `ArkSegmentOptions`
+
+
+
+- `lead_real_ms?` (`integer`)
+- `freeze_enwiden?` (`boolean`)
+- `suppress_until_start?` (`boolean`)
+- `pause_after?` (`boolean`)
+- `keep_combo?` (`boolean`)
+- `strict_end_ms?` (`integer`)
+
+### `ArkScorePolicy`
+
+Legacy local_only never grants permission to write official scores.
+
+`'not_saved'|'local_only'|'isolated_native'`
+
+### `ArkDestination`
+
+Unknown means no confirmation. Planned is pending or eligible. Written only confirms the named local destination.
+
+`'unknown'|'planned'|'blocked'|'memory_only'|'written'|'failed'|'unchanged'`
+
+### `ArkResultReceipt`
+
+Copied, read-only evidence for one run in this process. Active run plus up to 100 prior runs. Re-query to observe completion.
+
+- `run_id` (`integer`) Opaque 64-bit identifier carried as a Lua integer. Do not round-trip via floating point.
+- `profile_scope` (`integer`) Profile epoch, zero if unknown. Not a user ID.
+- `scene_generation` (`integer`) Gameplay scene generation, independent of song and chart revision.
+- `progress_saved` (`integer`) Count of confirmed progress saves.
+- `progress_failed` (`integer`) Count of failed progress saves, including partial failure.
+- `ended` (`boolean`)
+- `modified` (`boolean`)
+- `isolation_ready` (`boolean`)
+- `custom` (`boolean`)
+- `policy` (`ArkScorePolicy`)
+- `aggregate` (`ArkDestination`) Independent aggregate may be written, failed, memory_only, blocked or unknown.
+- `difficulty` (`integer`) Signed 32-bit rating class, -1 if unknown.
+- `chart_revision` (`integer`) Parsed chart revision, zero if unconfirmed.
+- `first_protection_us` (`integer`) Monotonic process microseconds, zero if protection has not latched.
+- `request_id?` (`integer`) Present only with correlated launch evidence.
+- `catalog_revision?` (`integer`) Confirmed list revision, independent of chart revision.
+- `asset_revision?` (`integer`) Host resource epoch, not a native file version.
+- `song_id` (`string`) Logical song ID.
+- `reason` (`string`) Protection reason or profile_changed or profile_unknown. Empty when unspecified.
+- `generated` (`boolean`) Result claimed once, no evidence of persistence or submission.
+- `not_saved` (`boolean`)
+- `native` (`ArkDestination`) Blocked or unknown. UI display does not confirm a native save.
+- `history` (`ArkDestination`) Recent record in memory, planned, blocked or unknown.
+- `best` (`ArkDestination`) Independent best may also be planned or unchanged.
+- `progress` (`ArkDestination`) Independent progress may be planned, written, unchanged, memory_only, failed, blocked or unknown.
+- `official_sync` (`ArkDestination`) Policy only, blocked, planned or unknown.
+- `submitted` (`ArkDestination`) Unknown without a confirmed remote receipt.
+
+### `ArkNotSavedState`
+
+Current status even when querying an older run. Without isolation only not_saved=false is present.
+
+- `custom_score_policy?` (`string`) Legacy two-way summary. Use receipt.policy for the run or catalog.get_score_isolation_status for current three-way policy.
+- `builders_hooked?` (`integer`)
+- `online_eligible_hooked?` (`boolean`)
+- `normal_submit_hooked?` (`boolean`)
+- `result_submits_hooked?` (`integer`)
+- `http_send_guard_hooked?` (`boolean`)
+- `sqlite_ready?` (`boolean`)
+- `pending_purge_count?` (`integer`)
+- `not_saved` (`boolean`)
+- `session_modified?` (`boolean`)
+- `active_song_id?` (`string`)
+- `online_submit_blocked?` (`boolean`)
+- `cloud_filter_active?` (`boolean`)
+- `reasons?` (`string[]`)
+- `receipt?` (`ArkResultReceipt`) Absent for no matching run, eviction or unavailable isolation. Reading never settles or replays a result.
+
+### `ArkLiveCatalog`
+
+Empty table when unavailable. Revision describes the list, independent of asset and parsed chart epochs.
+
+- `hooks_installed?` (`boolean`)
+- `file_utils_hooked?` (`boolean`)
+- `catalogue_ready?` (`boolean`)
+- `has_active_list_view?` (`boolean`)
+- `active_custom_songs?` (`integer`)
+- `active_custom_packs?` (`integer`)
+- `live_song_count?` (`integer`)
+- `live_pack_count?` (`integer`)
+- `retired_index_bytes?` (`integer`)
+- `collision_count?` (`integer`)
+- `index_swaps?` (`integer`)
+- `revision?` (`integer`)
+- `custom_songs?` (`string[]`)
+- `custom_packs?` (`string[]`)
+- `hidden_packs?` (`string[]`)
+
+### `ArkScoreIsolation`
+
+
+
+- `policy` (`ArkScorePolicy`)
+- `native_isolated_scores_hooked` (`boolean`)
+- `isolated_score_count` (`integer`)
+- `sqlite_ready` (`boolean`)
+- `custom_st3_song_count` (`integer`)
+- `get_score_hooked?` (`boolean`)
+- `get_clear_hooked?` (`boolean`)
+- `save_score_hooked?` (`boolean`)
+- `save_clear_hooked?` (`boolean`)
+
+### `ArkDragCallback`
+
+Design coordinates and deltas. Only false explicitly declines.
+
+`fun(phase: integer, x: number, y: number, dx: number, dy: number): boolean?`
+
+### `ArkModalOptions`
+
+Scene-owned focus. At most 128 allowed nodes. Back key blocked by default.
+
+- `owner?` (`ArkNode`)
+- `block_back_key?` (`boolean`)
+- `allow_nodes?` (`ArkNode[]`)
+- `on_back_key?` (`fun()`)
+
+### `ArkPoint`
+
+
+
+- `x` (`number`)
+- `y` (`number`)
+
+### `ArkSettingCallback`
+
+Main/GL notification, retained until off_change or removal of its owner.
+
+`fun(id: string, option: integer, value: number)`
+
+### `ArkCategory`
+
+
+
+- `id` (`string`)
+- `label` (`string`)
+- `order` (`integer`)
+
+### `ArkSetting`
+
+
+
+- `id` (`string`)
+- `owner_mod_id` (`string`)
+- `category` (`string`)
+- `title` (`string`)
+- `description` (`string`)
+- `type` (`string`)
+- `option` (`integer`)
+- `value` (`number`)
+- `min` (`number`)
+- `max` (`number`)
+- `text` (`string`)
+- `submenu_id` (`string`)
+- `target_submenu_id` (`string`)
+- `is_integer` (`boolean`)
+- `step` (`number`)
+- `requires_restart` (`boolean`)
+- `declarative` (`boolean`)
+- `file_mime` (`string`)
+- `options` (`string[]`)
+
+### `ArkSettingsPage`
+
+
+
+- `hooked?` (`boolean`)
+- `enabled?` (`boolean`)
+- `extra_tabs?` (`integer`)
+
+### `ArkDialogCallback`
+
+Main/GL completion for this instance. A request ID alone does not indicate user confirmation.
+
+`fun(accepted: boolean, text: string, request_id: integer)`
+
+### `ArkDirectoryStats`
+
+
+
+- `file_count` (`integer`)
+- `total_bytes` (`integer`)
+
+### `ArkStorageFile`
+
+Relative path and size in bytes.
+
+- `path` (`string`)
+- `size` (`integer`)
+- `is_dir` (`boolean`)
+
+### `ArkActiveScene`
+
+Primary scene snapshot or a live custom proxy. A retired proxy loses its root. No launch confirmation.
+
+- `name` (`string`)
+- `custom` (`boolean`)
+- `valid` (`boolean`)
+- `root?` (`ArkNode`)
+
+### `ArkAudioRate`
+
+Requested and applied multipliers can differ. Check fallback_active and diagnostic_code.
+
+- `requested_rate` (`number`)
+- `applied_rate` (`number`)
+- `source_rate` (`number`)
+- `source_override` (`boolean`)
+- `pitch_dsp_stages` (`integer`)
+- `pitch_preserve` (`boolean`)
+- `fallback_active` (`boolean`)
+- `diagnostic_code` (`string`)
+
+### `ArkWaveSource`
+
+Supply a logical song ID or a resolvable path. Difficulty defaults to -1.
+
+- `song_id?` (`string`)
+- `difficulty?` (`integer`)
+- `path?` (`string`)
+
+### `ArkWaveOptions`
+
+256 bins clamped to 16..4096. Default window starts at 0 ms and ends at -1 (entire source).
+
+- `bins?` (`integer`)
+- `start_ms?` (`integer`)
+- `end_ms?` (`integer`)
+- `mode?` (`'peak'|'rms'`)
+
+### `ArkWaveResult`
+
+
+
+- `ok` (`boolean`)
+- `duration_ms?` (`integer`)
+- `sample_rate?` (`integer`)
+- `channels?` (`integer`)
+- `cache_hit?` (`boolean`)
+- `bins` (`number[]`)
+- `error?` (`string`)
+
+### `ArkWaveCallback`
+
+Main-thread completion for a live owner. Discard stale requests when changing songs.
+
+`fun(result: ArkWaveResult)`
+
+### `ArkSongSelection`
+
+Copied model, not launch evidence. No service yields active=false, empty IDs and difficulty=2. No revision or sequence is exported here.
+
+- `active` (`boolean`)
+- `song_id` (`string`) Logical ID, never a visible row index.
+- `pack_id` (`string`)
+- `difficulty` (`integer`) Rating class 0..4. Check active and song_id before interpreting it.
+- `partner_id` (`integer`)
+- `native_ui_hidden` (`boolean`)
+
+### `ArkSongFilter`
+
+Side and difficulty use -1 for any. Rating bounds default to 0 and 99.
+
+- `pack_id` (`string`)
+- `query` (`string`)
+- `side` (`integer`)
+- `min_rating` (`integer`)
+- `max_rating` (`integer`)
+- `difficulty` (`integer`)
+- `custom_only` (`boolean`)
+- `cleared_only` (`boolean`)
+- `uncleared_only` (`boolean`)
+
+### `ArkSongFilterOptions`
+
+Omitted fields use new filter defaults. Invalid integer fields are ignored.
+
+- `pack_id?` (`string`)
+- `query?` (`string`)
+- `side?` (`integer`)
+- `min_rating?` (`integer`)
+- `max_rating?` (`integer`)
+- `difficulty?` (`integer`)
+- `custom_only?` (`boolean`)
+- `cleared_only?` (`boolean`)
+- `uncleared_only?` (`boolean`)
+
+### `ArkSongSortKey`
+
+
+
+`'default'|'title'|'artist'|'rating'|'date'|'score'|'clear_lamp'`
+
+### `ArkSongSort`
+
+
+
+- `key` (`ArkSongSortKey`)
+- `ascending` (`boolean`)
+
+### `ArkDisplayOverride`
+
+
+
+- `title?` (`string`)
+- `artist?` (`string`)
+- `difficulty_text?` (`string`)
+- `jacket?` (`string`)
+
+### `ArkVisibleSong`
+
+
+
+- `id` (`string`)
+- `title_localized` (`table<string, string>`)
+- `artist` (`string`)
+- `bpm` (`string`)
+- `bpm_base` (`number`)
+- `pack_id` (`string`)
+- `side` (`integer`)
+- `bg` (`string`)
+- `bg_inverse` (`string`)
+- `source_localized` (`table<string, string>`)
+- `remote_dl` (`boolean`)
+- `world_unlock` (`boolean`)
+- `byd_local_unlock` (`boolean`)
+- `no_stream` (`boolean`)
+- `date` (`integer`)
+- `version` (`string`)
+- `audio_preview` (`integer`)
+- `audio_preview_end` (`integer`)
+- `is_custom` (`boolean`)
+- `difficulties` (`ArkSongDifficulty[]`)
+- `display_title` (`string`)
+- `display_artist` (`string`)
+- `display_jacket` (`string`)
+- `best_score` (`integer`)
+- `best_lamp` (`string`)
+- `best_grade` (`string`)
+- `play_count` (`integer`)
+- `unlocked` (`boolean`)
+- `lock_hint` (`string`)
+- `title` (`string`)
+
+### `ArkSongDifficulty`
+
+
+
+- `rating_class` (`integer`)
+- `chart_designer` (`string`)
+- `jacket_designer` (`string`)
+- `rating` (`integer`)
+- `rating_plus` (`boolean`)
+- `jacket_override` (`boolean`)
+- `audio_override` (`boolean`)
+- `title_override` (`string`)
+- `bpm_override` (`string`)
+- `bg` (`string`)
+- `bg_inverse` (`string`)
+- `title_localized` (`table<string, string>`)
+- `artist` (`string`)
+- `jacket_night` (`string`)
+- `date` (`integer`)
+- `version` (`string`)
+- `hidden_until` (`string`)
+- `rating_class_alias?` (`integer`)
+
+### `ArkVisiblePack`
+
+
+
+- `id` (`string`)
+- `name_localized` (`table<string, string>`)
+- `description_localized` (`table<string, string>`)
+- `pack_parent` (`string`)
+- `section` (`string`)
+- `img` (`string`)
+- `cutout_pack_image` (`boolean`)
+- `is_extend_pack` (`boolean`)
+- `plus_character` (`integer`)
+- `custom_category` (`string`)
+- `custom_banner` (`boolean`)
+- `is_custom` (`boolean`)
+- `song_ids` (`string[]`)
+- `visible_song_count` (`integer`)
+- `cleared_song_count` (`integer`)
+- `name` (`string`)
+
+### `ArkSelectionCallback`
+
+Main/GL model notification. Owned by the registering instance. No public per-token unsubscribe for this entry.
+
+`fun(selection: ArkSongSelection)`
+
+### `ArkLaunchOptions`
+
+Mode defaults to 0. Gameplay overrides also require offline eligibility and timeline_control.
+
+- `game_mode?` (`integer`)
+- `partner_id?` (`integer`)
+- `side?` (`integer`)
+- `scroll_speed?` (`number`)
+- `aff_override?` (`string`)
+- `track_texture?` (`string`)
+- `background?` (`string`)
+- `title?` (`string`)
+- `artist?` (`string`)
+- `difficulty_text?` (`string`)
+- `jacket?` (`string`)
+
+### `ArkLaunchRequest`
+
+
+
+- `song_id` (`string`)
+- `difficulty` (`integer`)
+- `game_mode` (`integer`)
+- `programmatic` (`boolean`)
+- `partner_id` (`integer`)
+- `has_aff_override` (`boolean`)
+- `scroll_speed` (`number`)
+
+### `ArkLastLaunch`
+
+Default-initialized record if unavailable. Does not provide a run ID or final outcome.
+
+- `song_id` (`string`)
+- `difficulty` (`integer`)
+- `game_mode` (`integer`)
+- `programmatic` (`boolean`)
+- `partner_id` (`integer`)
+- `has_aff_override` (`boolean`)
+- `scroll_speed` (`number`)
+
+### `ArkPlayResult`
+
+Generated play result, without confirmation of saving or delivery.
+
+- `song_id` (`string`)
+- `difficulty` (`integer`)
+- `score` (`integer`)
+- `hp` (`number`)
+- `combo` (`integer`)
+- `max_pure` (`integer`)
+- `pure` (`integer`)
+- `far` (`integer`)
+- `lost` (`integer`)
+- `cleared` (`boolean`)
+- `track_lost` (`boolean`)
+
+### `ArkIntro`
+
+
+
+- `layer` (`string`)
+- `root` (`ArkNode`)
+- `song_id` (`string`)
+- `difficulty` (`integer`)
+
 ## `ark`
 
 Core ArkModLoader runtime info, logging, and constants *(since `0.1`)*
@@ -185,29 +961,29 @@ FMOD BGM/SFX playback, rate control, and SFX resolvers *(since `0.1`)*
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.audio.is_ready` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.audio.play_sfx` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | `ArkGameplayAPI.play_sfx` |  |
-| `ark.audio.play_sfx_file` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.audio.stop_sfx_file` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.audio.preload_sfx_file` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.audio.set_sfx_volume` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.audio.load_bgm` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.audio.play_bgm` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.audio.unload_bgm` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.audio.set_bgm_volume` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.audio.set_bgm_paused` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.audio.get_bgm_position` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.audio.set_bgm_position` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.audio.set_rate` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.audio.get_length_ms` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.audio.get_song_length_ms` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.audio.add_sfx_resolver` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.audio.remove_sfx_resolver` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.audio.has_sfx_hook` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
+| `ark.audio.is_ready` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - | `() -> boolean` — True if the native backend or provider is ready. False without a service. Read-only, no automatic gate. |
+| `ark.audio.play_sfx` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | `ArkGameplayAPI.play_sfx` | `(id?: integer) -> boolean` — Defaults id=13. |
+| `ark.audio.play_sfx_file` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - | `(path: string, loop?: boolean, volume?: number) -> boolean` |
+| `ark.audio.stop_sfx_file` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - | `(path: string) -> boolean` |
+| `ark.audio.preload_sfx_file` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - | `(path: string) -> boolean` |
+| `ark.audio.set_sfx_volume` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - | `(path: string, volume: number) -> boolean` |
+| `ark.audio.load_bgm` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - | `(path: string, channel?: integer) -> boolean` — Defaults channel=0. |
+| `ark.audio.play_bgm` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - | `(loop?: boolean, start_ms?: integer, channel?: integer) -> boolean` — Defaults loop=true, start_ms=0, channel=0. |
+| `ark.audio.unload_bgm` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - | `(channel?: integer) -> boolean` — Defaults channel=0. |
+| `ark.audio.set_bgm_volume` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - | `(volume: number, channel?: integer) -> boolean` — Defaults channel=0. |
+| `ark.audio.set_bgm_paused` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - | `(paused: boolean, channel?: integer) -> boolean` — Defaults channel=0. |
+| `ark.audio.get_bgm_position` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - | `(channel?: integer) -> integer` — Channel defaults to 0. Position in milliseconds, zero also represents missing service. — Defaults channel=0. |
+| `ark.audio.set_bgm_position` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - | `(position_ms: integer, channel?: integer) -> boolean` — Defaults channel=0. |
+| `ark.audio.set_rate` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - | `(rate: number) -> boolean` — Active BGM only. Requires audio_control, rechecked before mutation. Not a chart rate setter. |
+| `ark.audio.get_length_ms` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - | `(song_id?: string) -> integer` — Active BGM without ID or loaded custom song with ID. Zero when unavailable. |
+| `ark.audio.get_song_length_ms` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - | `(song_id?: string) -> integer` — Same source selection and millisecond fallback as get_length_ms. |
+| `ark.audio.add_sfx_resolver` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - | `(callback: fun(path: string): string?, priority?: integer) -> integer` |
+| `ark.audio.remove_sfx_resolver` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - | `(token: integer) -> boolean` |
+| `ark.audio.has_sfx_hook` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - | `() -> boolean` |
 | `ark.audio.set_pitch_preserve` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `1.1` | - | `(enabled: boolean) -> boolean` — Enable or disable FMOD PitchShift DSP pitch preservation (auto-cascades dual DSP below 0.5x and above 2.0x up to 2.50x) |
 | `ark.audio.is_pitch_preserve` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `1.1` | - | `() -> boolean` — Return whether pitch preservation is currently enabled |
-| `ark.audio.get_rate_status` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `2.3` | - | `() -> table` — Return requested and applied timeline rates, source_override, source_rate (source ms per media ms), PitchShift stages and fallback diagnostics |
-| `ark.audio.extract_waveform` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `1.1` | - | `(source: table, opts?: table, callback: fun(res: table)) -> integer?, string?` — Asynchronously extract normalized peak/RMS audio waveform envelope on a background worker with LRU caching |
+| `ark.audio.get_rate_status` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `2.3` | - | `() -> ArkAudioRate` — Return requested and applied timeline rates, source_override, source_rate (source ms per media ms), PitchShift stages and fallback diagnostics |
+| `ark.audio.extract_waveform` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `1.1` | - | `(source: ArkWaveSource, opts: ArkWaveOptions\|nil, callback: ArkWaveCallback) -> integer?, string?` — Returns a request ID on acceptance or nil and an error. No public cancel method. Owner teardown invalidates delivery. — Overload fun(source: ArkWaveSource, callback: ArkWaveCallback): integer?, string? |
 | `ark.audio.set_bgm_source_override` | `experimental` | `offline` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `1.1` | `ArkRuntimeServicesAPI.audio_set_bgm_source_override` | `(song_id: string, difficulty: integer, rate: number, host_audio_path?: string) -> boolean` — Register or clear a pre-rendered local BGM asset on the original source timeline for a song, difficulty, and playback rate |
 | `ark.audio.acquire_bgm_control` | `stable` | `standard` | - | `main_gl` | `3.2` | - | `() -> boolean` — Acquire exclusive BGM control, suppressing native menu/song-select BGM overlaps until released |
 | `ark.audio.release_bgm_control` | `stable` | `standard` | - | `main_gl` | `3.2` | - | `() -> boolean` — Release exclusive BGM control held by the calling mod |
@@ -235,7 +1011,7 @@ Song/pack catalog lookup and hot registration *(since `0.1`)*
 | `ark.catalog.list_custom_categories` | `stable` | `standard` | - | `main_gl` | `2.2` | - | `() -> table[]` — List all defined custom categories sorted by order and id |
 | `ark.catalog.set_custom_score_policy` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
 | `ark.catalog.get_custom_score_policy` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.catalog.get_score_isolation_status` | `stable` | `standard` | - | `main_gl` | `3.2.1` | - | `() -> table` — Inspect native ScoreManager isolated-score hook status, active policy, and st3 custom-row diagnostics |
+| `ark.catalog.get_score_isolation_status` | `stable` | `standard` | - | `main_gl` | `3.2.1` | - | `() -> ArkScoreIsolation` — Inspect native ScoreManager isolated-score hook status, active policy, and st3 custom-row diagnostics |
 | `ark.catalog.purge_custom_scores` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
 | `ark.catalog.hot_register_pack` | `stable` | `standard` | - | `main_gl` | `0.1` | `ArkLiveCatalogAPI.hot_register_pack` |  |
 | `ark.catalog.hot_unregister_pack` | `stable` | `standard` | - | `main_gl` | `2.2` | `ArkLiveCatalogAPI.hot_unregister_pack` | `(pack_id: string, opts?: table) -> boolean, string?` — Hot-unregister a mod-owned custom pack (optionally cascading its custom songs) |
@@ -263,7 +1039,7 @@ Song/pack catalog lookup and hot registration *(since `0.1`)*
 | `ark.catalog.unregister_custom_cell_update` | `experimental` | `standard` | - | `main_gl` | `0.1` | - |  |
 | `ark.catalog.on_collision_notice` | `experimental` | `standard` | - | `main_gl` | `0.1` | `ArkLiveCatalogAPI.on_collision_notice` |  |
 | `ark.catalog.unregister_collision_notice` | `experimental` | `standard` | - | `main_gl` | `0.1` | `ArkLiveCatalogAPI.unregister_collision_notice` |  |
-| `ark.catalog.live_status` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
+| `ark.catalog.live_status` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `() -> ArkLiveCatalog` |
 | `ark.catalog.set_pack_order` | `stable` | `standard` | - | `main_gl` | `3.2` | - | `(pack_ids: string[]) -> boolean, string?` — Reorder the live native Arcaea pack list to match a custom pack ID sequence |
 | `ark.catalog.get_pack_order` | `stable` | `standard` | - | `main_gl` | `3.2` | - | `() -> string[]` — Return the currently active custom pack ID order override |
 | `ark.catalog.get_difficulty_unlocks` | `stable` | `standard` | - | `main_gl` | `3.2` | - | `(song_id: string) -> table` — Query live native per-difficulty unlock state (0..4) for a song via SongDifficulty::isUnlocked |
@@ -300,6 +1076,8 @@ Custom chart registration and offline isolation *(since `0.1`)*
 
 First-party launch diagnostics, crash log export & resumable HTTPS report uploader *(since `1.2`)*
 
+Requires the optional extension/diagnostics provider. Check the namespace before use. Captured functions return nil and an error after unload. Resolve again after reload.
+
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
 | `ark.diagnostics.status` | `stable` | `standard` | - | `any` | `1.2` | `ArkDiagnosticsAPI.get_status` | `ark.diagnostics.status() -> table` — Returns current diagnostics session, crash detection, pending queue count, and upload state. |
@@ -318,8 +1096,8 @@ Synchronous JSON request and response between Mods *(since `2.1`)*
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.dispatch.register` | `stable` | `standard` | - | `main_gl` | `2.1` | `ArkDispatchAPI.register_handler` | `(channel: string, handler: function, opts?: table) -> boolean` |
-| `ark.dispatch.call` | `stable` | `standard` | - | `main_gl` | `2.1` | `ArkDispatchAPI.call` | `(channel: string, payload: any, opts?: table) -> any, string?` |
+| `ark.dispatch.register` | `stable` | `standard` | - | `main_gl` | `2.1` | `ArkDispatchAPI.register_handler` | `(channel: string, handler: ArkDispatchHandler, opts?: ArkDispatchOptions) -> boolean` — Channel owners choose the JSON schema. The handler is retained until owner teardown. |
+| `ark.dispatch.call` | `stable` | `standard` | - | `main_gl` | `2.1` | `ArkDispatchAPI.call` | `(channel: string, payload: any, opts?: ArkDispatchOptions) -> any, string?` — Channel-specific JSON values. Success returns one value, including nil for null. Failure returns nil and a code. |
 
 ## `ark.events`
 
@@ -327,12 +1105,12 @@ Lifecycle, scene, note judgement, and per-frame event hooks *(since `0.1`)*
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.events.on_note_judged` | `stable` | `standard` | - | `main_gl` | `0.1` | `ArkGameplayAPI.subscribe_note_judged` |  |
-| `ark.events.on_gl_ready` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.events.on_scene_init` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.events.on_scene_enter` | `stable` | `standard` | - | `main_gl` | `0.1` | `ArkHostLifecycleAPI.subscribe_scene_enter` |  |
-| `ark.events.on_scene_exit` | `stable` | `standard` | - | `main_gl` | `0.1` | `ArkHostLifecycleAPI.subscribe_scene_exit` |  |
-| `ark.events.on_frame` | `stable` | `standard` | - | `main_gl` | `0.1` | `ArkHostLifecycleAPI.subscribe_frame_tick` |  |
+| `ark.events.on_note_judged` | `stable` | `standard` | - | `main_gl` | `0.1` | `ArkGameplayAPI.subscribe_note_judged` | `(callback: ArkJudgementCallback, options?: ArkEventOptions) -> void` — Registers an instance-owned callback. No token or return values. With options, callback flags control propagation. |
+| `ark.events.on_gl_ready` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(callback: fun(): ArkEventResult, options?: ArkEventOptions) -> void` — Registers an instance-owned callback. No token or return values. With options, callback flags control propagation. |
+| `ark.events.on_scene_init` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(callback: ArkSceneCallback, options?: ArkEventOptions) -> void` — Registers an instance-owned callback. No token or return values. With options, callback flags control propagation. |
+| `ark.events.on_scene_enter` | `stable` | `standard` | - | `main_gl` | `0.1` | `ArkHostLifecycleAPI.subscribe_scene_enter` | `(callback: ArkSceneCallback, options?: ArkEventOptions) -> void` — Registers an instance-owned callback. No token or return values. With options, callback flags control propagation. |
+| `ark.events.on_scene_exit` | `stable` | `standard` | - | `main_gl` | `0.1` | `ArkHostLifecycleAPI.subscribe_scene_exit` | `(callback: ArkSceneCallback, options?: ArkEventOptions) -> void` — Registers an instance-owned callback. No token or return values. With options, callback flags control propagation. |
+| `ark.events.on_frame` | `stable` | `standard` | - | `main_gl` | `0.1` | `ArkHostLifecycleAPI.subscribe_frame_tick` | `(callback: ArkFrameCallback, options?: ArkEventOptions) -> void` — Registers an instance-owned callback. No token or return values. With options, callback flags control propagation. |
 
 ## `ark.fx`
 
@@ -361,13 +1139,13 @@ Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks *(since `0.
 | `ark.game.is_active` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
 | `ark.game.get_time_ms` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
 | `ark.game.get_hp` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.get_state` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGameplayAPI.get_gameplay_snapshot` |  |
+| `ark.game.get_state` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGameplayAPI.get_gameplay_snapshot` | `() -> ArkGameState` |
 | `ark.game.set_hp` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
 | `ark.game.add_hp` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
 | `ark.game.end_game` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.set_not_saved` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.get_not_saved_state` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.get_ui_layer` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
+| `ark.game.set_not_saved` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(enabled: boolean) -> boolean` — Cannot release already latched run protection. |
+| `ark.game.get_not_saved_state` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(run_id?: integer) -> ArkNotSavedState` — Read-only. No automatic capability gate. Absent, zero and non-integer values select the current run. An unknown integer omits receipt. Top-level fields always describe current state. |
+| `ark.game.get_ui_layer` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `() -> integer` — Borrowed handle, zero if unavailable. |
 | `ark.game.get_hp_bar` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
 | `ark.game.get_track_layer` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
 | `ark.game.get_track_camera_mask` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
@@ -382,7 +1160,7 @@ Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks *(since `0.
 | `ark.game.read_track_touches` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGeometryAPI.read_track_touches` |  |
 | `ark.game.project_world_to_screen` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGeometryAPI.project_world_to_screen` |  |
 | `ark.game.get_active_notes` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.get_scene` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
+| `ark.game.get_scene` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(root?: ArkNode) -> ArkGameScene?` — Nil for an absent scene or mismatched root. |
 | `ark.game.draw_hitboxes` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
 | `ark.game.seek` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGameplayAPI.seek_to_ms` |  |
 | `ark.game.set_time_frozen` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
@@ -390,9 +1168,9 @@ Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks *(since `0.
 | `ark.game.set_finish_suppressed` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
 | `ark.game.is_finish_suppressed` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
 | `ark.game.set_blank_sandbox` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.is_blank_sandbox` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
+| `ark.game.is_blank_sandbox` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `() -> boolean` |
 | `ark.game.exit_sandbox` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.spawn_sandbox` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
+| `ark.game.spawn_sandbox` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(options?: ArkSandboxOptions) -> boolean, string?` |
 | `ark.game.has_pending_sandbox` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
 | `ark.game.set_side` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
 | `ark.game.set_background` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
@@ -410,31 +1188,31 @@ Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks *(since `0.
 | `ark.game.set_scroll_speed` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
 | `ark.game.set_bpm_base` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
 | `ark.game.has_hot_rebuild` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.timeline_ready` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.get_telemetry` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.set_clock_rate` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.get_clock_rate` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.set_preserve_scroll_speed` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.get_preserve_scroll_speed` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.get_chart_time_ms` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.set_note_hide_before_ms` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.seek_to` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.restart_at` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.is_relaunching` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.prepare_segment` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `1.1` | `ArkGameplayAPI.prepare_segment` | `(start_ms: integer, opts?: table) -> boolean` — Prepare a practice segment with real-time wall-clock lead-in, 6K enwiden freeze, in-place pre-A suppression, and optional strict_end_ms B cutoff |
-| `ark.game.set_timing_policy` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `1.1` | `ArkGameplayAPI.set_timing_policy` | `(opts: table) -> boolean` — Patch clock policy: sample_interval_ms (-1 auto, 0 every tick), deadband_ms, max_step_ms, hard_sync_ms, reject_drift_ms (0 disabled), sample_at_unity (read-only at 1x), scale_device_offset and smooth_audio_sync. |
+| `ark.game.timeline_ready` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `() -> boolean` — Timing availability only. Does not acquire control. |
+| `ark.game.get_telemetry` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `() -> ArkTelemetry` |
+| `ark.game.set_clock_rate` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(rate: number) -> boolean` — Finite rates clamp to 0.25 through 2.50. Bad argument types raise. Missing service, denial or joint control conflict returns false. |
+| `ark.game.get_clock_rate` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `() -> number` — Logical chart multiplier, 1.0 without timing. Audio fallback can limit the effective rate. |
+| `ark.game.set_preserve_scroll_speed` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(enabled: boolean) -> boolean` |
+| `ark.game.get_preserve_scroll_speed` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `() -> boolean` |
+| `ark.game.get_chart_time_ms` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `() -> integer` — Chart milliseconds from timing or gameplay, zero if neither exists. |
+| `ark.game.set_note_hide_before_ms` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(cutoff_ms?: integer) -> boolean` — Signed 32-bit chart ms. Omit to clear the lower cutoff. — Defaults cutoff_ms=INT32_MIN. |
+| `ark.game.seek_to` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(target_ms: integer, with_audio?: boolean) -> boolean` — Signed 32-bit chart ms. Audio synchronization defaults to true. — Defaults with_audio=true. |
+| `ark.game.restart_at` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(target_ms: integer) -> boolean` — Signed 32-bit chart ms. Acceptance is not confirmation of a new scene. |
+| `ark.game.is_relaunching` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `() -> boolean` — Polling state cannot confirm successful entry. |
+| `ark.game.prepare_segment` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `1.1` | `ArkGameplayAPI.prepare_segment` | `(start_ms: integer, opts?: ArkSegmentOptions) -> boolean` — Prepare a practice segment with real-time wall-clock lead-in, 6K enwiden freeze, in-place pre-A suppression, and optional strict_end_ms B cutoff |
+| `ark.game.set_timing_policy` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `1.1` | `ArkGameplayAPI.set_timing_policy` | `(opts: ArkTimingPatch) -> boolean` — Patch clock policy: sample_interval_ms (-1 auto, 0 every tick), deadband_ms, max_step_ms, hard_sync_ms, reject_drift_ms (0 disabled), sample_at_unity (read-only at 1x), scale_device_offset and smooth_audio_sync. |
 | `ark.game.set_no_fail` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.2` | `ArkGameplayAPI.set_no_fail` | `(enabled: boolean) -> boolean` — Override the active offline game's native No-Fail flag or restore its original value |
 | `ark.game.is_no_fail` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.2` | `ArkGameplayAPI.is_no_fail` | `() -> boolean` — Read the active offline game's native No-Fail flag |
 | `ark.game.quit_to_song_select` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.2` | `ArkGameplayAPI.quit_to_song_select` | `() -> boolean` — Exit an active offline game through the native quit route and latch NOT SAVED |
 | `ark.game.set_judgement_suppressed` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.2` | `ArkGameplayAPI.set_judgement_suppressed` | `(enabled: boolean, opts?: table) -> boolean` — Independently suppress judgement settlement, visual feedback, and hit sounds in an offline session |
-| `ark.game.get_clock_sample` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `1.3` | - | `() -> table?` — Read the last cached audio clock observation without polling. Reports sequence, monotonic_ms, chart_ms, audio_ms, audio_origin_ms, drift_ms, correction_ms and rejected. Nil until sampled or after reset. |
-| `ark.game.get_timing_policy` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `1.1` | - | `() -> table` — Query the active GameplayTimingService offset scaling and smooth audio sync policy |
-| `ark.game.set_note_hide_after_ms` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.3` | - | `(cutoff_ms?: integer) -> boolean` — Set or clear optional strict B upper-bound cutoff so notes and judgements strictly after B are suppressed |
+| `ark.game.get_clock_sample` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `1.3` | - | `() -> ArkClockSample?` — Read the last cached audio clock observation without polling. Reports sequence, monotonic_ms, chart_ms, audio_ms, audio_origin_ms, drift_ms, correction_ms and rejected. Nil until sampled or after reset. |
+| `ark.game.get_timing_policy` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `1.1` | - | `() -> ArkTimingPolicy` — Query the active GameplayTimingService offset scaling and smooth audio sync policy |
+| `ark.game.set_note_hide_after_ms` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.3` | - | `(cutoff_ms?: integer) -> boolean` — Signed 32-bit chart ms. Omit to clear the upper cutoff. — Defaults cutoff_ms=INT32_MAX. |
 | `ark.game.get_note_hide_after_ms` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.3` | - | `() -> integer` — Return the active strict B upper-bound cutoff timestamp in milliseconds (INT32_MAX when disabled) |
 | `ark.game.get_scene_generation` | `stable` | `standard` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.3` | - | `() -> integer` — Return the monotonic GameScene generation counter incremented on each scene attach |
-| `ark.game.get_eligibility` | `stable` | `standard` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.3` | `ArkGameplayAPI.get_eligibility` | `() -> table` — Read session eligibility and capability_version. The preview, practice and no_fail records report supported, ready, permitted, eligible, busy, reason and retryable for this caller. Writes check again. |
-| `ark.game.preview_seek` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.3` | `ArkGameplayAPI.execute_preview_transaction` | `(req: table\|integer) -> table` — Execute a confirmable paused preview seek transaction with stale-ID rejection, atomic rollback, and irreversible NOT SAVED latch |
-| `ark.game.cancel_preview` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.3` | `ArkGameplayAPI.cancel_preview` | `(restore_ms?: integer) -> table` — Cancel an active preview session, restoring timeline to the original anchor while keeping BGM paused and NOT SAVED latched |
+| `ark.game.get_eligibility` | `stable` | `standard` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.3` | `ArkGameplayAPI.get_eligibility` | `() -> ArkEligibility` — Read session eligibility and capability_version. The preview, practice and no_fail records report supported, ready, permitted, eligible, busy, reason and retryable for this caller. Writes check again. |
+| `ark.game.preview_seek` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.3` | `ArkGameplayAPI.execute_preview_transaction` | `(req: ArkPreviewOptions\|integer, preview_id?: integer) -> ArkPreviewResult` — Execute a confirmable paused preview seek transaction with stale-ID rejection, atomic rollback, and irreversible NOT SAVED latch |
+| `ark.game.cancel_preview` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.3` | `ArkGameplayAPI.cancel_preview` | `(restore_ms?: integer) -> ArkPreviewResult` — Cancel an active preview session, restoring timeline to the original anchor while keeping BGM paused and NOT SAVED latched |
 
 ## `ark.gfx`
 
@@ -556,7 +1334,7 @@ Capability-gated 127.0.0.1 loopback TCP/WebSocket IPC bridge *(since `0.2`)*
 | `ark.ipc.protocol_version` | `experimental` | `privileged` | `ARK_CAP_LOCAL_IPC` | `any` | `1.0` | - | `() -> string` — Return active IPC JSON-RPC 2.0 protocol version ('1.0') |
 | `ark.ipc.register_rpc` | `experimental` | `privileged` | `ARK_CAP_LOCAL_IPC` | `main_gl` | `1.0` | - | `(method: string, handler: function) -> boolean, string?` — Register a mod-scoped custom JSON-RPC 2.0 method handler on the loopback IPC router |
 | `ark.ipc.unregister_rpc` | `experimental` | `privileged` | `ARK_CAP_LOCAL_IPC` | `main_gl` | `1.0` | - | `(method: string) -> boolean` — Unregister a previously registered custom JSON-RPC 2.0 method owned by the calling mod |
-| `ark.ipc.notify` | `experimental` | `privileged` | `ARK_CAP_LOCAL_IPC` | `main_gl` | `1.0` | - | `(method: string, params?: any, client_id?: integer) -> integer` — Send a JSON-RPC 2.0 notification to a specific client or broadcast to all connected clients |
+| `ark.ipc.notify` | `experimental` | `privileged` | `ARK_CAP_LOCAL_IPC` | `main_gl` | `1.0` | - | `(method: string, params?: any, client_id?: integer) -> integer` — Send a JSON-RPC 2.0 notification to a specific client or broadcast to all connected clients — The RPC method defines its serialized payload. |
 | `ark.ipc.pairing_info` | `experimental` | `privileged` | - | `main_gl` | `1.1` | - | `() -> table?, string?` — Return active IPC session pairing token, file path, developer mode, and authorized mod scopes (restricted to ark.mod_manager or server owner) |
 | `ark.ipc.rotate_token` | `experimental` | `privileged` | - | `main_gl` | `1.1` | - | `() -> string?, string?` — Rotate the random IPC session pairing token and revoke all existing paired sessions (restricted to ark.mod_manager or server owner) |
 | `ark.ipc.set_developer_mode` | `experimental` | `privileged` | - | `main_gl` | `1.1` | - | `(enabled: boolean) -> boolean, string?` — Explicitly enable or disable IPC developer mode gating ark.eval and dap.* (restricted to ark.mod_manager or server owner) |
@@ -573,13 +1351,15 @@ Safe bounded JSON encoder and decoder *(since `0.6`)*
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.json.decode` | `stable` | `standard` | - | `any` | `0.6` | - | `(json_text: string) -> any, string?` — Parse a JSON string (up to 16 MiB) into Lua values |
-| `ark.json.decode_lenient` | `stable` | `standard` | - | `any` | `1.3` | - | `(json_text: string, opts?: table) -> any, table\|string?` — Parse a JSON string (up to 16 MiB) tolerating BOM, C/JS comments, trailing commas, and optional array item salvaging |
-| `ark.json.encode` | `stable` | `standard` | - | `any` | `0.6` | - | `(value: any) -> string?, string?` — Serialize a JSON-compatible Lua value to a JSON string |
+| `ark.json.decode` | `stable` | `standard` | - | `any` | `0.6` | - | `(json_text: string) -> any, string?` — Parse a JSON string (up to 16 MiB) into Lua values — The JSON document determines the value shape. |
+| `ark.json.decode_lenient` | `stable` | `standard` | - | `any` | `1.3` | - | `(json_text: string, opts?: table) -> any, table\|string?` — Parse a JSON string (up to 16 MiB) tolerating BOM, C/JS comments, trailing commas, and optional array item salvaging — The JSON document determines the value shape. |
+| `ark.json.encode` | `stable` | `standard` | - | `any` | `0.6` | - | `(value: any) -> string?, string?` — Serialize a JSON-compatible Lua value to a JSON string — The JSON document determines the value shape. |
 
 ## `ark.live_art`
 
 Dynamic Live-Art sprites, flipbooks, and Sprite3D backends *(since `0.6`)*
+
+Requires the optional extension/live_art provider. Check the namespace before use. Captured functions return nil and an error after unload. Resolve again after reload.
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
@@ -643,6 +1423,8 @@ Built-in Mod Manager control, single-mod reload, and diagnostics *(since `0.1`)*
 ## `ark.modes`
 
 Custom courses and composable gameplay modifiers *(since `0.6`)*
+
+Requires the optional extension/modes provider. Check the namespace before use. Captured functions return nil and an error after unload. Resolve again after reload.
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
@@ -725,8 +1507,8 @@ Controlled managed/native object handle lifecycle (create, get/set field, constr
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
 | `ark.object.create` | `stable` | `standard` | - | `main_gl` | `1.3` | - | `(kind: string, opts?: table) -> integer?, string?` — Create a managed draft object handle (song, pack, aff, or unlock_rule) from fields or Unified IR without raw pointers. |
-| `ark.object.get_field` | `stable` | `standard` | - | `main_gl` | `1.3` | - | `(handle: integer, path: string\|string[]) -> any?, string?` — Read a field or nested path from a valid managed object handle, honoring registered field defaults. |
-| `ark.object.set_field` | `stable` | `standard` | - | `main_gl` | `1.3` | - | `(handle: integer, path: string\|string[], value: any) -> boolean, string?` — Write a validated field value on a caller-owned draft/constructed object handle (published handles are read-only). |
+| `ark.object.get_field` | `stable` | `standard` | - | `main_gl` | `1.3` | - | `(handle: integer, path: string\|string[]) -> any?, string?` — Read a field or nested path from a valid managed object handle, honoring registered field defaults. — The caller selects the field path and its JSON value. |
+| `ark.object.set_field` | `stable` | `standard` | - | `main_gl` | `1.3` | - | `(handle: integer, path: string\|string[], value: any) -> boolean, string?` — Write a validated field value on a caller-owned draft/constructed object handle (published handles are read-only). — The caller selects the field path and its JSON value. |
 | `ark.object.construct` | `stable` | `standard` | - | `main_gl` | `1.3` | - | `(handle: integer) -> boolean, string?` — Build and normalize Unified IR and explicit refs directly from the object's fields without re-parsing native text. |
 | `ark.object.validate` | `stable` | `standard` | - | `main_gl` | `1.3` | - | `(handle: integer) -> table` — Validate a managed object handle against schema rules, registered validators, and target backend checks. |
 | `ark.object.publish` | `stable` | `standard` | - | `main_gl` | `1.3` | - | `(handle: integer, opts?: table) -> table` — Atomically publish a constructed object into runtime services with rollback on failure and invalidation of prior handles. |
@@ -768,6 +1550,8 @@ Universal parser takeover (observe/transform/extend/replace), Unified IR, extens
 
 Custom partners, stat overrides, and polymorphic CharacterAbility hooks *(since `0.6`)*
 
+Requires the optional extension/partners provider. Check the namespace before use. Captured functions return nil and an error after unload. Resolve again after reload.
+
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
 | `ark.partners.register_override` | `experimental` | `standard` | - | `main_gl` | `0.6` | `ArkPartnerSkillAPI.register_override` |  |
@@ -803,9 +1587,9 @@ Capability-gated native dialogs, SAF file pickers, ZIP, and asset store *(since 
 | `ark.platform.release_import_stage` | `stable` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `0.6` | - |  |
 | `ark.platform.verify_assets` | `stable` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `0.6` | - |  |
 | `ark.platform.status` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | - |  |
-| `ark.platform.show_alert` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.show_alert` |  |
-| `ark.platform.show_confirm` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.show_confirm` |  |
-| `ark.platform.show_input` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | - |  |
+| `ark.platform.show_alert` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.show_alert` | `(title: string, message: string, ok?: string, callback?: ArkDialogCallback) -> integer?, string?` |
+| `ark.platform.show_confirm` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.show_confirm` | `(title: string, message: string, ok?: string, cancel?: string, callback?: ArkDialogCallback) -> integer?, string?` |
+| `ark.platform.show_input` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | - | `(title: string, hint?: string, initial?: string, ok?: string, cancel?: string, callback?: ArkDialogCallback) -> integer?, string?` |
 | `ark.platform.show_form` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `2.1` | `ArkPlatformBridgeAPI.show_form` |  |
 | `ark.platform.pick_directory` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.pick_directory` |  |
 | `ark.platform.pick_file` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.pick_file` |  |
@@ -836,12 +1620,12 @@ Programmatic play launch, intro cutscene hooks, and result listeners *(since `0.
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.play.launch` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | `ArkGameplayAPI.launch_song` |  |
-| `ark.play.retry` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.play.on_before_launch` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.play.on_intro_cutscene` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.play.on_result` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.play.get_last_session` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
+| `ark.play.launch` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | `ArkGameplayAPI.launch_song` | `(song_id: string, difficulty?: integer, options?: ArkLaunchOptions\|integer) -> boolean, string?` — Acceptance returns true alone. Rejection returns false and an error. Default difficulty 2. Legacy integer mode accepted. Entry, cancellation and expiry are separate internal facts. |
+| `ark.play.retry` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `() -> boolean, string?` — One true on acceptance. False and an error on rejection. |
+| `ark.play.on_before_launch` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `(callback: fun(request: ArkLaunchRequest): boolean?) -> integer` — Return false to veto. Token expires at owner teardown. |
+| `ark.play.on_intro_cutscene` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `(callback: fun(intro: ArkIntro): boolean?) -> integer` |
+| `ark.play.on_result` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `(callback: fun(result: ArkPlayResult)) -> integer` — Observes the result once. Does not write or confirm persistence. |
+| `ark.play.get_last_session` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `() -> ArkLastLaunch` |
 
 ## `ark.profile`
 
@@ -860,11 +1644,11 @@ Whitelist-driven controlled engine reflection (ark.reflect). Read-only inspectio
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.reflect.classes` | `stable` | `standard` | `ARK_CAP_ENGINE_REFLECT` | `any` | `2.2` | - | `() -> string[]` — List all compile-time whitelisted engine classes available for reflection (security-sensitive classes are omitted at compile time) |
-| `ark.reflect.describe` | `stable` | `standard` | `ARK_CAP_ENGINE_REFLECT` | `any` | `2.2` | - | `(class_name: string) -> table?, string?` — Inspect whitelisted reflection metadata (fields, methods, access tiers, base chain) for a class by C++ or RTTI name |
-| `ark.reflect.wrap` | `stable` | `standard` | `ARK_CAP_ENGINE_REFLECT` | `main_gl` | `2.2` | - | `(handle: integer, expected_class?: string) -> userdata?, string?` — Wrap a live generation-checked node handle into a managed ReflectRef userdata (zero raw pointer exposure; exposes :is_valid, :class_name, :rtti, :get, :set, :call) |
-| `ark.reflect.hook_vmethod` | `stable` | `offline` | `ARK_CAP_ENGINE_REFLECT` | `main_gl` | `2.2` | - | `(target: userdata\|integer, method_name: string, opts_or_cb: table\|function, cb?: function) -> integer?, string?` — Install a Shadow VTable hook on a whitelisted virtual method in Offline Sandbox (latches NOT SAVED, hard-blocks *.lowiro.com, auto-restores vptr on mod unload) |
-| `ark.reflect.unhook` | `stable` | `offline` | `ARK_CAP_ENGINE_REFLECT` | `main_gl` | `2.2` | - | `(handle: integer) -> boolean` — Remove a previously installed ark.reflect.hook_vmethod hook owned by the calling mod and restore the original vtable when no hooks remain |
+| `ark.reflect.classes` | `stable` | `standard` | `ARK_CAP_ENGINE_REFLECT` | `any` | `2.2` | - | `() -> string[]` — List all compile-time whitelisted engine classes available for reflection (security-sensitive classes are omitted at compile time) — Capability gate returns nil and an error on denial. |
+| `ark.reflect.describe` | `stable` | `standard` | `ARK_CAP_ENGINE_REFLECT` | `any` | `2.2` | - | `(class_name: string) -> table?, string?` — Inspect whitelisted reflection metadata (fields, methods, access tiers, base chain) for a class by C++ or RTTI name — Capability gate returns nil and an error on denial. |
+| `ark.reflect.wrap` | `stable` | `standard` | `ARK_CAP_ENGINE_REFLECT` | `main_gl` | `2.2` | - | `(handle: integer, expected_class?: string) -> userdata?, string?` — Wrap a live generation-checked node handle into a managed ReflectRef userdata (zero raw pointer exposure; exposes :is_valid, :class_name, :rtti, :get, :set, :call) — Capability gate returns nil and an error on denial. |
+| `ark.reflect.hook_vmethod` | `stable` | `offline` | `ARK_CAP_ENGINE_REFLECT` | `main_gl` | `2.2` | - | `(target: userdata\|integer, method_name: string, opts_or_cb: table\|function, cb?: function) -> integer?, string?` — Install a Shadow VTable hook on a whitelisted virtual method in Offline Sandbox (latches NOT SAVED, hard-blocks *.lowiro.com, auto-restores vptr on mod unload) — Capability gate returns nil and an error on denial. |
+| `ark.reflect.unhook` | `stable` | `offline` | `ARK_CAP_ENGINE_REFLECT` | `main_gl` | `2.2` | - | `(handle: integer) -> boolean` — Remove a previously installed ark.reflect.hook_vmethod hook owned by the calling mod and restore the original vtable when no hooks remain — Capability gate returns nil and an error on denial. |
 
 ## `ark.registry`
 
@@ -886,9 +1670,11 @@ Typed descriptor registry, HostProfile, and API metadata introspection *(since `
 
 Replay recording, playback, rewind, and ghost pace comparison *(since `0.6`)*
 
+Requires the optional extension/replay provider. Check the namespace before use. Captured functions return nil and an error after unload. Resolve again after reload.
+
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.replay.is_ready` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.is_ready` |  |
+| `ark.replay.is_ready` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.is_ready` | `() -> boolean?, string?` — Provider presence only. After unload a captured closure returns nil and an error. |
 | `ark.replay.set_auto_record` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.set_auto_record` |  |
 | `ark.replay.is_auto_record` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.is_auto_record_enabled` |  |
 | `ark.replay.is_recording` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.is_recording` |  |
@@ -899,7 +1685,7 @@ Replay recording, playback, rewind, and ghost pace comparison *(since `0.6`)*
 | `ark.replay.delete` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
 | `ark.replay.get_pb` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.get_pb_replay_id` |  |
 | `ark.replay.start_playback` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.start_playback` |  |
-| `ark.replay.stop_playback` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.stop_playback` |  |
+| `ark.replay.stop_playback` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.stop_playback` | `() -> void` — No results while live. Resolve ark.replay again after unload. |
 | `ark.replay.seek_playback` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.seek_playback` |  |
 | `ark.replay.set_free_camera` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.set_free_camera` |  |
 | `ark.replay.set_free_camera_pose` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
@@ -938,12 +1724,12 @@ Active scene stack inspection, custom scene types, and scene/cache lifecycle con
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
 | `ark.scenes.of` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(root_handle: integer) -> table?` — Inspect an active scene handle (returns lightweight scene metadata or custom scene proxy) |
-| `ark.scenes.current` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `() -> table?` — Inspect the currently active top scene (returns scene info table or custom scene proxy) |
+| `ark.scenes.current` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `() -> ArkActiveScene?` — Inspect the currently active top scene (returns scene info table or custom scene proxy) |
 | `ark.scenes.list` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `() -> table[]` — List active primary and custom scenes |
 | `ark.scenes.register_type` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(local_name: string, spec: table) -> string?, string?` — Register a mod-owned custom scene type |
 | `ark.scenes.unregister_type` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(type_id: string) -> boolean` — Unregister a mod-owned custom scene type |
 | `ark.scenes.list_types` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `() -> table[]` — List all registered custom scene types |
-| `ark.scenes.open` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(type_id: string, params?: any, mode?: 'push' \| 'replace') -> table?, string?` — Instantiate and present a custom scene |
+| `ark.scenes.open` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(type_id: string, params?: any, mode?: 'push' \| 'replace') -> table?, string?` — Instantiate and present a custom scene — The registered scene type defines its initialization data. |
 | `ark.scenes.close` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(scene_or_root?: table \| integer) -> boolean` — Dismiss an active custom scene |
 | `ark.scenes.return_to_start` | `stable` | `standard` | - | `main_gl` | `2.1` | `ArkRuntimeServicesAPI.lifecycle_return_to_start_scene` | `(purge_caches?: boolean) -> boolean` — Safely transition to StartScene via verified Director::replaceScene |
 | `ark.scenes.purge_caches` | `stable` | `standard` | - | `main_gl` | `2.1` | `ArkRuntimeServicesAPI.lifecycle_purge_caches` | `() -> boolean` — Purge FileUtils VFS path cache and unused Cocos2d-x GPU textures |
@@ -954,36 +1740,36 @@ Unified per-mod declarative & imperative configuration API (replaces legacy dual
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.settings.add_category` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.settings.add_toggle` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.settings.add_slider` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.settings.add_action` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.settings.add_text` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.settings.add_text_input` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.settings.add_submenu` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.settings.remove_item` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
+| `ark.settings.add_category` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(id: string, label: string, order?: integer) -> boolean` — Default order 100. Outside signed 32-bit range returns false without registering. |
+| `ark.settings.add_toggle` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(id: string, category: string, title: string, description?: string, options?: string[], default_option?: integer, submenu?: string) -> boolean` — Zero-based selection, default 0. Outside signed 32-bit range returns false without registering. |
+| `ark.settings.add_slider` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(id: string, category: string, title: string, description: string\|nil, minimum: number, maximum: number, initial?: number, submenu?: string) -> boolean` — Initial value defaults to minimum. |
+| `ark.settings.add_action` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(id: string, category: string, title: string, description?: string, callback?: fun(), button_label?: string, submenu?: string) -> boolean` |
+| `ark.settings.add_text` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(id: string, category: string, title: string, description?: string, text?: string, submenu?: string) -> boolean` |
+| `ark.settings.add_text_input` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(id: string, category: string, title: string, description?: string, text?: string, callback?: fun(value: string), hint?: string, submenu?: string) -> boolean` |
+| `ark.settings.add_submenu` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(id: string, category: string, title: string, description: string\|nil, target: string, callback?: fun(), label?: string, submenu?: string) -> boolean` |
+| `ark.settings.remove_item` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(id: string, owner?: string) -> boolean` |
 | `ark.settings.update_item` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.settings.clear_items` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.settings.refresh` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.settings.open_submenu` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.settings.go_back` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.settings.get_text` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.settings.set_text` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.settings.get_option` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.settings.set_option` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.settings.get_float` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.settings.set_float` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.settings.on_change` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.settings.off_change` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.settings.trigger_action` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.settings.has_config` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.settings.list_categories` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.settings.list_items` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.settings.open_config` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.settings.close_config` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.settings.is_config_open` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.settings.enable_native_page_injection` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.settings.native_page_status` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
+| `ark.settings.clear_items` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(category?: string, submenu?: string, owner?: string) -> integer` |
+| `ark.settings.refresh` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `() -> void` |
+| `ark.settings.open_submenu` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(id: string, submenu?: string) -> boolean` |
+| `ark.settings.go_back` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `() -> boolean` |
+| `ark.settings.get_text` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(id: string, owner?: string) -> string?` |
+| `ark.settings.set_text` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(id: string, text: string, owner?: string) -> boolean` |
+| `ark.settings.get_option` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(id: string, owner?: string) -> integer?` — Missing option returns nil. Zero is a valid option. |
+| `ark.settings.set_option` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(id: string, option: integer, owner?: string) -> boolean` |
+| `ark.settings.get_float` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(id: string, owner?: string) -> number?` |
+| `ark.settings.set_float` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(id: string, value: number, owner?: string) -> boolean` |
+| `ark.settings.on_change` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(id: string, callback: ArkSettingCallback) -> integer` — Zero if unavailable. |
+| `ark.settings.off_change` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(token: integer) -> boolean` — True indicates a removal call on a live service. Zero or a negative token returns false. |
+| `ark.settings.trigger_action` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(id: string, owner?: string) -> boolean` |
+| `ark.settings.has_config` | `stable` | `standard` | - | `main_gl` | `0.6` | - | `(owner?: string) -> boolean` |
+| `ark.settings.list_categories` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(owner?: string) -> ArkCategory[]` |
+| `ark.settings.list_items` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(owner?: string, category?: string) -> ArkSetting[]` |
+| `ark.settings.open_config` | `stable` | `standard` | - | `main_gl` | `0.6` | - | `(owner: string, parent: ArkNode, submenu?: string, on_close?: fun()) -> boolean` |
+| `ark.settings.close_config` | `stable` | `standard` | - | `main_gl` | `0.6` | - | `(apply?: boolean) -> void` |
+| `ark.settings.is_config_open` | `stable` | `standard` | - | `main_gl` | `0.6` | - | `() -> boolean, string?` |
+| `ark.settings.enable_native_page_injection` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(enabled: boolean) -> boolean` |
+| `ark.settings.native_page_status` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `() -> ArkSettingsPage` |
 
 ## `ark.song_select`
 
@@ -991,29 +1777,29 @@ SongSelect view model, sorting, filtering, and presentation takeover *(since `0.
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.song_select.is_active` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.song_select.get_selection` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.song_select.select_pack` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.song_select.get_selected_pack` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.song_select.select_song` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.song_select.set_difficulty` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.song_select.set_partner` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.song_select.get_partner` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.song_select.get_layer` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.song_select.set_native_ui_visible` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.song_select.is_native_ui_visible` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.song_select.set_pack_list_visible` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.song_select.is_pack_list_visible` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.song_select.set_filter` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.song_select.get_filter` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.song_select.clear_filter` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.song_select.set_sort` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.song_select.get_sort` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.song_select.get_visible_packs` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.song_select.get_visible_songs` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.song_select.set_display_override` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.song_select.clear_display_override` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
-| `ark.song_select.on_selection_changed` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - |  |
+| `ark.song_select.is_active` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `() -> boolean` |
+| `ark.song_select.get_selection` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `() -> ArkSongSelection` |
+| `ark.song_select.select_pack` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `(pack_id: string) -> boolean` — Requests a logical pack. A true return alone does not prove presentation. |
+| `ark.song_select.get_selected_pack` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `() -> string` — Empty if unavailable. |
+| `ark.song_select.select_song` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `(song_id: string, difficulty?: integer, play_preview?: boolean) -> boolean` — Logical ID, difficulty defaults to 2 and clamps to 0..4. Preview defaults to true. No launch. — Defaults difficulty=2, play_preview=true. |
+| `ark.song_select.set_difficulty` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `(difficulty: integer) -> boolean` — Signed 32-bit rating class clamped to 0..4. |
+| `ark.song_select.set_partner` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `(partner_id: integer) -> boolean` |
+| `ark.song_select.get_partner` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `() -> integer` — Zero if unavailable. |
+| `ark.song_select.get_layer` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `(layer: string) -> ArkNode` — Borrowed from the current scene. Zero if unavailable. |
+| `ark.song_select.set_native_ui_visible` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `(visible: boolean) -> boolean` |
+| `ark.song_select.is_native_ui_visible` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `() -> boolean` — Defaults to true without a service. |
+| `ark.song_select.set_pack_list_visible` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `(visible: boolean) -> boolean` |
+| `ark.song_select.is_pack_list_visible` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `() -> boolean` — Defaults to true without a service. |
+| `ark.song_select.set_filter` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `(filter?: ArkSongFilterOptions) -> boolean` — Replaces the model filter. Failed service lookup returns false. |
+| `ark.song_select.get_filter` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `() -> ArkSongFilter` |
+| `ark.song_select.clear_filter` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `() -> boolean` — Idempotent. True even without a service. |
+| `ark.song_select.set_sort` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `(key: ArkSongSortKey, ascending?: boolean) -> boolean` — Ascending by default. Unrecognized strings select default order. |
+| `ark.song_select.get_sort` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `() -> ArkSongSort` — Default ascending sort without a service. |
+| `ark.song_select.get_visible_packs` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `() -> ArkVisiblePack[]` — Fresh array. Empty on unavailable service. No cursor. |
+| `ark.song_select.get_visible_songs` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `(pack_id?: string, difficulty_for_score?: integer) -> ArkVisibleSong[]` — Fresh array. Empty pack uses the model filter, score difficulty defaults to -1. |
+| `ark.song_select.set_display_override` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `(song_id: string, display: ArkDisplayOverride) -> boolean` |
+| `ark.song_select.clear_display_override` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `(song_id?: string) -> boolean` — Empty ID clears caller overrides. True even without a service. |
+| `ark.song_select.on_selection_changed` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `(callback: ArkSelectionCallback) -> integer` — Subscription token, zero without a service. Removed with the instance. |
 
 ## `ark.storage`
 
@@ -1021,25 +1807,27 @@ Per-mod sandboxed persistent key-value storage *(since `0.1`)*
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.storage.get` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.storage.set` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.storage.get_num` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.storage.set_num` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.storage.get_bool` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.storage.set_bool` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.storage.remove` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.storage.save` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.storage.data_dir` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.storage.dir_stats` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.storage.list_files` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.storage.read_file` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.storage.write_file` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.storage.delete_file` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.storage.clear_dir` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
+| `ark.storage.get` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(key: string, default?: string) -> string?` — On a missing key or unavailable service returns the actual second argument unchanged, even a different type, or nil. — Overload fun(key: string, default: any): any |
+| `ark.storage.set` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(key: string, value: string) -> boolean` — Changes the owner store in memory. Use save to request persistence. |
+| `ark.storage.get_num` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(key: string, default?: number) -> number?` — On a missing key or unavailable service returns the actual second argument unchanged, even a different type, or nil. — Overload fun(key: string, default: any): any |
+| `ark.storage.set_num` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(key: string, value: number) -> boolean` — Changes the owner store in memory. Use save to request persistence. |
+| `ark.storage.get_bool` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(key: string, default?: boolean) -> boolean?` — On a missing key or unavailable service returns the actual second argument unchanged, even a different type, or nil. — Overload fun(key: string, default: any): any |
+| `ark.storage.set_bool` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(key: string, value: boolean) -> boolean` — Changes the owner store in memory. Use save to request persistence. |
+| `ark.storage.remove` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(key: string) -> boolean` |
+| `ark.storage.save` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `() -> boolean` — Explicit persistence result for the caller store. False without a service. |
+| `ark.storage.data_dir` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `() -> string?` |
+| `ark.storage.dir_stats` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(path?: string) -> ArkDirectoryStats?` |
+| `ark.storage.list_files` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(path?: string) -> ArkStorageFile[]` |
+| `ark.storage.read_file` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(path: string, max_bytes?: integer) -> string?, string?` — Byte string, default limit 16777216 bytes. Nil and error on failure. |
+| `ark.storage.write_file` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(path: string, data: string) -> boolean, string?` |
+| `ark.storage.delete_file` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(path: string) -> boolean, string?` |
+| `ark.storage.clear_dir` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(path?: string) -> boolean, string?` |
 
 ## `ark.story`
 
 Custom story routes, VN playback, and native VN asset hooks *(since `0.3`)*
+
+Requires the optional extension/story provider. Check the namespace before use. Captured functions return nil and an error after unload. Resolve again after reload.
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
@@ -1111,72 +1899,72 @@ Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing *(since `
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.ui.on_pause_overlay` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - |  |
-| `ark.ui.unregister_pause_overlay` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - |  |
-| `ark.ui.add_pause_button` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - |  |
-| `ark.ui.remove_pause_button` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - |  |
-| `ark.ui.find_child` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.find_child_recursive` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.get_parent` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.ui.on_pause_overlay` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - | `(callback: fun(root: ArkNode)) -> integer` — Callback receives a borrowed overlay root only. Unregister or release with owner. |
+| `ark.ui.unregister_pause_overlay` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - | `(token: integer) -> boolean` |
+| `ark.ui.add_pause_button` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - | `(id: string, label: string, callback: fun(clicked_id: string)) -> integer` — Instance-owned token, zero without a service. Remove with remove_pause_button. |
+| `ark.ui.remove_pause_button` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - | `(token: integer) -> boolean` |
+| `ark.ui.find_child` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(parent: ArkNode, name: string) -> ArkNode` |
+| `ark.ui.find_child_recursive` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(parent: ArkNode, name: string, max_depth?: integer) -> ArkNode` |
+| `ark.ui.get_parent` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode) -> ArkNode` |
 | `ark.ui.get_customize_button` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.get_dialog_content_container` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.get_visible_size` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.get_visible_rect` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.get_visible_rect` |  |
+| `ark.ui.get_visible_size` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `() -> number, number` — Design width and height, fallback 1280 and 720. |
+| `ark.ui.get_visible_rect` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.get_visible_rect` | `() -> number, number, number, number` — Origin x and y, width and height in design coordinates. |
 | `ark.ui.play_sfx` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.get_content_size` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.get_scale` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.get_anchor` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.get_design_bounds` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.size_sprite` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.ui.size_sprite` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, width: number, height: number) -> boolean` |
 | `ark.ui.register_button` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.unregister_button` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.register_scroll_area` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.register_scroll_rect` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.register_drag_rect` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.unregister_scroll_area` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.unregister_drag_area` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.create_sprite` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.ui.register_drag_rect` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, x: number, y: number, width: number, height: number, modal_only: boolean, callback: ArkDragCallback) -> integer` |
+| `ark.ui.unregister_scroll_area` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(token: integer) -> boolean` |
+| `ark.ui.unregister_drag_area` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(token: integer) -> boolean` |
+| `ark.ui.create_sprite` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(parent: ArkNode, path: string, z?: integer) -> ArkNode` |
 | `ark.ui.load_csb` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.create_label` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.create_label` |  |
-| `ark.ui.set_text` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.set_handle_text` |  |
+| `ark.ui.create_label` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.create_label` | `(parent: ArkNode, text: string, scale?: number, z?: integer) -> ArkNode` — Scale defaults to 1 and z to 10. Returns zero on failure. |
+| `ark.ui.set_text` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.set_handle_text` | `(node: ArkNode, text: string) -> boolean` |
 | `ark.ui.set_font` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `3.1` | - | `(node: integer, font_path: string) -> boolean` — Set TTF/OTF font asset path (game Fonts/* or VFS mod font) on a label node |
 | `ark.ui.set_sprite_texture` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.create_dialog_panel` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.create_button` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.ui.create_button` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(parent: ArkNode, texture: string, label: string, x: number, y: number, width: number, height: number, z: integer\|nil, callback: fun(), modal_only?: boolean) -> ArkNode` — Nil z selects 20. Zero on failure. |
 | `ark.ui.create_native_button` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.push_modal` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.pop_modal` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.ui.push_modal` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(id: string, owner_or_options?: ArkNode\|ArkModalOptions) -> boolean` |
+| `ark.ui.pop_modal` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(id: string) -> void` |
 | `ark.ui.create_bar` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.set_bar_progress` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.get_bar_progress` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.remove` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.remove_handle_node` |  |
-| `ark.ui.is_valid` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.is_handle_valid` |  |
-| `ark.ui.fields` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `2.1` | - | `(node: integer) -> table\|nil` — Get the calling Mod's state table for a live node handle. The host releases its reference when the node is invalidated or the Mod unloads. |
-| `ark.ui.set_pos` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.ui.remove` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.remove_handle_node` | `(node: ArkNode) -> boolean` |
+| `ark.ui.is_valid` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.is_handle_valid` | `(node: ArkNode) -> boolean` |
+| `ark.ui.fields` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `2.1` | - | `(node: integer) -> table\|nil` — Get the calling Mod's state table for a live node handle. The host releases its reference when the node is invalidated or the Mod unloads. — Caller-defined fields are associated with the node lifetime. |
+| `ark.ui.set_pos` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, x: number, y: number) -> boolean` |
 | `ark.ui.get_pos` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.set_scale` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.set_rotation` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.set_position_3d` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.set_rotation_3d` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.set_scale_3d` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.set_anchor` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.set_size` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.set_visible` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.set_opacity` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.ui.set_anchor` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, x: number, y: number) -> boolean` |
+| `ark.ui.set_size` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, width: number, height: number) -> boolean` |
+| `ark.ui.set_visible` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, visible: boolean) -> boolean` |
+| `ark.ui.set_opacity` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, alpha: integer) -> boolean` — Integer alpha clamps to 0..255 before byte conversion. |
 | `ark.ui.set_cascade_opacity` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.set_color` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.ui.set_color` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, red: integer, green: integer, blue: integer) -> boolean` — RGB bytes in 0..255. |
 | `ark.ui.set_z` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.get_z` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.set_camera_mask` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.get_camera_mask` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.set_shader_float` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.create_draw_node` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.create_draw_node` |  |
-| `ark.ui.draw_clear` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.draw_solid_rect` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.draw_solid_rect` |  |
-| `ark.ui.draw_rect` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.draw_rect` |  |
-| `ark.ui.draw_line` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.ui.create_draw_node` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.create_draw_node` | `(parent: ArkNode, z?: integer) -> ArkNode` |
+| `ark.ui.draw_clear` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode) -> boolean` |
+| `ark.ui.draw_solid_rect` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.draw_solid_rect` | `(node: ArkNode, x1: number, y1: number, x2: number, y2: number, r: integer, g: integer, b: integer, a?: integer) -> boolean` |
+| `ark.ui.draw_rect` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.draw_rect` | `(node: ArkNode, x1: number, y1: number, x2: number, y2: number, width: number, r: integer, g: integer, b: integer, a?: integer) -> boolean` |
+| `ark.ui.draw_line` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, x1: number, y1: number, x2: number, y2: number, width: number, r: integer, g: integer, b: integer, a?: integer) -> boolean` |
 | `ark.ui.draw_circle` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.draw_poly` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.ui.draw_poly` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, points: ArkPoint[]\|number[][], r: integer, g: integer, b: integer, a?: integer) -> boolean` |
 | `ark.ui.draw_poly_outline` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.on_key_event` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(handler: fun(ev: table): boolean?, opts?: table\|integer) -> integer` — Register a global back-key/keyboard listener (hardware volume and power keys always pass through) |
 | `ark.ui.unregister_key_event` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(handle: integer) -> boolean` — Unregister a previously registered key event listener |
@@ -1223,7 +2011,7 @@ Universal Cocos2d-x scene graph inspection and widget surgery *(since `0.6`)*
 |---|---|---|---|---|---|---|---|
 | `ark.ui.tree.is_ready` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.is_ready` |  |
 | `ark.ui.tree.status` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.ui.tree.running_scene` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
+| `ark.ui.tree.running_scene` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `() -> ArkNode` |
 | `ark.ui.tree.inspect` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
 | `ark.ui.tree.children` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
 | `ark.ui.tree.dump` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
@@ -1265,6 +2053,8 @@ Custom song unlock rules (never bypasses official DRM) *(since `0.1`)*
 
 First-party Ed25519-verified community updater (L1 hot-updates + L2 Android APK / iOS IPA repacking) *(since `1.2`)*
 
+Requires the optional extension/updater provider. Check the namespace before use. Captured functions return nil and an error after unload. Resolve again after reload.
+
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
 | `ark.updater.status` | `stable` | `standard` | - | `any` | `1.2` | `ArkUpdaterAPI.get_status` | `ark.updater.status() -> table` — Returns current updater state, available release metadata, progress, and last status message. |
@@ -1281,7 +2071,7 @@ Virtual file system asset mounting and resolution *(since `0.1`)*
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.vfs.mount_file` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `0.1` | `ArkHostVfsAPI.mount_file` |  |
+| `ark.vfs.mount_file` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `0.1` | `ArkHostVfsAPI.mount_file` | `(virtual_path: string, file: string) -> boolean` |
 | `ark.vfs.mount_dir` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `0.1` | `ArkHostVfsAPI.mount_directory` |  |
 | `ark.vfs.mount_file_scoped` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `1.2` | `ArkHostVfsAPI.mount_file_scoped` | `(scope: string, virtual_path: string, host_file_path: string) -> boolean` — Mount a single file under a named sub-scope so it can be unmounted independently via unmount_scoped |
 | `ark.vfs.mount_dir_scoped` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `1.2` | `ArkHostVfsAPI.mount_directory_scoped` | `(scope: string, virtual_prefix: string, host_dir_path: string) -> boolean` — Mount a directory under a named sub-scope so it can be unmounted independently via unmount_scoped |
@@ -1318,8 +2108,8 @@ Sandboxed offline OS WebView surfaces for Mod popups, config UIs, and custom sce
 | `ark.webview.open_scene` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `1.2` | - | `(opts: table) -> integer?, integer\|string?` — Opens a WebView bound to a pushed/replaced custom Cocos host scene (pure or transparent hybrid_scene). Returns handle and Cocos scene root on success. |
 | `ark.webview.open_settings` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `1.2` | - | `(mod_id?: string, title?: string, opts?: table) -> integer?, string?` — Opens the built-in offline WebView settings renderer for a Mod's registered ark.settings / mod.json settings (or global native settings when mod_id is omitted). |
 | `ark.webview.close` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `1.2` | `ArkWebViewAPI.close` | `(handle: integer, reason?: string) -> boolean` — Closes an open WebView owned by the calling Mod. |
-| `ark.webview.post_message` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `1.2` | `ArkWebViewAPI.post_message` | `(handle: integer, event_name: string, payload?: any) -> boolean, string?` — Sends a JSON-encoded event message to a WebView owned by the calling Mod. |
-| `ark.webview.reply` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `1.2` | `ArkWebViewAPI.reply` | `(handle: integer, req_id: integer, ok: boolean, payload?: any) -> boolean, string?` — Resolves or rejects an in-flight window.arkWeb.invoke() Promise on a WebView owned by the calling Mod. |
+| `ark.webview.post_message` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `1.2` | `ArkWebViewAPI.post_message` | `(handle: integer, event_name: string, payload?: any) -> boolean, string?` — Sends a JSON-encoded event message to a WebView owned by the calling Mod. — The page and mod agree on the JSON message shape. |
+| `ark.webview.reply` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `1.2` | `ArkWebViewAPI.reply` | `(handle: integer, req_id: integer, ok: boolean, payload?: any) -> boolean, string?` — Resolves or rejects an in-flight window.arkWeb.invoke() Promise on a WebView owned by the calling Mod. — The page and mod agree on the JSON message shape. |
 | `ark.webview.set_visible` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `1.2` | `ArkWebViewAPI.set_visible` | `(handle: integer, visible: boolean) -> boolean` — Shows or hides an open WebView owned by the calling Mod. |
 | `ark.webview.reload` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `1.2` | `ArkWebViewAPI.reload` | `(handle: integer) -> boolean` — Reloads an open WebView's local entry document (useful during ark dev --watch hot reload). |
 | `ark.webview.is_open` | `stable` | `standard` | - | `any` | `1.2` | `ArkWebViewAPI.is_open` | `(handle: integer) -> boolean` — Returns true if the given WebView handle is currently open. |
@@ -1328,6 +2118,8 @@ Sandboxed offline OS WebView surfaces for Mod popups, config UIs, and custom sce
 ## `ark.world`
 
 Offline custom World Mode chapters, maps, step formulas, and rewards *(since `0.3`)*
+
+Requires the optional extension/world provider. Check the namespace before use. Captured functions return nil and an error after unload. Resolve again after reload.
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|

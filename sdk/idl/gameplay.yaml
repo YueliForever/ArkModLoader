@@ -619,6 +619,151 @@ c_api:
           params: "int32_t start_ms, bool has_strict_end_ms, int32_t strict_end_ms, int32_t lead_real_ms, bool freeze_enwiden, bool suppress_until_start, bool pause_after, bool keep_combo"
           lua_equiv: ark.game.prepare_segment
 lua:
+  types:
+    - name: ArkClockSample
+      result: ark.game.get_clock_sample
+      doc: "Copy of the last sample. All *_ms fields are milliseconds. Sequence is local to the clock history."
+      notes:
+        monotonic_ms: Process monotonic time, never a wall clock.
+        chart_ms: Signed chart position including pre-roll.
+        rejected: A rejected observation is not evidence of an applied correction.
+    - name: ArkAvailability
+      encoder: encode_gameplay_availability
+      doc: "Diagnostic snapshot only. The domain rechecks the current instance and resource ownership before mutation."
+    - name: ArkEligibility
+      encoder: encode_gameplay_eligibility
+      doc: "Scene and chart identifiers are process-local. Busy and permission failures are distinct."
+    - name: ArkGameState
+      encoder: encode_live_game_state
+    - name: ArkFrameState
+      partial_of: ArkGameState
+      required: [paused, finished]
+      doc: "Only paused and finished are guaranteed without a gameplay payload provider."
+    - name: ArkTelemetry
+      encoder: encode_telemetry
+      types:
+        source: "'unavailable'|'delegate'|'scene'"
+      doc: "Copied counters and timing in milliseconds. Check available before using counters."
+    - name: ArkEventTelemetry
+      partial_of: ArkTelemetry
+      doc: "Empty without a gameplay payload provider."
+    - name: ArkNoteJudgement
+      encoder: encode_note_judged_detail
+      fields:
+        - [judge_type, integer]
+        - [early_late, integer]
+    - name: ArkEventJudgement
+      partial_of: ArkNoteJudgement
+      doc: "Empty without a gameplay payload provider."
+    - name: ArkChartIdentity
+      fields:
+        - [difficulty, integer]
+        - [mirror, boolean]
+        - ["song_id?", string]
+        - ["bpm_base?", number]
+    - name: ArkGameScene
+      fields:
+        - [root, ArkNode]
+        - [hud, ArkNode]
+        - [track, ArkNode]
+        - [background, ArkNode]
+        - [hp_bar, ArkNode]
+        - [state, ArkGameState]
+        - [chart, ArkChartIdentity]
+    - name: ArkPreviewOptions
+      fields:
+        - ["target_ms?", integer]
+        - ["preview_id?", integer]
+        - ["scene_generation?", integer]
+        - ["chart_revision?", integer]
+        - ["keep_audio_paused?", boolean]
+        - ["reset_notes?", boolean]
+      doc: "Signed 32-bit target in ms, default zero. Both flags default to true. Positive IDs are process-local."
+    - name: ArkPreviewResult
+      encoder: encode_preview_seek_result
+    - name: ArkTimingPolicy
+      result: ark.game.get_timing_policy
+    - name: ArkTimingPatch
+      result: ark.game.get_timing_policy
+      partial: true
+      doc: "Only specified options change. Durations and thresholds are milliseconds."
+    - name: ArkSandboxOptions
+      fields:
+        - ["song_id?", string]
+        - ["difficulty?", integer]
+        - ["side?", integer]
+        - ["track_texture?", string]
+        - ["background?", string]
+        - ["title?", string]
+        - ["artist?", string]
+        - ["difficulty_text?", string]
+        - ["jacket?", string]
+        - ["blank?", boolean]
+        - ["suppress_finish?", boolean]
+        - ["frozen_ms?", integer]
+    - name: ArkSegmentOptions
+      fields:
+        - ["lead_real_ms?", integer]
+        - ["freeze_enwiden?", boolean]
+        - ["suppress_until_start?", boolean]
+        - ["pause_after?", boolean]
+        - ["keep_combo?", boolean]
+        - ["strict_end_ms?", integer]
+    - name: ArkScorePolicy
+      alias: "'not_saved'|'local_only'|'isolated_native'"
+      doc: "Legacy local_only never grants permission to write official scores."
+    - name: ArkDestination
+      alias: "'unknown'|'planned'|'blocked'|'memory_only'|'written'|'failed'|'unchanged'"
+      doc: "Unknown means no confirmation. Planned is pending or eligible. Written only confirms the named local destination."
+    - name: ArkResultReceipt
+      encoder: encode_result_receipt
+      doc: "Copied, read-only evidence for one run in this process. Active run plus up to 100 prior runs. Re-query to observe completion."
+      types:
+        policy: ArkScorePolicy
+        native: ArkDestination
+        history: ArkDestination
+        aggregate: ArkDestination
+        best: ArkDestination
+        progress: ArkDestination
+        official_sync: ArkDestination
+        submitted: ArkDestination
+      notes:
+        run_id: Opaque 64-bit identifier carried as a Lua integer. Do not round-trip via floating point.
+        profile_scope: Profile epoch, zero if unknown. Not a user ID.
+        scene_generation: Gameplay scene generation, independent of song and chart revision.
+        song_id: Logical song ID.
+        difficulty: Signed 32-bit rating class, -1 if unknown.
+        chart_revision: Parsed chart revision, zero if unconfirmed.
+        request_id: Present only with correlated launch evidence.
+        catalog_revision: Confirmed list revision, independent of chart revision.
+        asset_revision: Host resource epoch, not a native file version.
+        first_protection_us: Monotonic process microseconds, zero if protection has not latched.
+        reason: Protection reason or profile_changed or profile_unknown. Empty when unspecified.
+        generated: Result claimed once, no evidence of persistence or submission.
+        native: Blocked or unknown. UI display does not confirm a native save.
+        history: Recent record in memory, planned, blocked or unknown.
+        aggregate: Independent aggregate may be written, failed, memory_only, blocked or unknown.
+        best: Independent best may also be planned or unchanged.
+        progress: Independent progress may be planned, written, unchanged, memory_only, failed, blocked or unknown.
+        progress_saved: Count of confirmed progress saves.
+        progress_failed: Count of failed progress saves, including partial failure.
+        official_sync: Policy only, blocked, planned or unknown.
+        submitted: Unknown without a confirmed remote receipt.
+    - name: ArkNotSavedState
+      encoder: encode_isolation_status
+      partial: true
+      doc: "Current status even when querying an older run. Without isolation only not_saved=false is present."
+      fields:
+        - [not_saved, boolean]
+        - ["session_modified?", boolean]
+        - ["active_song_id?", string]
+        - ["online_submit_blocked?", boolean]
+        - ["cloud_filter_active?", boolean]
+        - ["reasons?", "string[]"]
+        - ["receipt?", ArkResultReceipt]
+      notes:
+        custom_score_policy: Legacy two-way summary. Use receipt.policy for the run or catalog.get_score_isolation_status for current three-way policy.
+        receipt: Absent for no matching run, eviction or unavailable isolation. Reading never settles or replays a result.
   codecs:
     encoders:
       - name: encode_specialscene_action
@@ -656,6 +801,10 @@ lua:
           - [integer, last_delta_ms, last_delta_ms]
           - [number, mean_delta_ms, mean_delta_ms]
           - [number, unstable_rate, unstable_rate]
+          - [bool, available, available]
+          - [integer, run_id, run_id]
+          - [integer, sequence, sequence]
+          - [convert, source, telemetry_source_name, self, cstr]
       - name: encode_live_game_state
         source: runtime/lua_projection/gameplay_lua_bind.cpp
         cpp_type: LiveGameplayState
@@ -756,6 +905,37 @@ lua:
           - [integer, phase, phase]
           - [number, x, x]
           - [number, y, y]
+      - name: encode_result_receipt
+        source: runtime/lua_projection/gameplay_lua_bind.cpp
+        cpp_type: ResultReceipt
+        fields:
+          - [integer, run_id, run_id]
+          - [integer, profile_scope, profile_scope]
+          - [integer, scene_generation, scene_generation]
+          - [integer, progress_saved, progress_saved]
+          - [integer, progress_failed, progress_failed]
+          - [bool, ended, ended]
+          - [bool, modified, modified]
+          - [bool, isolation_ready, isolation_ready]
+          - [bool, custom, custom]
+          - [convert, policy, custom_score_policy_name, policy, cstr]
+          - [convert, aggregate, destination_name, aggregate, cstr]
+          - [integer, difficulty, difficulty]
+          - [integer, chart_revision, chart_revision]
+          - [integer, first_protection_us, first_protection_us]
+          - [cond_field, request_id, request_id, integer, request_id]
+          - [cond_field, catalog_revision, catalog_revision, integer, catalog_revision]
+          - [cond_field, asset_revision, asset_revision, integer, asset_revision]
+          - [string, song_id, song_id]
+          - [string, reason, reason]
+          - [bool, generated, generated]
+          - [bool, not_saved, not_saved]
+          - [convert, native, destination_name, native, cstr]
+          - [convert, history, destination_name, history, cstr]
+          - [convert, best, destination_name, best, cstr]
+          - [convert, progress, destination_name, progress, cstr]
+          - [convert, official_sync, destination_name, official_sync, cstr]
+          - [convert, submitted, destination_name, submitted, cstr]
       - name: encode_isolation_status
         source: runtime/lua_projection/gameplay_lua_bind.cpp
         cpp_type: IsolationRuntimeStatus
@@ -921,7 +1101,7 @@ lua:
             service: "IGameplayPort"
             method: "read_state"
             result: "custom"
-            pusher: "push_live_game_state"
+            pusher: "encode_live_game_state"
             missing: "default"
           c_fn: lua_game_get_state
           capability: ARK_CAP_TIMELINE_CONTROL
@@ -931,6 +1111,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkGameplayAPI.get_gameplay_snapshot
+          signature: "() -> ArkGameState"
         - name: set_hp
           bind:
             service: IGameplayPort
@@ -991,6 +1172,9 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(enabled: boolean) -> boolean"
+          doc: "Cannot release already latched run protection."
         - name: get_not_saved_state
           c_fn: lua_game_get_not_saved_state
           capability: ARK_CAP_TIMELINE_CONTROL
@@ -999,6 +1183,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(run_id?: integer) -> ArkNotSavedState"
+          doc: "Read-only. No automatic capability gate. Absent, zero and non-integer values select the current run. An unknown integer omits receipt. Top-level fields always describe current state."
         - name: get_ui_layer
           bind:
             service: IGameplayPort
@@ -1012,6 +1198,9 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "() -> integer"
+          doc: "Borrowed handle, zero if unavailable."
         - name: get_hp_bar
           bind:
             service: IGameplayPort
@@ -1231,6 +1420,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(root?: ArkNode) -> ArkGameScene?"
+          doc: "Nil for an absent scene or mismatched root."
         - name: draw_hitboxes
           bind:
             service: ILiveChartPort
@@ -1350,6 +1541,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "() -> boolean"
         - name: exit_sandbox
           bind:
             service: IGameplaySandboxPort
@@ -1386,6 +1579,7 @@ lua:
             missing: "GameplayContext unavailable"
             result: bool_error_opt
           c_fn: lua_game_spawn_sandbox
+          signature: "(options?: ArkSandboxOptions) -> boolean, string?"
           capability: ARK_CAP_TIMELINE_CONTROL
           tier: offline
           thread: main_gl
@@ -1598,12 +1792,15 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "() -> boolean"
+          doc: "Timing availability only. Does not acquire control."
         - name: get_telemetry
           bind:
             service: "ITelemetryPort"
             method: "telemetry"
             result: "custom"
-            pusher: "push_telemetry_table"
+            pusher: "encode_telemetry"
             missing: "default"
           c_fn: lua_game_get_telemetry
           capability: ARK_CAP_TIMELINE_CONTROL
@@ -1612,6 +1809,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkTelemetry"
         - name: set_clock_rate
           bind:
             service: "IGameplayTimingPort"
@@ -1630,6 +1828,9 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(rate: number) -> boolean"
+          doc: "Finite rates clamp to 0.25 through 2.50. Bad argument types raise. Missing service, denial or joint control conflict returns false."
         - name: get_clock_rate
           bind:
             service: IGameplayTimingPort
@@ -1643,6 +1844,9 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "() -> number"
+          doc: "Logical chart multiplier, 1.0 without timing. Audio fallback can limit the effective rate."
         - name: set_preserve_scroll_speed
           bind:
             service: "IGameplayTimingPort"
@@ -1661,6 +1865,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(enabled: boolean) -> boolean"
         - name: get_preserve_scroll_speed
           bind:
             service: IGameplayTimingPort
@@ -1673,6 +1879,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "() -> boolean"
         - name: get_chart_time_ms
           bind:
             function: "current_chart_time"
@@ -1686,6 +1894,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> integer"
+          doc: "Chart milliseconds from timing or gameplay, zero if neither exists."
         - name: set_note_hide_before_ms
           bind:
             service: "IGameplayTimingPort"
@@ -1704,6 +1914,9 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(cutoff_ms?: integer) -> boolean"
+          doc: "Signed 32-bit chart ms. Omit to clear the lower cutoff."
         - name: seek_to
           bind:
             service: "IGameplayTimingPort"
@@ -1720,6 +1933,9 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(target_ms: integer, with_audio?: boolean) -> boolean"
+          doc: "Signed 32-bit chart ms. Audio synchronization defaults to true."
         - name: restart_at
           bind:
             service: "IGameplayTimingPort"
@@ -1735,6 +1951,9 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(target_ms: integer) -> boolean"
+          doc: "Signed 32-bit chart ms. Acceptance is not confirmation of a new scene."
         - name: is_relaunching
           bind:
             service: IGameplayTimingPort
@@ -1747,13 +1966,16 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "() -> boolean"
+          doc: "Polling state cannot confirm successful entry."
         - name: prepare_segment
           bind:
             service: IGameplayPort
             method: prepare_segment
             capability_guard: [ARK_CAP_TIMELINE_CONTROL]
             args:
-              - [i32, 1]
+              - [checked_i32, 1]
               - - opt_table_struct
                 - 2
                 - PrepareSegmentOptions
@@ -1772,7 +1994,7 @@ lua:
           since: "1.1"
           stability: stable
           auto_gate: false
-          signature: "(start_ms: integer, opts?: table) -> boolean"
+          signature: "(start_ms: integer, opts?: ArkSegmentOptions) -> boolean"
           doc: "Prepare a practice segment with real-time wall-clock lead-in, 6K enwiden freeze, in-place pre-A suppression, and optional strict_end_ms B cutoff"
           c_equiv: ArkGameplayAPI.prepare_segment
         - name: set_timing_policy
@@ -1803,7 +2025,7 @@ lua:
           since: "1.1"
           stability: stable
           auto_gate: false
-          signature: "(opts: table) -> boolean"
+          signature: "(opts: ArkTimingPatch) -> boolean"
           doc: "Patch clock policy: sample_interval_ms (-1 auto, 0 every tick), deadband_ms, max_step_ms, hard_sync_ms, reject_drift_ms (0 disabled), sample_at_unity (read-only at 1x), scale_device_offset and smooth_audio_sync."
           c_equiv: ArkGameplayAPI.set_timing_policy
         - name: set_no_fail
@@ -1894,7 +2116,7 @@ lua:
           since: "1.3"
           stability: stable
           auto_gate: false
-          signature: "() -> table?"
+          signature: "() -> ArkClockSample?"
           doc: "Read the last cached audio clock observation without polling. Reports sequence, monotonic_ms, chart_ms, audio_ms, audio_origin_ms, drift_ms, correction_ms and rejected. Nil until sampled or after reset."
         - name: get_timing_policy
           bind:
@@ -1918,7 +2140,7 @@ lua:
           since: "1.1"
           stability: stable
           auto_gate: false
-          signature: "() -> table"
+          signature: "() -> ArkTimingPolicy"
           doc: "Query the active GameplayTimingService offset scaling and smooth audio sync policy"
         - name: set_note_hide_after_ms
           bind:
@@ -1939,7 +2161,8 @@ lua:
           stability: stable
           auto_gate: false
           signature: "(cutoff_ms?: integer) -> boolean"
-          doc: "Set or clear optional strict B upper-bound cutoff so notes and judgements strictly after B are suppressed"
+          doc: "Signed 32-bit chart ms. Omit to clear the upper cutoff."
+          verify_bind: true
         - name: get_note_hide_after_ms
           bind:
             service: IGameplayTimingPort
@@ -1985,7 +2208,7 @@ lua:
           since: "2.3"
           stability: stable
           auto_gate: false
-          signature: "() -> table"
+          signature: "() -> ArkEligibility"
           doc: "Read session eligibility and capability_version. The preview, practice and no_fail records report supported, ready, permitted, eligible, busy, reason and retryable for this caller. Writes check again."
           c_equiv: ArkGameplayAPI.get_eligibility
         - name: preview_seek
@@ -1996,7 +2219,7 @@ lua:
           since: "2.3"
           stability: stable
           auto_gate: false
-          signature: "(req: table|integer) -> table"
+          signature: "(req: ArkPreviewOptions|integer, preview_id?: integer) -> ArkPreviewResult"
           doc: "Execute a confirmable paused preview seek transaction with stale-ID rejection, atomic rollback, and irreversible NOT SAVED latch"
           c_equiv: ArkGameplayAPI.execute_preview_transaction
         - name: cancel_preview
@@ -2007,7 +2230,7 @@ lua:
           since: "2.3"
           stability: stable
           auto_gate: false
-          signature: "(restore_ms?: integer) -> table"
+          signature: "(restore_ms?: integer) -> ArkPreviewResult"
           doc: "Cancel an active preview session, restoring timeline to the original anchor while keeping BGM paused and NOT SAVED latched"
           c_equiv: ArkGameplayAPI.cancel_preview
     - path: notes

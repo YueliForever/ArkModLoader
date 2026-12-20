@@ -174,7 +174,7 @@ static int lua_vfs_list_assets(lua_State* L) {
 
 static void idl_register_vfs(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_vfs_functions[] = {
-        {"mount_file", lua_vfs_mount_file, ARK_CAP_VFS_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"mount_file", lua_vfs_mount_file, ARK_CAP_VFS_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(virtual_path: string, file: string) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
         {"mount_dir", lua_vfs_mount_dir, ARK_CAP_VFS_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
         {"mount_file_scoped", lua_vfs_mount_file_scoped, ARK_CAP_VFS_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(scope: string, virtual_path: string, host_file_path: string) -> boolean", "1.2", "Mount a single file under a named sub-scope so it can be unmounted independently via unmount_scoped", false, LuaApiStability::Stable},
         {"mount_dir_scoped", lua_vfs_mount_dir_scoped, ARK_CAP_VFS_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(scope: string, virtual_prefix: string, host_dir_path: string) -> boolean", "1.2", "Mount a directory under a named sub-scope so it can be unmounted independently via unmount_scoped", false, LuaApiStability::Stable},

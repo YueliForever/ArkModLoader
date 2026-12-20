@@ -136,7 +136,11 @@ static int lua_song_select_get_selected_pack(lua_State* L) {
 
 static int lua_song_select_select_song(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
-    const auto arg2 = static_cast<int32_t>(luaL_optinteger(L, 2, 2));
+    const auto arg2 = luaL_optinteger(L, 2, 2);
+    if (!std::in_range<int32_t>(arg2)) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
     const auto arg3 = lua_isnoneornil(L, 3) ? true : (lua_toboolean(L, 3) != 0);
     auto* host = lua_bind::get_host(L);
     auto* service = song_select_ports(host).song_select;
@@ -144,31 +148,39 @@ static int lua_song_select_select_song(lua_State* L) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
-    lua_pushboolean(L, static_cast<bool>(service->select_song(arg1, arg2, arg3)));
+    lua_pushboolean(L, static_cast<bool>(service->select_song(arg1, static_cast<int32_t>(arg2), arg3)));
     return 1;
 }
 
 static int lua_song_select_set_difficulty(lua_State* L) {
-    const auto arg1 = static_cast<int32_t>(luaL_checkinteger(L, 1));
+    const auto arg1 = luaL_checkinteger(L, 1);
+    if (!std::in_range<int32_t>(arg1)) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
     auto* host = lua_bind::get_host(L);
     auto* service = song_select_ports(host).song_select;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
-    lua_pushboolean(L, static_cast<bool>(service->set_difficulty(arg1)));
+    lua_pushboolean(L, static_cast<bool>(service->set_difficulty(static_cast<int32_t>(arg1))));
     return 1;
 }
 
 static int lua_song_select_set_partner(lua_State* L) {
-    const auto arg1 = static_cast<int32_t>(luaL_checkinteger(L, 1));
+    const auto arg1 = luaL_checkinteger(L, 1);
+    if (!std::in_range<int32_t>(arg1)) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
     auto* host = lua_bind::get_host(L);
     auto* service = song_select_ports(host).song_select;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
-    lua_pushboolean(L, static_cast<bool>(service->set_partner(arg1)));
+    lua_pushboolean(L, static_cast<bool>(service->set_partner(static_cast<int32_t>(arg1))));
     return 1;
 }
 
@@ -270,8 +282,7 @@ static int lua_song_select_set_filter(lua_State* L) {
         if (lua_isboolean(L, -1)) arg1.uncleared_only = (lua_toboolean(L, -1) != 0);
         lua_pop(L, 1);
     }
-    service->set_filter(std::move(arg1));
-    lua_pushboolean(L, true);
+    lua_pushboolean(L, static_cast<bool>(service->set_filter(std::move(arg1))));
     return 1;
 }
 
@@ -331,8 +342,7 @@ static int lua_song_select_clear_filter(lua_State* L) {
         lua_pushboolean(L, static_cast<bool>(true));
         return 1;
     }
-    service->clear_filter();
-    lua_pushboolean(L, true);
+    lua_pushboolean(L, static_cast<bool>(service->clear_filter()));
     return 1;
 }
 
@@ -345,8 +355,7 @@ static int lua_song_select_set_sort(lua_State* L) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
-    service->set_sort(arg1, arg2);
-    lua_pushboolean(L, true);
+    lua_pushboolean(L, static_cast<bool>(service->set_sort(arg1, arg2)));
     return 1;
 }
 
@@ -392,14 +401,18 @@ static int lua_song_select_get_visible_packs(lua_State* L) {
 
 static int lua_song_select_get_visible_songs(lua_State* L) {
     const auto arg1 = luaL_optstring(L, 1, "");
-    const auto arg2 = static_cast<int32_t>(luaL_optinteger(L, 2, -1));
+    const auto arg2 = luaL_optinteger(L, 2, -1);
+    if (!std::in_range<int32_t>(arg2)) {
+        lua_newtable(L);
+        return 1;
+    }
     auto* host = lua_bind::get_host(L);
     auto* service = song_select_ports(host).song_select_service;
     if (!service) {
         lua_newtable(L);
         return 1;
     }
-    const auto value = service->get_visible_songs(arg1, arg2);
+    const auto value = service->get_visible_songs(arg1, static_cast<int32_t>(arg2));
     lua_createtable(L, static_cast<int>(value.size()), 0);
     for (size_t i = 0; i < value.size(); ++i) {
         push_song_table(L, value[i].song);
@@ -449,8 +462,7 @@ static int lua_song_select_set_display_override(lua_State* L) {
         return 1;
     }
     const auto& arg1 = lua_bind::caller_mod_id(L);
-    service->set_display_override(arg1, arg2, std::move(arg3));
-    lua_pushboolean(L, true);
+    lua_pushboolean(L, static_cast<bool>(service->set_display_override(arg1, arg2, std::move(arg3))));
     return 1;
 }
 
@@ -463,8 +475,7 @@ static int lua_song_select_clear_display_override(lua_State* L) {
         return 1;
     }
     const auto& arg1 = lua_bind::caller_mod_id(L);
-    service->clear_display_override(arg1, arg2);
-    lua_pushboolean(L, true);
+    lua_pushboolean(L, static_cast<bool>(service->clear_display_override(arg1, arg2)));
     return 1;
 }
 
@@ -488,7 +499,12 @@ static int lua_song_select_on_selection_changed(lua_State* L) {
 
 static int lua_play_launch(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
-    const auto arg2 = static_cast<int32_t>(luaL_optinteger(L, 2, 2));
+    const auto arg2 = luaL_optinteger(L, 2, 2);
+    if (!std::in_range<int32_t>(arg2)) {
+        lua_pushboolean(L, false);
+        lua_pushliteral(L, "integer out of int32 range");
+        return 2;
+    }
     auto* host = lua_bind::get_host(L);
     auto* service = song_select_ports(host).song_select;
     if (!service) {
@@ -498,7 +514,7 @@ static int lua_play_launch(lua_State* L) {
     }
     const auto arg3 = decode_play_launch_options(L);
     std::string error;
-    const bool ok = service->launch_song_with_options(arg1, arg2, arg3, &error);
+    const bool ok = service->launch_song_with_options(arg1, static_cast<int32_t>(arg2), arg3, &error);
     lua_pushboolean(L, ok);
     if (!ok) {
         lua_pushlstring(L, error.data(), error.size());
@@ -693,41 +709,41 @@ static int lua_results_get_return_route(lua_State* L) {
 
 static void idl_register_song_select(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_song_select_functions[] = {
-        {"is_active", lua_song_select_is_active, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_selection", lua_song_select_get_selection, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"select_pack", lua_song_select_select_pack, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_selected_pack", lua_song_select_get_selected_pack, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"select_song", lua_song_select_select_song, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_difficulty", lua_song_select_set_difficulty, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_partner", lua_song_select_set_partner, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_partner", lua_song_select_get_partner, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_layer", lua_song_select_get_layer, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_native_ui_visible", lua_song_select_set_native_ui_visible, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"is_native_ui_visible", lua_song_select_is_native_ui_visible, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_pack_list_visible", lua_song_select_set_pack_list_visible, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"is_pack_list_visible", lua_song_select_is_pack_list_visible, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_filter", lua_song_select_set_filter, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_filter", lua_song_select_get_filter, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"clear_filter", lua_song_select_clear_filter, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_sort", lua_song_select_set_sort, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_sort", lua_song_select_get_sort, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_visible_packs", lua_song_select_get_visible_packs, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_visible_songs", lua_song_select_get_visible_songs, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_display_override", lua_song_select_set_display_override, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"clear_display_override", lua_song_select_clear_display_override, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"on_selection_changed", lua_song_select_on_selection_changed, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"is_active", lua_song_select_is_active, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_selection", lua_song_select_get_selection, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkSongSelection", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"select_pack", lua_song_select_select_pack, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(pack_id: string) -> boolean", "0.1", "Requests a logical pack. A true return alone does not prove presentation.", false, LuaApiStability::Stable},
+        {"get_selected_pack", lua_song_select_get_selected_pack, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> string", "0.1", "Empty if unavailable.", false, LuaApiStability::Stable},
+        {"select_song", lua_song_select_select_song, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(song_id: string, difficulty?: integer, play_preview?: boolean) -> boolean", "0.1", "Logical ID, difficulty defaults to 2 and clamps to 0..4. Preview defaults to true. No launch.", false, LuaApiStability::Stable},
+        {"set_difficulty", lua_song_select_set_difficulty, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(difficulty: integer) -> boolean", "0.1", "Signed 32-bit rating class clamped to 0..4.", false, LuaApiStability::Stable},
+        {"set_partner", lua_song_select_set_partner, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(partner_id: integer) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_partner", lua_song_select_get_partner, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> integer", "0.1", "Zero if unavailable.", false, LuaApiStability::Stable},
+        {"get_layer", lua_song_select_get_layer, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(layer: string) -> ArkNode", "0.1", "Borrowed from the current scene. Zero if unavailable.", false, LuaApiStability::Stable},
+        {"set_native_ui_visible", lua_song_select_set_native_ui_visible, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(visible: boolean) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"is_native_ui_visible", lua_song_select_is_native_ui_visible, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean", "0.1", "Defaults to true without a service.", false, LuaApiStability::Stable},
+        {"set_pack_list_visible", lua_song_select_set_pack_list_visible, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(visible: boolean) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"is_pack_list_visible", lua_song_select_is_pack_list_visible, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean", "0.1", "Defaults to true without a service.", false, LuaApiStability::Stable},
+        {"set_filter", lua_song_select_set_filter, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(filter?: ArkSongFilterOptions) -> boolean", "0.1", "Replaces the model filter. Failed service lookup returns false.", false, LuaApiStability::Stable},
+        {"get_filter", lua_song_select_get_filter, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkSongFilter", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"clear_filter", lua_song_select_clear_filter, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean", "0.1", "Idempotent. True even without a service.", false, LuaApiStability::Stable},
+        {"set_sort", lua_song_select_set_sort, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(key: ArkSongSortKey, ascending?: boolean) -> boolean", "0.1", "Ascending by default. Unrecognized strings select default order.", false, LuaApiStability::Stable},
+        {"get_sort", lua_song_select_get_sort, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkSongSort", "0.1", "Default ascending sort without a service.", false, LuaApiStability::Stable},
+        {"get_visible_packs", lua_song_select_get_visible_packs, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkVisiblePack[]", "0.1", "Fresh array. Empty on unavailable service. No cursor.", false, LuaApiStability::Stable},
+        {"get_visible_songs", lua_song_select_get_visible_songs, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(pack_id?: string, difficulty_for_score?: integer) -> ArkVisibleSong[]", "0.1", "Fresh array. Empty pack uses the model filter, score difficulty defaults to -1.", false, LuaApiStability::Stable},
+        {"set_display_override", lua_song_select_set_display_override, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(song_id: string, display: ArkDisplayOverride) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"clear_display_override", lua_song_select_clear_display_override, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(song_id?: string) -> boolean", "0.1", "Empty ID clears caller overrides. True even without a service.", false, LuaApiStability::Stable},
+        {"on_selection_changed", lua_song_select_on_selection_changed, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(callback: ArkSelectionCallback) -> integer", "0.1", "Subscription token, zero without a service. Removed with the instance.", false, LuaApiStability::Stable},
     };
     reg.register_namespace({"song_select", k_song_select_functions, std::size(k_song_select_functions), "0.1", "SongSelect view model, sorting, filtering, and presentation takeover", LuaApiStability::Stable});
 }
 
 static void idl_register_play(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_play_functions[] = {
-        {"launch", lua_play_launch, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"retry", lua_play_retry, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"on_before_launch", lua_play_on_before_launch, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"on_intro_cutscene", lua_play_on_intro_cutscene, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"on_result", lua_play_on_result, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_last_session", lua_play_get_last_session, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"launch", lua_play_launch, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(song_id: string, difficulty?: integer, options?: ArkLaunchOptions|integer) -> boolean, string?", "0.1", "Acceptance returns true alone. Rejection returns false and an error. Default difficulty 2. Legacy integer mode accepted. Entry, cancellation and expiry are separate internal facts.", false, LuaApiStability::Stable},
+        {"retry", lua_play_retry, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean, string?", "0.1", "One true on acceptance. False and an error on rejection.", false, LuaApiStability::Stable},
+        {"on_before_launch", lua_play_on_before_launch, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(callback: fun(request: ArkLaunchRequest): boolean?) -> integer", "0.1", "Return false to veto. Token expires at owner teardown.", false, LuaApiStability::Stable},
+        {"on_intro_cutscene", lua_play_on_intro_cutscene, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(callback: fun(intro: ArkIntro): boolean?) -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"on_result", lua_play_on_result, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(callback: fun(result: ArkPlayResult)) -> integer", "0.1", "Observes the result once. Does not write or confirm persistence.", false, LuaApiStability::Stable},
+        {"get_last_session", lua_play_get_last_session, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkLastLaunch", "0.1", nullptr, false, LuaApiStability::Stable},
     };
     reg.register_namespace({"play", k_play_functions, std::size(k_play_functions), "0.1", "Programmatic play launch, intro cutscene hooks, and result listeners", LuaApiStability::Stable});
 }

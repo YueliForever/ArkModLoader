@@ -1007,6 +1007,7 @@ lua:
           since: "1.3"
           stability: stable
           auto_gate: false
+          dynamic: "The caller selects the field path and its JSON value."
         - name: set_field
           c_fn: lua_object_set_field
           signature: "(handle: integer, path: string|string[], value: any) -> boolean, string?"
@@ -1017,6 +1018,7 @@ lua:
           since: "1.3"
           stability: stable
           auto_gate: false
+          dynamic: "The caller selects the field path and its JSON value."
         - name: construct
           c_fn: lua_object_construct
           signature: "(handle: integer) -> boolean, string?"

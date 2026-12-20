@@ -208,6 +208,8 @@ void test_lua_per_mod_env_readonly_ark_and_upvalue_identity() {
     // 3. Confused-deputy defense via ark.dispatch.register / ark.dispatch.call
     //    AND coroutine privilege-escalation defense
     ARK_CHECK(lua.execute_script("mod.unpriv", 10, R"LUA(
+        assert(ark.dispatch.register("mod.unpriv:echo", function(v) return v end))
+        assert(ark.dispatch.register("mod.unpriv:typed", function(v) return v end, {signature_hash = 0xffffffff}))
         assert(ark.dispatch.register("mod.unpriv:try_ipc", function()
             local ok, ierr = ark.ipc.start_server(0)
             return { ok = ok, err = tostring(ierr) }
@@ -228,6 +230,14 @@ void test_lua_per_mod_env_readonly_ark_and_upvalue_identity() {
     )LUA", &err));
 
     ARK_CHECK(lua.execute_script("mod.priv", 20, R"LUA(
+        for _, v in ipairs({0xffffffff, 0x1fffffffffffff, 0x20000000000000, 0x20000000000001,
+                            math.maxinteger, math.mininteger, "a\0b"}) do
+            local out = assert(ark.dispatch.call("mod.unpriv:echo", {value = v}))
+            assert(out.value == v and math.type(out.value) == math.type(v))
+        end
+        assert(ark.dispatch.call("mod.unpriv:typed", 23, {signature_hash = 0xffffffff}) == 23)
+        assert(not pcall(ark.dispatch.call, "mod.unpriv:typed", 23, {signature_hash = 0x1ffffffff}))
+        assert(not pcall(ark.dispatch.call, "mod.unpriv:typed", 23, {signature_hash = -1}))
         -- Direct call into unprivileged mod's RPC handler from privileged mod MUST still run as mod.unpriv!
         local ipc_res = assert(ark.dispatch.call("mod.unpriv:try_ipc", {}))
         assert(ipc_res.ok == false, "confused-deputy IPC call must be denied")

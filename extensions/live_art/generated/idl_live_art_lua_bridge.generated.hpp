@@ -129,28 +129,47 @@ inline bool field_bool(const ArkHostLuaBridgeAPI* lua, ArkLuaCallContext* call, 
     return true;
 }
 
-inline int32_t field_int(const ArkHostLuaBridgeAPI* lua, ArkLuaCallContext* call, ArkLuaTableHandle t, const char* k, int32_t def = 0) {
+// Lua integers preserve all 64 bits, including the sign bit of an opaque handle.
+// A floating value is usable as an ID only in the contiguous safe integer range.
+template <typename Integer>
+inline bool read_integer(const ArkValue& value, Integer& out) noexcept {
+    int64_t raw;
+    if (value.type == ARK_VAL_INT) {
+        raw = value.int_val;
+    } else if (value.type == ARK_VAL_NUMBER && std::isfinite(value.num_val) &&
+               std::abs(value.num_val) <= 9007199254740991.0 && std::trunc(value.num_val) == value.num_val) {
+        raw = static_cast<int64_t>(value.num_val);
+        if constexpr (!std::numeric_limits<Integer>::is_signed) {
+            if (raw < 0) return false;
+        }
+    } else {
+        return false;
+    }
+    if constexpr (sizeof(Integer) < sizeof(raw)) {
+        if (!std::in_range<Integer>(raw)) return false;
+    }
+    out = static_cast<Integer>(raw);
+    return true;
+}
+
+template <typename Integer>
+inline Integer integer_field(const ArkHostLuaBridgeAPI* lua, ArkLuaCallContext* call,
+                             ArkLuaTableHandle t, const char* k, Integer def) {
     ArkValue v{};
-    if (!lua->lua_table_get_field(call, t, k, &v)) return def;
-    if (v.type == ARK_VAL_INT) return static_cast<int32_t>(v.int_val);
-    if (v.type == ARK_VAL_NUMBER && std::isfinite(v.num_val)) return static_cast<int32_t>(v.num_val);
-    return def;
+    Integer out{};
+    return lua->lua_table_get_field(call, t, k, &v) && read_integer(v, out) ? out : def;
+}
+
+inline int32_t field_int(const ArkHostLuaBridgeAPI* lua, ArkLuaCallContext* call, ArkLuaTableHandle t, const char* k, int32_t def = 0) {
+    return integer_field(lua, call, t, k, def);
 }
 
 inline int64_t field_i64(const ArkHostLuaBridgeAPI* lua, ArkLuaCallContext* call, ArkLuaTableHandle t, const char* k, int64_t def = 0) {
-    ArkValue v{};
-    if (!lua->lua_table_get_field(call, t, k, &v)) return def;
-    if (v.type == ARK_VAL_INT) return v.int_val;
-    if (v.type == ARK_VAL_NUMBER && std::isfinite(v.num_val)) return static_cast<int64_t>(v.num_val);
-    return def;
+    return integer_field(lua, call, t, k, def);
 }
 
 inline uint64_t field_u64(const ArkHostLuaBridgeAPI* lua, ArkLuaCallContext* call, ArkLuaTableHandle t, const char* k, uint64_t def = 0) {
-    ArkValue v{};
-    if (!lua->lua_table_get_field(call, t, k, &v)) return def;
-    if (v.type == ARK_VAL_INT) return static_cast<uint64_t>(v.int_val);
-    if (v.type == ARK_VAL_NUMBER && std::isfinite(v.num_val)) return static_cast<uint64_t>(v.num_val);
-    return def;
+    return integer_field(lua, call, t, k, def);
 }
 
 inline float field_float(const ArkHostLuaBridgeAPI* lua, ArkLuaCallContext* call, ArkLuaTableHandle t, const char* k, float def = 0.0f) {
@@ -178,8 +197,8 @@ inline double field_double(const ArkHostLuaBridgeAPI* lua, ArkLuaCallContext* ca
 }
 
 inline uint8_t field_byte(const ArkHostLuaBridgeAPI* lua, ArkLuaCallContext* call, ArkLuaTableHandle t, const char* k, uint8_t def = 255) {
-    const int32_t raw = field_int(lua, call, t, k, static_cast<int32_t>(def));
-    return static_cast<uint8_t>(std::clamp<int32_t>(raw, 0, 255));
+    const int64_t raw = field_i64(lua, call, t, k, def);
+    return static_cast<uint8_t>(std::clamp<int64_t>(raw, 0, 255));
 }
 
 inline std::vector<std::string> field_string_array(const ArkHostLuaBridgeAPI* lua, ArkLuaCallContext* call,
@@ -284,38 +303,22 @@ inline bool nil_or_string_arg(const ArkHostLuaBridgeAPI* lua, ArkLuaCallContext*
     return check_string_arg(lua, call, args, argc, idx, out);
 }
 
+enum class IntDefault { Required, IfNil, IfNonNumeric };
+
+template <typename Integer>
 inline bool check_int_arg(const ArkHostLuaBridgeAPI* lua, ArkLuaCallContext* call,
-                          const ArkValue* args, size_t argc, size_t idx, int64_t& out) {
-    if (!args || idx >= argc) {
-        lua->lua_set_error(call, "bad argument (integer expected)");
-        return false;
-    }
-    if (args[idx].type == ARK_VAL_INT) {
-        out = args[idx].int_val;
+                          const ArkValue* args, size_t argc, size_t idx, Integer& out,
+                          IntDefault mode = IntDefault::Required) {
+    if (!args || idx >= argc || args[idx].type == ARK_VAL_NIL) {
+        if (mode != IntDefault::Required) return true;
+    } else if (mode == IntDefault::IfNonNumeric &&
+               args[idx].type != ARK_VAL_INT && args[idx].type != ARK_VAL_NUMBER) {
+        return true;
+    } else if (read_integer(args[idx], out)) {
         return true;
     }
-    if (args[idx].type == ARK_VAL_NUMBER && std::isfinite(args[idx].num_val)) {
-        out = static_cast<int64_t>(args[idx].num_val);
-        return true;
-    }
-    lua->lua_set_error(call, "bad argument (integer expected)");
+    lua->lua_set_error(call, "bad argument (integer expected in range)");
     return false;
-}
-
-inline int64_t opt_int_arg(const ArkValue* args, size_t argc, size_t idx, int64_t def) noexcept {
-    if (!args || idx >= argc || args[idx].type == ARK_VAL_NIL) return def;
-    if (args[idx].type == ARK_VAL_INT) return args[idx].int_val;
-    if (args[idx].type == ARK_VAL_NUMBER && std::isfinite(args[idx].num_val)) {
-        return static_cast<int64_t>(args[idx].num_val);
-    }
-    return def;
-}
-
-inline bool opt_int_checked_arg(const ArkHostLuaBridgeAPI* lua, ArkLuaCallContext* call,
-                                const ArkValue* args, size_t argc, size_t idx, int64_t def, int64_t& out) {
-    out = def;
-    if (!args || idx >= argc || args[idx].type == ARK_VAL_NIL) return true;
-    return check_int_arg(lua, call, args, argc, idx, out);
 }
 
 inline bool check_num_arg(const ArkHostLuaBridgeAPI* lua, ArkLuaCallContext* call,
@@ -450,9 +453,8 @@ static bool lua_live_art_spawn(ArkLuaCallContext* call, const char* caller_mod,
     auto* ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
-    int64_t arg2_raw = 0;
-    if (!idl_bridge::check_int_arg(lua, call, args, argc, 0, arg2_raw)) return false;
-    const uint64_t arg2 = static_cast<uint64_t>(arg2_raw);
+    uint64_t arg2 = 0;
+    if (!idl_bridge::check_int_arg(lua, call, args, argc, 0, arg2)) return false;
     ArkLuaTableHandle arg3_tbl = ARK_INVALID_LUA_TABLE_HANDLE;
     if (!idl_bridge::check_table_arg(lua, call, args, argc, 1, arg3_tbl)) return false;
     auto arg3 = parse_live_art_spec(lua, call, arg3_tbl);
@@ -469,9 +471,8 @@ static bool lua_live_art_destroy(ArkLuaCallContext* call, const char* caller_mod
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const std::string_view arg1 = idl_bridge::mod_id_sv(caller_mod);
-    int64_t arg2_raw = 0;
-    if (!idl_bridge::check_int_arg(lua, call, args, argc, 0, arg2_raw)) return false;
-    const uint64_t arg2 = static_cast<uint64_t>(arg2_raw);
+    uint64_t arg2 = 0;
+    if (!idl_bridge::check_int_arg(lua, call, args, argc, 0, arg2)) return false;
     idl_bridge::push_bool(lua, call, static_cast<bool>(ext->destroy(arg1, arg2)));
     return true;
 }
@@ -482,9 +483,8 @@ static bool lua_live_art_get_root(ArkLuaCallContext* call, const char* caller_mo
     auto* ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
-    int64_t arg1_raw = 0;
-    if (!idl_bridge::check_int_arg(lua, call, args, argc, 0, arg1_raw)) return false;
-    const uint64_t arg1 = static_cast<uint64_t>(arg1_raw);
+    uint64_t arg1 = 0;
+    if (!idl_bridge::check_int_arg(lua, call, args, argc, 0, arg1)) return false;
     const auto value = ext->root_node_of(arg1);
     idl_bridge::push_int(lua, call, static_cast<int64_t>(value));
     return true;
@@ -496,9 +496,8 @@ static bool lua_live_art_set_expression(ArkLuaCallContext* call, const char* cal
     auto* ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
-    int64_t arg1_raw = 0;
-    if (!idl_bridge::check_int_arg(lua, call, args, argc, 0, arg1_raw)) return false;
-    const uint64_t arg1 = static_cast<uint64_t>(arg1_raw);
+    uint64_t arg1 = 0;
+    if (!idl_bridge::check_int_arg(lua, call, args, argc, 0, arg1)) return false;
     std::string_view arg2;
     if (!idl_bridge::check_string_arg(lua, call, args, argc, 1, arg2)) return false;
     idl_bridge::push_bool(lua, call, static_cast<bool>(ext->set_expression(arg1, arg2)));
@@ -511,9 +510,8 @@ static bool lua_live_art_trigger_motion(ArkLuaCallContext* call, const char* cal
     auto* ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
-    int64_t arg1_raw = 0;
-    if (!idl_bridge::check_int_arg(lua, call, args, argc, 0, arg1_raw)) return false;
-    const uint64_t arg1 = static_cast<uint64_t>(arg1_raw);
+    uint64_t arg1 = 0;
+    if (!idl_bridge::check_int_arg(lua, call, args, argc, 0, arg1)) return false;
     std::string_view arg2;
     if (!idl_bridge::check_string_arg(lua, call, args, argc, 1, arg2)) return false;
     const float arg3 = static_cast<float>(idl_bridge::opt_num_arg(args, argc, 2, 1.0));
@@ -527,9 +525,8 @@ static bool lua_live_art_set_paused(ArkLuaCallContext* call, const char* caller_
     auto* ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
-    int64_t arg1_raw = 0;
-    if (!idl_bridge::check_int_arg(lua, call, args, argc, 0, arg1_raw)) return false;
-    const uint64_t arg1 = static_cast<uint64_t>(arg1_raw);
+    uint64_t arg1 = 0;
+    if (!idl_bridge::check_int_arg(lua, call, args, argc, 0, arg1)) return false;
     const bool arg2 = idl_bridge::arg_to_bool(args, argc, 1, false);
     idl_bridge::push_bool(lua, call, static_cast<bool>(ext->set_paused(arg1, arg2)));
     return true;
@@ -541,9 +538,8 @@ static bool lua_live_art_set_speed(ArkLuaCallContext* call, const char* caller_m
     auto* ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
-    int64_t arg1_raw = 0;
-    if (!idl_bridge::check_int_arg(lua, call, args, argc, 0, arg1_raw)) return false;
-    const uint64_t arg1 = static_cast<uint64_t>(arg1_raw);
+    uint64_t arg1 = 0;
+    if (!idl_bridge::check_int_arg(lua, call, args, argc, 0, arg1)) return false;
     double arg2_raw = 0.0;
     if (!idl_bridge::check_num_arg(lua, call, args, argc, 1, arg2_raw)) return false;
     const float arg2 = static_cast<float>(arg2_raw);
@@ -557,9 +553,8 @@ static bool lua_live_art_set_transform(ArkLuaCallContext* call, const char* call
     auto* ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
-    int64_t arg1_raw = 0;
-    if (!idl_bridge::check_int_arg(lua, call, args, argc, 0, arg1_raw)) return false;
-    const uint64_t arg1 = static_cast<uint64_t>(arg1_raw);
+    uint64_t arg1 = 0;
+    if (!idl_bridge::check_int_arg(lua, call, args, argc, 0, arg1)) return false;
     double arg2_raw = 0.0;
     if (!idl_bridge::check_num_arg(lua, call, args, argc, 1, arg2_raw)) return false;
     const float arg2 = static_cast<float>(arg2_raw);
@@ -579,9 +574,8 @@ static bool lua_live_art_bind_background_character(ArkLuaCallContext* call, cons
     auto* ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
-    int64_t arg2_raw = -1;
-    if (!idl_bridge::opt_int_checked_arg(lua, call, args, argc, 0, -1, arg2_raw)) return false;
-    const int32_t arg2 = static_cast<int32_t>(arg2_raw);
+    int32_t arg2 = -1;
+    if (!idl_bridge::check_int_arg(lua, call, args, argc, 0, arg2, idl_bridge::IntDefault::IfNil)) return false;
     ArkLuaTableHandle arg4_tbl = ARK_INVALID_LUA_TABLE_HANDLE;
     if (!idl_bridge::check_table_arg(lua, call, args, argc, 1, arg4_tbl)) return false;
     auto arg4 = parse_live_art_spec(lua, call, arg4_tbl);
@@ -599,9 +593,8 @@ static bool lua_live_art_unbind_background_character(ArkLuaCallContext* call, co
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const std::string_view arg1 = idl_bridge::mod_id_sv(caller_mod);
-    int64_t arg2_raw = 0;
-    if (!idl_bridge::check_int_arg(lua, call, args, argc, 0, arg2_raw)) return false;
-    const uint64_t arg2 = static_cast<uint64_t>(arg2_raw);
+    uint64_t arg2 = 0;
+    if (!idl_bridge::check_int_arg(lua, call, args, argc, 0, arg2)) return false;
     idl_bridge::push_bool(lua, call, static_cast<bool>(ext->unbind_background_character(arg1, arg2)));
     return true;
 }

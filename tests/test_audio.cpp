@@ -193,6 +193,11 @@ void test_audio_provider_and_lua_audio_sdk() {
         assert(ark.audio.play_bgm(true, 15000, 0))
         assert(ark.audio.set_bgm_volume(0.8, 0))
         assert(ark.audio.get_bgm_position(0) == 15000)
+        assert(not ark.audio.play_bgm(true, 10, 4294967296))
+        assert(not ark.audio.set_bgm_position(4294967296 + 15, 0))
+        assert(ark.audio.get_bgm_position(4294967296) == 0)
+        assert(ark.audio.get_bgm_position(0) == 15000)
+        assert(ark.audio.add_sfx_resolver(function() return "invalid" end, 4294967296) == 0)
         assert(ark.audio.set_bgm_position(22000, 0))
         assert(ark.audio.get_bgm_position(0) == 22000)
     )", &err));

@@ -107,7 +107,7 @@ bool push_modal_lua(ITouchRouterPort& tr, LuaScriptHost* host, const std::string
     auto* ui = ui_fx_ports(host).ui_bridge;
     ModalOptions opts{}; opts.owner_mod_id = mod_id; opts.block_back_key = true;
     if (lua_istable(L, 2)) {
-        if (const auto oh = static_cast<ArkNodeHandle>(lua_bind::int_field(L, 2, "owner", 0)); ui && oh != 0) opts.owner_scene = resolve_touch_owner_scene(ui, oh);
+        if (const auto oh = lua_bind::integer_field<ArkNodeHandle>(L, 2, "owner", true).value_or(kInvalidNodeHandle); ui && oh != 0) opts.owner_scene = resolve_touch_owner_scene(ui, oh);
         opts.block_back_key = read_opt_bool_field(L, 2, "block_back_key", true);
         lua_getfield(L, 2, "allow_nodes");
         if (lua_istable(L, -1)) {

@@ -1,12 +1,7 @@
 #!/usr/bin/env python3
 """
-ArkModLoader Declarative Lua SDK Documentation & LuaLS Meta Generator (M7.8).
-
-Parses the authoritative `LuaFunctionSpec` / `LuaNamespaceSpec` declarative tables
-under `runtime/script_host/bindings/lua_bind_*.cpp` and generates:
-  1. `sdk/lua_meta/ark.meta.lua` — LuaLS (`---@meta`) IDE completion & type stubs
-  2. `docs/API_REFERENCE.md`     — Complete Markdown Lua API reference
-
+Check runtime Lua registrations and parse IDL signatures for tools/sdk_idl.py.
+The legacy command delegates all writes to the single IDL generator.
 Usage:
   python tools/gen_lua_api_docs.py          # Generate / update files
   python tools/gen_lua_api_docs.py --check  # Verify generated files are up-to-date
@@ -24,8 +19,6 @@ from typing import Dict, List, Optional, Tuple
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 RUNTIME_DIR = ROOT / "runtime"
 EXTENSIONS_DIR = ROOT / "extensions"
-OUT_META = ROOT / "sdk" / "lua_meta" / "ark.meta.lua"
-OUT_MD = ROOT / "docs" / "API_REFERENCE.md"
 
 TIER_LABELS = {
     "Standard": "standard",
@@ -321,35 +314,98 @@ def _ns_sort_key(path: str) -> Tuple[int, str]:
     return (0 if path == "" else 1, path)
 
 
+_TOKEN = re.compile(r"""[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\.\.\.|->|-?\d+|[():,<>\[\]?|]""")
+_RESERVED = set("and break do else elseif end false for function goto if in local nil not or repeat return then true until while".split())
+
+
 def _parse_sig_for_luals(sig: Optional[str]) -> Tuple[List[Tuple[str, str]], List[str]]:
-    """
-    Parse simple signature string like `(namespace?: string, limit: integer) -> table[]`
-    into LuaLS @param list and @return list. Falls back gracefully to varargs.
-    """
-    if not sig:
+    """Parse the IDL subset of LuaLS. Only an absent signature uses the generic fallback."""
+    if sig is None:
         return [("...", "any")], ["any"]
-    m = re.match(r"^\(([^)]*)\)\s*(?:->\s*(.+))?$", sig.strip())
-    if not m:
-        return [("...", "any")], ["any"]
-    params_raw = m.group(1).strip()
-    ret_raw = (m.group(2) or "").strip()
-    params: List[Tuple[str, str]] = []
-    if params_raw:
-        for item in params_raw.split(","):
-            item = item.strip()
-            if not item:
-                continue
-            if ":" in item:
-                pname, ptype = item.split(":", 1)
-                params.append((pname.strip(), ptype.strip()))
+    if not isinstance(sig, str):
+        raise ValueError("expected a signature string")
+    tokens = list(_TOKEN.finditer(sig))
+    end = 0
+    for token in tokens:
+        if sig[end:token.start()].strip():
+            raise ValueError(f"invalid token at {end}")
+        end = token.end()
+    if sig[end:].strip():
+        raise ValueError(f"invalid trailing text at {end}")
+    i = 0
+
+    def peek() -> str:
+        return tokens[i].group() if i < len(tokens) else ""
+
+    def accept(expected: str) -> bool:
+        nonlocal i
+        if peek() != expected:
+            return False
+        i += 1
+        return True
+
+    def expect(expected: str) -> None:
+        if not accept(expected):
+            raise ValueError(f"expected {expected!r}, got {peek()!r} in {sig!r}")
+
+    def type_expr() -> str:
+        nonlocal i
+        start = i
+        while True:
+            if accept("fun"):
+                arguments()
+                if accept(":"):
+                    type_expr()
+            elif accept("("):
+                type_expr()
+                expect(")")
             else:
-                params.append((item, "any"))
-    returns: List[str] = []
-    if ret_raw and ret_raw != "nil" and ret_raw != "void":
-        for r in ret_raw.split(","):
-            r = r.strip()
-            if r:
-                returns.append(r)
+                if not re.match(r"""[A-Za-z_'"0-9-]""", peek()):
+                    raise ValueError(f"expected type in {sig!r}")
+                i += 1
+                if accept("<"):
+                    type_expr()
+                    while accept(","):
+                        type_expr()
+                    expect(">")
+            while accept("["):
+                expect("]")
+            accept("?")
+            if not accept("|"):
+                break
+        return sig[tokens[start].start():tokens[i - 1].end()]
+
+    def arguments() -> List[Tuple[str, str]]:
+        nonlocal i
+        expect("(")
+        result = []
+        names = set()
+        if accept(")"):
+            return result
+        while True:
+            name = peek()
+            if not re.fullmatch(r"[a-zA-Z_]\w*|\.\.\.", name) or name in names or name in _RESERVED:
+                raise ValueError(f"invalid or duplicate parameter {name!r} in {sig!r}")
+            i += 1
+            names.add(name)
+            optional = name != "..." and accept("?")
+            result.append((name + ("?" if optional else ""), type_expr() if accept(":") else "any"))
+            if accept(")"):
+                return result
+            if name == "...":
+                raise ValueError("varargs must be last")
+            expect(",")
+
+    if peek().startswith("ark."):  # Legacy extension metadata includes the qualified name.
+        i += 1
+    params = arguments()
+    returns = []
+    if accept("->") and not accept("void"):
+        returns.append(type_expr())
+        while accept(","):
+            returns.append(type_expr())
+    if peek():
+        raise ValueError(f"unexpected {peek()!r} in {sig!r}")
     return params, returns
 
 
@@ -366,207 +422,13 @@ def _lua_param_names(params: List[Tuple[str, str]]) -> str:
     return ", ".join(names)
 
 
-def render_luals_meta(
-    namespaces: Dict[str, NamespaceMeta],
-    root_constants: List[Tuple[str, str]],
-) -> str:
-    lines: List[str] = [
-        "---@meta",
-        "-- AUTO-GENERATED by tools/gen_lua_api_docs.py from runtime/script_host/bindings/lua_bind_*.cpp.",
-        "-- Do not edit manually; run `python tools/gen_lua_api_docs.py` after modifying LuaFunctionSpec tables.",
-        "",
-    ]
-
-    # Collect nested child namespaces per parent (e.g. "" -> ["vfs", "ui", ...], "ui" -> ["ui.tree", "ui.csb"])
-    children_of: Dict[str, List[str]] = {}
-    for path in sorted(namespaces.keys(), key=_ns_sort_key):
-        if path == "":
-            continue
-        if "." in path:
-            parent = path.rsplit(".", 1)[0]
-        else:
-            parent = ""
-        children_of.setdefault(parent, []).append(path)
-
-    # Root class `ark`
-    lines.append("---@class ark")
-    for cname, ctype in root_constants:
-        lines.append(f"---@field {cname} {ctype}")
-    for child in children_of.get("", []):
-        lines.append(f"---@field {child} ark.{child}")
-    lines.append("ark = {}")
-    lines.append("")
-
-    # Root functions
-    root_ns = namespaces.get("")
-    if root_ns:
-        for fn in root_ns.functions:
-            _emit_luals_fn(lines, "ark", fn)
-
-    # Sub-namespaces
-    for path in sorted(namespaces.keys(), key=_ns_sort_key):
-        if path == "":
-            continue
-        ns = namespaces[path]
-        cls_name = f"ark.{path}"
-        if ns.doc:
-            lines.append(f"---{ns.doc} (since {ns.since})")
-        lines.append(f"---@class {cls_name}")
-        for ef_name, ef_type, ef_doc in ns.extra_fields:
-            lines.append(f"---@field {ef_name} {ef_type} {ef_doc}")
-        for child in children_of.get(path, []):
-            leaf = child.rsplit(".", 1)[1]
-            lines.append(f"---@field {leaf} ark.{child}")
-        lines.append(f"{cls_name} = {{}}")
-        lines.append("")
-        for fn in ns.functions:
-            _emit_luals_fn(lines, cls_name, fn)
-
-    return "\n".join(lines).rstrip() + "\n"
-
-
-def _emit_luals_fn(lines: List[str], owner: str, fn: FuncMeta) -> None:
-    if fn.doc:
-        lines.append(f"---{fn.doc}")
-    meta_bits = [f"tier={fn.tier}", f"thread={fn.thread}", f"since={fn.since}"]
-    if fn.capability and fn.capability != "ARK_CAP_NONE":
-        meta_bits.append(f"cap={fn.capability}")
-    lines.append(f"---[{', '.join(meta_bits)}]")
-    params, returns = _parse_sig_for_luals(fn.signature)
-    for pname, ptype in params:
-        lines.append(f"---@param {pname} {ptype}")
-    for rtype in returns:
-        lines.append(f"---@return {rtype}")
-    lines.append(f"function {owner}.{fn.name}({_lua_param_names(params)}) end")
-    lines.append("")
-
-
-def render_markdown(
-    namespaces: Dict[str, NamespaceMeta],
-    root_constants: List[Tuple[str, str]],
-) -> str:
-    sorted_paths = sorted(namespaces.keys(), key=_ns_sort_key)
-    total_fns = sum(len(namespaces[p].functions) for p in sorted_paths)
-    total_ns = len(sorted_paths)
-
-    lines: List[str] = [
-        "# ArkModLoader Lua SDK API Reference",
-        "",
-        "> **Auto-generated** from the declarative `LuaNamespaceSpec` / `LuaFunctionSpec` tables in `runtime/script_host/bindings/lua_bind_*.cpp` via `python tools/gen_lua_api_docs.py`.",
-        "> Runtime reflection is also available directly inside Lua via `ark.registry.api_metadata([namespace])`.",
-        "",
-        f"- **Namespaces**: `{total_ns}` (including root `ark`)",
-        f"- **Functions**: `{total_fns}`",
-        f"- **Root Constants**: `{len(root_constants)}`",
-        "",
-        "## Namespaces",
-        "",
-        "| Namespace | Functions | Since | Description |",
-        "|---|---:|---|---|",
-    ]
-
-    for path in sorted_paths:
-        ns = namespaces[path]
-        display = "ark" if path == "" else f"ark.{path}"
-        anchor = display.replace(".", "")
-        desc = ns.doc.replace("|", "\\|") if ns.doc else ""
-        lines.append(f"| [`{display}`](#{anchor}) | {len(ns.functions)} | `{ns.since}` | {desc} |")
-
-    lines.append("")
-
-    if root_constants:
-        lines.append("## Root Constants")
-        lines.append("")
-        lines.append("| Constant | Type |")
-        lines.append("|---|---|")
-        for cname, ctype in root_constants:
-            lines.append(f"| `ark.{cname}` | `{ctype}` |")
-        lines.append("")
-
-    for path in sorted_paths:
-        ns = namespaces[path]
-        display = "ark" if path == "" else f"ark.{path}"
-        lines.append(f"## `{display}`")
-        lines.append("")
-        if ns.doc:
-            lines.append(f"{ns.doc} *(since `{ns.since}`)*")
-            lines.append("")
-        if ns.extra_fields:
-            lines.append("**Fields**:")
-            lines.append("")
-            for ef_name, ef_type, ef_doc in ns.extra_fields:
-                lines.append(f"- `{display}.{ef_name}` (`{ef_type}`): {ef_doc}")
-            lines.append("")
-        lines.append("| Function | Tier | Capability | Thread | Since | Notes |")
-        lines.append("|---|---|---|---|---|---|")
-        for fn in ns.functions:
-            cap_str = "-" if fn.capability == "ARK_CAP_NONE" else f"`{fn.capability}`"
-            note_parts: List[str] = []
-            if fn.signature:
-                signature = fn.signature.replace("|", "\\|")
-                note_parts.append(f"`{signature}`")
-            if fn.doc:
-                note_parts.append(fn.doc.replace("|", "\\|"))
-            notes = " — ".join(note_parts) if note_parts else ""
-            lines.append(
-                f"| `{display}.{fn.name}` | `{fn.tier}` | {cap_str} | `{fn.thread}` | `{fn.since}` | {notes} |"
-            )
-        lines.append("")
-
-    return "\n".join(lines).rstrip() + "\n"
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description="Generate LuaLS meta stubs & Markdown API docs from SDK IDL / LuaFunctionSpec")
     ap.add_argument("--check", action="store_true", help="Verify generated files match authoritative IDL & bindings without writing")
     args = ap.parse_args()
 
-    # M8.6: Delegate to the single-source contract SDK IDL engine when sdk/idl/manifest.yaml exists
-    idl_manifest = ROOT / "sdk" / "idl" / "manifest.yaml"
-    if idl_manifest.is_file():
-        tools_dir = pathlib.Path(__file__).resolve().parent
-        if str(tools_dir) not in sys.path:
-            sys.path.insert(0, str(tools_dir))
-        import sdk_idl  # noqa: E402
-        return sdk_idl.run_generate_or_check(check_only=args.check)
-
-    namespaces, root_constants = parse_bindings()
-    if not namespaces:
-        print("[FAIL] No LuaNamespaceSpec / LuaFunctionSpec tables found!", file=sys.stderr)
-        return 1
-
-    meta_text = render_luals_meta(namespaces, root_constants)
-    md_text = render_markdown(namespaces, root_constants)
-
-    if args.check:
-        ok = True
-        for path, expected in ((OUT_META, meta_text), (OUT_MD, md_text)):
-            if not path.is_file():
-                print(f"[FAIL] Missing generated file: {path.relative_to(ROOT).as_posix()}", file=sys.stderr)
-                ok = False
-                continue
-            actual = path.read_bytes().decode("utf-8").replace("\r\n", "\n")
-            if actual != expected:
-                print(
-                    f"[FAIL] Out-of-sync generated file: {path.relative_to(ROOT).as_posix()} "
-                    "(run `python tools/gen_lua_api_docs.py`)",
-                    file=sys.stderr,
-                )
-                ok = False
-        if not ok:
-            return 1
-        total_fns = sum(len(ns.functions) for ns in namespaces.values())
-        print(f"[PASS] Lua API docs in sync ({len(namespaces)} namespaces, {total_fns} functions)")
-        return 0
-
-    for path, content in ((OUT_META, meta_text), (OUT_MD, md_text)):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content.encode("utf-8"))
-        print(f"[GEN] Wrote {path.relative_to(ROOT).as_posix()} ({len(content)} bytes)")
-
-    total_fns = sum(len(ns.functions) for ns in namespaces.values())
-    print(f"[DONE] Generated docs for {len(namespaces)} namespaces, {total_fns} functions, {len(root_constants)} root constants.")
-    return 0
+    import sdk_idl
+    return sdk_idl.run_generate_or_check(check_only=args.check)
 
 
 if __name__ == "__main__":

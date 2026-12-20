@@ -111,6 +111,9 @@
 #include "ui_service/ui_bridge_port.hpp"
 #include "vfs_service/vfs_hook_service.hpp"
 
+extern "C" bool ark_test_c_integer(const ArkHostAPI*, const char*, size_t, int64_t*);
+extern "C" bool ark_test_c_replay_ready(const ArkHostAPI*);
+
 namespace ark::tests {
 
 namespace {
@@ -212,7 +215,7 @@ bool fn_echo(ArkLuaCallContext* call, const char* caller_mod_id,
         st->api->lua_table_set_field(call, out, "arr_len", &vl);
         st->api->lua_table_set_field(call, out, "ok", &vb);
         st->api->lua_table_set_field(call, out, "half", &vn);
-        if (item1.type == ARK_VAL_STRING) {
+        if (item1.type == ARK_VAL_STRING || item1.type == ARK_VAL_INT) {
             st->api->lua_table_set_index(call, out, 1, &item1);
         }
         const ArkValue ov = mk_tbl(out);
@@ -1069,7 +1072,15 @@ void test_c_abi_standalone_replay_dogfooding() {
     ARK_CHECK(peer_ctx != nullptr);
 
     const ArkReplayAPI* replay_api = nullptr;
+    std::string probe_error;
+    auto probe = [&](const char* script) {
+        const bool ok = host.lua_host()->execute_script("replay.reader", 0, script, &probe_error);
+        if (!ok) std::cerr << probe_error << '\n';
+        return ok;
+    };
+    ARK_CHECK(!ark_test_c_replay_ready(&api) && probe("assert(ark.replay == nil)"));
     load_standalone_replay_dso(loader, replay_dso, &replay_api);
+    ARK_CHECK(ark_test_c_replay_ready(&api) && probe("old_ready = ark.replay.is_ready; assert(old_ready())"));
     ARK_CHECK(replay_api != nullptr);
 
     host.module_registry().notify_sandbox_changed(ARK_SANDBOX_OFFLINE);
@@ -1201,6 +1212,15 @@ void test_c_abi_standalone_replay_dogfooding() {
                                  ARK_GAMEPLAY_API_VERSION, &gp_still));
     ARK_CHECK(api.import_mod_api(ARK_UI_TREE_API_MOD_ID, ARK_UI_TREE_API_NAME,
                                  ARK_UI_TREE_API_VERSION, &ui_still));
+    replay_dso.close();
+    const auto stale = R"(
+        local r, e = old_ready()
+        assert(r == nil and tostring(e):find("unloaded", 1, true))
+    )";
+    ARK_CHECK(!ark_test_c_replay_ready(&api) && probe("assert(ark.replay == nil)") && probe(stale));
+    load_standalone_replay_dso(loader, replay_dso, &replay_api);
+    ARK_CHECK(ark_test_c_replay_ready(&api) && probe("assert(ark.replay.is_ready())") && probe(stale));
+    loader.shutdown_native_mods();
     replay_dso.close();
     loader.revoke_mod_context(peer_ctx);
     host.shutdown();
@@ -1470,6 +1490,11 @@ void test_native_lua_bridge_and_standalone_replay_isolation() {
         assert(caller == "lua.restricted")
         assert(out.doubled_x == 42 and out.arr_len == 1 and out.ok == true and out.half == 3.5)
         assert(out[1] == "hello")
+        for _, v in ipairs({0xffffffff, 0x1fffffffffffff, 0x20000000000000, 0x20000000000001,
+                            math.mininteger, math.maxinteger, "a\0b"}) do
+            local _, roundtrip = ns.echo({v})
+            assert(roundtrip[1] == v and math.type(roundtrip[1]) == math.type(v))
+        end
 
         -- Controlled lua_set_error caught cleanly by pcall
         local ok_err, msg = pcall(ns.raise_err)
@@ -1775,6 +1800,12 @@ void test_all_first_party_extensions_externalized() {
     // 8. Cross-DSO replay -> modes interop (active_modifiers snapshot)
     ARK_CHECK(run(R"LUA(
         assert(ark.modes.set_modifier_enabled("ark:mirror", true, false))
+        for _, bad in ipairs({4294967298, -4294967294, 1.5, 1e100, math.huge, 0/0}) do
+            local ok, err = pcall(ark.replay.start_recording, "song_m94", bad)
+            assert(not ok and tostring(err):find("integer", 1, true))
+        end
+        assert(not pcall(ark.replay.off_replay_recorded, 9007199254740992.0))
+        assert(not pcall(ark.replay.list, nil, 4294967298))
         assert(ark.replay.start_recording("song_m94", 2))
         local meta = assert(ark.replay.stop_recording(true))
         local found_mirror = false
@@ -2042,9 +2073,72 @@ void test_c_abi_v2_convergence_and_cpp_sdk() {
     ARK_CHECK(sdk.vfs() && sdk.lifecycle() && sdk.hook() && sdk.binding() && sdk.lua() && sdk.capabilities() &&
               sdk.json() && sdk.shadow_vtable());
 
+    // A versioned import must fit both the exported span and the table's own prefix.
+    {
+        static ArkHostLifecycleAPI table;
+        static uint32_t length, version;
+        static int subscriptions;
+        table = *sdk.lifecycle();
+        length = table.struct_size = offsetof(ArkHostLifecycleAPI, subscribe_scene_init);
+        version = table.api_version = ARK_API_MAKE_VERSION(1u, 0u);
+        ArkHostAPI provider = raw_api;
+        provider.import_mod_api = +[](const char*, const char* name, uint32_t, ArkModApiExport* out) {
+            if (std::string_view(name) != "lifecycle") return false;
+            *out = {"ark", "lifecycle", version, length, &table};
+            return true;
+        };
+        auto get = [&] { return ark::sdk::import_api<ArkHostLifecycleAPI>(&provider); };
+        ARK_CHECK(get() == &table && !ARK_API_HAS_FIELD(get(), ArkHostLifecycleAPI, subscribe_scene_init));
+        --length;
+        ARK_CHECK(!get());
+        ++length;
+        --table.struct_size;
+        ARK_CHECK(!get());
+        table.struct_size = sizeof(table);
+        ARK_CHECK(!get());
+        table.struct_size = length;
+        table.api_version = ARK_API_MAKE_VERSION(2u, 0u);
+        ARK_CHECK(!get());
+        table.api_version = version;
+        version = ARK_API_MAKE_VERSION(0u, 9u);
+        ARK_CHECK(!get());
+        version = table.api_version;
+        provider.struct_size = offsetof(ArkHostAPI, import_mod_api);
+        ARK_CHECK(!get());
+        provider.struct_size = sizeof(provider);
+        subscriptions = 0;
+        table.subscribe_frame_tick = +[](const ArkModContext*, ArkFrameTickCallback, void*) -> uint64_t {
+            ++subscriptions;
+            return 1;
+        };
+        table.unsubscribe_frame_tick = nullptr;
+        ark::sdk::HostClient old;
+        ARK_CHECK(old.bind(ctx, &provider));
+        ARK_CHECK(!old.on_frame_tick(+[](float, void*) {}, nullptr) && subscriptions == 0);
+        ARK_CHECK(!old.on_scene_init(+[](const ArkSceneEventInfo*, void*) {}, nullptr));
+    }
+
     // 3b. C-ABI v2.1 ArkHostJsonAPI (UTF-16 surrogate pairs, exact int64, last-wins keys, depth limit, escaping)
     {
         const ArkHostJsonAPI* japi = sdk.json();
+        constexpr int64_t shared[] = {INT32_MIN, INT32_MAX, UINT32_MAX, 9007199254740991LL,
+                                      9007199254740992LL, 9007199254740993LL, INT64_MIN, INT64_MAX};
+        for (const auto expected : shared) {
+            const auto bytes = std::to_string(expected);
+            int64_t actual = 0;
+            ARK_CHECK(ark_test_c_integer(&raw_api, bytes.data(), bytes.size(), &actual) && actual == expected);
+            auto* parsed = japi->parse(bytes.data(), bytes.size(), nullptr, 0);
+            ARK_CHECK(parsed && japi->as_i64(parsed, japi->root(parsed), &actual) && actual == expected);
+            japi->destroy(parsed);
+            std::string lua_err;
+            const auto check = "local raw = '" + bytes + "'; local i = assert(ark.json.decode(raw)); "
+                               "assert(math.type(i) == 'integer' and ark.json.encode(i) == raw)";
+            ARK_CHECK(host.lua_host()->execute_script("lua.cpp_sdk_user", 0, check, &lua_err));
+        }
+        for (std::string_view bad : {"1.5", "18446744073709551615", "9223372036854775808", "-9223372036854775809"}) {
+            int64_t actual = 0;
+            ARK_CHECK(!ark_test_c_integer(&raw_api, bad.data(), bad.size(), &actual));
+        }
         ARK_CHECK(japi->api_version == ARK_HOST_JSON_API_VERSION && japi->struct_size == sizeof(ArkHostJsonAPI));
         const std::string sample =
             R"({"emoji":"\uD83D\uDE00","max64":9223372036854775807,"min64":-9223372036854775808,)"
@@ -2262,7 +2356,21 @@ void test_c_abi_v2_convergence_and_cpp_sdk() {
             "lua.cpp_sdk_user", 0, "assert(ark.ext == nil or ark.ext.demo == nil or ark.ext.demo.cpp_sdk == nil)", &lua_err));
     }
 
+    auto stale = sdk.export_api("sdk_demo", kDemoTable.api_version, &kDemoTable, sizeof(kDemoTable));
+    auto moved = std::move(stale);
+    ARK_CHECK(!stale && moved);
     loader->revoke_mod_context(ctx);
+    const auto* replacement = loader->issue_test_mod_context("demo.cpp_sdk", ARK_CAP_NONE);
+    ark::sdk::HostClient current;
+    ARK_CHECK(replacement && current.bind(replacement, &raw_api));
+    auto fresh = current.export_api("sdk_demo", kDemoTable.api_version, &kDemoTable, sizeof(kDemoTable));
+    ARK_CHECK(fresh);
+    moved.reset();
+    moved.reset();
+    ARK_CHECK(current.import_api<DemoSdkTable>("demo.cpp_sdk", "sdk_demo", kDemoTable.api_version) == &kDemoTable);
+    fresh.reset();
+    ARK_CHECK(!current.import_api<DemoSdkTable>("demo.cpp_sdk", "sdk_demo", kDemoTable.api_version));
+    loader->revoke_mod_context(replacement);
     host.shutdown();
     fs::remove_all(tmp, ec);
 }
