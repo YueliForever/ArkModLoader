@@ -228,7 +228,7 @@ CatalogTransactionResult LiveCatalogService::stage_changes(const CatalogTransact
     }
     {
         std::lock_guard lock(data_mutex_);
-        st.base_revision = revision_;
+        st.base_revision = catalog_revision_locked();
         st.orig_packs = registered_packs_;
         for (const auto& [sid, rec] : active_songs_) {
             if (rec) st.orig_songs.emplace(sid, rec->spec);
@@ -751,11 +751,12 @@ CatalogTransactionResult LiveCatalogService::apply_changes_gl(const CatalogTrans
     }
     {
         std::lock_guard lock(data_mutex_);
-        if (revision_ != st.base_revision) {
+        const uint64_t cur_rev = catalog_revision_locked();
+        if (cur_rev != st.base_revision) {
             CatalogTransactionResult conflict;
             conflict.conflict = true;
             conflict.previous_revision = st.base_revision;
-            conflict.revision = revision_;
+            conflict.revision = cur_rev;
             conflict.error = "Catalog revision conflict before commit";
             add_issue(conflict.issues, "revision_conflict", "", "", "/", conflict.error);
             return conflict;
@@ -848,72 +849,92 @@ CatalogTransactionResult LiveCatalogService::apply_changes_gl(const CatalogTrans
                 (void)hot_unregister_pack_gl(req.owner_mod_id, pid, false, &ignored);
             }
         }
-        std::lock_guard lock(data_mutex_);
-        revision_ = st.base_revision;
+        // Revision was not incremented before commit; never rewind or reuse revisions.
     };
 
     // Phase 2: Commit in topological order (upsert packs -> insert/update songs -> remove songs -> remove packs)
-    live_catalog_detail::ScopedLiveParserFlags suppress_reparse(/*skip_hooks=*/true, /*skip_notify=*/req.skip_parser_hooks);
+    if (catalog_) catalog_->begin_live_batch();
     std::string commit_err;
     bool commit_ok = true;
+    {
+        live_catalog_detail::ScopedLiveParserFlags suppress_reparse(
+            /*skip_hooks=*/true, /*skip_notify=*/req.skip_parser_hooks, /*in_transaction=*/true);
 
-    for (const auto& pspec : packs_to_upsert) {
-        if (!hot_register_pack_gl(pspec, &commit_err)) {
-            commit_ok = false;
-            break;
-        }
-    }
-    if (commit_ok && !songs_to_insert.empty()) {
-        const auto batch = hot_register_songs_gl(songs_to_insert);
-        if (!batch.failed.empty()) {
-            commit_err = batch.failed.front().second;
-            commit_ok = false;
-        }
-    }
-    if (commit_ok) {
-        for (const auto& sspec : songs_to_update) {
-            if (!hot_update_song_gl(make_full_song_update(sspec), &commit_err)) {
+        for (const auto& pspec : packs_to_upsert) {
+            if (!hot_register_pack_gl(pspec, &commit_err)) {
                 commit_ok = false;
                 break;
             }
         }
-    }
-    if (commit_ok && !songs_to_remove.empty()) {
-        const auto batch = hot_unregister_songs_gl(songs_to_remove);
-        if (!batch.failed.empty()) {
-            commit_err = batch.failed.front().second;
-            commit_ok = false;
-        }
-    }
-    if (commit_ok) {
-        for (const auto& pid : packs_to_remove) {
-            if (!hot_unregister_pack_gl(req.owner_mod_id, pid, false, &commit_err)) {
+        if (commit_ok && !songs_to_insert.empty()) {
+            const auto batch = hot_register_songs_gl(songs_to_insert);
+            if (!batch.failed.empty()) {
+                commit_err = batch.failed.front().second;
                 commit_ok = false;
-                break;
             }
+        }
+        if (commit_ok) {
+            for (const auto& sspec : songs_to_update) {
+                if (!hot_update_song_gl(make_full_song_update(sspec), &commit_err)) {
+                    commit_ok = false;
+                    break;
+                }
+            }
+        }
+        if (commit_ok && !songs_to_remove.empty()) {
+            const auto batch = hot_unregister_songs_gl(songs_to_remove);
+            if (!batch.failed.empty()) {
+                commit_err = batch.failed.front().second;
+                commit_ok = false;
+            }
+        }
+        if (commit_ok) {
+            for (const auto& pid : packs_to_remove) {
+                if (!hot_unregister_pack_gl(req.owner_mod_id, pid, false, &commit_err)) {
+                    commit_ok = false;
+                    break;
+                }
+            }
+        }
+
+        if (!commit_ok) {
+            rollback_partial();
         }
     }
 
     if (!commit_ok) {
-        rollback_partial();
+        const uint64_t cur_rev = catalog_revision();
+        if (catalog_) catalog_->end_live_batch(cur_rev);
         CatalogTransactionResult failed;
         failed.ok = false;
         failed.rolled_back = true;
         failed.previous_revision = st.base_revision;
-        failed.revision = st.base_revision;
+        failed.revision = cur_rev;
         failed.error = commit_err.empty() ? "Transaction commit failed; state rolled back" : commit_err;
         add_issue(failed.issues, "commit_failed", "", "", "/", failed.error);
         return failed;
     }
 
-    const uint64_t final_rev = st.base_revision + 1;
-    undo.committed_revision = final_rev;
+    uint64_t final_rev = 0;
+    std::map<std::string, std::string> asset_revs;
     {
         std::lock_guard lock(data_mutex_);
-        revision_ = final_rev;
+        final_rev = bump_revision_locked();
+        undo.committed_revision = final_rev;
         undo_history_.push_back(undo);
         while (undo_history_.size() > kMaxUndoHistory) undo_history_.pop_front();
+        for (const auto& [sid, _] : undo.prior_songs) {
+            if (auto sit = active_songs_.find(sid); sit != active_songs_.end() && sit->second) {
+                sit->second->catalog_revision = final_rev;
+                asset_revs[sid] = sit->second->spec.revision.empty()
+                                      ? ("r" + std::to_string(final_rev))
+                                      : sit->second->spec.revision;
+            } else {
+                asset_revs[sid] = "";
+            }
+        }
     }
+    if (catalog_) catalog_->end_live_batch(final_rev);
 
     CatalogTransactionResult res;
     res.ok = true;
@@ -925,8 +946,9 @@ CatalogTransactionResult LiveCatalogService::apply_changes_gl(const CatalogTrans
         .revision = final_rev,
         .song_ids = res.affected_song_ids,
         .pack_ids = res.affected_pack_ids,
+        .song_asset_revisions = std::move(asset_revs),
         .metadata = true,
-        .covers = !res.affected_pack_ids.empty(),
+        .covers = !res.affected_pack_ids.empty() || !res.affected_song_ids.empty(),
         .assets = true,
         .song_select = true,
     });
@@ -941,7 +963,7 @@ CatalogTransactionResult LiveCatalogService::undo_changes_gl(std::string_view ow
     uint64_t base_rev = 0;
     {
         std::lock_guard lock(data_mutex_);
-        base_rev = revision_;
+        base_rev = catalog_revision_locked();
         for (size_t i = undo_history_.size(); i > 0; --i) {
             const auto& rec = undo_history_[i - 1];
             if (core::current_owner() && !core::same_owner(rec.activation)) continue;
@@ -993,78 +1015,97 @@ CatalogTransactionResult LiveCatalogService::undo_changes_gl(std::string_view ow
     }
 
     // Apply inverse changes: restore packs -> restore songs -> remove inserted songs -> remove inserted packs
-    live_catalog_detail::ScopedLiveParserFlags suppress_reparse(/*skip_hooks=*/true, /*skip_notify=*/false);
+    if (catalog_) catalog_->begin_live_batch();
     std::string err;
     bool ok = true;
-    for (const auto& [pid, prior] : chosen.prior_packs) {
-        if (prior) {
-            if (!hot_register_pack_gl(*prior, &err)) {
-                ok = false;
-                break;
-            }
-        }
-    }
-    std::vector<std::string> remove_sids;
-    if (ok) {
-        for (const auto& [sid, prior] : chosen.prior_songs) {
-            if (!prior) {
-                remove_sids.push_back(sid);
-                continue;
-            }
-            bool exists = false;
-            {
-                std::lock_guard lock(data_mutex_);
-                exists = active_songs_.contains(sid);
-            }
-            if (exists) {
-                if (!hot_update_song_gl(make_full_song_update(*prior), &err)) {
-                    ok = false;
-                    break;
-                }
-            } else {
-                if (!hot_register_song_gl(*prior, &err)) {
-                    ok = false;
-                    break;
-                }
-            }
-        }
-    }
-    if (ok && !remove_sids.empty()) {
-        const auto batch = hot_unregister_songs_gl(remove_sids);
-        if (!batch.failed.empty()) {
-            err = batch.failed.front().second;
-            ok = false;
-        }
-    }
-    if (ok) {
+    {
+        live_catalog_detail::ScopedLiveParserFlags suppress_reparse(
+            /*skip_hooks=*/true, /*skip_notify=*/false, /*in_transaction=*/true);
         for (const auto& [pid, prior] : chosen.prior_packs) {
-            if (!prior) {
-                if (!hot_unregister_pack_gl(chosen.owner_mod_id, pid, false, &err)) {
+            if (prior) {
+                if (!hot_register_pack_gl(*prior, &err)) {
                     ok = false;
                     break;
+                }
+            }
+        }
+        std::vector<std::string> remove_sids;
+        if (ok) {
+            for (const auto& [sid, prior] : chosen.prior_songs) {
+                if (!prior) {
+                    remove_sids.push_back(sid);
+                    continue;
+                }
+                bool exists = false;
+                {
+                    std::lock_guard lock(data_mutex_);
+                    exists = active_songs_.contains(sid);
+                }
+                if (exists) {
+                    if (!hot_update_song_gl(make_full_song_update(*prior), &err)) {
+                        ok = false;
+                        break;
+                    }
+                } else {
+                    if (!hot_register_song_gl(*prior, &err)) {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+        }
+        if (ok && !remove_sids.empty()) {
+            const auto batch = hot_unregister_songs_gl(remove_sids);
+            if (!batch.failed.empty()) {
+                err = batch.failed.front().second;
+                ok = false;
+            }
+        }
+        if (ok) {
+            for (const auto& [pid, prior] : chosen.prior_packs) {
+                if (!prior) {
+                    if (!hot_unregister_pack_gl(chosen.owner_mod_id, pid, false, &err)) {
+                        ok = false;
+                        break;
+                    }
                 }
             }
         }
     }
 
     if (!ok) {
+        const uint64_t cur_rev = catalog_revision();
+        if (catalog_) catalog_->end_live_batch(cur_rev);
         res.ok = false;
         res.previous_revision = base_rev;
-        res.revision = catalog_revision();
+        res.revision = cur_rev;
         res.error = err.empty() ? "Undo failed" : err;
         add_issue(res.issues, "undo_failed", "", "", "/", res.error);
         return res;
     }
 
-    const uint64_t final_rev = base_rev + 1;
+    // Undo ALWAYS publishes a strictly new monotonic revision (never rewinds or reuses).
+    uint64_t final_rev = 0;
+    std::map<std::string, std::string> asset_revs;
     {
         std::lock_guard lock(data_mutex_);
-        revision_ = final_rev;
+        final_rev = bump_revision_locked();
         if (chosen_idx < undo_history_.size() &&
             undo_history_[chosen_idx].committed_revision == chosen.committed_revision) {
             undo_history_.erase(undo_history_.begin() + static_cast<ptrdiff_t>(chosen_idx));
         }
+        for (const auto& [sid, _] : chosen.prior_songs) {
+            if (auto sit = active_songs_.find(sid); sit != active_songs_.end() && sit->second) {
+                sit->second->catalog_revision = final_rev;
+                asset_revs[sid] = sit->second->spec.revision.empty()
+                                      ? ("r" + std::to_string(final_rev))
+                                      : sit->second->spec.revision;
+            } else {
+                asset_revs[sid] = "";
+            }
+        }
     }
+    if (catalog_) catalog_->end_live_batch(final_rev);
 
     res.ok = true;
     res.previous_revision = base_rev;
@@ -1075,8 +1116,9 @@ CatalogTransactionResult LiveCatalogService::undo_changes_gl(std::string_view ow
         .revision = final_rev,
         .song_ids = res.affected_song_ids,
         .pack_ids = res.affected_pack_ids,
+        .song_asset_revisions = std::move(asset_revs),
         .metadata = true,
-        .covers = !res.affected_pack_ids.empty(),
+        .covers = !res.affected_pack_ids.empty() || !res.affected_song_ids.empty(),
         .assets = true,
         .song_select = true,
     });

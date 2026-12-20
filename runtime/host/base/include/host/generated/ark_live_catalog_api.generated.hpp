@@ -25,7 +25,16 @@ inline ArkLiveCatalogAPI make_ArkLiveCatalogAPI(
     decltype(ArkLiveCatalogAPI::hot_unregister_pack) hot_unregister_pack,
     decltype(ArkLiveCatalogAPI::hot_update_pack) hot_update_pack,
     decltype(ArkLiveCatalogAPI::move_custom_song) move_custom_song,
-    decltype(ArkLiveCatalogAPI::set_pack_cover) set_pack_cover) noexcept {
+    decltype(ArkLiveCatalogAPI::set_pack_cover) set_pack_cover,
+    decltype(ArkLiveCatalogAPI::get_catalog_revision) get_catalog_revision,
+    decltype(ArkLiveCatalogAPI::resolve_song_ref) resolve_song_ref,
+    decltype(ArkLiveCatalogAPI::publish_songs_batch_v2) publish_songs_batch_v2,
+    decltype(ArkLiveCatalogAPI::get_publish_receipt) get_publish_receipt,
+    decltype(ArkLiveCatalogAPI::subscribe_catalog_changed) subscribe_catalog_changed,
+    decltype(ArkLiveCatalogAPI::unsubscribe_catalog_changed) unsubscribe_catalog_changed,
+    decltype(ArkLiveCatalogAPI::pin_song_snapshot) pin_song_snapshot,
+    decltype(ArkLiveCatalogAPI::release_song_snapshot) release_song_snapshot,
+    decltype(ArkLiveCatalogAPI::reclaim_retired_resources) reclaim_retired_resources) noexcept {
     return {
         .api_version = ARK_LIVE_CATALOG_API_VERSION,
         .struct_size = sizeof(ArkLiveCatalogAPI),
@@ -48,6 +57,15 @@ inline ArkLiveCatalogAPI make_ArkLiveCatalogAPI(
         .hot_update_pack = hot_update_pack,
         .move_custom_song = move_custom_song,
         .set_pack_cover = set_pack_cover,
+        .get_catalog_revision = get_catalog_revision,
+        .resolve_song_ref = resolve_song_ref,
+        .publish_songs_batch_v2 = publish_songs_batch_v2,
+        .get_publish_receipt = get_publish_receipt,
+        .subscribe_catalog_changed = subscribe_catalog_changed,
+        .unsubscribe_catalog_changed = unsubscribe_catalog_changed,
+        .pin_song_snapshot = pin_song_snapshot,
+        .release_song_snapshot = release_song_snapshot,
+        .reclaim_retired_resources = reclaim_retired_resources,
     };
 }
 

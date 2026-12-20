@@ -1,6 +1,7 @@
 /* Independent C11 consumer. Only public SDK headers may be included here. */
 #include "ark_audio_api.h"
 #include "ark_host_json_api.h"
+#include "ark_live_catalog_api.h"
 #include "ark_replay_api.h"
 #include "ark_timing_api.h"
 
@@ -10,6 +11,8 @@
 _Static_assert(sizeof(void*) != 8 || sizeof(ArkHostAPI) == 152, "bootstrap layout changed");
 _Static_assert(sizeof(void*) != 8 || sizeof(ArkAudioAPI) == 136, "ArkAudioAPI layout changed");
 _Static_assert(sizeof(void*) != 8 || sizeof(ArkTimingAPI) == 104, "ArkTimingAPI layout changed");
+_Static_assert(sizeof(void*) != 8 || sizeof(ArkLiveCatalogAPI) == 232, "ArkLiveCatalogAPI layout changed");
+_Static_assert(sizeof(void*) != 8 || sizeof(ArkLiveSongSpec) == 88, "ArkLiveSongSpec layout changed");
 
 bool ark_test_c_integer(const ArkHostAPI* host, const char* bytes, size_t len, int64_t* value) {
     ArkModApiExport exp = {0};
@@ -207,6 +210,139 @@ bool ark_test_c_audio_and_timing_contract(const ArkHostAPI* host,
         return false;
     }
 
+    if (out_stage) *out_stage = 0;
+    return true;
+}
+
+static void c_catalog_rev_cb(const ArkCatalogRevisionEvent* ev, void* ud) {
+    if (ev && ud) {
+        int* count = (int*)ud;
+        (*count)++;
+    }
+}
+
+bool ark_test_c_live_catalog_contract(const ArkHostAPI* host,
+                                      const char* owner_mod_id,
+                                      const char* song_id,
+                                      const char* pack_id,
+                                      const char* song_dir,
+                                      int* out_stage) {
+    ArkModApiExport exp = {0};
+    if (!ARK_API_HAS_FIELD(host, ArkHostAPI, import_mod_api) || !host->import_mod_api ||
+        !host->import_mod_api(ARK_LIVE_CATALOG_API_MOD_ID, ARK_LIVE_CATALOG_API_NAME,
+                              ARK_LIVE_CATALOG_API_VERSION, &exp) ||
+        !exp.api_table || exp.struct_size < sizeof(ArkLiveCatalogAPI)) {
+        if (out_stage) *out_stage = 1;
+        return false;
+    }
+    const ArkLiveCatalogAPI* cat = (const ArkLiveCatalogAPI*)exp.api_table;
+    if (cat->api_version != exp.api_version || cat->struct_size > exp.struct_size ||
+        !ARK_API_HAS_FIELD(cat, ArkLiveCatalogAPI, reclaim_retired_resources) ||
+        !cat->get_catalog_revision || !cat->resolve_song_ref || !cat->publish_songs_batch_v2 ||
+        !cat->get_publish_receipt || !cat->subscribe_catalog_changed ||
+        !cat->unsubscribe_catalog_changed || !cat->pin_song_snapshot ||
+        !cat->release_song_snapshot || !cat->reclaim_retired_resources) {
+        if (out_stage) *out_stage = 2;
+        return false;
+    }
+
+    int sub_hits = 0;
+    const uint64_t sub_h = cat->subscribe_catalog_changed(owner_mod_id, c_catalog_rev_cb, &sub_hits);
+    if (sub_h == 0u) {
+        if (out_stage) *out_stage = 3;
+        return false;
+    }
+
+    const uint64_t rev_before = cat->get_catalog_revision();
+
+    ArkLiveSongSpec base = {0};
+    base.song_id = song_id;
+    base.pack_id = pack_id;
+    base.song_json = "{\"id\":\"c11_song\",\"title_localized\":{\"en\":\"C11 Song\"},\"artist\":\"A12\",\"bpm\":\"150\",\"bpm_base\":150,\"set\":\"c11_pack\",\"side\":0,\"audioPreview\":0,\"audioPreviewEnd\":1000,\"difficulties\":[{\"ratingClass\":2,\"chartDesigner\":\"D\",\"jacketDesigner\":\"J\",\"rating\":8}]}";
+    base.directory = song_dir;
+    base.aff_filename = "2.aff";
+    base.audio_filename = "base.ogg";
+    base.jacket_filename = "base.jpg";
+    base.revision = "rev1";
+    base.rating_class = 2;
+    base.declared_class_mask = (1u << 2);
+
+    ArkLiveSongSpecV2 spec2 = {0};
+    spec2.struct_size = (uint32_t)sizeof(spec2);
+    spec2.base = &base;
+    spec2.keep_local_scores = 1;
+
+    ArkCatalogPublishBatchRequest req = {0};
+    req.struct_size = (uint32_t)sizeof(req);
+    req.flags = ARK_CATALOG_PUBLISH_FLAG_ATOMIC | ARK_CATALOG_PUBLISH_FLAG_VERIFY_ASSETS;
+    req.expected_catalog_revision = rev_before;
+    req.owner_mod_id = owner_mod_id;
+    req.specs = &spec2;
+    req.spec_count = 1u;
+
+    ArkCatalogPublishReceipt rec = {0};
+    rec.struct_size = (uint32_t)sizeof(rec);
+    const int32_t pub_rc = cat->publish_songs_batch_v2(&req, &rec);
+    if ((pub_rc != ARK_CATALOG_OK && pub_rc != ARK_CATALOG_PENDING) || rec.ok == 0 ||
+        rec.receipt_id == 0u || rec.committed_count != 1u || rec.catalog_revision <= rev_before) {
+        cat->unsubscribe_catalog_changed(sub_h);
+        if (out_stage) *out_stage = 4;
+        return false;
+    }
+
+    ArkCatalogPublishReceipt queried = {0};
+    queried.struct_size = (uint32_t)sizeof(queried);
+    if (cat->get_publish_receipt(rec.receipt_id, &queried) != ARK_CATALOG_OK ||
+        queried.receipt_id != rec.receipt_id || queried.catalog_revision != rec.catalog_revision) {
+        cat->unsubscribe_catalog_changed(sub_h);
+        if (out_stage) *out_stage = 5;
+        return false;
+    }
+
+    ArkSongRef ref = {0};
+    ref.struct_size = (uint32_t)sizeof(ref);
+    ref.difficulty = 2;
+    strncpy(ref.song_id, song_id, sizeof(ref.song_id) - 1u);
+    ArkResolvedSong resolved = {0};
+    resolved.struct_size = (uint32_t)sizeof(resolved);
+    if (cat->resolve_song_ref(&ref, &resolved) != ARK_CATALOG_OK || resolved.found == 0 ||
+        resolved.origin != ARK_CATALOG_ORIGIN_CUSTOM || strcmp(resolved.asset_revision, "rev1") != 0) {
+        cat->unsubscribe_catalog_changed(sub_h);
+        if (out_stage) *out_stage = 6;
+        return false;
+    }
+
+    ArkSongPinRequest pin_req = {0};
+    pin_req.struct_size = (uint32_t)sizeof(pin_req);
+    pin_req.difficulty = 2;
+    strncpy(pin_req.owner_mod_id, owner_mod_id, sizeof(pin_req.owner_mod_id) - 1u);
+    strncpy(pin_req.song_id, song_id, sizeof(pin_req.song_id) - 1u);
+    uint64_t pin_h = 0u;
+    ArkResolvedSong pinned = {0};
+    pinned.struct_size = (uint32_t)sizeof(pinned);
+    if (cat->pin_song_snapshot(&pin_req, &pin_h, &pinned) != ARK_CATALOG_OK || pin_h == 0u || pinned.found == 0) {
+        cat->unsubscribe_catalog_changed(sub_h);
+        if (out_stage) *out_stage = 7;
+        return false;
+    }
+    if (cat->release_song_snapshot(pin_h) != ARK_CATALOG_OK) {
+        cat->unsubscribe_catalog_changed(sub_h);
+        if (out_stage) *out_stage = 8;
+        return false;
+    }
+
+    ArkCatalogReclaimReport rep = {0};
+    rep.struct_size = (uint32_t)sizeof(rep);
+    if (cat->reclaim_retired_resources(&rep) != ARK_CATALOG_OK) {
+        cat->unsubscribe_catalog_changed(sub_h);
+        if (out_stage) *out_stage = 9;
+        return false;
+    }
+
+    if (cat->unsubscribe_catalog_changed(sub_h) != ARK_CATALOG_OK || sub_hits < 1) {
+        if (out_stage) *out_stage = 10;
+        return false;
+    }
     if (out_stage) *out_stage = 0;
     return true;
 }

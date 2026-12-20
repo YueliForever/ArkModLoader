@@ -24,6 +24,7 @@
 #include "ark_live_catalog_api.h"
 #include "chart_service/catalog_port.hpp"
 #include "chart_service/live_catalog_json.hpp"
+#include "chart_service/live_catalog_port.hpp"
 #include "chart_service/parser_extension_port.hpp"
 #include "game/views/game_system_views.hpp"
 #include "host/main_thread_dispatcher.hpp"
@@ -31,6 +32,7 @@
 namespace ark::runtime {
 
 class ICustomChartPort;
+class IPlatformAssetStorePort;
 class ISandboxIsolationPort;
 
 struct LivePackSpec {
@@ -66,6 +68,8 @@ struct LiveSongSpec {
     std::string audio_filename;
     std::string preview_audio_filename;
     std::string background_filename;
+    std::string bg_day_filename;
+    std::string bg_night_filename;
     std::map<int32_t, std::string> aff_files;
     std::map<int32_t, std::string> jacket_files;
     std::map<int32_t, std::string> small_jacket_files;
@@ -105,6 +109,7 @@ struct CatalogInvalidation {
     uint64_t revision = 0;
     std::vector<std::string> song_ids;
     std::vector<std::string> pack_ids;
+    std::map<std::string, std::string> song_asset_revisions;
     bool metadata = false;
     bool covers = false;
     bool assets = false;
@@ -166,10 +171,15 @@ struct CollisionReport {
 
 struct BatchCatalogResult {
     std::vector<std::string> succeeded_ids;
+    std::vector<std::string> idempotent_ids;
     std::vector<std::pair<std::string, std::string>> failed;
+    std::vector<std::string> native_pending_ids;
+    std::vector<std::string> native_applied_ids;
     uint32_t index_swaps = 0;
     // Nonzero when the metadata is published but native materialization is pending.
     uint64_t request_id = 0;
+    uint64_t receipt_id = 0;
+    uint64_t catalog_revision = 0;
 };
 
 namespace live_catalog_detail {
@@ -202,7 +212,7 @@ struct LiveCatalogStatus {
  *  - Auto-registers every hot-registered song with OnlineSyncIsolator.
  *  - Uses retired-buffer atomic index swaps on the GL thread so live UI iterators never dangle.
  */
-class LiveCatalogService {
+class LiveCatalogService : public ILiveCatalogPort {
     core::ResourceDomain ownership_;
     bool track_owner(std::string_view owner) {
         return ownership_.track(owner, [this](std::string_view id) { unregister_mod(id); }, 730);
@@ -214,6 +224,7 @@ public:
     using CellUpdateCallback =
         std::function<void(const std::string& song_id, int32_t rating_class, void* cell_ptr)>;
     using CollisionNoticeCallback = std::function<void(const CollisionReport& report)>;
+    using RevisionChangedCallback = std::function<void(const CatalogInvalidation& inv)>;
 
     LiveCatalogService(core::VirtualFileSystem* vfs = nullptr,
                        ICatalogPort* catalog = nullptr,
@@ -221,7 +232,7 @@ public:
                        ISandboxIsolationPort* online_isolator = nullptr,
                        core::ILogger* logger = nullptr,
                        MainThreadDispatcher* main_thread = nullptr);
-    ~LiveCatalogService();
+    ~LiveCatalogService() override;
 
     LiveCatalogService(const LiveCatalogService&) = delete;
     LiveCatalogService& operator=(const LiveCatalogService&) = delete;
@@ -285,13 +296,39 @@ public:
     bool hot_unregister_song(std::string_view song_id, std::string* out_error = nullptr);
     BatchCatalogResult hot_unregister_songs(const std::vector<std::string>& song_ids);
     bool refresh_song_list();
-    [[nodiscard]] uint64_t catalog_revision() const;
+    [[nodiscard]] uint64_t catalog_revision() const override;
     bool invalidate_caches(const CatalogInvalidation& scope, bool* out_refreshed_list = nullptr);
     [[nodiscard]] CatalogTransactionResult validate_changes(const CatalogTransactionRequest& req) const;
     CatalogTransactionResult apply_changes(const CatalogTransactionRequest& req);
     CatalogTransactionResult undo_changes(std::string_view owner_mod_id,
                                           std::optional<uint64_t> target_revision = std::nullopt);
     [[nodiscard]] size_t undo_history_size(std::string_view owner_mod_id = {}) const;
+
+    /* A12: 6-stage publish pipeline, F08 unified read-only resolution, pinned snapshots & reclamation */
+    void set_asset_store(IPlatformAssetStorePort* store) noexcept;
+    void set_staging_root(std::string staging_root);
+    [[nodiscard]] uint32_t sweep_uncommitted_staging();
+    [[nodiscard]] static std::string compute_song_content_digest(const LiveSongSpec& spec);
+    [[nodiscard]] static std::vector<CatalogAssetEntry> inspect_song_assets(const LiveSongSpec& spec,
+                                                                            bool check_disk = true);
+    [[nodiscard]] ResolvedSongSnapshot resolve_song_ref(const LogicalSongRef& ref) const override;
+    CatalogPublishReceipt publish_songs_batch(std::string_view owner_mod_id,
+                                              const std::vector<LiveSongSpec>& specs,
+                                              const CatalogPublishOptions& opts = {});
+    [[nodiscard]] std::optional<CatalogPublishReceipt> get_publish_receipt(uint64_t receipt_id) const override;
+    uint64_t on_revision_changed(std::string owner_mod_id, RevisionChangedCallback cb);
+    bool unregister_revision_changed(uint64_t handle);
+    uint64_t pin_song_snapshot(const SongSnapshotPinRequest& req,
+                               ResolvedSongSnapshot* out_snapshot = nullptr) override;
+    bool release_song_snapshot(uint64_t pin_handle) override;
+    [[nodiscard]] bool is_path_pinned(std::string_view path) const override;
+    CatalogReclaimReport reclaim_retired_resources() override;
+    bool delete_song(std::string_view owner_mod_id,
+                     std::string_view song_id,
+                     bool delete_assets = false,
+                     std::string_view confined_root = {},
+                     std::string* out_error = nullptr);
+    void record_retired_index_bytes_for_test(uint64_t approx_bytes);
 
     /* Resolves effective file paths for a registered custom song at a given rating_class (host-testable) */
     [[nodiscard]] std::optional<std::string> resolve_custom_aff_path(std::string_view song_id,
@@ -377,6 +414,44 @@ private:
         void* native_catalogue = nullptr;
         bool active = false;
         bool was_favorite = false;
+        uint64_t catalog_revision = 0;
+        uint64_t asset_epoch = 0;
+        std::string content_digest;
+        CatalogNativeApplyState native_state = CatalogNativeApplyState::Pending;
+        std::string native_diagnostic;
+        bool deactivated = false;
+        std::vector<CatalogAssetEntry> assets;
+    };
+
+    struct ActiveSongPin {
+        uint64_t handle = 0;
+        std::string owner_mod_id;
+        core::OwnerToken activation = core::current_owner();
+        std::string song_id;
+        int32_t difficulty = 2;
+        uint64_t run_id = 0;
+        uint64_t scene_generation = 0;
+        uint64_t chart_revision = 0;
+        ResolvedSongSnapshot snapshot;
+        std::string pinned_directory;
+    };
+
+    struct DeferredRetiredSong {
+        std::string song_id;
+        std::string asset_revision;
+        uint64_t retired_at_revision = 0;
+        std::string directory;
+        bool unmount_live_vfs = false;
+        bool remount_active_vfs = false;
+        bool delete_directory = false;
+        std::string confined_delete_root;
+    };
+
+    struct RevisionListener {
+        uint64_t handle = 0;
+        std::string owner_mod_id;
+        RevisionChangedCallback cb;
+        core::OwnerToken activation = core::current_owner();
     };
 
     struct RetiredIndices;
@@ -493,6 +568,42 @@ private:
 
     void mount_song_vfs(const LiveSongSpec& spec);
     void unmount_song_vfs(std::string_view song_id);
+    void unmount_or_defer_song_vfs(std::string_view song_id,
+                                   std::string_view asset_revision,
+                                   std::string_view directory,
+                                   uint64_t retired_rev,
+                                   bool delete_directory = false,
+                                   std::string_view confined_delete_root = {});
+    [[nodiscard]] bool has_active_pins_for_song_locked(std::string_view song_id) const;
+    [[nodiscard]] bool has_active_run_pin_for_song_locked(std::string_view song_id) const;
+    [[nodiscard]] bool is_path_pinned_locked(std::string_view path) const;
+    [[nodiscard]] uint64_t catalog_revision_locked() const;
+    uint64_t bump_revision_locked();
+    [[nodiscard]] std::optional<ResolvedSongSnapshot> active_run_pinned_snapshot_locked(std::string_view song_id) const;
+    [[nodiscard]] ResolvedSongSnapshot build_custom_snapshot_locked(const LiveSongSpec& spec,
+                                                                    int32_t difficulty,
+                                                                    uint64_t cat_rev,
+                                                                    uint64_t epoch,
+                                                                    const std::string& digest,
+                                                                    CatalogNativeApplyState native_state,
+                                                                    const std::string& native_diag,
+                                                                    bool deactivated,
+                                                                    const std::vector<CatalogAssetEntry>& assets) const;
+    CatalogPublishReceipt publish_songs_batch_gl(std::string_view owner_mod_id,
+                                                 const std::vector<LiveSongSpec>& specs,
+                                                 const CatalogPublishOptions& opts);
+    bool delete_song_gl(std::string_view owner_mod_id,
+                        std::string_view song_id,
+                        bool delete_assets,
+                        std::string_view confined_root,
+                        std::string* out_error);
+    void store_publish_receipt_locked(const CatalogPublishReceipt& receipt);
+    void update_publish_receipt_native_locked(uint64_t receipt_id,
+                                              std::string_view song_id,
+                                              CatalogNativeApplyState state,
+                                              std::string_view diagnostic,
+                                              std::string_view error = {});
+    void reclaim_retired_indices_locked(CatalogReclaimReport& report, bool force_when_unpinned);
     void mount_pack_cover_vfs(std::string_view pack_id, std::string_view cover_path);
     void unmount_pack_cover_vfs(std::string_view pack_id);
     void notify_pack_cover_changed() const;
@@ -523,6 +634,8 @@ private:
     ICustomChartPort* custom_charts_ = nullptr;
     ISandboxIsolationPort* online_isolator_ = nullptr;
     IParserExtensionPort* parser_ext_ = nullptr;
+    IPlatformAssetStorePort* asset_store_ = nullptr;
+    std::string staging_root_;
     core::ILogger* logger_ = nullptr;
     core::NativeHookRegistry* registry_ = nullptr;
     bindings::BindingsHolder bindings_{};
@@ -544,6 +657,8 @@ private:
         uintptr_t song_get_difficulty = 0;
         uintptr_t diff_unlocked = 0;
         uintptr_t song_unlocked = 0;
+        uintptr_t songs_by_id_destroy = 0;
+        uintptr_t songs_by_idx_destroy = 0;
     } native_helpers_;
     void* (*host_operator_new_)(size_t) = nullptr;
     bool hooks_installed_ = false;
@@ -596,10 +711,22 @@ private:
     void* last_native_catalogue_ = nullptr;
     struct PendingSong {
         LiveSongSpec spec;
+        uint64_t catalog_revision = 0;
+        uint64_t asset_epoch = 0;
+        std::string content_digest;
+        std::vector<CatalogAssetEntry> assets;
+        uint64_t receipt_id = 0;
         // Rebuilding an already applied database is host maintenance.
         std::shared_ptr<live_catalog_detail::Materialization> batch;
     };
     std::deque<PendingSong> restore_queue_;
+    uint64_t next_asset_epoch_ = 1;
+    uint64_t next_pin_handle_ = 1;
+    uint64_t next_receipt_id_ = 1;
+    std::map<uint64_t, ActiveSongPin> active_pins_;
+    std::vector<DeferredRetiredSong> deferred_retired_songs_;
+    std::deque<uint64_t> receipt_order_;
+    std::map<uint64_t, CatalogPublishReceipt> publish_receipts_;
     size_t stable_catalogue_count_ = 0;
     std::atomic<size_t> stable_catalogue_frames_{0};
     bool startup_collision_checked_ = false;
@@ -610,6 +737,7 @@ private:
     std::vector<FavoriteListener> favorite_listeners_;
     std::vector<CellListener> cell_listeners_;
     std::vector<CollisionListener> collision_listeners_;
+    std::vector<RevisionListener> revision_listeners_;
 
     core::ModBus* mod_bus_ = nullptr;
     ArkLiveCatalogAPI c_api_{};

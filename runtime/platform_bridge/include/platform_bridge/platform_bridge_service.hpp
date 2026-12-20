@@ -23,6 +23,7 @@
 #include "ark/core/trampoline_slot_pool.hpp"
 #include "ark_platform_bridge_api.h"
 #include "host/main_thread_dispatcher.hpp"
+#include "platform_bridge/platform_asset_store_port.hpp"
 #include "platform_bridge/platform_input_port.hpp"
 
 namespace ark::runtime {
@@ -146,7 +147,7 @@ struct StoreWatchEvent {
  *  - SHA-256 revisioned private asset store (`<store_root>/<ns>/<item_id>/rev_<16hex>/`) with
  *    atomic `current.rev` switching, strict root containment, and old-revision GC.
  */
-class PlatformBridgeService : public IPlatformInputPort {
+class PlatformBridgeService : public IPlatformInputPort, public IPlatformAssetStorePort {
 public:
     using DialogCallback = std::function<void(uint64_t req_id, bool accepted, const std::string& text)>;
     using PickerCallback = std::function<void(uint64_t req_id, bool ok, const std::string& staged_path, const std::string& error)>;
@@ -361,6 +362,10 @@ public:
                                     std::string* out_error = nullptr) const;
     bool store_delete(std::string_view ns, std::string_view item_id, std::string* out_error = nullptr);
     uint32_t store_gc(std::string_view ns, std::string_view item_id);
+    void set_path_pin_guard(PathPinGuardFn guard) override;
+    uint32_t sweep_uncommitted_staging() override;
+    uint32_t reclaim_deferred_deletes() override;
+    [[nodiscard]] uint32_t pending_deferred_delete_count() const override;
 
     /* Authorized external store / directory watcher (coalesced diffs, hot-reload idempotent) */
     std::optional<uint64_t> watch_store(std::string owner_mod_id,
@@ -388,6 +393,10 @@ private:
                                                   std::string* out_error);
     std::mutex writers_mutex_;
     std::unordered_set<std::string> store_writers_;
+    mutable std::mutex pin_guard_mutex_;
+    PathPinGuardFn path_pin_guard_;
+    std::unordered_set<std::string> deferred_reclaim_dirs_;
+    [[nodiscard]] bool is_store_path_pinned(const std::string& path) const;
     core::ResourceDomain ownership_;
     struct UpdateCallbacks {
         UpdateProgressCallback on_progress;

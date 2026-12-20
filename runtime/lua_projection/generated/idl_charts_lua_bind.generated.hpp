@@ -176,15 +176,15 @@ static int lua_unlocks_list_rules(lua_State* L) {
 
 static void idl_register_aff(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_aff_functions[] = {
-        {"parse", lua_aff_parse, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(text: string) -> table", "0.1", "Parse AFF with warnings, source_line and inclusive one-based byte ranges source_start..source_end for headers, group declarations and events, raw arc arctype and editable headers. Keep source_headers and source_arctype intact for round trips.", false, LuaApiStability::Stable},
-        {"serialize", lua_aff_serialize, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(doc: table) -> string", "0.1", "Serialize normalized AFF. Edited arctype takes precedence over is_skyline. Editing headers updates the last occurrence, removing a key removes all its occurrences.", false, LuaApiStability::Stable},
+        {"parse", lua_aff_parse, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(text: string) -> ArkAffDocument", "0.1", "Parse AFF with warnings, source_line and inclusive one-based byte ranges source_start..source_end for headers, group declarations and events, raw arc arctype and editable headers. Keep source_headers and source_arctype intact for round trips.", false, LuaApiStability::Stable},
+        {"serialize", lua_aff_serialize, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(doc: ArkAffDocument) -> string", "0.1", "Serialize normalized AFF. Edited arctype takes precedence over is_skyline. Editing headers updates the last occurrence, removing a key removes all its occurrences.", false, LuaApiStability::Stable},
     };
     reg.register_namespace({"aff", k_aff_functions, std::size(k_aff_functions), "0.1", "AFF chart parsing, mutation, and serialization", LuaApiStability::Stable});
 }
 
 static void idl_register_charts(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_charts_functions[] = {
-        {"register", lua_charts_register, ARK_CAP_CUSTOM_CHART, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"register", lua_charts_register, ARK_CAP_CUSTOM_CHART, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(song_id: string, song_json: string, pack_id?: string, pack_json?: string, chart_dir?: string) -> boolean, string?", "0.1", "Register a static custom chart entry with offline score isolation", false, LuaApiStability::Stable},
     };
     reg.register_namespace({"charts", k_charts_functions, std::size(k_charts_functions), "0.1", "Custom chart registration and offline isolation", LuaApiStability::Stable});
 }

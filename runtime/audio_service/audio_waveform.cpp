@@ -241,9 +241,14 @@ std::string FmodAudioService::compute_waveform_file_fingerprint(const std::strin
 std::string FmodAudioService::build_waveform_cache_key(const WaveformRequest& req,
                                                        const std::string& file_fingerprint) {
     const std::string& base = req.cache_key_hint.empty() ? req.resolved_path : req.cache_key_hint;
-    return base + "|rev=" + file_fingerprint + "|" + std::to_string(std::clamp(req.bins, 16, 4096)) + "|" +
+    std::string out = base;
+    if (!req.asset_revision.empty()) {
+        out += "|asset=" + req.asset_revision;
+    }
+    out += "|rev=" + file_fingerprint + "|" + std::to_string(std::clamp(req.bins, 16, 4096)) + "|" +
            (req.rms_mode ? "rms" : "peak") + "|" + std::to_string(req.start_ms) + ":" +
            std::to_string(req.end_ms);
+    return out;
 }
 
 std::optional<WaveformResult> FmodAudioService::lookup_waveform_cache(const std::string& key) {
@@ -251,38 +256,110 @@ std::optional<WaveformResult> FmodAudioService::lookup_waveform_cache(const std:
     auto it = waveform_cache_idx_.find(key);
     if (it == waveform_cache_idx_.end()) return std::nullopt;
     waveform_lru_.splice(waveform_lru_.begin(), waveform_lru_, it->second);
-    WaveformResult hit = it->second->second;
+    WaveformResult hit = it->second->result;
     hit.cache_hit = true;
     return hit;
 }
 
-void FmodAudioService::store_waveform_cache(const std::string& key, const WaveformResult& res) {
+void FmodAudioService::store_waveform_cache(const std::string& key,
+                                            const WaveformResult& res,
+                                            std::string_view song_id,
+                                            std::string_view asset_revision) {
     if (!res.ok) return;
     const size_t entry_bytes = estimate_waveform_bytes(key, res);
     if (entry_bytes > kWaveformMaxCacheBytes) return;
     std::lock_guard lock(waveform_mutex_);
     auto it = waveform_cache_idx_.find(key);
     if (it != waveform_cache_idx_.end()) {
-        const size_t old_bytes = estimate_waveform_bytes(it->second->first, it->second->second);
+        const size_t old_bytes = estimate_waveform_bytes(it->second->key, it->second->result);
         waveform_cache_bytes_ = (waveform_cache_bytes_ >= old_bytes) ? (waveform_cache_bytes_ - old_bytes) : 0u;
-        it->second->second = res;
-        it->second->second.cache_hit = false;
+        it->second->song_id.assign(song_id);
+        it->second->asset_revision.assign(asset_revision);
+        it->second->result = res;
+        it->second->result.cache_hit = false;
         waveform_cache_bytes_ += entry_bytes;
         waveform_lru_.splice(waveform_lru_.begin(), waveform_lru_, it->second);
     } else {
-        waveform_lru_.emplace_front(key, res);
-        waveform_lru_.front().second.cache_hit = false;
+        WaveformCacheEntry entry;
+        entry.key = key;
+        entry.song_id.assign(song_id);
+        entry.asset_revision.assign(asset_revision);
+        entry.result = res;
+        entry.result.cache_hit = false;
+        waveform_lru_.push_front(std::move(entry));
         waveform_cache_idx_[key] = waveform_lru_.begin();
         waveform_cache_bytes_ += entry_bytes;
     }
     while (waveform_lru_.size() > kWaveformLruCapacity ||
            (waveform_cache_bytes_ > kWaveformMaxCacheBytes && waveform_lru_.size() > 1u)) {
         const auto& back = waveform_lru_.back();
-        const size_t b = estimate_waveform_bytes(back.first, back.second);
+        const size_t b = estimate_waveform_bytes(back.key, back.result);
         waveform_cache_bytes_ = (waveform_cache_bytes_ >= b) ? (waveform_cache_bytes_ - b) : 0u;
-        waveform_cache_idx_.erase(back.first);
+        waveform_cache_idx_.erase(back.key);
         waveform_lru_.pop_back();
     }
+}
+
+size_t FmodAudioService::invalidate_song_caches(
+    const std::vector<std::string>& song_ids,
+    uint64_t /*catalog_revision*/,
+    const std::map<std::string, std::string>& song_asset_revisions) {
+    std::unordered_set<std::string> targets(song_ids.begin(), song_ids.end());
+    const bool invalidate_all = targets.empty();
+    size_t evicted = 0;
+
+    // 1. Evict stale waveform LRU entries matching affected songs / superseded asset revisions
+    {
+        std::lock_guard lock(waveform_mutex_);
+        for (auto it = waveform_lru_.begin(); it != waveform_lru_.end();) {
+            bool match = false;
+            std::string matched_sid = it->song_id;
+            if (matched_sid.empty()) {
+                const size_t colon = it->key.find(':');
+                if (colon != std::string::npos && colon > 0 && colon <= 128) {
+                    matched_sid = it->key.substr(0, colon);
+                }
+            }
+            if (invalidate_all) {
+                match = true;
+            } else if (!matched_sid.empty() && targets.contains(matched_sid)) {
+                auto rit = song_asset_revisions.find(matched_sid);
+                if (rit == song_asset_revisions.end() || rit->second.empty() ||
+                    it->asset_revision.empty() || it->asset_revision != rit->second) {
+                    match = true;
+                }
+            }
+            if (match) {
+                const size_t b = estimate_waveform_bytes(it->key, it->result);
+                waveform_cache_bytes_ = (waveform_cache_bytes_ >= b) ? (waveform_cache_bytes_ - b) : 0u;
+                waveform_cache_idx_.erase(it->key);
+                it = waveform_lru_.erase(it);
+                ++evicted;
+            } else {
+                ++it;
+            }
+        }
+    }
+
+    // 2. Evict stale BGM source overrides whose song changed revision or was retired
+    {
+        std::lock_guard lock(sfx_resolver_mutex_);
+        const size_t before = bgm_overrides_.size();
+        bgm_overrides_.erase(
+            std::remove_if(bgm_overrides_.begin(), bgm_overrides_.end(),
+                           [&](const BgmSourceOverride& o) {
+                               if (!invalidate_all && !targets.contains(o.song_id)) return false;
+                               auto rit = song_asset_revisions.find(o.song_id);
+                               if (rit != song_asset_revisions.end() && !rit->second.empty() &&
+                                   !o.asset_revision.empty() && o.asset_revision == rit->second) {
+                                   return false;
+                               }
+                               return true;
+                           }),
+            bgm_overrides_.end());
+        evicted += (before - bgm_overrides_.size());
+    }
+    return evicted;
 }
 
 size_t FmodAudioService::waveform_cache_size() const {
@@ -483,7 +560,7 @@ WaveformResult FmodAudioService::decode_waveform_sync(const PendingWaveformJob& 
         if (!decoded.ok || !job.request.live()) return;
         const std::string fp_after = compute_waveform_file_fingerprint(req.resolved_path);
         if (fp_after != fp_before) return;
-        store_waveform_cache(key, decoded);
+        store_waveform_cache(key, decoded, req.song_id, req.asset_revision);
     };
 
     if (decode_wav_waveform(req, job.request, res)) {

@@ -26,6 +26,44 @@ local cache = {
 local aff_cache = {}
 local aff_order = {}
 local AFF_CACHE_MAX = 48
+local revision_sub_handle = 0
+
+local function invalidate_aff_cache_for_songs(song_ids)
+    if type(song_ids) ~= "table" or #song_ids == 0 then
+        aff_cache = {}
+        aff_order = {}
+        return
+    end
+    local prefixes = {}
+    for _, sid in ipairs(song_ids) do
+        prefixes[tostring(sid) .. ":"] = true
+    end
+    local kept = {}
+    for _, k in ipairs(aff_order) do
+        local sid_prefix = k:match("^([^:]+:)")
+        if sid_prefix and prefixes[sid_prefix] then
+            aff_cache[k] = nil
+        else
+            kept[#kept + 1] = k
+        end
+    end
+    aff_order = kept
+end
+
+local function ensure_revision_subscription()
+    if revision_sub_handle ~= 0 then return end
+    if ark and ark.catalog and ark.catalog.on_revision_changed then
+        local ok, h = pcall(ark.catalog.on_revision_changed, function(ev)
+            cache.rev = -999
+            if type(ev) == "table" and ev.assets then
+                invalidate_aff_cache_for_songs(ev.song_ids)
+            end
+        end)
+        if ok and type(h) == "number" and h > 0 then
+            revision_sub_handle = h
+        end
+    end
+end
 
 local LAMP_RANK = { none = 0, fail = 1, clear = 2, fr = 3, pm = 4 }
 
@@ -722,7 +760,20 @@ function M.analyze_aff_text(text)
 end
 
 function M.get_aff_telemetry(song_id, diff)
-    local key = tostring(song_id) .. ":" .. tostring(diff) .. "@" .. tostring(store.mutation_counter)
+    ensure_revision_subscription()
+    local rev_tag = tostring(store.mutation_counter)
+    if ark and ark.catalog and ark.catalog.resolve_song then
+        local ok_r, resolved = pcall(ark.catalog.resolve_song, song_id, diff)
+        if ok_r and type(resolved) == "table" and resolved.found then
+            rev_tag = tostring(resolved.catalog_revision or 0) .. ":" .. tostring(resolved.asset_revision or "")
+        end
+    elseif ark and ark.catalog and ark.catalog.get_revision then
+        local ok_rev, r = pcall(ark.catalog.get_revision)
+        if ok_rev and r ~= nil then
+            rev_tag = tostring(r) .. ":" .. rev_tag
+        end
+    end
+    local key = tostring(song_id) .. ":" .. tostring(diff) .. "@" .. rev_tag
     if aff_cache[key] ~= nil then
         return aff_cache[key] or nil
     end

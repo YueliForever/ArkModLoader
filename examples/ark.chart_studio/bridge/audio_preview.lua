@@ -93,9 +93,38 @@ local function resolve_preview_candidates(song, diff)
     if not song then return out end
     local sid = song.id
     local rc = tonumber(diff) or 2
-    local custom = state.data.songs[sid]
 
-    -- 1. Custom imported songs: local host filesystem paths
+    -- 1. Authoritative F08 unified read-only song resolution (A12+)
+    if ark and ark.catalog and ark.catalog.resolve_song then
+        local ok, resolved = pcall(ark.catalog.resolve_song, sid, rc)
+        if ok and type(resolved) == "table" and resolved.found then
+            local function add_resolved(p, vpath, dedicated)
+                if type(p) ~= "string" or p == "" then return end
+                if p:sub(1, 1) == "/" or p:match("^[A-Za-z]:[\\/]") or p:sub(1, 7) == "file://" then
+                    add(p, dedicated)
+                    return
+                end
+                local probed = probe_virtual_asset(vpath or p)
+                if probed then
+                    add(probed, dedicated)
+                else
+                    add("file:///android_asset/" .. p, dedicated)
+                end
+            end
+            if type(resolved.preview_audio_path) == "string" and resolved.preview_audio_path ~= "" then
+                add_resolved(resolved.preview_audio_path, resolved.preview_audio_vfs_path, true)
+            end
+            if type(resolved.audio_path) == "string" and resolved.audio_path ~= "" then
+                add_resolved(resolved.audio_path, resolved.audio_vfs_path, false)
+            end
+            if #out > 0 and resolved.origin == "custom" then
+                return out
+            end
+        end
+    end
+
+    -- 2. Legacy 3.2.0 compatibility fallback when F08 resolve_song is unavailable
+    local custom = state.data.songs[sid]
     if custom and custom.directory and custom.directory ~= "" then
         if custom.preview_audio_filename and custom.preview_audio_filename ~= "" then
             add(utils.join_path(custom.directory, custom.preview_audio_filename), true)
@@ -108,7 +137,7 @@ local function resolve_preview_candidates(song, diff)
         end
     end
 
-    -- 2. Verified virtual asset probes (checks VFS overrides, downloaded DLC, AND APK assets!)
+    -- 3. Verified virtual asset probes (official APK / downloaded DLC fallback)
     local v_cands = {
         { vpath = "songs/dl_" .. sid .. "/preview.ogg", dedicated = true },
         { vpath = "songs/" .. sid .. "/preview.ogg", dedicated = true },
@@ -129,7 +158,7 @@ local function resolve_preview_candidates(song, diff)
         end
     end
 
-    -- 3. Catalog audio path & fallback APK asset heuristics
+    -- 4. Legacy catalog audio path & APK asset heuristics
     if ark and ark.catalog and ark.catalog.get_audio_path then
         local ok, p = pcall(ark.catalog.get_audio_path, sid, rc)
         if ok and type(p) == "string" and p ~= "" then
@@ -144,6 +173,8 @@ local function resolve_preview_candidates(song, diff)
     add("file:///android_asset/songs/" .. sid .. "/base.ogg", false)
     return out
 end
+
+M.resolve_preview_candidates = resolve_preview_candidates
 
 local function pause_and_mute_slot(channel)
     if not ark or not ark.audio then return end

@@ -13,7 +13,7 @@ namespace {
 class LiveCatalogModule final : public LiveCatalogModuleBase {
 public:
     bool on_init(RuntimeContext& ctx) override {
-        if (ctx.has_rtti() && deps().vfs_facet) {
+        if (deps().vfs_facet) {
             live_catalog_ = std::make_unique<LiveCatalogService>(
                 &deps().vfs_facet->vfs(),
                 deps().catalog,
@@ -21,6 +21,10 @@ public:
                 deps().sandbox_isolation, ctx.logger, ctx.main_thread);
             live_catalog_->set_bindings(ctx.bindings);
             live_catalog_->set_parser_extensions(deps().parser_extension);
+            live_catalog_->set_asset_store(deps().platform_asset_store);
+            if (!ctx.staging_root.empty()) {
+                live_catalog_->set_staging_root(ctx.staging_root + "/live_catalog");
+            }
             if (auto* scenes = deps().scene_lifecycle) {
                 live_catalog_->set_pack_cover_invalidator([scenes] { (void)scenes->purge_texture_cache(); });
             }
@@ -30,6 +34,7 @@ public:
                         .revision = inv.revision,
                         .song_ids = inv.song_ids,
                         .pack_ids = inv.pack_ids,
+                        .song_asset_revisions = inv.song_asset_revisions,
                         .metadata = inv.metadata,
                         .covers = inv.covers,
                         .assets = inv.assets,
@@ -42,6 +47,7 @@ public:
             }
         }
         ctx.publish->provide_service(live_catalog_.get());
+        ctx.publish->provide_port<ILiveCatalogPort>(live_catalog_.get());
         if (ctx.events) {
             subs_.subscribe_raw<FrameTickEvent>(
                 *ctx.events,
@@ -66,7 +72,7 @@ public:
     }
 
     bool install_hooks(RuntimeContext& ctx) override {
-        if (!live_catalog_ || ctx.safe_mode || !deps().rtti_facet || !deps().hook_facet) return true;
+        if (!live_catalog_ || ctx.safe_mode || !ctx.has_rtti() || !deps().rtti_facet || !deps().hook_facet) return true;
         if (!(ctx.bindings && ctx.bindings->verified_layout) && ctx.image->base_address() != 0) return false;
         return live_catalog_->install(*ctx.image, deps().rtti_facet->rtti_resolver(), deps().hook_facet->hook_registry());
     }
@@ -78,6 +84,7 @@ public:
             live_catalog_->set_pack_cover_invalidator({});
             live_catalog_->set_catalog_invalidator({});
             live_catalog_->set_parser_extensions(nullptr);
+            live_catalog_->set_asset_store(nullptr);
             live_catalog_->uninstall();
         }
     }

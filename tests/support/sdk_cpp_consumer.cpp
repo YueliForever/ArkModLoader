@@ -1,6 +1,7 @@
 // Independent C++20 SDK consumer.
 // Architectural invariant: ONLY public headers from `sdk/c_api/` and `sdk/cpp/` may be included here.
 #include "ark_audio_api.h"
+#include "ark_live_catalog_api.h"
 #include "ark_sdk.hpp"
 #include "ark_timing_api.h"
 
@@ -31,6 +32,16 @@ static_assert(std::is_move_constructible_v<ark::sdk::ScopedTimingControl>);
 
 static_assert(!std::is_copy_constructible_v<ark::sdk::ScopedPlaybackPlan>);
 static_assert(std::is_move_constructible_v<ark::sdk::ScopedPlaybackPlan>);
+
+static_assert(!std::is_copy_constructible_v<ark::sdk::ScopedCatalogRevisionSub>);
+static_assert(!std::is_copy_assignable_v<ark::sdk::ScopedCatalogRevisionSub>);
+static_assert(std::is_move_constructible_v<ark::sdk::ScopedCatalogRevisionSub>);
+static_assert(std::is_move_assignable_v<ark::sdk::ScopedCatalogRevisionSub>);
+
+static_assert(!std::is_copy_constructible_v<ark::sdk::ScopedSongSnapshotPin>);
+static_assert(!std::is_copy_assignable_v<ark::sdk::ScopedSongSnapshotPin>);
+static_assert(std::is_move_constructible_v<ark::sdk::ScopedSongSnapshotPin>);
+static_assert(std::is_move_assignable_v<ark::sdk::ScopedSongSnapshotPin>);
 
 } // namespace
 
@@ -198,9 +209,65 @@ extern "C" bool ark_test_cpp_sdk_audio_timing_raii(const ArkHostAPI* host,
     return true;
 }
 
+extern "C" bool ark_test_cpp_sdk_live_catalog_raii(const ArkHostAPI* host,
+                                                   const ArkModContext* owner_ctx,
+                                                   const char* owner_mod_id,
+                                                   const char* song_id,
+                                                   int* out_stage) {
+    auto fail = [&](int stage) -> bool {
+        if (out_stage) *out_stage = stage;
+        return false;
+    };
+    ark::sdk::HostClient client;
+    if (!client.bind(owner_ctx, host)) return fail(1);
+    const auto* cat = client.live_catalog();
+    if (!cat) return fail(2);
+
+    const uint64_t rev = client.catalog_revision();
+    if (rev == 0) return fail(3);
+
+    const auto resolved = client.resolve_song(song_id, 2);
+    if (!resolved || !resolved->found) return fail(4);
+
+    int hits = 0;
+    {
+        auto sub = client.on_catalog_revision_changed(
+            owner_mod_id,
+            [](const ArkCatalogRevisionEvent* ev, void* ud) {
+                if (ev && ud) ++(*static_cast<int*>(ud));
+            },
+            &hits);
+        if (!sub || sub.handle() == 0) return fail(5);
+        auto sub2 = std::move(sub);
+        if (sub || !sub2) return fail(6);
+        sub2.reset();
+        sub2.reset();
+    }
+
+    {
+        auto pin = client.pin_song_snapshot(owner_mod_id, song_id, 2);
+        if (!pin || pin.handle() == 0 || !pin.snapshot().found) return fail(7);
+        auto pin2 = std::move(pin);
+        if (pin || !pin2) return fail(8);
+        pin2.reset();
+        pin2.reset();
+    }
+
+    if (out_stage) *out_stage = 0;
+    return true;
+}
+
 extern "C" bool ark_test_cpp_sdk_absent_tables(const ArkHostAPI* host, const ArkModContext* ctx) {
     ark::sdk::HostClient client;
     if (!client.bind(ctx, host)) return false;
     return client.audio() == nullptr && client.timing() == nullptr &&
            !client.acquire_bgm_control() && !client.acquire_timing_control();
+}
+
+extern "C" bool ark_test_cpp_sdk_absent_live_catalog(const ArkHostAPI* host, const ArkModContext* ctx) {
+    ark::sdk::HostClient client;
+    if (!client.bind(ctx, host)) return false;
+    return client.live_catalog() == nullptr &&
+           !client.on_catalog_revision_changed("test.mod", [](const ArkCatalogRevisionEvent*, void*) {}, nullptr) &&
+           !client.pin_song_snapshot("test.mod", "absent", 2);
 }

@@ -24,6 +24,9 @@ struct GameRun {
     ArkNodeHandle root = kInvalidNodeHandle;
     GameplayChartIdentity chart;
     uint64_t chart_revision = 0;
+    uint64_t catalog_revision = 0;
+    std::string asset_revision;
+    uint64_t snapshot_pin_handle = 0;
     RunPhase phase = RunPhase::None;
     bool settled = false;
     bool isolation_ready = false;

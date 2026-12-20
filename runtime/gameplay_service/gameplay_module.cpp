@@ -225,6 +225,9 @@ public:
             gameplay_ctx_->bind_timing(tm);
             tm->bind_timing_scene(this);
         }
+        if (auto* lc = deps().live_catalog) {
+            gameplay_ctx_->bind_live_catalog(lc);
+        }
         if (auto* tel = deps().telemetry) {
             tel->set_finish_listener([this](void* scene_ptr, bool is_early_or_lost) {
                 handle_game_scene_finish(scene_ptr, is_early_or_lost);
@@ -437,6 +440,7 @@ public:
     }
 
     void shutdown() override {
+        if (gameplay_ctx_) gameplay_ctx_->bind_live_catalog(nullptr);
         if (auto* tm = deps().gameplay_timing) tm->bind_timing_scene(nullptr);
         if (long_note_bound_) {
             note_pipeline_->clear_long_note_continuation();

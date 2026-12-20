@@ -813,6 +813,53 @@ lua:
       fields:
         - ["signature_hash?", integer]
       doc: "Unsigned 32-bit hash. Absent or zero disables signature matching."
+    - name: ArkVfsRewriteOptions
+      fields:
+        - ["priority?", integer]
+        - ["match_mode?", "'exact'|'prefix'|'glob'"]
+        - ["exclude?", "string|string[]"]
+        - ["excludes?", "string|string[]"]
+        - ["scenes?", "string|string[]"]
+    - name: ArkVfsListOptions
+      fields:
+        - ["recursive?", boolean]
+        - ["include_apk?", boolean]
+        - ["include_vfs?", boolean]
+        - ["limit?", integer]
+        - ["ext?", "string|string[]"]
+    - name: ArkVfsAssetInfo
+      fields:
+        - [exists, boolean]
+        - [virtual_path, string]
+        - [source, "'exact_file'|'dir_mount'|'rewrite_rule'|'apk_or_base'|'missing'"]
+        - [is_override, boolean]
+        - [is_virtual_alias, boolean]
+        - [owned_by_caller, boolean]
+        - [authorized, boolean]
+        - [priority, integer]
+        - [layer_count, integer]
+        - [mount_generation, integer]
+        - [size_bytes, integer]
+        - [mtime_ms, integer]
+        - [active_scene, string]
+        - ["virtual_target?", string]
+        - ["owner_mod_id?", string]
+        - ["scope?", string]
+        - ["host_path?", string]
+    - name: ArkVfsInvalidateOptions
+      fields:
+        - ["unmount?", boolean]
+        - ["clear_rewrites?", boolean]
+        - ["purge_textures?", boolean]
+        - ["purge_path_cache?", boolean]
+    - name: ArkVfsInvalidateResult
+      fields:
+        - [ok, boolean]
+        - [scope, string]
+        - [removed_entries, integer]
+        - [mount_generation, integer]
+        - [path_cache_purged, boolean]
+        - [texture_cache_purged, boolean]
     - name: ArkDispatchHandler
       alias: "fun(payload: any): any"
       doc: "Synchronous JSON request and one JSON response. Encode opaque identifiers as decimal strings for JS consumers."
@@ -1291,6 +1338,8 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkHostVfsAPI.mount_directory
+          signature: "(virtual_prefix: string, host_dir_path: string) -> boolean"
+          doc: "Mount a host directory under a virtual VFS prefix for this mod"
         - name: mount_file_scoped
           bind:
             service: core::VirtualFileSystem
@@ -1391,6 +1440,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(virtual_path: string) -> string?"
+          doc: "Resolve a canonical virtual path to a host filesystem path when mounted or overlaid"
         - name: read_song_text
           registration: song_assets
           c_fn: lua_vfs_read_song_text
@@ -1411,6 +1462,8 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(song_id: string, filename: string) -> string?, string?"
+          doc: "Resolve an authorized mounted custom song asset path for song_id and relative filename"
         - name: add_rewrite_rule
           bind:
             service: core::VirtualFileSystem
@@ -1435,7 +1488,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkHostVfsAPI.add_rewrite_rule
-          signature: "(scope: string, pattern: string, target: string, opts?: table) -> integer?, string?"
+          signature: "(scope: string, pattern: string, target: string, opts?: ArkVfsRewriteOptions) -> integer?, string?"
           doc: "Register a scoped glob/prefix/exact VFS rewrite rule (rejects protected catalog/database paths)"
         - name: remove_rewrite_rule
           bind:
@@ -1495,7 +1548,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkHostVfsAPI.list_assets
-          signature: "(virtual_prefix: string, opts?: table) -> string[]"
+          signature: "(virtual_prefix: string, opts?: ArkVfsListOptions) -> string[]"
           doc: "List available canonical virtual asset paths under virtual_prefix from APK and mounted VFS layers"
         - name: exists
           c_fn: lua_vfs_exists
@@ -1515,7 +1568,7 @@ lua:
           since: "1.3"
           stability: stable
           auto_gate: false
-          signature: "(virtual_path: string) -> table?, string?"
+          signature: "(virtual_path: string) -> ArkVfsAssetInfo?, string?"
           doc: "Query canonical provenance, source layer, file metadata, and authorized host path for a virtual asset path"
         - name: invalidate_scope
           c_fn: lua_vfs_invalidate_scope
@@ -1525,7 +1578,7 @@ lua:
           since: "1.3"
           stability: stable
           auto_gate: false
-          signature: "(scope?: string, opts?: table) -> table?, string?"
+          signature: "(scope?: string|ArkVfsInvalidateOptions, opts?: ArkVfsInvalidateOptions) -> ArkVfsInvalidateResult?, string?"
           doc: "Invalidate VFS resolution caches, optional scoped mounts/rewrites, FileUtils path cache, and Cocos2d-x TextureCache for the caller mod"
     - path: manager
       since: "0.1"

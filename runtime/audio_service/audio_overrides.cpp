@@ -174,7 +174,8 @@ std::string FmodAudioService::resolve_vfs_audio_path(std::string_view path) cons
 
 bool FmodAudioService::register_bgm_source_override(std::string_view owner_mod_id,
                                                     std::string_view song_id, int32_t difficulty,
-                                                    float rate, std::string_view host_audio_path) {
+                                                    float rate, std::string_view host_audio_path,
+                                                    std::string_view asset_revision) {
     const auto* dispatcher = dispatcher_.load(std::memory_order_acquire);
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE ||
         (dispatcher && !dispatcher->is_main_thread())) return false;
@@ -184,14 +185,15 @@ bool FmodAudioService::register_bgm_source_override(std::string_view owner_mod_i
         if (!load_bgm_hook_ || !play_bgm_hook_ || !gameplay_bgm_layout_verified_ ||
             !path.is_absolute() || !std::filesystem::is_regular_file(path, ec)) return false;
     }
-    return set_bgm_source_override(owner_mod_id, song_id, difficulty, rate, host_audio_path);
+    return set_bgm_source_override(owner_mod_id, song_id, difficulty, rate, host_audio_path, asset_revision);
 }
 
 bool FmodAudioService::set_bgm_source_override(std::string_view owner_mod_id,
                                                std::string_view song_id,
                                                int32_t difficulty,
                                                float rate,
-                                               std::string_view host_audio_path) {
+                                               std::string_view host_audio_path,
+                                               std::string_view asset_revision) {
     const bool valid_id = !song_id.empty() && song_id.size() <= 128 &&
         song_id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == std::string_view::npos;
     if (const auto& owner = core::current_owner(); owner &&
@@ -220,6 +222,7 @@ bool FmodAudioService::set_bgm_source_override(std::string_view owner_mod_id,
             difficulty,
             rate_millis,
             std::string(host_audio_path),
+            std::string(asset_revision),
         });
     }
     return true;

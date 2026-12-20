@@ -529,7 +529,7 @@ lua:
       functions:
         - name: parse
           c_fn: lua_aff_parse
-          signature: "(text: string) -> table"
+          signature: "(text: string) -> ArkAffDocument"
           doc: "Parse AFF with warnings, source_line and inclusive one-based byte ranges source_start..source_end for headers, group declarations and events, raw arc arctype and editable headers. Keep source_headers and source_arctype intact for round trips."
           capability: ARK_CAP_NONE
           tier: standard
@@ -539,7 +539,7 @@ lua:
           auto_gate: false
         - name: serialize
           c_fn: lua_aff_serialize
-          signature: "(doc: table) -> string"
+          signature: "(doc: ArkAffDocument) -> string"
           doc: "Serialize normalized AFF. Edited arctype takes precedence over is_skyline. Editing headers updates the last occurrence, removing a key removes all its occurrences."
           capability: ARK_CAP_NONE
           tier: standard
@@ -582,6 +582,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(song_id: string, song_json: string, pack_id?: string, pack_json?: string, chart_dir?: string) -> boolean, string?"
+          doc: "Register a static custom chart entry with offline score isolation"
     - path: unlocks
       since: "0.1"
       doc: "Custom song unlock rules (never bypasses official DRM)"

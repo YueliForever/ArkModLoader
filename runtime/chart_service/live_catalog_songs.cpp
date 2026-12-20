@@ -153,16 +153,40 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
     }
     if (validated.empty()) return result;
 
+    const bool in_tx = live_catalog_detail::ScopedLiveParserFlags::tls_in_transaction();
     void* list = current_native_catalogue();
     if (!hooks_installed_ || !file_utils_hooked_) {
         /* Host simulation mode */
-        std::vector<LiveSongSpec> host_ready;
+        struct HostPrep {
+            LiveSongSpec spec;
+            std::string digest;
+        };
+        std::vector<HostPrep> host_ready;
         host_ready.reserve(validated.size());
         {
             std::lock_guard lock(data_mutex_);
             size_t projected = active_songs_.size();
             for (const auto& spec : validated) {
-                if (active_songs_.count(spec.song_id)) {
+                const std::string digest = compute_song_content_digest(spec);
+                if (auto ait = active_songs_.find(spec.song_id); ait != active_songs_.end() && ait->second) {
+                    const auto& existing = *ait->second;
+                    const bool same_provider =
+                        (!core::current_owner() || core::same_owner(existing.spec.activation)) &&
+                        (existing.spec.owner_mod_id == spec.owner_mod_id);
+                    if (same_provider && !spec.revision.empty() && spec.revision == existing.spec.revision) {
+                        const std::string ex_digest = existing.content_digest.empty()
+                                                          ? compute_song_content_digest(existing.spec)
+                                                          : existing.content_digest;
+                        if (digest == ex_digest) {
+                            result.succeeded_ids.push_back(spec.song_id);
+                            result.idempotent_ids.push_back(spec.song_id);
+                            continue;
+                        }
+                        result.failed.emplace_back(
+                            spec.song_id,
+                            "Same revision '" + spec.revision + "' with different content for song '" + spec.song_id + "'");
+                        continue;
+                    }
                     result.failed.emplace_back(spec.song_id, "Song '" + spec.song_id + "' is already hot-registered");
                     continue;
                 }
@@ -171,23 +195,24 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
                     continue;
                 }
                 ++projected;
-                host_ready.push_back(spec);
+                host_ready.push_back(HostPrep{spec, digest});
             }
         }
         std::vector<bool> prot_ok(host_ready.size(), true);
         if (online_isolator_ && !host_ready.empty()) {
             std::vector<std::pair<std::string, bool>> batch_prot;
             batch_prot.reserve(host_ready.size());
-            for (const auto& s : host_ready) batch_prot.emplace_back(s.song_id, s.keep_local_scores);
+            for (const auto& h : host_ready) batch_prot.emplace_back(h.spec.song_id, h.spec.keep_local_scores);
             prot_ok = online_isolator_->register_protected_songs_batch(batch_prot);
         }
         std::vector<LiveSongSpec> mounted_specs;
         mounted_specs.reserve(host_ready.size());
+        std::map<std::string, std::string> asset_revs;
         uint64_t committed_rev = 0;
         {
             std::lock_guard lock(data_mutex_);
             for (size_t i = 0; i < host_ready.size(); ++i) {
-                const auto& spec = host_ready[i];
+                const auto& spec = host_ready[i].spec;
                 if (!prot_ok[i]) {
                     result.failed.emplace_back(spec.song_id, "Cannot protect custom song scores");
                     continue;
@@ -199,16 +224,34 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
                 auto entry = std::make_shared<RetainedSong>();
                 entry->spec = spec;
                 entry->active = true;
+                entry->asset_epoch = next_asset_epoch_++;
+                entry->content_digest = host_ready[i].digest;
+                entry->assets = inspect_song_assets(spec, !spec.directory.empty());
+                entry->native_state = CatalogNativeApplyState::Pending;
+                entry->native_diagnostic = "native_pending";
                 active_songs_[spec.song_id] = entry;
                 mounted_specs.push_back(spec);
                 result.succeeded_ids.push_back(spec.song_id);
+                result.native_pending_ids.push_back(spec.song_id);
             }
-            if (!result.succeeded_ids.empty()) {
+            if (!mounted_specs.empty()) {
                 ++index_swaps_;
-                committed_rev = ++revision_;
+                committed_rev = in_tx ? catalog_revision_locked() : bump_revision_locked();
                 result.index_swaps = 1;
+                result.catalog_revision = committed_rev;
+                for (const auto& spec : mounted_specs) {
+                    if (auto it = active_songs_.find(spec.song_id); it != active_songs_.end() && it->second) {
+                        it->second->catalog_revision = committed_rev;
+                    }
+                    asset_revs[spec.song_id] = spec.revision.empty()
+                                                   ? ("r" + std::to_string(committed_rev))
+                                                   : spec.revision;
+                }
+            } else {
+                result.catalog_revision = revision_;
             }
         }
+        if (catalog_ && !in_tx && !mounted_specs.empty()) catalog_->begin_live_batch();
         std::vector<std::string> affected_packs;
         for (const auto& spec : mounted_specs) {
             mount_song_vfs(spec);
@@ -224,11 +267,16 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
                 affected_packs.push_back(spec.pack_id);
             }
         }
+        if (catalog_ && !in_tx && !mounted_specs.empty()) catalog_->end_live_batch(committed_rev);
         if (!mounted_specs.empty()) {
+            std::vector<std::string> changed_ids;
+            changed_ids.reserve(mounted_specs.size());
+            for (const auto& s : mounted_specs) changed_ids.push_back(s.song_id);
             notify_catalog_changed(CatalogInvalidation{
                 .revision = committed_rev,
-                .song_ids = result.succeeded_ids,
+                .song_ids = std::move(changed_ids),
                 .pack_ids = std::move(affected_packs),
+                .song_asset_revisions = std::move(asset_revs),
                 .metadata = true,
                 .covers = false,
                 .assets = true,
@@ -292,6 +340,8 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
             protected_scores = online_isolator_->register_protected_songs_batch(batch_prot);
         }
         std::vector<LiveSongSpec> to_queue;
+        std::map<std::string, std::string> asset_revs;
+        uint64_t rev = 0;
         {
             std::lock_guard lock(data_mutex_);
             for (size_t i = 0; i < validated.size(); ++i) {
@@ -300,9 +350,25 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
                     result.failed.emplace_back(s.song_id, "Cannot protect custom song scores");
                     continue;
                 }
-                restore_queue_.push_back({s, batch});
+                PendingSong ps;
+                ps.spec = s;
+                ps.asset_epoch = next_asset_epoch_++;
+                ps.content_digest = compute_song_content_digest(s);
+                ps.assets = inspect_song_assets(s, !s.directory.empty());
+                ps.batch = batch;
+                restore_queue_.push_back(std::move(ps));
                 result.succeeded_ids.push_back(s.song_id);
+                result.native_pending_ids.push_back(s.song_id);
                 to_queue.push_back(std::move(s));
+            }
+            if (!to_queue.empty()) {
+                rev = in_tx ? catalog_revision_locked() : bump_revision_locked();
+                result.catalog_revision = rev;
+                for (size_t idx = restore_queue_.size() - to_queue.size(); idx < restore_queue_.size(); ++idx) {
+                    restore_queue_[idx].catalog_revision = rev;
+                    const auto& sp = restore_queue_[idx].spec;
+                    asset_revs[sp.song_id] = sp.revision.empty() ? ("r" + std::to_string(rev)) : sp.revision;
+                }
             }
         }
         if (to_queue.empty()) {
@@ -312,6 +378,7 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
         batch->remaining = to_queue.size();
         result.request_id = batch->request.id();
         batch->request.await_confirmation();
+        if (catalog_ && !in_tx) catalog_->begin_live_batch();
         std::vector<std::string> affected_packs;
         for (const auto& s : to_queue) {
             mount_song_vfs(s);
@@ -323,15 +390,12 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
                 affected_packs.push_back(s.pack_id);
             }
         }
-        uint64_t rev = 0;
-        {
-            std::lock_guard lock(data_mutex_);
-            rev = ++revision_;
-        }
+        if (catalog_ && !in_tx) catalog_->end_live_batch(rev);
         notify_catalog_changed(CatalogInvalidation{
             .revision = rev,
             .song_ids = result.succeeded_ids,
             .pack_ids = std::move(affected_packs),
+            .song_asset_revisions = std::move(asset_revs),
             .metadata = true,
             .covers = false,
             .assets = true,
@@ -593,6 +657,10 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
     {
         std::lock_guard lock(data_mutex_);
         if (approx_bytes > kIndexMemoryBudget || retired_index_bytes_ > kIndexMemoryBudget - approx_bytes) {
+            CatalogReclaimReport rep;
+            reclaim_retired_indices_locked(rep, /*force_when_unpinned=*/true);
+        }
+        if (approx_bytes > kIndexMemoryBudget || retired_index_bytes_ > kIndexMemoryBudget - approx_bytes) {
             for (const auto& item : protected_items) {
                 result.failed.emplace_back(item.spec.song_id, "Retired index memory budget exhausted; restart required");
             }
@@ -619,8 +687,11 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
     }
 
     /* 5. Commit retained records + ONE atomic index swap retiring old buffers */
+    uint64_t committed_rev = 0;
+    std::map<std::string, std::string> asset_revs;
     {
         std::lock_guard lock(data_mutex_);
+        committed_rev = in_tx ? catalog_revision_locked() : bump_revision_locked();
         for (auto& temp : batch_catalogues) {
             retained_catalogues_.push_back(std::move(temp));
         }
@@ -631,6 +702,12 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
             retained_song->native_catalogue = list;
             retained_song->active = true;
             retained_song->was_favorite = item.was_favorite;
+            retained_song->catalog_revision = committed_rev;
+            retained_song->asset_epoch = next_asset_epoch_++;
+            retained_song->content_digest = compute_song_content_digest(item.spec);
+            retained_song->assets = inspect_song_assets(item.spec, !item.spec.directory.empty());
+            retained_song->native_state = CatalogNativeApplyState::Applied;
+            retained_song->native_diagnostic = "native_applied";
             retained_songs_by_ptr_[item.native_song] = retained_song;
             const bindings::SongView sview(item.native_song, b);
             for (uint32_t rc = 0; rc < 5; ++rc) {
@@ -640,21 +717,28 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
             }
             active_songs_[item.spec.song_id] = retained_song;
             result.succeeded_ids.push_back(item.spec.song_id);
+            result.native_applied_ids.push_back(item.spec.song_id);
+            asset_revs[item.spec.song_id] = item.spec.revision.empty()
+                                                ? ("r" + std::to_string(committed_rev))
+                                                : item.spec.revision;
         }
         refresh_custom_entry_flags_locked();
 
         auto old = std::unique_ptr<LiveCatalogService::RetiredIndices, LiveCatalogService::RetiredIndicesDeleter>(new RetiredIndices());
         old->approx_bytes = fresh->approx_bytes;
+        old->retired_at_revision = committed_rev;
+        old->retired_at_frame = frame_counter_.load(std::memory_order_relaxed);
+        old->has_native_trees = true;
         CatalogTreeAdapter::swap_song_indices(list, b, fresh->indices, old->indices);
 
         retired_index_bytes_ += old->approx_bytes;
         retired_indices_.push_back(std::move(old));
         ++index_swaps_;
-        ++revision_;
         result.index_swaps = 1;
+        result.catalog_revision = committed_rev;
     }
 
-    uint64_t committed_rev = catalog_revision();
+    if (catalog_ && !in_tx) catalog_->begin_live_batch();
     std::vector<std::string> affected_packs;
     for (const auto& item : protected_items) {
         mount_song_vfs(item.spec);
@@ -676,11 +760,13 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
                 native_helpers_.favorite_add)(list, &sid_gs.value);
         }
     }
+    if (catalog_ && !in_tx) catalog_->end_live_batch(committed_rev);
 
     notify_catalog_changed(CatalogInvalidation{
         .revision = committed_rev,
         .song_ids = result.succeeded_ids,
         .pack_ids = std::move(affected_packs),
+        .song_asset_revisions = std::move(asset_revs),
         .metadata = true,
         .covers = false,
         .assets = true,
@@ -787,6 +873,22 @@ bool LiveCatalogService::hot_update_song_gl(const LiveSongUpdateSpec& patch, std
         updated.song_json = std::move(*rewritten);
     }
 
+    const bool in_tx = live_catalog_detail::ScopedLiveParserFlags::tls_in_transaction();
+    const std::string new_digest = compute_song_content_digest(updated);
+    const std::string old_digest = old_rec->content_digest.empty()
+                                       ? compute_song_content_digest(old_rec->spec)
+                                       : old_rec->content_digest;
+    if (!in_tx && patch.revision.has_value() && !patch.revision->empty() &&
+        *patch.revision == old_rec->spec.revision) {
+        if (new_digest != old_digest) {
+            if (out_error) {
+                *out_error = "Same revision '" + *patch.revision +
+                             "' with different content for song '" + updated.song_id + "'";
+            }
+            return false;
+        }
+        return true; // Idempotent no-op
+    }
     const bool assets_changed =
         updated.directory != old_rec->spec.directory ||
         updated.aff_filename != old_rec->spec.aff_filename ||
@@ -812,13 +914,36 @@ bool LiveCatalogService::hot_update_song_gl(const LiveSongUpdateSpec& patch, std
 
     auto finish_commit_side_effects = [&](uint64_t committed_rev) {
         if (assets_changed) {
-            unmount_song_vfs(updated.song_id);
-            mount_song_vfs(updated);
+            bool any_pin = false;
+            bool run_pin = false;
+            {
+                std::lock_guard lock(data_mutex_);
+                any_pin = has_active_pins_for_song_locked(updated.song_id) ||
+                          (!old_rec->spec.directory.empty() && is_path_pinned_locked(old_rec->spec.directory));
+                run_pin = has_active_run_pin_for_song_locked(updated.song_id);
+                if (any_pin) {
+                    DeferredRetiredSong def;
+                    def.song_id = updated.song_id;
+                    def.asset_revision = old_rec->spec.revision;
+                    def.retired_at_revision = committed_rev;
+                    def.directory = old_rec->spec.directory;
+                    def.unmount_live_vfs = false;
+                    def.remount_active_vfs = run_pin;
+                    def.delete_directory = false;
+                    deferred_retired_songs_.push_back(std::move(def));
+                }
+            }
+            if (!run_pin) {
+                unmount_song_vfs(updated.song_id);
+                mount_song_vfs(updated);
+            }
         }
         if (catalog_) {
+            if (!in_tx) catalog_->begin_live_batch();
             catalog_->upsert_live_record(CatalogRecordKind::Song, updated.song_id,
                                          updated.song_json, updated.owner_mod_id);
             sync_live_bg_to_catalog(catalog_, updated);
+            if (!in_tx) catalog_->end_live_batch(committed_rev);
         }
         if (parser_ext_ && !live_catalog_detail::ScopedLiveParserFlags::tls_skip_notify()) {
             (void)parser_ext_->notify_object_published(
@@ -827,10 +952,14 @@ bool LiveCatalogService::hot_update_song_gl(const LiveSongUpdateSpec& patch, std
         std::vector<std::string> packs{updated.pack_id};
         if (pack_changed && !old_pack_id.empty()) packs.push_back(old_pack_id);
         if (covers_changed) notify_pack_cover_changed();
+        const std::string eff_rev = updated.revision.empty()
+                                        ? ("r" + std::to_string(committed_rev))
+                                        : updated.revision;
         notify_catalog_changed(CatalogInvalidation{
             .revision = committed_rev,
             .song_ids = {updated.song_id},
             .pack_ids = std::move(packs),
+            .song_asset_revisions = {{updated.song_id, eff_rev}},
             .metadata = true,
             .covers = covers_changed,
             .assets = assets_changed,
@@ -857,13 +986,19 @@ bool LiveCatalogService::hot_update_song_gl(const LiveSongUpdateSpec& patch, std
                 return false;
             }
             old_rec->active = false;
+            committed_rev = in_tx ? catalog_revision_locked() : bump_revision_locked();
             auto replacement = std::make_shared<RetainedSong>();
             replacement->spec = updated;
             replacement->active = true;
             replacement->was_favorite = old_rec->was_favorite;
+            replacement->catalog_revision = committed_rev;
+            replacement->asset_epoch = next_asset_epoch_++;
+            replacement->content_digest = new_digest;
+            replacement->assets = inspect_song_assets(updated, !updated.directory.empty());
+            replacement->native_state = CatalogNativeApplyState::Pending;
+            replacement->native_diagnostic = "native_pending";
             active_songs_[updated.song_id] = replacement;
             ++index_swaps_;
-            committed_rev = ++revision_;
         }
         finish_commit_side_effects(committed_rev);
         return true;
@@ -1009,6 +1144,10 @@ bool LiveCatalogService::hot_update_song_gl(const LiveSongUpdateSpec& patch, std
     {
         std::lock_guard lock(data_mutex_);
         if (approx_bytes > kIndexMemoryBudget || retired_index_bytes_ > kIndexMemoryBudget - approx_bytes) {
+            CatalogReclaimReport rep;
+            reclaim_retired_indices_locked(rep, /*force_when_unpinned=*/true);
+        }
+        if (approx_bytes > kIndexMemoryBudget || retired_index_bytes_ > kIndexMemoryBudget - approx_bytes) {
             if (out_error) *out_error = "Retired index memory budget exhausted; restart required";
             return false;
         }
@@ -1041,6 +1180,7 @@ bool LiveCatalogService::hot_update_song_gl(const LiveSongUpdateSpec& patch, std
         }
         // Keep old_rec retained in retained_songs_by_ptr_ so any active scene/gameplay pointer never dangles.
         old_rec->active = false;
+        committed_rev = in_tx ? catalog_revision_locked() : bump_revision_locked();
         retained_catalogues_.push_back(std::move(temp));
         auto new_rec = std::make_shared<RetainedSong>();
         new_rec->spec = updated;
@@ -1048,6 +1188,12 @@ bool LiveCatalogService::hot_update_song_gl(const LiveSongUpdateSpec& patch, std
         new_rec->native_catalogue = list;
         new_rec->active = true;
         new_rec->was_favorite = old_rec->was_favorite;
+        new_rec->catalog_revision = committed_rev;
+        new_rec->asset_epoch = next_asset_epoch_++;
+        new_rec->content_digest = new_digest;
+        new_rec->assets = inspect_song_assets(updated, !updated.directory.empty());
+        new_rec->native_state = CatalogNativeApplyState::Applied;
+        new_rec->native_diagnostic = "native_applied";
         retained_songs_by_ptr_[new_song] = new_rec;
         for (uint32_t rc = 0; rc < 5; ++rc) {
             if (void* diff = sview.difficulty_at(rc).raw()) {
@@ -1060,11 +1206,13 @@ bool LiveCatalogService::hot_update_song_gl(const LiveSongUpdateSpec& patch, std
         auto old = std::unique_ptr<LiveCatalogService::RetiredIndices, LiveCatalogService::RetiredIndicesDeleter>(
             new RetiredIndices());
         old->approx_bytes = fresh->approx_bytes;
+        old->retired_at_revision = committed_rev;
+        old->retired_at_frame = frame_counter_.load(std::memory_order_relaxed);
+        old->has_native_trees = true;
         CatalogTreeAdapter::swap_song_indices(list, b, fresh->indices, old->indices);
         retired_index_bytes_ += old->approx_bytes;
         retired_indices_.push_back(std::move(old));
         ++index_swaps_;
-        committed_rev = ++revision_;
     }
 
     finish_commit_side_effects(committed_rev);
@@ -1147,6 +1295,13 @@ BatchCatalogResult LiveCatalogService::hot_unregister_songs_gl(const std::vector
     std::vector<std::pair<std::string, std::shared_ptr<RetainedSong>>> native_targets;
     std::vector<std::string> unmounted_host_ids;
     std::vector<std::string> unmounted_host_packs;
+    const bool in_tx = live_catalog_detail::ScopedLiveParserFlags::tls_in_transaction();
+    struct UnmountedSongInfo {
+        std::string id;
+        std::string asset_revision;
+        std::string directory;
+    };
+    std::vector<UnmountedSongInfo> unmounted_host_info;
     uint64_t host_rev = 0;
     {
         std::lock_guard lock(data_mutex_);
@@ -1154,6 +1309,8 @@ BatchCatalogResult LiveCatalogService::hot_unregister_songs_gl(const std::vector
         for (auto& [id, rec] : targets) {
             if (!hooks_installed_ || !list || !rec->native_song) {
                 rec->active = false;
+                rec->deactivated = true;
+                unmounted_host_info.push_back(UnmountedSongInfo{id, rec->spec.revision, rec->spec.directory});
                 active_songs_.erase(id);
                 unmounted_host_ids.push_back(id);
                 if (std::find(unmounted_host_packs.begin(), unmounted_host_packs.end(), rec->spec.pack_id) ==
@@ -1168,20 +1325,26 @@ BatchCatalogResult LiveCatalogService::hot_unregister_songs_gl(const std::vector
         }
         if (host_unregistered && native_targets.empty()) {
             ++index_swaps_;
-            host_rev = ++revision_;
+            host_rev = in_tx ? catalog_revision_locked() : bump_revision_locked();
             result.index_swaps = 1;
+            result.catalog_revision = host_rev;
         }
     }
-    for (const auto& id : unmounted_host_ids) {
-        unmount_song_vfs(id);
-        if (catalog_) catalog_->remove_live_record(CatalogRecordKind::Song, id);
-        if (parser_ext_) parser_ext_->invalidate_objects("song", id);
+    if (catalog_ && !in_tx && !unmounted_host_info.empty()) catalog_->begin_live_batch();
+    std::map<std::string, std::string> host_asset_revs;
+    for (const auto& info : unmounted_host_info) {
+        unmount_or_defer_song_vfs(info.id, info.asset_revision, info.directory, host_rev);
+        if (catalog_) catalog_->remove_live_record(CatalogRecordKind::Song, info.id);
+        if (parser_ext_) parser_ext_->invalidate_objects("song", info.id);
+        host_asset_revs[info.id] = "";
     }
+    if (catalog_ && !in_tx && !unmounted_host_info.empty()) catalog_->end_live_batch(host_rev);
     if (!unmounted_host_ids.empty() && native_targets.empty()) {
         notify_catalog_changed(CatalogInvalidation{
             .revision = host_rev,
             .song_ids = unmounted_host_ids,
             .pack_ids = std::move(unmounted_host_packs),
+            .song_asset_revisions = std::move(host_asset_revs),
             .metadata = true,
             .covers = false,
             .assets = true,
@@ -1251,19 +1414,24 @@ BatchCatalogResult LiveCatalogService::hot_unregister_songs_gl(const std::vector
     }
 
     std::vector<std::string> unmounted_native_ids;
+    std::vector<UnmountedSongInfo> unmounted_native_info;
     std::vector<std::string> unmounted_native_packs;
     uint64_t native_rev = 0;
     {
         std::lock_guard lock(data_mutex_);
+        native_rev = in_tx ? catalog_revision_locked() : bump_revision_locked();
         auto old = std::unique_ptr<LiveCatalogService::RetiredIndices, LiveCatalogService::RetiredIndicesDeleter>(new RetiredIndices());
         old->approx_bytes = fresh->approx_bytes;
+        old->retired_at_revision = native_rev;
+        old->retired_at_frame = frame_counter_.load(std::memory_order_relaxed);
+        old->has_native_trees = true;
         CatalogTreeAdapter::swap_song_indices(list, b, fresh->indices, old->indices);
 
         retired_index_bytes_ += old->approx_bytes;
         retired_indices_.push_back(std::move(old));
         ++index_swaps_;
-        native_rev = ++revision_;
         result.index_swaps = 1;
+        result.catalog_revision = native_rev;
 
         for (const auto& [id, rec] : valid_native) {
             if (!actually_removed.count(rec->native_song)) {
@@ -1271,6 +1439,8 @@ BatchCatalogResult LiveCatalogService::hot_unregister_songs_gl(const std::vector
                 continue;
             }
             rec->active = false;
+            rec->deactivated = true;
+            unmounted_native_info.push_back(UnmountedSongInfo{id, rec->spec.revision, rec->spec.directory});
             active_songs_.erase(id);
             unmounted_native_ids.push_back(id);
             if (std::find(unmounted_native_packs.begin(), unmounted_native_packs.end(), rec->spec.pack_id) ==
@@ -1280,16 +1450,21 @@ BatchCatalogResult LiveCatalogService::hot_unregister_songs_gl(const std::vector
             result.succeeded_ids.push_back(id);
         }
     }
-    for (const auto& id : unmounted_native_ids) {
-        unmount_song_vfs(id);
-        if (catalog_) catalog_->remove_live_record(CatalogRecordKind::Song, id);
-        if (parser_ext_) parser_ext_->invalidate_objects("song", id);
+    if (catalog_ && !in_tx && !unmounted_native_info.empty()) catalog_->begin_live_batch();
+    std::map<std::string, std::string> native_asset_revs;
+    for (const auto& info : unmounted_native_info) {
+        unmount_or_defer_song_vfs(info.id, info.asset_revision, info.directory, native_rev);
+        if (catalog_) catalog_->remove_live_record(CatalogRecordKind::Song, info.id);
+        if (parser_ext_) parser_ext_->invalidate_objects("song", info.id);
+        native_asset_revs[info.id] = "";
     }
+    if (catalog_ && !in_tx && !unmounted_native_info.empty()) catalog_->end_live_batch(native_rev);
     if (!unmounted_native_ids.empty()) {
         notify_catalog_changed(CatalogInvalidation{
             .revision = native_rev,
             .song_ids = unmounted_native_ids,
             .pack_ids = std::move(unmounted_native_packs),
+            .song_asset_revisions = std::move(native_asset_revs),
             .metadata = true,
             .covers = false,
             .assets = true,

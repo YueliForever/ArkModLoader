@@ -76,6 +76,7 @@ public:
             song_select_service_->bind_isolation(deps().sandbox_isolation);
             song_select_service_->bind_history(deps().history);
             song_select_service_->bind_gameplay(gameplay_ctx_);
+            song_select_service_->bind_live_catalog(deps().live_catalog);
         }
         if (gameplay_ctx_ && !gameplay_ctx_->launch_binding().bind(*this)) {
             song_select_service_.reset();
@@ -196,6 +197,7 @@ public:
             song_select_service_->bind_hook_arbitration(nullptr);
             song_select_service_->uninstall();
             song_select_service_->bind_gameplay(nullptr);
+            song_select_service_->bind_live_catalog(nullptr);
             song_select_service_->bind_history(nullptr);
             song_select_service_->bind_isolation(nullptr);
             song_select_service_->bind_parser_extensions(nullptr);

@@ -222,7 +222,9 @@ void CatalogService::upsert_live_record(CatalogRecordKind kind,
             std::string(custom_category),
         });
     }
-    if (loaded_) {
+    if (live_batch_depth_ > 0) {
+        live_batch_dirty_ = true;
+    } else if (loaded_) {
         load_locked();
     } else {
         ++catalog_revision_;
@@ -238,7 +240,9 @@ void CatalogService::remove_live_record(CatalogRecordKind kind, std::string_view
     auto& list = kind == CatalogRecordKind::Song ? live_songs_ : live_packs_;
     const size_t removed = std::erase_if(list, [&](const LiveOverlayRecord& r) { return r.id == id; });
     if (removed == 0) return;
-    if (loaded_) {
+    if (live_batch_depth_ > 0) {
+        live_batch_dirty_ = true;
+    } else if (loaded_) {
         load_locked();
     } else {
         ++catalog_revision_;
@@ -251,10 +255,47 @@ void CatalogService::clear_live_records() {
     if (live_packs_.empty() && live_songs_.empty()) return;
     live_packs_.clear();
     live_songs_.clear();
-    if (loaded_) {
+    if (live_batch_depth_ > 0) {
+        live_batch_dirty_ = true;
+    } else if (loaded_) {
         load_locked();
     } else {
         ++catalog_revision_;
+    }
+}
+
+void CatalogService::begin_live_batch() {
+    std::lock_guard lock(mutex_);
+    ++live_batch_depth_;
+}
+
+void CatalogService::end_live_batch(uint64_t synced_revision) {
+    std::lock_guard lock(mutex_);
+    if (live_batch_depth_ > 0) {
+        --live_batch_depth_;
+    }
+    if (live_batch_depth_ == 0) {
+        const uint64_t prev_rev = catalog_revision_;
+        if (live_batch_dirty_) {
+            live_batch_dirty_ = false;
+            if (loaded_) {
+                load_locked();
+            } else {
+                ++catalog_revision_;
+            }
+        }
+        if (synced_revision > prev_rev) {
+            catalog_revision_ = synced_revision;
+        } else if (synced_revision > catalog_revision_) {
+            catalog_revision_ = synced_revision;
+        }
+    }
+}
+
+void CatalogService::sync_catalog_revision(uint64_t revision) {
+    std::lock_guard lock(mutex_);
+    if (revision > catalog_revision_) {
+        catalog_revision_ = revision;
     }
 }
 
@@ -383,8 +424,11 @@ void CatalogService::load_locked() const {
         }
     }
 
+    const bool was_loaded = loaded_;
     loaded_ = true;
-    ++catalog_revision_;
+    if (was_loaded) {
+        ++catalog_revision_;
+    }
     if (logger_) {
         logger_->log(ARK_LOG_INFO, "CatalogService",
                      "Indexed " + std::to_string(packs_.size()) + " pack(s) and " +

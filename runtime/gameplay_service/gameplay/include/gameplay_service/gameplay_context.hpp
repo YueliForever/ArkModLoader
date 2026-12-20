@@ -144,6 +144,7 @@ public:
     [[nodiscard]] GameplayLaunchBinding& launch_binding() noexcept override { return launch_binding_; }
     void bind_touch_router(ITouchRouterPort* router) noexcept { touch_router_ = router; }
     void bind_timing(IGameplayTimingPort* timing) noexcept { timing_ = timing; }
+    void bind_live_catalog(class ILiveCatalogPort* live_catalog) noexcept { live_catalog_ = live_catalog; }
     void set_note_vtables(uintptr_t tap_vt,
                           uintptr_t hold_vt,
                           uintptr_t arc_vt,
@@ -347,6 +348,7 @@ private:
     [[nodiscard]] std::optional<int32_t> find_earliest_stock_candidate_ms(
         void* game, void* camera, const WorldRay& ray, int32_t cur_ms) const;
     void try_auto_compile_custom_aff();
+    void ensure_run_snapshot_pinned(std::string_view song_id, int32_t difficulty, uint64_t generation);
 
     IUiBridgePort* cocos_ = nullptr;
     ISandboxIsolationPort* isolator_ = nullptr;
@@ -359,6 +361,7 @@ private:
     GameplayLaunchBinding launch_binding_;
     ITouchRouterPort* touch_router_ = nullptr;
     IGameplayTimingPort* timing_ = nullptr;
+    class ILiveCatalogPort* live_catalog_ = nullptr;
     core::ILogger* logger_ = nullptr;
     const CapabilitySnapshot* capabilities_ = nullptr;
     bindings::BindingsHolder bindings_{};

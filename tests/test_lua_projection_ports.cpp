@@ -264,6 +264,15 @@ void test_manifest_lua_registrar_table_and_narrow_gameplay_port() {
                 function() return ark.audio.get_waveform_status(1) end,
                 function() return ark.audio.on_state_changed(function() end) end,
                 function() return ark.audio.off_state_changed(1) end,
+                function() return ark.catalog.resolve_song("demo") end,
+                function() return ark.catalog.publish_batch({}) end,
+                function() return ark.catalog.publish_status(1) end,
+                function() return ark.catalog.on_revision_changed(function() end) end,
+                function() return ark.catalog.off_revision_changed(1) end,
+                function() return ark.catalog.pin_song("demo", 2) end,
+                function() return ark.catalog.release_song_pin(1) end,
+                function() return ark.catalog.reclaim_retired() end,
+                function() return ark.catalog.delete_song("demo") end,
             }) do
                 local v, msg = call()
                 assert(v == nil and type(msg) == "string" and msg:find("experimental_apis", 1, true),
@@ -277,6 +286,14 @@ void test_manifest_lua_registrar_table_and_narrow_gameplay_port() {
         const bool valid_a11 = full_lua.execute_script("contract.a11_exp", 0, sample_a11, &err);
         if (!valid_a11) std::cerr << err << '\n';
         ARK_CHECK(valid_a11);
+
+        const auto sample_a12 = files::read_text_file(std::filesystem::path(__FILE__).parent_path() /
+                                                      "fixtures/luals/valid_a12.lua");
+        ARK_CHECK(!sample_a12.empty());
+        full_lua.set_mod_experimental_apis("contract.a12_exp", true);
+        const bool valid_a12 = full_lua.execute_script("contract.a12_exp", 0, sample_a12, &err);
+        if (!valid_a12) std::cerr << err << '\n';
+        ARK_CHECK(valid_a12);
     }
 
     // 2. Narrow IGameplayPort bridge convergence: Lua camera, 3D track mesh, track lanes,

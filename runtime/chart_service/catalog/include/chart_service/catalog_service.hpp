@@ -79,6 +79,9 @@ public:
                             std::string_view custom_category = {}) override;
     void remove_live_record(CatalogRecordKind kind, std::string_view id) override;
     void clear_live_records() override;
+    void begin_live_batch() override;
+    void end_live_batch(uint64_t synced_revision = 0) override;
+    void sync_catalog_revision(uint64_t revision) override;
     void set_live_bg_override(std::string_view song_id,
                               std::string_view base_bg_key,
                               std::unordered_map<int32_t, std::string> diff_bg_keys = {}) override;
@@ -167,6 +170,8 @@ private:
     };
     std::unordered_map<std::string, LiveBgOverride> live_bg_overrides_;
     mutable uint64_t catalog_revision_ = 0;
+    uint32_t live_batch_depth_ = 0;
+    bool live_batch_dirty_ = false;
 
     std::vector<CustomUnlockState> unlock_rules_;
     std::vector<CatalogCustomCategory> custom_categories_;

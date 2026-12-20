@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "chart_service/live_catalog_port.hpp"
 #include "gameplay_service/gameplay_port.hpp"
 #include "song_select_service/run_snapshot.hpp"
 #include "hook_service/hook_arbitration_port.hpp"
@@ -364,6 +365,20 @@ void SongSelectService::publish_accepted_launch(SongLaunchCandidate& c) {
     record.partner_version = c.partner.version;
     record.selection_seq = c.selection_seq;
     record.asset_revision = c.cache_seq;
+    if (live_catalog_ && !req.song_id.empty()) {
+        LogicalSongRef lref;
+        lref.song_id = req.song_id;
+        lref.difficulty = req.difficulty;
+        const auto snap = live_catalog_->resolve_song_ref(lref);
+        if (snap.found) {
+            if (snap.catalog_revision > record.catalog_revision) {
+                record.catalog_revision = snap.catalog_revision;
+            }
+            if (snap.asset_epoch != 0) {
+                record.asset_revision = snap.asset_epoch;
+            }
+        }
+    }
     // The launcher may have synchronously changed selection, entered a scene
     // or torn down the service. Only publish fields still owned by this call.
     const bool revision_current = !catalog_ || record.catalog_revision == catalog_->catalog_revision();

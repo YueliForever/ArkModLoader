@@ -8,6 +8,7 @@
 #include <deque>
 #include <functional>
 #include <list>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -127,6 +128,8 @@ struct FmodApiTable {
 struct WaveformRequest {
     std::string resolved_path;
     std::string cache_key_hint;
+    std::string song_id;
+    std::string asset_revision;
     int32_t bins = 256;
     bool rms_mode = false;
     int32_t start_ms = 0;
@@ -279,15 +282,20 @@ public:
     [[nodiscard]] std::optional<AudioWaveformStatus> waveform_status(uint64_t request_id) const override;
     [[nodiscard]] size_t waveform_cache_size() const;
     [[nodiscard]] size_t waveform_cache_bytes() const;
+    size_t invalidate_song_caches(const std::vector<std::string>& song_ids,
+                                  uint64_t catalog_revision = 0,
+                                  const std::map<std::string, std::string>& song_asset_revisions = {});
 
     /* Pre-rendered BGM source override hook slot (for high-quality offline time-stretch extensions) */
     bool set_bgm_source_override(std::string_view owner_mod_id,
                                  std::string_view song_id,
                                  int32_t difficulty,
                                  float rate,
-                                 std::string_view host_audio_path);
+                                 std::string_view host_audio_path,
+                                 std::string_view asset_revision = {});
     bool register_bgm_source_override(std::string_view owner_mod_id, std::string_view song_id,
-                                      int32_t difficulty, float rate, std::string_view host_audio_path);
+                                      int32_t difficulty, float rate, std::string_view host_audio_path,
+                                      std::string_view asset_revision = {});
     bool clear_bgm_source_override(std::string_view owner_mod_id,
                                    std::string_view song_id,
                                    int32_t difficulty);
@@ -385,7 +393,14 @@ private:
         int32_t difficulty = -1;
         int32_t rate_millis = 1000;
         std::string host_audio_path;
+        std::string asset_revision;
         core::OwnerToken owner = core::current_owner();
+    };
+    struct WaveformCacheEntry {
+        std::string key;
+        std::string song_id;
+        std::string asset_revision;
+        WaveformResult result;
     };
 
     [[nodiscard]] float source_rate(int slot = 0) const noexcept;
@@ -410,7 +425,10 @@ private:
     [[nodiscard]] static std::string build_waveform_cache_key(const WaveformRequest& req,
                                                               const std::string& file_fingerprint);
     [[nodiscard]] std::optional<WaveformResult> lookup_waveform_cache(const std::string& key);
-    void store_waveform_cache(const std::string& key, const WaveformResult& res);
+    void store_waveform_cache(const std::string& key,
+                              const WaveformResult& res,
+                              std::string_view song_id = {},
+                              std::string_view asset_revision = {});
     void record_waveform_state_locked(uint64_t id, AudioWaveformState state,
                                       const WaveformResult* res = nullptr,
                                       std::string_view error = {});
@@ -530,8 +548,8 @@ private:
     std::deque<PendingWaveformJob> waveform_queue_;
     size_t waveform_in_flight_ = 0;
     size_t waveform_cache_bytes_ = 0;
-    std::list<std::pair<std::string, WaveformResult>> waveform_lru_;
-    std::unordered_map<std::string, std::list<std::pair<std::string, WaveformResult>>::iterator> waveform_cache_idx_;
+    std::list<WaveformCacheEntry> waveform_lru_;
+    std::unordered_map<std::string, std::list<WaveformCacheEntry>::iterator> waveform_cache_idx_;
     std::unordered_map<uint64_t, WaveformRecord> waveform_records_;
     std::deque<uint64_t> waveform_records_order_;
 };

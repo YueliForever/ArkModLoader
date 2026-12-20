@@ -31,6 +31,53 @@
 ---@class ArkDispatchOptions
 ---@field signature_hash? integer
 
+---@class ArkVfsRewriteOptions
+---@field priority? integer
+---@field match_mode? 'exact'|'prefix'|'glob'
+---@field exclude? string|string[]
+---@field excludes? string|string[]
+---@field scenes? string|string[]
+
+---@class ArkVfsListOptions
+---@field recursive? boolean
+---@field include_apk? boolean
+---@field include_vfs? boolean
+---@field limit? integer
+---@field ext? string|string[]
+
+---@class ArkVfsAssetInfo
+---@field exists boolean
+---@field virtual_path string
+---@field source 'exact_file'|'dir_mount'|'rewrite_rule'|'apk_or_base'|'missing'
+---@field is_override boolean
+---@field is_virtual_alias boolean
+---@field owned_by_caller boolean
+---@field authorized boolean
+---@field priority integer
+---@field layer_count integer
+---@field mount_generation integer
+---@field size_bytes integer
+---@field mtime_ms integer
+---@field active_scene string
+---@field virtual_target? string
+---@field owner_mod_id? string
+---@field scope? string
+---@field host_path? string
+
+---@class ArkVfsInvalidateOptions
+---@field unmount? boolean
+---@field clear_rewrites? boolean
+---@field purge_textures? boolean
+---@field purge_path_cache? boolean
+
+---@class ArkVfsInvalidateResult
+---@field ok boolean
+---@field scope string
+---@field removed_entries integer
+---@field mount_generation integer
+---@field path_cache_purged boolean
+---@field texture_cache_purged boolean
+
 ---Synchronous JSON request and one JSON response. Encode opaque identifiers as decimal strings for JS consumers.
 ---@alias ArkDispatchHandler fun(payload: any): any
 
@@ -597,6 +644,325 @@
 ---@field save_score_hooked? boolean
 ---@field save_clear_hooked? boolean
 
+---@alias ArkCatalogRecordKind 'song'|'pack'
+
+---@alias ArkCatalogSongOrigin 'unknown'|'official'|'custom'
+
+---@alias ArkCatalogNativeApplyState 'not_applicable'|'pending'|'applied'|'failed'
+
+---@alias ArkCatalogPublishStage 'none'|'parsed'|'preflight_failed'|'staged'|'committed'|'native_pending'|'native_applied'|'native_failed'|'rolled_back'
+
+---@alias ArkCatalogAssetStatus 'supported'|'optional_missing'|'optional_ignored'|'required_missing'|'unsupported_format'
+
+---@class ArkCatalogSongFilter
+---@field pack_id? string
+---@field side? integer
+---@field min_rating? integer
+---@field max_rating? integer
+---@field query? string
+---@field custom_only? boolean
+
+---@class ArkCatalogBgResolveOptions
+---@field prefer_inverse? boolean
+---@field time_of_day? 'day'|'night'
+---@field resolution? '1080'|'720'
+
+---@class ArkCatalogCustomCategorySpec
+---@field order? integer
+---@field accent_color? string
+---@field icon_path? string
+---@field title_localized? table<string, string>
+---@field title? string
+
+---@class ArkCatalogCustomCategory
+---@field id string
+---@field owner_mod_id string
+---@field title_localized table<string, string>
+---@field order integer
+---@field accent_color string
+---@field icon_path string
+
+---@class ArkLivePackSpec
+---@field pack_id? string
+---@field id? string
+---@field pack_json? string
+---@field json? string
+---@field after_pack_id? string
+---@field before_pack_id? string
+---@field cover_path? string
+---@field custom_category? string
+
+---@class ArkLivePackUnregisterOptions
+---@field cascade_songs? boolean
+
+---@class ArkLivePackUpdateSpec
+---@field pack_json? string|table<string, unknown>
+---@field json? string|table<string, unknown>
+---@field cover_path? string
+---@field after_pack_id? string
+---@field before_pack_id? string
+---@field custom_category? string
+
+---@alias ArkDifficultyFileMap table<integer|string, string>
+
+---@class ArkLiveSongSpec
+---@field song_id? string
+---@field id? string
+---@field pack_id? string
+---@field set? string
+---@field song_json? string|table<string, unknown>
+---@field json? string|table<string, unknown>
+---@field directory? string
+---@field aff_filename? string
+---@field jacket_filename? string
+---@field small_jacket_filename? string
+---@field audio_filename? string
+---@field preview_audio_filename? string
+---@field background_filename? string
+---@field revision? string
+---@field rating_class? integer
+---@field declared_class_mask? integer
+---@field keep_local_scores? boolean
+---@field aff_files? ArkDifficultyFileMap
+---@field jacket_files? ArkDifficultyFileMap
+---@field small_jacket_files? ArkDifficultyFileMap
+---@field audio_files? ArkDifficultyFileMap
+---@field background_files? ArkDifficultyFileMap
+
+---@class ArkLiveSongUpdateSpec
+---@field pack_id? string
+---@field set? string
+---@field song_json? string|table<string, unknown>
+---@field json? string|table<string, unknown>
+---@field directory? string
+---@field aff_filename? string
+---@field jacket_filename? string
+---@field small_jacket_filename? string
+---@field audio_filename? string
+---@field preview_audio_filename? string
+---@field background_filename? string
+---@field revision? string
+---@field rating_class? integer
+---@field declared_class_mask? integer
+---@field keep_local_scores? boolean
+---@field aff_files? ArkDifficultyFileMap
+---@field jacket_files? ArkDifficultyFileMap
+---@field small_jacket_files? ArkDifficultyFileMap
+---@field audio_files? ArkDifficultyFileMap
+---@field background_files? ArkDifficultyFileMap
+
+---@class ArkCatalogBatchFailure
+---@field song_id string
+---@field error string
+
+---@class ArkCatalogBatchRegisterResult
+---@field registered string[]
+---@field failed ArkCatalogBatchFailure[]
+---@field index_swaps integer
+---@field request_id? integer
+---@field receipt_id? integer
+---@field catalog_revision? integer
+
+---@class ArkCatalogBatchUnregisterResult
+---@field unregistered string[]
+---@field failed ArkCatalogBatchFailure[]
+---@field index_swaps integer
+
+---@class ArkCatalogCollisionReport
+---@field collided string[]
+---@field summary string
+
+---@class ArkCatalogInvalidateOptions
+---@field metadata? boolean
+---@field covers? boolean
+---@field assets? boolean
+---@field song_select? boolean
+---@field song_ids? string[]
+---@field pack_ids? string[]
+
+---@class ArkCatalogInvalidateResult
+---@field ok boolean
+---@field revision integer
+---@field refreshed_list boolean
+
+---@class ArkCatalogJsonPatchOp
+---@field op 'set'|'delete'|'remove'|'merge'
+---@field path string|(string|integer)[]
+---@field value? unknown
+---@field value_json? string
+
+---@class ArkCatalogChangeOp
+---@field kind? ArkCatalogRecordKind
+---@field op? 'insert'|'update'|'patch'|'remove'|'delete'
+---@field id? string
+---@field spec? ArkLiveSongSpec|ArkLivePackSpec
+---@field patch? ArkLiveSongUpdateSpec|ArkLivePackUpdateSpec
+---@field json_ops? ArkCatalogJsonPatchOp[]
+---@field policy? 'reject'|'cascade'|'reassign'
+---@field cascade_songs? boolean
+---@field reassign_pack_id? string
+---@field retain_assets? boolean
+
+---@class ArkCatalogTransactionRequest
+---@field expected_revision? integer
+---@field verify_media? boolean
+---@field strict_refs? boolean
+---@field ops? ArkCatalogChangeOp[]
+---@field changes? ArkCatalogChangeOp[]
+
+---@class ArkCatalogValidationIssue
+---@field code string
+---@field severity string
+---@field record_kind string
+---@field record_id string
+---@field field_path string
+---@field message string
+---@field op_index? integer
+
+---@class ArkCatalogTransactionResult
+---@field ok boolean
+---@field previous_revision integer
+---@field revision integer
+---@field rolled_back boolean
+---@field conflict boolean
+---@field error? string
+---@field affected_song_ids string[]
+---@field affected_pack_ids string[]
+---@field issues ArkCatalogValidationIssue[]
+
+---@class ArkCatalogUndoOptions
+---@field revision? integer
+
+---Per-difficulty unlock query result. Integer keys 0..4 hold unlock booleans for difficulties present on the song.
+---@class ArkCatalogDifficultyUnlocks
+---@field valid boolean
+---@field song_unlocked boolean
+
+---@alias ArkCatalogFavoriteCallback fun(song_id: string, pack_id: string, cell: nil, is_active: boolean): boolean?
+
+---@alias ArkCatalogCellUpdateCallback fun(song_id: string, rating_class: integer, cell: ArkNode)
+
+---@alias ArkCatalogCollisionCallback fun(report: ArkCatalogCollisionReport)
+
+---@class ArkSongRef
+---@field song_id string
+---@field provider_mod_id? string
+---@field provider? string
+---@field asset_revision? string
+---@field difficulty? integer
+
+---@class ArkCatalogAssetEntry
+---@field purpose string
+---@field difficulty integer
+---@field relative_path string
+---@field host_path string
+---@field vfs_path string
+---@field digest string
+---@field required boolean
+---@field status ArkCatalogAssetStatus
+---@field detail? string
+
+---@class ArkResolvedSong
+---@field found boolean
+---@field origin ArkCatalogSongOrigin
+---@field song_id string
+---@field provider_mod_id string
+---@field pack_id string
+---@field catalog_revision integer
+---@field asset_revision string
+---@field asset_epoch integer
+---@field content_digest string
+---@field native_state ArkCatalogNativeApplyState
+---@field native_diagnostic string
+---@field playable boolean
+---@field deactivated boolean
+---@field pinned_count integer
+---@field difficulty integer
+---@field rating_class integer
+---@field declared_class_mask integer
+---@field directory string
+---@field aff_path string
+---@field aff_vfs_path string
+---@field audio_path string
+---@field audio_vfs_path string
+---@field preview_audio_path string
+---@field preview_audio_vfs_path string
+---@field jacket_path string
+---@field jacket_vfs_path string
+---@field small_jacket_path string
+---@field small_jacket_vfs_path string
+---@field background_path string
+---@field background_vfs_path string
+---@field bg_day_path string
+---@field bg_night_path string
+---@field assets ArkCatalogAssetEntry[]
+
+---@class ArkCatalogPublishOptions
+---@field atomic? boolean
+---@field verify_assets? boolean
+---@field stage_files? boolean
+---@field expected_catalog_revision? integer
+
+---@class ArkCatalogPublishItemReceipt
+---@field song_id string
+---@field provider_mod_id string
+---@field asset_revision string
+---@field content_digest string
+---@field catalog_revision integer
+---@field stage ArkCatalogPublishStage
+---@field native_state ArkCatalogNativeApplyState
+---@field committed boolean
+---@field idempotent_reuse boolean
+---@field rejected boolean
+---@field playable boolean
+---@field diagnostic_code string
+---@field error? string
+---@field assets ArkCatalogAssetEntry[]
+
+---@class ArkCatalogPublishReceipt
+---@field receipt_id integer
+---@field owner_mod_id string
+---@field atomic_batch boolean
+---@field ok boolean
+---@field previous_catalog_revision integer
+---@field catalog_revision integer
+---@field stage ArkCatalogPublishStage
+---@field native_state ArkCatalogNativeApplyState
+---@field playable boolean
+---@field committed_count integer
+---@field idempotent_count integer
+---@field failed_count integer
+---@field native_pending_count integer
+---@field native_applied_count integer
+---@field native_failed_count integer
+---@field diagnostic_code string
+---@field error? string
+---@field items ArkCatalogPublishItemReceipt[]
+
+---@class ArkCatalogRevisionEvent
+---@field revision integer
+---@field song_ids string[]
+---@field pack_ids string[]
+---@field song_asset_revisions table<string, string>
+---@field metadata boolean
+---@field covers boolean
+---@field assets boolean
+---@field song_select boolean
+
+---@alias ArkCatalogRevisionCallback fun(event: ArkCatalogRevisionEvent)
+
+---@class ArkCatalogReclaimReport
+---@field reclaimed_snapshots integer
+---@field reclaimed_dirs integer
+---@field reclaimed_index_buffers integer
+---@field deferred_pinned_snapshots integer
+---@field reclaimed_index_bytes integer
+---@field remaining_retired_index_bytes integer
+
+---@class ArkCatalogDeleteOptions
+---@field delete_assets? boolean
+---@field confined_root? string
+
 ---Design coordinates and deltas. Only false explicitly declines.
 ---@alias ArkDragCallback fun(phase: integer, x: number, y: number, dx: number, dy: number): boolean?
 
@@ -657,6 +1023,22 @@
 ---@field path string
 ---@field size integer
 ---@field is_dir boolean
+
+---@class ArkAssetStoreRecord
+---@field namespace string
+---@field item_id string
+---@field revision string
+---@field sha256 string
+---@field root_dir string
+---@field file_count integer
+---@field total_bytes integer
+
+---@class ArkZipExtractOptions
+---@field max_entries? integer
+
+---@alias ArkStoreCommitCallback fun(record: ArkAssetStoreRecord?, err: string?, request_id: integer)
+
+---@alias ArkImportCountCallback fun(file_count: integer?, err: string?, request_id: integer)
 
 ---Primary scene snapshot or a live custom proxy. A retired proxy loses its root. No launch confirmation.
 ---@class ArkActiveScene
@@ -1026,12 +1408,12 @@ ark.aff = {}
 ---Parse AFF with warnings, source_line and inclusive one-based byte ranges source_start..source_end for headers, group declarations and events, raw arc arctype and editable headers. Keep source_headers and source_arctype intact for round trips.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
 ---@param text string
----@return table
+---@return ArkAffDocument
 function ark.aff.parse(text) end
 
 ---Serialize normalized AFF. Edited arctype takes precedence over is_skyline. Editing headers updates the last occurrence, removing a key removes all its occurrences.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param doc table
+---@param doc ArkAffDocument
 ---@return string
 function ark.aff.serialize(doc) end
 
@@ -1267,70 +1649,81 @@ function ark.audio.off_state_changed(token) end
 ---@class ark.catalog
 ark.catalog = {}
 
+---Reload and re-index the song and pack catalog from VFS and live overlays
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.reload(...) end
+---@return boolean
+function ark.catalog.reload() end
 
+---List all indexed official and custom packs
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.list_packs(...) end
+---@return ArkVisiblePack[]
+function ark.catalog.list_packs() end
 
+---Look up a single pack by pack_id
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.get_pack(...) end
+---@param pack_id string
+---@return ArkVisiblePack?
+function ark.catalog.get_pack(pack_id) end
 
+---List indexed songs matching an optional filter
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.list_songs(...) end
+---@param filter? ArkCatalogSongFilter
+---@return ArkVisibleSong[]
+function ark.catalog.list_songs(filter) end
 
+---Look up a single indexed song by song_id
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.get_song(...) end
+---@param song_id string
+---@return ArkVisibleSong?
+function ark.catalog.get_song(song_id) end
 
+---Return the canonical VFS chart .aff path for a song and difficulty (default 2)
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.get_chart_path(...) end
+---@param song_id string
+---@param rating_class? integer
+---@return string
+function ark.catalog.get_chart_path(song_id, rating_class) end
 
+---Return the canonical VFS jacket image path for a song and optional difficulty
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.get_jacket_path(...) end
+---@param song_id string
+---@param rating_class? integer
+---@return string
+function ark.catalog.get_jacket_path(song_id, rating_class) end
 
+---Return the canonical VFS audio path for a song and optional difficulty
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.get_audio_path(...) end
+---@param song_id string
+---@param rating_class? integer
+---@return string
+function ark.catalog.get_audio_path(song_id, rating_class) end
 
 ---Read a complete normalized song or pack JSON object, including extension fields. Live registrations take precedence over the indexed catalog.
 ---[stability=stable, tier=standard, thread=main_gl, since=1.3]
----@param kind string
+---@param kind ArkCatalogRecordKind
 ---@param id string
 ---@return string?
 function ark.catalog.read_record_json(kind, id) end
 
+---Read the raw .aff chart text for a song and difficulty (default 2)
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.read_aff(...) end
+---@param song_id string
+---@param rating_class? integer
+---@return string?
+function ark.catalog.read_aff(song_id, rating_class) end
 
 ---Resolve final canonical background VFS path honoring difficulty bg, bg_daynight, bg_inverse, and song bg
 ---[stability=stable, tier=standard, thread=main_gl, since=2.2]
 ---@param song_id string
----@param difficulty? integer
----@param opts? table
+---@param difficulty? integer|ArkCatalogBgResolveOptions
+---@param opts? ArkCatalogBgResolveOptions
 ---@return string?
 function ark.catalog.resolve_bg_path(song_id, difficulty, opts) end
 
 ---Define or update a custom category metadata record for custom packs
 ---[stability=stable, tier=standard, thread=main_gl, since=2.2]
 ---@param category_id string
----@param spec table
+---@param spec ArkCatalogCustomCategorySpec
 ---@return boolean
 ---@return string?
 function ark.catalog.define_custom_category(category_id, spec) end
@@ -1343,38 +1736,44 @@ function ark.catalog.remove_custom_category(category_id) end
 
 ---List all defined custom categories sorted by order and id
 ---[stability=stable, tier=standard, thread=main_gl, since=2.2]
----@return table[]
+---@return ArkCatalogCustomCategory[]
 function ark.catalog.list_custom_categories() end
 
+---Set the score storage isolation policy for custom songs
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.set_custom_score_policy(...) end
+---@param policy ArkScorePolicy
+---@return boolean
+---@return string?
+function ark.catalog.set_custom_score_policy(policy) end
 
+---Return the active score storage isolation policy for custom songs
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.get_custom_score_policy(...) end
+---@return ArkScorePolicy
+function ark.catalog.get_custom_score_policy() end
 
 ---Inspect native ScoreManager isolated-score hook status, active policy, and st3 custom-row diagnostics
 ---[stability=stable, tier=standard, thread=main_gl, since=3.2.1]
 ---@return ArkScoreIsolation
 function ark.catalog.get_score_isolation_status() end
 
+---Purge isolated or stray custom song scores for one or more custom song IDs
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.purge_custom_scores(...) end
+---@param song_ids string|string[]
+---@return boolean
+---@return string?
+function ark.catalog.purge_custom_scores(song_ids) end
 
+---Hot-register a custom pack into the live catalog
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.hot_register_pack(...) end
+---@param spec ArkLivePackSpec
+---@return boolean
+---@return string?
+function ark.catalog.hot_register_pack(spec) end
 
 ---Hot-unregister a mod-owned custom pack (optionally cascading its custom songs)
 ---[stability=stable, tier=standard, thread=main_gl, since=2.2]
 ---@param pack_id string
----@param opts? table
+---@param opts? boolean|ArkLivePackUnregisterOptions
 ---@return boolean
 ---@return string?
 function ark.catalog.hot_unregister_pack(pack_id, opts) end
@@ -1382,7 +1781,7 @@ function ark.catalog.hot_unregister_pack(pack_id, opts) end
 ---Hot-update a mod-owned custom pack's JSON metadata, cover, custom category, or ordering
 ---[stability=stable, tier=standard, thread=main_gl, since=2.2]
 ---@param pack_id string
----@param patch table
+---@param patch ArkLivePackUpdateSpec
 ---@return boolean
 ---@return string?
 function ark.catalog.hot_update_pack(pack_id, patch) end
@@ -1422,15 +1821,17 @@ function ark.catalog.is_pack_hidden(pack_id) end
 ---@return string[]
 function ark.catalog.list_hidden_packs() end
 
+---Hot-register a custom song into the live catalog (idempotent on identical provider, song_id, revision, and content)
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.hot_register_song(...) end
+---@param spec ArkLiveSongSpec
+---@return boolean
+---@return string?
+function ark.catalog.hot_register_song(spec) end
 
 ---Atomically update a hot-registered custom song's JSON metadata, pack assignment, or mounted assets in place, preserving prior state on failure.
 ---[stability=stable, tier=standard, thread=main_gl, since=1.3]
 ---@param song_id string
----@param patch table
+---@param patch ArkLiveSongUpdateSpec
 ---@return boolean
 ---@return string?
 function ark.catalog.hot_update_song(song_id, patch) end
@@ -1442,82 +1843,97 @@ function ark.catalog.get_revision() end
 
 ---Invalidate catalog metadata, cover texture caches, mounted assets, and song-select pointer/list caches by dependency scope.
 ---[stability=stable, tier=standard, thread=main_gl, since=1.3]
----@param opts? table
----@return table
+---@param opts? ArkCatalogInvalidateOptions
+---@return ArkCatalogInvalidateResult
 function ark.catalog.invalidate(opts) end
 
 ---Dry-run validate a batch of catalog insert/update/patch/remove operations, reporting duplicate IDs, difficulty errors, pack_parent cycles, dangling refs, media checks, and JSON pointer paths without mutating state.
 ---[stability=stable, tier=standard, thread=main_gl, since=1.3]
----@param request table
----@return table
+---@param request ArkCatalogTransactionRequest
+---@return ArkCatalogTransactionResult
 function ark.catalog.validate_changes(request) end
 
 ---Atomically validate and commit multi-record custom song/pack changes with optimistic revision conflict detection, automatic rollback on failure, and undo journal recording.
 ---[stability=stable, tier=standard, thread=main_gl, since=1.3]
----@param request table
----@return table
+---@param request ArkCatalogTransactionRequest
+---@return ArkCatalogTransactionResult
 function ark.catalog.apply_changes(request) end
 
----Undo the caller's most recent committed catalog transaction (or a specific committed revision), restoring prior records and VFS mounts atomically.
+---Undo the caller's most recent committed catalog transaction (or a specific committed revision), publishing a new monotonic revision and restoring prior records and VFS mounts atomically.
 ---[stability=stable, tier=standard, thread=main_gl, since=1.3]
----@param opts? integer|table
----@return table
+---@param opts? integer|ArkCatalogUndoOptions
+---@return ArkCatalogTransactionResult
 function ark.catalog.undo_changes(opts) end
 
+---Hot-register a batch of custom songs into the live catalog
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.hot_register_songs(...) end
+---@param specs ArkLiveSongSpec[]
+---@return ArkCatalogBatchRegisterResult?
+---@return string?
+function ark.catalog.hot_register_songs(specs) end
 
+---Hot-unregister a single custom song from the live catalog
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.hot_unregister_song(...) end
+---@param song_id string
+---@return boolean
+---@return string?
+function ark.catalog.hot_unregister_song(song_id) end
 
+---Hot-unregister a batch of custom songs from the live catalog
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.hot_unregister_songs(...) end
+---@param song_ids string[]
+---@return ArkCatalogBatchUnregisterResult?
+---@return string?
+function ark.catalog.hot_unregister_songs(song_ids) end
 
+---Trigger an immediate SongListLayer refresh if SongSelectScene is active
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.refresh_song_list(...) end
+---@return boolean
+function ark.catalog.refresh_song_list() end
 
+---Check candidate (or all custom) song IDs against official catalog and evict collisions
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.check_official_collisions(...) end
+---@param candidate_ids? string|string[]
+---@return ArkCatalogCollisionReport
+function ark.catalog.check_official_collisions(candidate_ids) end
 
+---Subscribe to favorite button clicks on custom songs
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.on_custom_favorite(...) end
+---@param cb ArkCatalogFavoriteCallback
+---@param priority? integer
+---@return integer
+function ark.catalog.on_custom_favorite(cb, priority) end
 
+---Unregister a custom favorite click listener
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.unregister_custom_favorite(...) end
+---@param handle integer
+---@return boolean
+function ark.catalog.unregister_custom_favorite(handle) end
 
+---Subscribe to SongSelectionCell updates for custom songs
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.on_custom_cell_update(...) end
+---@param cb ArkCatalogCellUpdateCallback
+---@param priority? integer
+---@return integer
+function ark.catalog.on_custom_cell_update(cb, priority) end
 
+---Unregister a custom cell update listener
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.unregister_custom_cell_update(...) end
+---@param handle integer
+---@return boolean
+function ark.catalog.unregister_custom_cell_update(handle) end
 
+---Subscribe to official song ID collision eviction notices
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.on_collision_notice(...) end
+---@param cb ArkCatalogCollisionCallback
+---@return integer
+function ark.catalog.on_collision_notice(cb) end
 
+---Unregister a collision notice listener
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.catalog.unregister_collision_notice(...) end
+---@param handle integer
+---@return boolean
+function ark.catalog.unregister_collision_notice(handle) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
 ---@return ArkLiveCatalog
@@ -1538,8 +1954,67 @@ function ark.catalog.get_pack_order() end
 ---Query live native per-difficulty unlock state (0..4) for a song via SongDifficulty::isUnlocked
 ---[stability=stable, tier=standard, thread=main_gl, since=3.2]
 ---@param song_id string
----@return table
+---@return ArkCatalogDifficultyUnlocks
 function ark.catalog.get_difficulty_unlocks(song_id) end
+
+---F08 unified read-only song resolution returning logical identity, catalog/asset revisions, decoupled native visibility, and canonical asset paths
+---[stability=experimental, tier=standard, thread=main_gl, since=1.1]
+---@param ref string|ArkSongRef
+---@param difficulty? integer
+---@return ArkResolvedSong?
+function ark.catalog.resolve_song(ref, difficulty) end
+
+---Run the 6-stage catalog publish pipeline (parse, preflight, stage, atomic commit, decoupled native apply, deferred reclaim) with structured per-item receipts
+---[stability=experimental, tier=standard, thread=main_gl, since=1.1]
+---@param specs ArkLiveSongSpec[]
+---@param opts? ArkCatalogPublishOptions
+---@return ArkCatalogPublishReceipt
+function ark.catalog.publish_batch(specs, opts) end
+
+---Query the latest native-apply and visibility status for a previous publish receipt
+---[stability=experimental, tier=standard, thread=main_gl, since=1.1]
+---@param receipt_id integer
+---@return ArkCatalogPublishReceipt?
+function ark.catalog.publish_status(receipt_id) end
+
+---Subscribe to monotonic catalog revision change notifications (delivered out of lock and auto-cleaned on mod unload)
+---[stability=experimental, tier=standard, thread=main_gl, since=1.1]
+---@param cb ArkCatalogRevisionCallback
+---@return integer
+function ark.catalog.on_revision_changed(cb) end
+
+---Unsubscribe from catalog revision change notifications
+---[stability=experimental, tier=standard, thread=main_gl, since=1.1]
+---@param handle integer
+---@return boolean
+function ark.catalog.off_revision_changed(handle) end
+
+---Acquire an immutable pinned song snapshot lease protecting its revision assets from mid-run deletion or VFS teardown
+---[stability=experimental, tier=standard, thread=main_gl, since=1.1]
+---@param song_id string
+---@param difficulty? integer
+---@return integer?
+---@return ArkResolvedSong?
+function ark.catalog.pin_song(song_id, difficulty) end
+
+---Release a previously acquired pinned song snapshot lease and trigger deferred reclamation when unpinned
+---[stability=experimental, tier=standard, thread=main_gl, since=1.1]
+---@param pin_handle integer
+---@return boolean
+function ark.catalog.release_song_pin(pin_handle) end
+
+---Reclaim unpinned retired song snapshots, deferred asset directories, and retired native index buffers
+---[stability=experimental, tier=standard, thread=main_gl, since=1.1]
+---@return ArkCatalogReclaimReport
+function ark.catalog.reclaim_retired() end
+
+---Explicitly delete a mod-owned custom song (distinguished from mod-unload deactivation), deferring asset directory removal while active runs hold pins
+---[stability=experimental, tier=standard, thread=main_gl, since=1.1]
+---@param song_id string
+---@param opts? ArkCatalogDeleteOptions
+---@return boolean
+---@return string?
+function ark.catalog.delete_song(song_id, opts) end
 
 ---4-stage native chart compilation pipeline hooks (since 0.5)
 ---@class ark.chart_pipeline
@@ -1616,10 +2091,16 @@ function ark.chart_pipeline.unregister(...) end
 ---@class ark.charts
 ark.charts = {}
 
+---Register a static custom chart entry with offline score isolation
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.charts.register(...) end
+---@param song_id string
+---@param song_json string
+---@param pack_id? string
+---@param pack_json? string
+---@param chart_dir? string
+---@return boolean
+---@return string?
+function ark.charts.register(song_id, song_json, pack_id, pack_json, chart_dir) end
 
 ---First-party launch diagnostics, crash log export & resumable HTTPS report uploader (since 1.2)
 ---@class ark.diagnostics
@@ -3818,28 +4299,34 @@ function ark.platform.pick_file(...) end
 ---[stability=stable, tier=privileged, thread=main_gl, since=0.5, cap=ARK_CAP_PLATFORM_UI]
 ---@param zip_path string
 ---@param dest_dir string
----@param opts? table
+---@param opts? ArkZipExtractOptions
 ---@return boolean
 ---@return integer|string
 ---@return integer?
 function ark.platform.extract_zip_secure(zip_path, dest_dir, opts) end
 
+---Compute the lowercase hex SHA-256 digest of a confined file
 ---[stability=stable, tier=privileged, thread=main_gl, since=0.5, cap=ARK_CAP_PLATFORM_UI]
----@param ... any
----@return any
-function ark.platform.sha256_file(...) end
+---@param path string
+---@return string?
+---@return string?
+function ark.platform.sha256_file(path) end
 
+---Atomically commit a staged directory into the SHA-256 revisioned private asset store
 ---[stability=stable, tier=privileged, thread=main_gl, since=0.5, cap=ARK_CAP_PLATFORM_UI]
----@param ... any
----@return any
-function ark.platform.store_commit(...) end
+---@param namespace string
+---@param item_id string
+---@param staged_dir string
+---@return ArkAssetStoreRecord?
+---@return string?
+function ark.platform.store_commit(namespace, item_id, staged_dir) end
 
 ---Commit a staged directory on a worker. Keep the source unchanged until callback(record_or_nil, error, request_id) on Main/GL. A returned ID means accepted. Check store_get before taking further action on an unconfirmed result.
 ---[stability=experimental, tier=privileged, thread=main_gl, since=3.3, cap=ARK_CAP_FILE_IMPORT]
 ---@param namespace string
 ---@param item_id string
 ---@param staged_dir string
----@param callback function
+---@param callback ArkStoreCommitCallback
 ---@return integer?
 ---@return string?
 function ark.platform.store_commit_async(namespace, item_id, staged_dir, callback) end
@@ -3848,7 +4335,7 @@ function ark.platform.store_commit_async(namespace, item_id, staged_dir, callbac
 ---[stability=experimental, tier=privileged, thread=main_gl, since=3.3, cap=ARK_CAP_FILE_IMPORT]
 ---@param src string
 ---@param dst string
----@param callback function
+---@param callback ArkImportCountCallback
 ---@return integer?
 ---@return string?
 function ark.platform.copy_import_file_async(src, dst, callback) end
@@ -3858,7 +4345,7 @@ function ark.platform.copy_import_file_async(src, dst, callback) end
 ---@param zip string
 ---@param dir string
 ---@param max_entries integer
----@param callback function
+---@param callback ArkImportCountCallback
 ---@return integer?
 ---@return string?
 function ark.platform.extract_zip_secure_async(zip, dir, max_entries, callback) end
@@ -3877,29 +4364,37 @@ function ark.platform.copy_import_file(src_path, dst_path) end
 ---@param item_id string
 ---@param rel_path string
 ---@param src_path? string
----@return table?
+---@return ArkAssetStoreRecord?
 ---@return string?
 function ark.platform.store_patch_file(namespace, item_id, rel_path, src_path) end
 
+---Look up the current committed asset store record for namespace and item_id
 ---[stability=stable, tier=privileged, thread=main_gl, since=0.5, cap=ARK_CAP_PLATFORM_UI]
----@param ... any
----@return any
-function ark.platform.store_get(...) end
+---@param namespace string
+---@param item_id string
+---@return ArkAssetStoreRecord?
+function ark.platform.store_get(namespace, item_id) end
 
+---List all committed asset store records in a mod's namespace
 ---[stability=stable, tier=privileged, thread=main_gl, since=0.5, cap=ARK_CAP_PLATFORM_UI]
----@param ... any
----@return any
-function ark.platform.store_list(...) end
+---@param namespace string
+---@return ArkAssetStoreRecord[]
+function ark.platform.store_list(namespace) end
 
+---Delete a private asset store item (deferring removal of pinned revision directories until active runs finish)
 ---[stability=stable, tier=privileged, thread=main_gl, since=0.5, cap=ARK_CAP_PLATFORM_UI]
----@param ... any
----@return any
-function ark.platform.store_delete(...) end
+---@param namespace string
+---@param item_id string
+---@return boolean
+---@return string?
+function ark.platform.store_delete(namespace, item_id) end
 
+---Garbage-collect old unpinned revisions of an asset store item and return removed directory count
 ---[stability=stable, tier=privileged, thread=main_gl, since=0.5, cap=ARK_CAP_PLATFORM_UI]
----@param ... any
----@return any
-function ark.platform.store_gc(...) end
+---@param namespace string
+---@param item_id string
+---@return integer
+function ark.platform.store_gc(namespace, item_id) end
 
 ---Display a non-blocking OS Toast message (Android native Toast)
 ---[stability=stable, tier=privileged, thread=main_gl, since=2.2, cap=ARK_CAP_PLATFORM_UI]
@@ -5953,10 +6448,12 @@ ark.vfs = {}
 ---@return boolean
 function ark.vfs.mount_file(virtual_path, file) end
 
+---Mount a host directory under a virtual VFS prefix for this mod
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_VFS_OVERLAY]
----@param ... any
----@return any
-function ark.vfs.mount_dir(...) end
+---@param virtual_prefix string
+---@param host_dir_path string
+---@return boolean
+function ark.vfs.mount_dir(virtual_prefix, host_dir_path) end
 
 ---Mount a single file under a named sub-scope so it can be unmounted independently via unmount_scoped
 ---[stability=stable, tier=standard, thread=main_gl, since=1.2, cap=ARK_CAP_VFS_OVERLAY]
@@ -5986,10 +6483,11 @@ function ark.vfs.unmount_scoped(scope) end
 ---@return boolean
 function ark.vfs.unmount_dir(virtual_prefix) end
 
+---Resolve a canonical virtual path to a host filesystem path when mounted or overlaid
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_VFS_OVERLAY]
----@param ... any
----@return any
-function ark.vfs.resolve_host_path(...) end
+---@param virtual_path string
+---@return string?
+function ark.vfs.resolve_host_path(virtual_path) end
 
 ---Read authorized text. UTF-16 LE/BE with BOM is converted to UTF-8. NUL is rejected. Input and output limit: 2 MiB.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_VFS_OVERLAY]
@@ -5999,17 +6497,20 @@ function ark.vfs.resolve_host_path(...) end
 ---@return string?
 function ark.vfs.read_song_text(song_id, filename) end
 
+---Resolve an authorized mounted custom song asset path for song_id and relative filename
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_VFS_OVERLAY]
----@param ... any
----@return any
-function ark.vfs.find_song_asset(...) end
+---@param song_id string
+---@param filename string
+---@return string?
+---@return string?
+function ark.vfs.find_song_asset(song_id, filename) end
 
 ---Register a scoped glob/prefix/exact VFS rewrite rule (rejects protected catalog/database paths)
 ---[stability=stable, tier=standard, thread=main_gl, since=2.2, cap=ARK_CAP_VFS_OVERLAY]
 ---@param scope string
 ---@param pattern string
 ---@param target string
----@param opts? table
+---@param opts? ArkVfsRewriteOptions
 ---@return integer?
 ---@return string?
 function ark.vfs.add_rewrite_rule(scope, pattern, target, opts) end
@@ -6029,7 +6530,7 @@ function ark.vfs.clear_rewrite_scope(scope) end
 ---List available canonical virtual asset paths under virtual_prefix from APK and mounted VFS layers
 ---[stability=stable, tier=standard, thread=main_gl, since=2.2, cap=ARK_CAP_VFS_OVERLAY]
 ---@param virtual_prefix string
----@param opts? table
+---@param opts? ArkVfsListOptions
 ---@return string[]
 function ark.vfs.list_assets(virtual_prefix, opts) end
 
@@ -6042,15 +6543,15 @@ function ark.vfs.exists(virtual_path) end
 ---Query canonical provenance, source layer, file metadata, and authorized host path for a virtual asset path
 ---[stability=stable, tier=standard, thread=main_gl, since=1.3, cap=ARK_CAP_VFS_OVERLAY]
 ---@param virtual_path string
----@return table?
+---@return ArkVfsAssetInfo?
 ---@return string?
 function ark.vfs.describe_asset(virtual_path) end
 
 ---Invalidate VFS resolution caches, optional scoped mounts/rewrites, FileUtils path cache, and Cocos2d-x TextureCache for the caller mod
 ---[stability=stable, tier=standard, thread=main_gl, since=1.3, cap=ARK_CAP_VFS_OVERLAY]
----@param scope? string
----@param opts? table
----@return table?
+---@param scope? string|ArkVfsInvalidateOptions
+---@param opts? ArkVfsInvalidateOptions
+---@return ArkVfsInvalidateResult?
 ---@return string?
 function ark.vfs.invalidate_scope(scope, opts) end
 

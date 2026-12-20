@@ -25,6 +25,7 @@ public_depends:
 depends:
   - audio
   - isolation
+  - live_catalog
   - vfs
   - chart_pipeline
   - scene_lifecycle
@@ -210,6 +211,7 @@ optional_ports:
   - IAudioPort
   - IChartPipelinePort
   - IGameplayTimingPort
+  - ILiveCatalogPort
   - INotePipelinePort
   - ITelemetryPort
   - ITouchRouterPort

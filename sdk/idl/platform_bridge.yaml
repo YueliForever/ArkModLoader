@@ -311,6 +311,15 @@ lua:
     - name: ArkStorageFile
       result: ark.storage.list_files
       doc: "Relative path and size in bytes."
+    - name: ArkAssetStoreRecord
+      encoder: push_asset_record
+    - name: ArkZipExtractOptions
+      fields:
+        - ["max_entries?", integer]
+    - name: ArkStoreCommitCallback
+      alias: "fun(record: ArkAssetStoreRecord?, err: string?, request_id: integer)"
+    - name: ArkImportCountCallback
+      alias: "fun(file_count: integer?, err: string?, request_id: integer)"
   codecs:
     encoders:
       - name: push_asset_record
@@ -634,7 +643,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/platform_lua_bind.cpp
-          signature: "(zip_path: string, dest_dir: string, opts?: table) -> boolean, integer|string, integer?"
+          signature: "(zip_path: string, dest_dir: string, opts?: ArkZipExtractOptions) -> boolean, integer|string, integer?"
           doc: "Extract a ZIP archive safely into staging or mod private data. Default max_entries is 16384 (optional opts.max_entries up to 32768)."
           c_equiv: ArkPlatformBridgeAPI.extract_zip_secure
         - name: sha256_file
@@ -658,6 +667,8 @@ lua:
           auto_gate: false
           source_file: runtime/lua_projection/platform_lua_bind.cpp
           c_equiv: ArkPlatformBridgeAPI.sha256_file
+          signature: "(path: string) -> string?, string?"
+          doc: "Compute the lowercase hex SHA-256 digest of a confined file"
         - name: store_commit
           bind:
             service: PlatformBridgeService
@@ -682,6 +693,8 @@ lua:
           auto_gate: false
           source_file: runtime/lua_projection/platform_lua_bind.cpp
           c_equiv: ArkPlatformBridgeAPI.store_commit
+          signature: "(namespace: string, item_id: string, staged_dir: string) -> ArkAssetStoreRecord?, string?"
+          doc: "Atomically commit a staged directory into the SHA-256 revisioned private asset store"
         - name: store_commit_async
           bind:
             service: PlatformBridgeService
@@ -702,7 +715,7 @@ lua:
           stability: experimental
           auto_gate: false
           source_file: runtime/lua_projection/platform_lua_bind.cpp
-          signature: "(namespace: string, item_id: string, staged_dir: string, callback: function) -> integer?, string?"
+          signature: "(namespace: string, item_id: string, staged_dir: string, callback: ArkStoreCommitCallback) -> integer?, string?"
           doc: "Commit a staged directory on a worker. Keep the source unchanged until callback(record_or_nil, error, request_id) on Main/GL. A returned ID means accepted. Check store_get before taking further action on an unconfirmed result."
         - name: copy_import_file_async
           bind:
@@ -724,7 +737,7 @@ lua:
           stability: experimental
           auto_gate: false
           source_file: runtime/lua_projection/platform_lua_bind.cpp
-          signature: "(src: string, dst: string, callback: function) -> integer?, string?"
+          signature: "(src: string, dst: string, callback: ArkImportCountCallback) -> integer?, string?"
           doc: "Copy one confined import file on a worker. Keep the paths reserved until callback(file_count_or_nil, error, request_id) on Main/GL. An unconfirmed write may still be running."
         - name: extract_zip_secure_async
           bind:
@@ -746,7 +759,7 @@ lua:
           stability: experimental
           auto_gate: false
           source_file: runtime/lua_projection/platform_lua_bind.cpp
-          signature: "(zip: string, dir: string, max_entries: integer, callback: function) -> integer?, string?"
+          signature: "(zip: string, dir: string, max_entries: integer, callback: ArkImportCountCallback) -> integer?, string?"
           doc: "Extract a confined archive into a fresh staging directory on a worker. Keep the paths reserved until callback(file_count_or_nil, error, request_id) on Main/GL. An unconfirmed write may still be running."
         - name: copy_import_file
           bind:
@@ -795,7 +808,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/platform_lua_bind.cpp
-          signature: "(namespace: string, item_id: string, rel_path: string, src_path?: string) -> table?, string?"
+          signature: "(namespace: string, item_id: string, rel_path: string, src_path?: string) -> ArkAssetStoreRecord?, string?"
           doc: "Atomically add, replace, or remove (when src_path is nil/empty) a single file in an existing asset store item, creating a new SHA-256 verified revision"
         - name: store_get
           bind:
@@ -817,6 +830,8 @@ lua:
           auto_gate: false
           source_file: runtime/lua_projection/platform_lua_bind.cpp
           c_equiv: ArkPlatformBridgeAPI.store_get
+          signature: "(namespace: string, item_id: string) -> ArkAssetStoreRecord?"
+          doc: "Look up the current committed asset store record for namespace and item_id"
         - name: store_list
           bind:
             service: PlatformBridgeService
@@ -835,6 +850,8 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/platform_lua_bind.cpp
+          signature: "(namespace: string) -> ArkAssetStoreRecord[]"
+          doc: "List all committed asset store records in a mod's namespace"
         - name: store_delete
           bind:
             service: PlatformBridgeService
@@ -856,6 +873,8 @@ lua:
           auto_gate: false
           source_file: runtime/lua_projection/platform_lua_bind.cpp
           c_equiv: ArkPlatformBridgeAPI.store_delete
+          signature: "(namespace: string, item_id: string) -> boolean, string?"
+          doc: "Delete a private asset store item (deferring removal of pinned revision directories until active runs finish)"
         - name: store_gc
           bind:
             service: PlatformBridgeService
@@ -875,6 +894,8 @@ lua:
           auto_gate: false
           source_file: runtime/lua_projection/platform_lua_bind.cpp
           c_equiv: ArkPlatformBridgeAPI.store_gc
+          signature: "(namespace: string, item_id: string) -> integer"
+          doc: "Garbage-collect old unpinned revisions of an asset store item and return removed directory count"
         - name: show_toast
           bind:
             service: PlatformBridgeService

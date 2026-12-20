@@ -6,6 +6,7 @@
 
 #include "ark/core/core_facets.hpp"
 #include "chart_service/catalog_port.hpp"
+#include "chart_service/live_catalog_port.hpp"
 #include "chart_service/parser_extension_port.hpp"
 #include "gameplay_service/gameplay_port.hpp"
 #include "history_service/history_port.hpp"
@@ -22,6 +23,7 @@ struct SongSelectDeps {
     IGameplayPort* gameplay = nullptr;
     IHistoryPort* history = nullptr;
     IHookArbitrationPort* hook_arbitration = nullptr;
+    ILiveCatalogPort* live_catalog = nullptr;
     IParserExtensionPort* parser_extension = nullptr;
     ISandboxIsolationPort* sandbox_isolation = nullptr;
     IUiBridgePort* ui_bridge = nullptr;
@@ -41,6 +43,7 @@ public:
         deps_.gameplay = services.get<IGameplayPort>();
         deps_.history = services.get<IHistoryPort>();
         deps_.hook_arbitration = services.get<IHookArbitrationPort>();
+        deps_.live_catalog = services.get<ILiveCatalogPort>();
         deps_.parser_extension = services.get<IParserExtensionPort>();
         deps_.sandbox_isolation = services.get<ISandboxIsolationPort>();
         deps_.ui_bridge = services.get<IUiBridgePort>();

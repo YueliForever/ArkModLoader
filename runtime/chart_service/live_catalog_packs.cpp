@@ -18,6 +18,7 @@ using live_catalog_detail::kMaxSessionSongs;
 using live_catalog_detail::ScopedListOverride;
 
 void LiveCatalogService::notify_pack_cover_changed() const {
+    if (live_catalog_detail::ScopedLiveParserFlags::tls_in_transaction()) return;
     std::function<void()> cb;
     {
         std::lock_guard lock(listeners_mutex_);
@@ -27,12 +28,21 @@ void LiveCatalogService::notify_pack_cover_changed() const {
 }
 
 void LiveCatalogService::notify_catalog_changed(const CatalogInvalidation& inv) const {
+    if (live_catalog_detail::ScopedLiveParserFlags::tls_in_transaction()) return;
     std::function<void(const CatalogInvalidation&)> cb;
+    std::vector<RevisionChangedCallback> rev_cbs;
     {
         std::lock_guard lock(listeners_mutex_);
         cb = catalog_invalidator_;
+        rev_cbs.reserve(revision_listeners_.size());
+        for (const auto& l : revision_listeners_) {
+            if (l.cb) rev_cbs.push_back(l.cb);
+        }
     }
     if (cb) cb(inv);
+    for (const auto& rcb : rev_cbs) {
+        rcb(inv);
+    }
 }
 
 namespace {
@@ -313,7 +323,9 @@ bool LiveCatalogService::commit_pack_gl(const LivePackSpec& spec, const LivePack
             }
             refresh_custom_entry_flags_locked();
         }
-        committed_rev = ++revision_;
+        committed_rev = live_catalog_detail::ScopedLiveParserFlags::tls_in_transaction()
+                            ? revision_
+                            : bump_revision_locked();
     }
     if (replace) {
         std::lock_guard lock(view_mutex_);
@@ -331,6 +343,9 @@ bool LiveCatalogService::commit_pack_gl(const LivePackSpec& spec, const LivePack
         }
         catalog_->upsert_live_record(CatalogRecordKind::Pack, spec.pack_id, spec.pack_json,
                                      spec.owner_mod_id, spec.custom_category);
+        if (!live_catalog_detail::ScopedLiveParserFlags::tls_in_transaction()) {
+            catalog_->sync_catalog_revision(committed_rev);
+        }
     }
     if (parser_ext_ && !live_catalog_detail::ScopedLiveParserFlags::tls_skip_notify()) {
         (void)parser_ext_->notify_object_published(
@@ -534,6 +549,7 @@ bool LiveCatalogService::hot_unregister_pack_gl(std::string_view owner_mod_id,
         }
     }
 
+    const bool in_tx = live_catalog_detail::ScopedLiveParserFlags::tls_in_transaction();
     std::unordered_set<const void*> pack_ptrs;
     uint64_t committed_rev = 0;
     {
@@ -545,23 +561,28 @@ bool LiveCatalogService::hot_unregister_pack_gl(std::string_view owner_mod_id,
             if (it->second.empty()) it = hidden_packs_by_mod_.erase(it);
             else ++it;
         }
-        committed_rev = ++revision_;
+        committed_rev = in_tx ? catalog_revision_locked() : bump_revision_locked();
     }
     unmount_pack_cover_vfs(pid);
     if (catalog_) {
         catalog_->set_custom_pack_category(pid, "");
         catalog_->remove_live_record(CatalogRecordKind::Pack, pid);
+        if (!in_tx) catalog_->sync_catalog_revision(committed_rev);
     }
-    if (parser_ext_) parser_ext_->invalidate_objects("pack", pid);
-    notify_catalog_changed(CatalogInvalidation{
-        .revision = committed_rev,
-        .song_ids = pack_songs,
-        .pack_ids = {pid},
-        .metadata = true,
-        .covers = true,
-        .assets = true,
-        .song_select = true,
-    });
+    if (parser_ext_ && !live_catalog_detail::ScopedLiveParserFlags::tls_skip_notify()) {
+        parser_ext_->invalidate_objects("pack", pid);
+    }
+    if (!in_tx) {
+        notify_catalog_changed(CatalogInvalidation{
+            .revision = committed_rev,
+            .song_ids = pack_songs,
+            .pack_ids = {pid},
+            .metadata = true,
+            .covers = true,
+            .assets = true,
+            .song_select = true,
+        });
+    }
 
     void* list = current_native_catalogue();
     if (hooks_installed_ && file_utils_hooked_ && list) {
@@ -593,6 +614,9 @@ bool LiveCatalogService::hot_unregister_pack_gl(std::string_view owner_mod_id,
                 }
                 std::lock_guard lock(data_mutex_);
                 auto old = std::unique_ptr<LiveCatalogService::RetiredIndices, LiveCatalogService::RetiredIndicesDeleter>(new RetiredIndices());
+                old->retired_at_revision = revision_;
+                old->retired_at_frame = frame_counter_.load(std::memory_order_relaxed);
+                old->has_native_trees = true;
                 old->indices.order = packs_order;
                 CatalogTreeAdapter::move_rbtree(old->indices.ids, packs_by_id);
                 packs_order = new_vec;
@@ -694,10 +718,11 @@ bool LiveCatalogService::move_custom_song_gl(std::string_view owner_mod_id,
         rec->spec.song_json = std::move(*rewritten_json);
         owner_copy_for_sync = rec->spec.owner_mod_id;
         synced_json = rec->spec.song_json;
-        committed_rev = ++revision_;
+        committed_rev = bump_revision_locked();
     }
     if (catalog_) {
         catalog_->upsert_live_record(CatalogRecordKind::Song, sid, synced_json, owner_copy_for_sync);
+        catalog_->sync_catalog_revision(committed_rev);
     }
     std::vector<std::string> affected_packs{tpid};
     if (!old_pack_id.empty() && old_pack_id != tpid) affected_packs.push_back(old_pack_id);
@@ -753,7 +778,7 @@ bool LiveCatalogService::set_pack_cover_gl(std::string_view owner_mod_id,
             return false;
         }
         pit->second.cover_path.assign(host_image_path);
-        committed_rev = ++revision_;
+        committed_rev = bump_revision_locked();
     }
     mount_pack_cover_vfs(pid, host_image_path);
     notify_pack_cover_changed();
@@ -870,7 +895,7 @@ bool LiveCatalogService::set_pack_hidden_gl(std::string_view owner_mod_id,
     {
         std::lock_guard lock(data_mutex_);
         now_globally_hidden = is_pack_hidden_locked(pid);
-        committed_rev = ++revision_;
+        committed_rev = bump_revision_locked();
     }
 
     if (now_globally_hidden != was_globally_hidden) {
@@ -1090,7 +1115,7 @@ bool LiveCatalogService::set_pack_order_gl(std::string_view owner_mod_id,
         pack_order_owner_mod_ = owner_mod_id.empty() ? std::string("__global__") : core::resource_key(owner_mod_id);
         custom_pack_order_ = std::move(dedup);
         pack_order_sync_needed_ = true;
-        committed_rev = ++revision_;
+        committed_rev = bump_revision_locked();
     }
     if (!sync_pack_order_to_native_gl(out_error)) {
         return false;

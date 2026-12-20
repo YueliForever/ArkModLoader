@@ -10,6 +10,7 @@
 #include "chart_service/parser_extension_port.hpp"
 #include "host/runtime_module.hpp"
 #include "host/service_locator.hpp"
+#include "platform_bridge/platform_asset_store_port.hpp"
 #include "sandbox_service/isolation_port.hpp"
 #include "ui_service/scene_lifecycle_port.hpp"
 
@@ -19,6 +20,7 @@ struct LiveCatalogDeps {
     ICatalogPort* catalog = nullptr;
     ICustomChartPort* custom_chart = nullptr;
     IParserExtensionPort* parser_extension = nullptr;
+    IPlatformAssetStorePort* platform_asset_store = nullptr;
     ISandboxIsolationPort* sandbox_isolation = nullptr;
     ISceneLifecyclePort* scene_lifecycle = nullptr;
     core::IHookFacet* hook_facet = nullptr;
@@ -38,6 +40,7 @@ public:
         deps_.catalog = &services.require<ICatalogPort>();
         deps_.custom_chart = &services.require<ICustomChartPort>();
         deps_.parser_extension = services.get<IParserExtensionPort>();
+        deps_.platform_asset_store = services.get<IPlatformAssetStorePort>();
         deps_.sandbox_isolation = services.get<ISandboxIsolationPort>();
         deps_.scene_lifecycle = services.get<ISceneLifecyclePort>();
         deps_.hook_facet = facets.hook;

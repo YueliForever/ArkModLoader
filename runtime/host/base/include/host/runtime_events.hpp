@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -83,6 +84,7 @@ struct CatalogChangedEvent {
     uint64_t revision = 0;
     std::vector<std::string> song_ids;
     std::vector<std::string> pack_ids;
+    std::map<std::string, std::string> song_asset_revisions;
     bool metadata = false;
     bool covers = false;
     bool assets = false;

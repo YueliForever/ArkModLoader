@@ -611,6 +611,255 @@ int32_t capi_set_pack_cover(const char* owner_mod_id,
     return ok ? 1 : 0;
 }
 
+void fill_c_resolved_song(const ResolvedSongSnapshot& src, ArkResolvedSong* dst) noexcept {
+    if (!dst) return;
+    const uint32_t sz = dst->struct_size;
+    std::memset(dst, 0, sizeof(*dst));
+    dst->struct_size = sz ? sz : static_cast<uint32_t>(sizeof(ArkResolvedSong));
+    dst->found = src.found ? 1 : 0;
+    dst->catalog_revision = src.catalog_revision;
+    dst->asset_epoch = src.asset_epoch;
+    dst->origin = static_cast<uint32_t>(src.origin);
+    dst->native_state = static_cast<uint32_t>(src.native_state);
+    dst->playable = src.playable ? 1 : 0;
+    dst->deactivated = src.deactivated ? 1 : 0;
+    dst->difficulty = src.difficulty;
+    dst->rating_class = src.rating_class;
+    dst->declared_class_mask = src.declared_class_mask;
+    dst->pinned_count = src.pinned_count;
+    write_c_string(src.song_id, dst->song_id, sizeof(dst->song_id));
+    write_c_string(src.provider_mod_id, dst->provider_mod_id, sizeof(dst->provider_mod_id));
+    write_c_string(src.pack_id, dst->pack_id, sizeof(dst->pack_id));
+    write_c_string(src.asset_revision, dst->asset_revision, sizeof(dst->asset_revision));
+    write_c_string(src.content_digest, dst->content_digest, sizeof(dst->content_digest));
+    write_c_string(src.directory, dst->directory, sizeof(dst->directory));
+    write_c_string(src.aff_path, dst->aff_path, sizeof(dst->aff_path));
+    write_c_string(src.audio_path, dst->audio_path, sizeof(dst->audio_path));
+    write_c_string(src.preview_audio_path, dst->preview_audio_path, sizeof(dst->preview_audio_path));
+    write_c_string(src.jacket_path, dst->jacket_path, sizeof(dst->jacket_path));
+    write_c_string(src.small_jacket_path, dst->small_jacket_path, sizeof(dst->small_jacket_path));
+    write_c_string(src.background_path, dst->background_path, sizeof(dst->background_path));
+    write_c_string(src.native_diagnostic, dst->native_diagnostic, sizeof(dst->native_diagnostic));
+}
+
+void fill_c_publish_receipt(const CatalogPublishReceipt& src, ArkCatalogPublishReceipt* dst) noexcept {
+    if (!dst) return;
+    const uint32_t sz = dst->struct_size;
+    std::memset(dst, 0, sizeof(*dst));
+    dst->struct_size = sz ? sz : static_cast<uint32_t>(sizeof(ArkCatalogPublishReceipt));
+    dst->stage = static_cast<uint32_t>(src.stage);
+    dst->receipt_id = src.receipt_id;
+    dst->previous_catalog_revision = src.previous_catalog_revision;
+    dst->catalog_revision = src.catalog_revision;
+    dst->native_state = static_cast<uint32_t>(src.native_state);
+    dst->committed_count = src.committed_count;
+    dst->idempotent_count = src.idempotent_count;
+    dst->failed_count = src.failed_count;
+    dst->native_pending_count = src.native_pending_count;
+    dst->native_applied_count = src.native_applied_count;
+    dst->native_failed_count = src.native_failed_count;
+    dst->ok = src.ok ? 1 : 0;
+    dst->playable = src.playable ? 1 : 0;
+    dst->atomic_batch = src.atomic_batch ? 1 : 0;
+    write_c_string(src.diagnostic_code, dst->diagnostic_code, sizeof(dst->diagnostic_code));
+    write_c_string(src.error, dst->error, sizeof(dst->error));
+}
+
+uint64_t capi_get_catalog_revision() {
+    auto* svc = core::ServiceInstanceSlot<LiveCatalogService>::get();
+    return svc ? svc->catalog_revision() : 0;
+}
+
+int32_t capi_resolve_song_ref(const ArkSongRef* ref, ArkResolvedSong* out_resolved) {
+    auto* svc = core::ServiceInstanceSlot<LiveCatalogService>::get();
+    if (!svc) return ARK_CATALOG_ERR_UNAVAILABLE;
+    if (!ref || ref->struct_size < sizeof(ArkSongRef) ||
+        !out_resolved || out_resolved->struct_size < sizeof(ArkResolvedSong)) {
+        return ARK_CATALOG_ERR_INVALID_ARG;
+    }
+    LogicalSongRef lref;
+    lref.song_id = std::string(ref->song_id, strnlen(ref->song_id, sizeof(ref->song_id)));
+    lref.provider_mod_id = std::string(ref->provider_mod_id, strnlen(ref->provider_mod_id, sizeof(ref->provider_mod_id)));
+    lref.asset_revision = std::string(ref->asset_revision, strnlen(ref->asset_revision, sizeof(ref->asset_revision)));
+    lref.difficulty = ref->difficulty;
+    if (lref.song_id.empty()) return ARK_CATALOG_ERR_INVALID_ARG;
+    const auto snap = svc->resolve_song_ref(lref);
+    fill_c_resolved_song(snap, out_resolved);
+    return snap.found ? ARK_CATALOG_OK : ARK_CATALOG_ERR_NOT_FOUND;
+}
+
+int32_t capi_publish_songs_batch_v2(const ArkCatalogPublishBatchRequest* req,
+                                    ArkCatalogPublishReceipt* out_receipt) {
+    auto* svc = core::ServiceInstanceSlot<LiveCatalogService>::get();
+    if (!svc) return ARK_CATALOG_ERR_UNAVAILABLE;
+    if (!req || req->struct_size < sizeof(ArkCatalogPublishBatchRequest)) {
+        return ARK_CATALOG_ERR_INVALID_ARG;
+    }
+    if (out_receipt && out_receipt->struct_size < sizeof(ArkCatalogPublishReceipt)) {
+        return ARK_CATALOG_ERR_INVALID_ARG;
+    }
+    if (req->spec_count > 0 && !req->specs) return ARK_CATALOG_ERR_INVALID_ARG;
+
+    const std::string owner = req->owner_mod_id ? req->owner_mod_id : "";
+    CatalogPublishOptions opts;
+    opts.atomic_batch = (req->flags & ARK_CATALOG_PUBLISH_FLAG_ATOMIC) != 0;
+    opts.verify_assets = (req->flags & ARK_CATALOG_PUBLISH_FLAG_VERIFY_ASSETS) != 0;
+    opts.stage_files = (req->flags & ARK_CATALOG_PUBLISH_FLAG_STAGE_FILES) != 0;
+    if (req->expected_catalog_revision != 0) {
+        opts.expected_catalog_revision = req->expected_catalog_revision;
+    }
+
+    std::vector<LiveSongSpec> specs;
+    specs.reserve(req->spec_count);
+    for (size_t i = 0; i < req->spec_count; ++i) {
+        const auto& s2 = req->specs[i];
+        if (s2.struct_size < sizeof(ArkLiveSongSpecV2) || !s2.base) {
+            return ARK_CATALOG_ERR_INVALID_ARG;
+        }
+        const auto& base = *s2.base;
+        LiveSongSpec item;
+        item.owner_mod_id = owner;
+        if (base.song_id) item.song_id = base.song_id;
+        if (base.pack_id) item.pack_id = base.pack_id;
+        if (base.song_json) item.song_json = base.song_json;
+        if (base.directory) item.directory = base.directory;
+        if (base.aff_filename) item.aff_filename = base.aff_filename;
+        if (base.jacket_filename) item.jacket_filename = base.jacket_filename;
+        if (base.small_jacket_filename) item.small_jacket_filename = base.small_jacket_filename;
+        if (base.audio_filename) item.audio_filename = base.audio_filename;
+        if (base.background_filename) item.background_filename = base.background_filename;
+        if (base.revision) item.revision = base.revision;
+        item.rating_class = base.rating_class;
+        item.declared_class_mask = base.declared_class_mask;
+        if (s2.preview_audio_filename) item.preview_audio_filename = s2.preview_audio_filename;
+        if (s2.bg_day_filename) item.bg_day_filename = s2.bg_day_filename;
+        if (s2.bg_night_filename) item.bg_night_filename = s2.bg_night_filename;
+        item.keep_local_scores = (s2.keep_local_scores != 0);
+        specs.push_back(std::move(item));
+    }
+
+    const auto rec = svc->publish_songs_batch(owner, specs, opts);
+    if (out_receipt) fill_c_publish_receipt(rec, out_receipt);
+
+    if (!rec.ok) {
+        if (rec.diagnostic_code == "official_id_collision") return ARK_CATALOG_ERR_COLLISION;
+        if (rec.diagnostic_code == "expected_revision_mismatch") return ARK_CATALOG_ERR_STALE_REVISION;
+        if (rec.diagnostic_code == "same_revision_content_mismatch" || rec.diagnostic_code == "owner_conflict") {
+            return ARK_CATALOG_ERR_CONFLICT;
+        }
+        if (rec.diagnostic_code == "stage_failed") return ARK_CATALOG_ERR_STAGE_FAILED;
+        if (rec.diagnostic_code == "native_failed") return ARK_CATALOG_ERR_NATIVE_FAILED;
+        if (rec.diagnostic_code == "unauthorized_owner") return ARK_CATALOG_ERR_UNAUTHORIZED;
+        return ARK_CATALOG_ERR_PREFLIGHT;
+    }
+    if (rec.idempotent_count > 0 && rec.committed_count == 0) return ARK_CATALOG_IDEMPOTENT;
+    if (rec.native_state == CatalogNativeApplyState::Pending) return ARK_CATALOG_PENDING;
+    return ARK_CATALOG_OK;
+}
+
+int32_t capi_get_publish_receipt(uint64_t receipt_id, ArkCatalogPublishReceipt* out_receipt) {
+    auto* svc = core::ServiceInstanceSlot<LiveCatalogService>::get();
+    if (!svc) return ARK_CATALOG_ERR_UNAVAILABLE;
+    if (receipt_id == 0 || !out_receipt || out_receipt->struct_size < sizeof(ArkCatalogPublishReceipt)) {
+        return ARK_CATALOG_ERR_INVALID_ARG;
+    }
+    const auto rec = svc->get_publish_receipt(receipt_id);
+    if (!rec) return ARK_CATALOG_ERR_NOT_FOUND;
+    fill_c_publish_receipt(*rec, out_receipt);
+    return ARK_CATALOG_OK;
+}
+
+uint64_t capi_subscribe_catalog_changed(const char* owner_mod_id,
+                                        ArkCatalogRevisionCallbackFn cb,
+                                        void* user_data) {
+    auto* svc = core::ServiceInstanceSlot<LiveCatalogService>::get();
+    if (!svc || !cb) return 0;
+    return svc->on_revision_changed(
+        owner_mod_id ? owner_mod_id : "",
+        [cb, user_data](const CatalogInvalidation& inv) {
+            ArkCatalogRevisionEvent ev{};
+            ev.struct_size = static_cast<uint32_t>(sizeof(ArkCatalogRevisionEvent));
+            ev.catalog_revision = inv.revision;
+            ev.song_count = static_cast<uint32_t>(inv.song_ids.size());
+            ev.pack_count = static_cast<uint32_t>(inv.pack_ids.size());
+            ev.metadata_changed = inv.metadata ? 1 : 0;
+            ev.covers_changed = inv.covers ? 1 : 0;
+            ev.assets_changed = inv.assets ? 1 : 0;
+            ev.song_select_changed = inv.song_select ? 1 : 0;
+            if (!inv.song_ids.empty()) {
+                write_c_string(inv.song_ids.front(), ev.first_song_id, sizeof(ev.first_song_id));
+                if (auto it = inv.song_asset_revisions.find(inv.song_ids.front());
+                    it != inv.song_asset_revisions.end()) {
+                    write_c_string(it->second, ev.first_asset_revision, sizeof(ev.first_asset_revision));
+                }
+            }
+            cb(&ev, user_data);
+        });
+}
+
+int32_t capi_unsubscribe_catalog_changed(uint64_t handle) {
+    auto* svc = core::ServiceInstanceSlot<LiveCatalogService>::get();
+    if (!svc) return ARK_CATALOG_ERR_UNAVAILABLE;
+    if (handle == 0) return ARK_CATALOG_ERR_INVALID_ARG;
+    return svc->unregister_revision_changed(handle) ? ARK_CATALOG_OK : ARK_CATALOG_ERR_NOT_FOUND;
+}
+
+int32_t capi_pin_song_snapshot(const ArkSongPinRequest* req,
+                               uint64_t* out_pin_handle,
+                               ArkResolvedSong* out_resolved) {
+    auto* svc = core::ServiceInstanceSlot<LiveCatalogService>::get();
+    if (!svc) return ARK_CATALOG_ERR_UNAVAILABLE;
+    if (!req || req->struct_size < sizeof(ArkSongPinRequest) || !out_pin_handle) {
+        return ARK_CATALOG_ERR_INVALID_ARG;
+    }
+    if (out_resolved && out_resolved->struct_size < sizeof(ArkResolvedSong)) {
+        return ARK_CATALOG_ERR_INVALID_ARG;
+    }
+    SongSnapshotPinRequest pin_req;
+    pin_req.owner_mod_id = std::string(req->owner_mod_id, strnlen(req->owner_mod_id, sizeof(req->owner_mod_id)));
+    pin_req.song_id = std::string(req->song_id, strnlen(req->song_id, sizeof(req->song_id)));
+    pin_req.difficulty = req->difficulty;
+    pin_req.run_id = req->run_id;
+    pin_req.scene_generation = req->scene_generation;
+    pin_req.chart_revision = req->chart_revision;
+    if (pin_req.song_id.empty()) return ARK_CATALOG_ERR_INVALID_ARG;
+
+    ResolvedSongSnapshot snap;
+    const uint64_t handle = svc->pin_song_snapshot(pin_req, &snap);
+    if (handle == 0) return ARK_CATALOG_ERR_NOT_FOUND;
+    *out_pin_handle = handle;
+    if (out_resolved) fill_c_resolved_song(snap, out_resolved);
+    return ARK_CATALOG_OK;
+}
+
+int32_t capi_release_song_snapshot(uint64_t pin_handle) {
+    auto* svc = core::ServiceInstanceSlot<LiveCatalogService>::get();
+    if (!svc) return ARK_CATALOG_ERR_UNAVAILABLE;
+    if (pin_handle == 0) return ARK_CATALOG_ERR_INVALID_ARG;
+    return svc->release_song_snapshot(pin_handle) ? ARK_CATALOG_OK : ARK_CATALOG_ERR_NOT_FOUND;
+}
+
+int32_t capi_reclaim_retired_resources(ArkCatalogReclaimReport* out_report) {
+    auto* svc = core::ServiceInstanceSlot<LiveCatalogService>::get();
+    if (!svc) return ARK_CATALOG_ERR_UNAVAILABLE;
+    if (out_report && out_report->struct_size < sizeof(ArkCatalogReclaimReport)) {
+        return ARK_CATALOG_ERR_INVALID_ARG;
+    }
+    const auto rep = svc->reclaim_retired_resources();
+    if (out_report) {
+        const uint32_t sz = out_report->struct_size;
+        std::memset(out_report, 0, sizeof(*out_report));
+        out_report->struct_size = sz;
+        out_report->reclaimed_snapshots = rep.reclaimed_snapshots;
+        out_report->reclaimed_dirs = rep.reclaimed_dirs;
+        out_report->reclaimed_index_buffers = rep.reclaimed_index_buffers;
+        out_report->deferred_pinned_snapshots = rep.deferred_pinned_snapshots;
+        out_report->reclaimed_index_bytes = rep.reclaimed_index_bytes;
+        out_report->remaining_retired_index_bytes = rep.remaining_retired_index_bytes;
+    }
+    return ARK_CATALOG_OK;
+}
+
 } // namespace
 
 struct LiveCatalogService::DetourSlots {
@@ -693,7 +942,16 @@ LiveCatalogService::LiveCatalogService(core::VirtualFileSystem* vfs,
         &capi_hot_unregister_pack,
         &capi_hot_update_pack,
         &capi_move_custom_song,
-        &capi_set_pack_cover);
+        &capi_set_pack_cover,
+        &capi_get_catalog_revision,
+        &capi_resolve_song_ref,
+        &capi_publish_songs_batch_v2,
+        &capi_get_publish_receipt,
+        &capi_subscribe_catalog_changed,
+        &capi_unsubscribe_catalog_changed,
+        &capi_pin_song_snapshot,
+        &capi_release_song_snapshot,
+        &capi_reclaim_retired_resources);
 }
 
 LiveCatalogService::~LiveCatalogService() {
@@ -784,8 +1042,8 @@ bool LiveCatalogService::install(const core::IBinaryImage& image,
         {&S::kSongParser, &helpers.song_parser},
         {&S::kSongIdInsert, &helpers.song_id_insert},
         {&S::kRbTreeBalance, &helpers.rb_tree_balance},
-        {&S::kClearIdTree, nullptr},
-        {&S::kClearIdxTree, nullptr},
+        {&S::kClearIdTree, &helpers.songs_by_id_destroy},
+        {&S::kClearIdxTree, &helpers.songs_by_idx_destroy},
         {&S::kFavoriteAdd, &helpers.favorite_add},
         {&S::kFavoriteRemove, &helpers.favorite_remove},
         {&S::kUnlockCtor, &helpers.unlock_ctor},

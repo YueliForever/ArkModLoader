@@ -29,6 +29,7 @@
 #include "ark_host_lifecycle_api.h"
 #include "ark_host_lua_bridge_api.h"
 #include "ark_host_vfs_api.h"
+#include "ark_live_catalog_api.h"
 #include "ark_net_api.h"
 #include "ark_timing_api.h"
 #include "ark_ui_tree_api.h"
@@ -106,6 +107,14 @@ struct ApiTraits<ArkNetAPI> {
     static constexpr const char* kModId = ARK_NET_API_MOD_ID;
     static constexpr const char* kName = ARK_NET_API_NAME;
     static constexpr uint32_t kMinVersion = ARK_NET_API_VERSION;
+};
+
+template <>
+struct ApiTraits<ArkLiveCatalogAPI> {
+    static constexpr const char* kModId = ARK_LIVE_CATALOG_API_MOD_ID;
+    static constexpr const char* kName = ARK_LIVE_CATALOG_API_NAME;
+    static constexpr uint32_t kMinVersion = 0x00010000u;
+    static constexpr size_t kMinSize = offsetof(ArkLiveCatalogAPI, hot_register_songs_batch);
 };
 
 template <>
@@ -1209,6 +1218,94 @@ private:
     uint64_t plan_id_ = 0;
 };
 
+class ScopedCatalogRevisionSub {
+public:
+    ScopedCatalogRevisionSub() = default;
+    ScopedCatalogRevisionSub(const ArkLiveCatalogAPI* catalog, uint64_t handle) noexcept
+        : catalog_(catalog), handle_(handle) {}
+
+    ScopedCatalogRevisionSub(const ScopedCatalogRevisionSub&) = delete;
+    ScopedCatalogRevisionSub& operator=(const ScopedCatalogRevisionSub&) = delete;
+
+    ScopedCatalogRevisionSub(ScopedCatalogRevisionSub&& other) noexcept
+        : catalog_(std::exchange(other.catalog_, nullptr)),
+          handle_(std::exchange(other.handle_, 0)) {}
+
+    ScopedCatalogRevisionSub& operator=(ScopedCatalogRevisionSub&& other) noexcept {
+        if (this != &other) {
+            reset();
+            catalog_ = std::exchange(other.catalog_, nullptr);
+            handle_ = std::exchange(other.handle_, 0);
+        }
+        return *this;
+    }
+
+    ~ScopedCatalogRevisionSub() { reset(); }
+
+    [[nodiscard]] bool active() const noexcept { return catalog_ != nullptr && handle_ != 0; }
+    explicit operator bool() const noexcept { return active(); }
+    [[nodiscard]] uint64_t handle() const noexcept { return handle_; }
+
+    void reset() noexcept {
+        if (active() && ARK_API_HAS_FIELD(catalog_, ArkLiveCatalogAPI, unsubscribe_catalog_changed) &&
+            catalog_->unsubscribe_catalog_changed) {
+            (void)catalog_->unsubscribe_catalog_changed(handle_);
+        }
+        catalog_ = nullptr;
+        handle_ = 0;
+    }
+
+private:
+    const ArkLiveCatalogAPI* catalog_ = nullptr;
+    uint64_t handle_ = 0;
+};
+
+class ScopedSongSnapshotPin {
+public:
+    ScopedSongSnapshotPin() = default;
+    ScopedSongSnapshotPin(const ArkLiveCatalogAPI* catalog, uint64_t handle, ArkResolvedSong snapshot) noexcept
+        : catalog_(catalog), handle_(handle), snapshot_(snapshot) {}
+
+    ScopedSongSnapshotPin(const ScopedSongSnapshotPin&) = delete;
+    ScopedSongSnapshotPin& operator=(const ScopedSongSnapshotPin&) = delete;
+
+    ScopedSongSnapshotPin(ScopedSongSnapshotPin&& other) noexcept
+        : catalog_(std::exchange(other.catalog_, nullptr)),
+          handle_(std::exchange(other.handle_, 0)),
+          snapshot_(other.snapshot_) {}
+
+    ScopedSongSnapshotPin& operator=(ScopedSongSnapshotPin&& other) noexcept {
+        if (this != &other) {
+            reset();
+            catalog_ = std::exchange(other.catalog_, nullptr);
+            handle_ = std::exchange(other.handle_, 0);
+            snapshot_ = other.snapshot_;
+        }
+        return *this;
+    }
+
+    ~ScopedSongSnapshotPin() { reset(); }
+
+    [[nodiscard]] bool active() const noexcept { return catalog_ != nullptr && handle_ != 0; }
+    explicit operator bool() const noexcept { return active(); }
+    [[nodiscard]] uint64_t handle() const noexcept { return handle_; }
+    [[nodiscard]] const ArkResolvedSong& snapshot() const noexcept { return snapshot_; }
+
+    void reset() noexcept {
+        if (active() && ARK_API_HAS_FIELD(catalog_, ArkLiveCatalogAPI, release_song_snapshot) &&
+            catalog_->release_song_snapshot) {
+            (void)catalog_->release_song_snapshot(handle_);
+        }
+        catalog_ = nullptr;
+        handle_ = 0;
+    }
+
+private:
+    const ArkLiveCatalogAPI* catalog_ = nullptr;
+    uint64_t handle_ = 0;
+    ArkResolvedSong snapshot_{};
+};
+
 class SubscriptionBag {
 public:
     void add(ScopedSceneEnterSub sub) {
@@ -1274,6 +1371,7 @@ public:
         shadow_vtable_ = ark::sdk::import_api<ArkShadowVTableAPI>(host_);
         audio_ = ark::sdk::import_api<ArkAudioAPI>(host_);
         timing_ = ark::sdk::import_api<ArkTimingAPI>(host_);
+        live_catalog_ = ark::sdk::import_api<ArkLiveCatalogAPI>(host_);
         return true;
     }
 
@@ -1290,6 +1388,7 @@ public:
         shadow_vtable_ = nullptr;
         audio_ = nullptr;
         timing_ = nullptr;
+        live_catalog_ = nullptr;
     }
 
     [[nodiscard]] bool bound() const noexcept { return ctx_ != nullptr && host_ != nullptr; }
@@ -1307,6 +1406,88 @@ public:
     [[nodiscard]] const ArkShadowVTableAPI* shadow_vtable() const noexcept { return shadow_vtable_; }
     [[nodiscard]] const ArkAudioAPI* audio() const noexcept { return audio_; }
     [[nodiscard]] const ArkTimingAPI* timing() const noexcept { return timing_; }
+    [[nodiscard]] const ArkLiveCatalogAPI* live_catalog() const noexcept { return live_catalog_; }
+
+    [[nodiscard]] uint64_t catalog_revision() const noexcept {
+        if (!ARK_API_HAS_FIELD(live_catalog_, ArkLiveCatalogAPI, get_catalog_revision) ||
+            !live_catalog_->get_catalog_revision) {
+            return 0;
+        }
+        return live_catalog_->get_catalog_revision();
+    }
+
+    [[nodiscard]] std::optional<ArkResolvedSong> resolve_song(std::string_view song_id,
+                                                              int32_t difficulty = 2,
+                                                              std::string_view provider_mod_id = {},
+                                                              std::string_view asset_revision = {}) const noexcept {
+        if (!ARK_API_HAS_FIELD(live_catalog_, ArkLiveCatalogAPI, resolve_song_ref) ||
+            !live_catalog_->resolve_song_ref || song_id.empty()) {
+            return std::nullopt;
+        }
+        ArkSongRef ref{};
+        ref.struct_size = static_cast<uint32_t>(sizeof(ref));
+        ref.difficulty = difficulty;
+        const size_t sid_n = song_id.size() < sizeof(ref.song_id) - 1 ? song_id.size() : sizeof(ref.song_id) - 1;
+        std::memcpy(ref.song_id, song_id.data(), sid_n);
+        if (!provider_mod_id.empty()) {
+            const size_t n = provider_mod_id.size() < sizeof(ref.provider_mod_id) - 1
+                                 ? provider_mod_id.size()
+                                 : sizeof(ref.provider_mod_id) - 1;
+            std::memcpy(ref.provider_mod_id, provider_mod_id.data(), n);
+        }
+        if (!asset_revision.empty()) {
+            const size_t n = asset_revision.size() < sizeof(ref.asset_revision) - 1
+                                 ? asset_revision.size()
+                                 : sizeof(ref.asset_revision) - 1;
+            std::memcpy(ref.asset_revision, asset_revision.data(), n);
+        }
+        ArkResolvedSong out{};
+        out.struct_size = static_cast<uint32_t>(sizeof(out));
+        if (live_catalog_->resolve_song_ref(&ref, &out) != ARK_CATALOG_OK || !out.found) {
+            return std::nullopt;
+        }
+        return out;
+    }
+
+    [[nodiscard]] ScopedCatalogRevisionSub on_catalog_revision_changed(const char* owner_mod_id,
+                                                                       ArkCatalogRevisionCallbackFn cb,
+                                                                       void* user_data) const noexcept {
+        if (!ARK_API_HAS_FIELD(live_catalog_, ArkLiveCatalogAPI, subscribe_catalog_changed) ||
+            !live_catalog_->subscribe_catalog_changed || !cb) {
+            return {};
+        }
+        const uint64_t h = live_catalog_->subscribe_catalog_changed(owner_mod_id ? owner_mod_id : "", cb, user_data);
+        return h ? ScopedCatalogRevisionSub(live_catalog_, h) : ScopedCatalogRevisionSub{};
+    }
+
+    [[nodiscard]] ScopedSongSnapshotPin pin_song_snapshot(std::string_view owner_mod_id,
+                                                          std::string_view song_id,
+                                                          int32_t difficulty = 2,
+                                                          uint64_t run_id = 0) const noexcept {
+        if (!ARK_API_HAS_FIELD(live_catalog_, ArkLiveCatalogAPI, pin_song_snapshot) ||
+            !live_catalog_->pin_song_snapshot || song_id.empty()) {
+            return {};
+        }
+        ArkSongPinRequest req{};
+        req.struct_size = static_cast<uint32_t>(sizeof(req));
+        req.difficulty = difficulty;
+        req.run_id = run_id;
+        if (!owner_mod_id.empty()) {
+            const size_t n = owner_mod_id.size() < sizeof(req.owner_mod_id) - 1
+                                 ? owner_mod_id.size()
+                                 : sizeof(req.owner_mod_id) - 1;
+            std::memcpy(req.owner_mod_id, owner_mod_id.data(), n);
+        }
+        const size_t sid_n = song_id.size() < sizeof(req.song_id) - 1 ? song_id.size() : sizeof(req.song_id) - 1;
+        std::memcpy(req.song_id, song_id.data(), sid_n);
+        uint64_t handle = 0;
+        ArkResolvedSong snap{};
+        snap.struct_size = static_cast<uint32_t>(sizeof(snap));
+        if (live_catalog_->pin_song_snapshot(&req, &handle, &snap) != ARK_CATALOG_OK || handle == 0) {
+            return {};
+        }
+        return ScopedSongSnapshotPin(live_catalog_, handle, snap);
+    }
 
     [[nodiscard]] ScopedBgmControl acquire_bgm_control(uint32_t flags = 0) const noexcept {
         if (!ctx_ || !ARK_API_HAS_FIELD(audio_, ArkAudioAPI, acquire_bgm_control) ||
@@ -1574,6 +1755,7 @@ private:
     const ArkShadowVTableAPI* shadow_vtable_ = nullptr;
     const ArkAudioAPI* audio_ = nullptr;
     const ArkTimingAPI* timing_ = nullptr;
+    const ArkLiveCatalogAPI* live_catalog_ = nullptr;
 };
 
 } // namespace ark::sdk

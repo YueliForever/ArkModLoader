@@ -16,6 +16,7 @@ sources:
   - runtime/chart_service/live_catalog_assets.cpp
   - runtime/chart_service/live_catalog_packs.cpp
   - runtime/chart_service/live_catalog_songs.cpp
+  - runtime/chart_service/live_catalog_publish.cpp
   - runtime/chart_service/live_catalog_transactions.cpp
   - runtime/chart_service/live_catalog_module.cpp
 public_depends:
@@ -23,12 +24,15 @@ public_depends:
 depends:
   - isolation
   - scene_lifecycle
+  - platform_bridge
 order_depends:
   - vfs
 public_links:
   - ark_arcaea_bindings
 extra_links:
   - ark_data
+provides_ports:
+  - ILiveCatalogPort
 requires_ports:
   - ICatalogPort
   - ICustomChartPort
@@ -71,6 +75,7 @@ capability_binding_keys:
     - symbol:SongSelectScene::onPackClick
 optional_ports:
   - IParserExtensionPort
+  - IPlatformAssetStorePort
   - ISandboxIsolationPort
   - ISceneLifecyclePort
 core_facets:

@@ -4,8 +4,8 @@
 > Runtime reflection is also available directly inside Lua via `ark.registry.api_metadata([namespace], [stability])`.
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
-- **C-ABI Version**: `v2.2` (frozen) — `33` versioned tables, `557` C functions
-- **Lua SDK**: `49` namespaces (including root `ark`), `866` functions (`767` stable / `99` experimental / `0` deprecated), `17` root constants
+- **C-ABI Version**: `v2.2` (frozen) — `33` versioned tables, `566` C functions
+- **Lua SDK**: `49` namespaces (including root `ark`), `875` functions (`767` stable / `108` experimental / `0` deprecated), `17` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
 
@@ -28,7 +28,7 @@
 | `ArkGameplayAPI` | [`ark_gameplay_api.h`](../sdk/c_api/ark_gameplay_api.h) | `ark:gameplay` | `1.6` | 32 |
 | `ArkGeometryAPI` | [`ark_geometry_api.h`](../sdk/c_api/ark_geometry_api.h) | `ark:geometry` | `1.0` | 16 |
 | `ArkChartPipelineAPI` | [`ark_chart_pipeline_api.h`](../sdk/c_api/ark_chart_pipeline_api.h) | `ark:chart_pipeline` | `1.1` | 24 |
-| `ArkLiveCatalogAPI` | [`ark_live_catalog_api.h`](../sdk/c_api/ark_live_catalog_api.h) | `ark:live_catalog` | `1.2` | 19 |
+| `ArkLiveCatalogAPI` | [`ark_live_catalog_api.h`](../sdk/c_api/ark_live_catalog_api.h) | `ark:live_catalog` | `1.3` | 28 |
 | `ArkInputPipelineAPI` | [`ark_input_pipeline_api.h`](../sdk/c_api/ark_input_pipeline_api.h) | `ark:input_pipeline` | `1.3` | 20 |
 | `ArkUiTreeAPI` | [`ark_ui_tree_api.h`](../sdk/c_api/ark_ui_tree_api.h) | `ark:ui_tree` | `1.5` | 70 |
 | `ArkGraphicsMediaAPI` | [`ark_graphics_media_api.h`](../sdk/c_api/ark_graphics_media_api.h) | `ark:graphics_media` | `1.1` | 25 |
@@ -81,7 +81,7 @@
 | [`ark.aff`](#arkaff) | 2 | `0.1` | AFF chart parsing, mutation, and serialization |
 | [`ark.anomaly`](#arkanomaly) | 5 | `0.1` | SpecialSceneModifier policies and timeline events |
 | [`ark.audio`](#arkaudio) | 32 | `0.1` | FMOD BGM/SFX playback, rate control, and SFX resolvers |
-| [`ark.catalog`](#arkcatalog) | 48 | `0.1` | Song/pack catalog lookup and hot registration |
+| [`ark.catalog`](#arkcatalog) | 57 | `0.1` | Song/pack catalog lookup and hot registration |
 | [`ark.chart_pipeline`](#arkchart_pipeline) | 13 | `0.5` | 4-stage native chart compilation pipeline hooks |
 | [`ark.charts`](#arkcharts) | 1 | `0.1` | Custom chart registration and offline isolation |
 | [`ark.diagnostics`](#arkdiagnostics) | 9 | `1.2` | First-party launch diagnostics, crash log export & resumable HTTPS report uploader |
@@ -202,6 +202,68 @@ Delta in seconds and a copied snapshot. Registration lasts until instance teardo
 Unsigned 32-bit hash. Absent or zero disables signature matching.
 
 - `signature_hash?` (`integer`)
+
+### `ArkVfsRewriteOptions`
+
+
+
+- `priority?` (`integer`)
+- `match_mode?` (`'exact'|'prefix'|'glob'`)
+- `exclude?` (`string|string[]`)
+- `excludes?` (`string|string[]`)
+- `scenes?` (`string|string[]`)
+
+### `ArkVfsListOptions`
+
+
+
+- `recursive?` (`boolean`)
+- `include_apk?` (`boolean`)
+- `include_vfs?` (`boolean`)
+- `limit?` (`integer`)
+- `ext?` (`string|string[]`)
+
+### `ArkVfsAssetInfo`
+
+
+
+- `exists` (`boolean`)
+- `virtual_path` (`string`)
+- `source` (`'exact_file'|'dir_mount'|'rewrite_rule'|'apk_or_base'|'missing'`)
+- `is_override` (`boolean`)
+- `is_virtual_alias` (`boolean`)
+- `owned_by_caller` (`boolean`)
+- `authorized` (`boolean`)
+- `priority` (`integer`)
+- `layer_count` (`integer`)
+- `mount_generation` (`integer`)
+- `size_bytes` (`integer`)
+- `mtime_ms` (`integer`)
+- `active_scene` (`string`)
+- `virtual_target?` (`string`)
+- `owner_mod_id?` (`string`)
+- `scope?` (`string`)
+- `host_path?` (`string`)
+
+### `ArkVfsInvalidateOptions`
+
+
+
+- `unmount?` (`boolean`)
+- `clear_rewrites?` (`boolean`)
+- `purge_textures?` (`boolean`)
+- `purge_path_cache?` (`boolean`)
+
+### `ArkVfsInvalidateResult`
+
+
+
+- `ok` (`boolean`)
+- `scope` (`string`)
+- `removed_entries` (`integer`)
+- `mount_generation` (`integer`)
+- `path_cache_purged` (`boolean`)
+- `texture_cache_purged` (`boolean`)
 
 ### `ArkDispatchHandler`
 
@@ -884,6 +946,457 @@ Empty table when unavailable. Revision describes the list, independent of asset 
 - `save_score_hooked?` (`boolean`)
 - `save_clear_hooked?` (`boolean`)
 
+### `ArkCatalogRecordKind`
+
+
+
+`'song'|'pack'`
+
+### `ArkCatalogSongOrigin`
+
+
+
+`'unknown'|'official'|'custom'`
+
+### `ArkCatalogNativeApplyState`
+
+
+
+`'not_applicable'|'pending'|'applied'|'failed'`
+
+### `ArkCatalogPublishStage`
+
+
+
+`'none'|'parsed'|'preflight_failed'|'staged'|'committed'|'native_pending'|'native_applied'|'native_failed'|'rolled_back'`
+
+### `ArkCatalogAssetStatus`
+
+
+
+`'supported'|'optional_missing'|'optional_ignored'|'required_missing'|'unsupported_format'`
+
+### `ArkCatalogSongFilter`
+
+
+
+- `pack_id?` (`string`)
+- `side?` (`integer`)
+- `min_rating?` (`integer`)
+- `max_rating?` (`integer`)
+- `query?` (`string`)
+- `custom_only?` (`boolean`)
+
+### `ArkCatalogBgResolveOptions`
+
+
+
+- `prefer_inverse?` (`boolean`)
+- `time_of_day?` (`'day'|'night'`)
+- `resolution?` (`'1080'|'720'`)
+
+### `ArkCatalogCustomCategorySpec`
+
+
+
+- `order?` (`integer`)
+- `accent_color?` (`string`)
+- `icon_path?` (`string`)
+- `title_localized?` (`table<string, string>`)
+- `title?` (`string`)
+
+### `ArkCatalogCustomCategory`
+
+
+
+- `id` (`string`)
+- `owner_mod_id` (`string`)
+- `title_localized` (`table<string, string>`)
+- `order` (`integer`)
+- `accent_color` (`string`)
+- `icon_path` (`string`)
+
+### `ArkLivePackSpec`
+
+
+
+- `pack_id?` (`string`)
+- `id?` (`string`)
+- `pack_json?` (`string`)
+- `json?` (`string`)
+- `after_pack_id?` (`string`)
+- `before_pack_id?` (`string`)
+- `cover_path?` (`string`)
+- `custom_category?` (`string`)
+
+### `ArkLivePackUnregisterOptions`
+
+
+
+- `cascade_songs?` (`boolean`)
+
+### `ArkLivePackUpdateSpec`
+
+
+
+- `pack_json?` (`string|table<string, unknown>`)
+- `json?` (`string|table<string, unknown>`)
+- `cover_path?` (`string`)
+- `after_pack_id?` (`string`)
+- `before_pack_id?` (`string`)
+- `custom_category?` (`string`)
+
+### `ArkDifficultyFileMap`
+
+
+
+`table<integer|string, string>`
+
+### `ArkLiveSongSpec`
+
+
+
+- `song_id?` (`string`)
+- `id?` (`string`)
+- `pack_id?` (`string`)
+- `set?` (`string`)
+- `song_json?` (`string|table<string, unknown>`)
+- `json?` (`string|table<string, unknown>`)
+- `directory?` (`string`)
+- `aff_filename?` (`string`)
+- `jacket_filename?` (`string`)
+- `small_jacket_filename?` (`string`)
+- `audio_filename?` (`string`)
+- `preview_audio_filename?` (`string`)
+- `background_filename?` (`string`)
+- `revision?` (`string`)
+- `rating_class?` (`integer`)
+- `declared_class_mask?` (`integer`)
+- `keep_local_scores?` (`boolean`)
+- `aff_files?` (`ArkDifficultyFileMap`)
+- `jacket_files?` (`ArkDifficultyFileMap`)
+- `small_jacket_files?` (`ArkDifficultyFileMap`)
+- `audio_files?` (`ArkDifficultyFileMap`)
+- `background_files?` (`ArkDifficultyFileMap`)
+
+### `ArkLiveSongUpdateSpec`
+
+
+
+- `pack_id?` (`string`)
+- `set?` (`string`)
+- `song_json?` (`string|table<string, unknown>`)
+- `json?` (`string|table<string, unknown>`)
+- `directory?` (`string`)
+- `aff_filename?` (`string`)
+- `jacket_filename?` (`string`)
+- `small_jacket_filename?` (`string`)
+- `audio_filename?` (`string`)
+- `preview_audio_filename?` (`string`)
+- `background_filename?` (`string`)
+- `revision?` (`string`)
+- `rating_class?` (`integer`)
+- `declared_class_mask?` (`integer`)
+- `keep_local_scores?` (`boolean`)
+- `aff_files?` (`ArkDifficultyFileMap`)
+- `jacket_files?` (`ArkDifficultyFileMap`)
+- `small_jacket_files?` (`ArkDifficultyFileMap`)
+- `audio_files?` (`ArkDifficultyFileMap`)
+- `background_files?` (`ArkDifficultyFileMap`)
+
+### `ArkCatalogBatchFailure`
+
+
+
+- `song_id` (`string`)
+- `error` (`string`)
+
+### `ArkCatalogBatchRegisterResult`
+
+
+
+- `registered` (`string[]`)
+- `failed` (`ArkCatalogBatchFailure[]`)
+- `index_swaps` (`integer`)
+- `request_id?` (`integer`)
+- `receipt_id?` (`integer`)
+- `catalog_revision?` (`integer`)
+
+### `ArkCatalogBatchUnregisterResult`
+
+
+
+- `unregistered` (`string[]`)
+- `failed` (`ArkCatalogBatchFailure[]`)
+- `index_swaps` (`integer`)
+
+### `ArkCatalogCollisionReport`
+
+
+
+- `collided` (`string[]`)
+- `summary` (`string`)
+
+### `ArkCatalogInvalidateOptions`
+
+
+
+- `metadata?` (`boolean`)
+- `covers?` (`boolean`)
+- `assets?` (`boolean`)
+- `song_select?` (`boolean`)
+- `song_ids?` (`string[]`)
+- `pack_ids?` (`string[]`)
+
+### `ArkCatalogInvalidateResult`
+
+
+
+- `ok` (`boolean`)
+- `revision` (`integer`)
+- `refreshed_list` (`boolean`)
+
+### `ArkCatalogJsonPatchOp`
+
+
+
+- `op` (`'set'|'delete'|'remove'|'merge'`)
+- `path` (`string|(string|integer)[]`)
+- `value?` (`unknown`)
+- `value_json?` (`string`)
+
+### `ArkCatalogChangeOp`
+
+
+
+- `kind?` (`ArkCatalogRecordKind`)
+- `op?` (`'insert'|'update'|'patch'|'remove'|'delete'`)
+- `id?` (`string`)
+- `spec?` (`ArkLiveSongSpec|ArkLivePackSpec`)
+- `patch?` (`ArkLiveSongUpdateSpec|ArkLivePackUpdateSpec`)
+- `json_ops?` (`ArkCatalogJsonPatchOp[]`)
+- `policy?` (`'reject'|'cascade'|'reassign'`)
+- `cascade_songs?` (`boolean`)
+- `reassign_pack_id?` (`string`)
+- `retain_assets?` (`boolean`)
+
+### `ArkCatalogTransactionRequest`
+
+
+
+- `expected_revision?` (`integer`)
+- `verify_media?` (`boolean`)
+- `strict_refs?` (`boolean`)
+- `ops?` (`ArkCatalogChangeOp[]`)
+- `changes?` (`ArkCatalogChangeOp[]`)
+
+### `ArkCatalogValidationIssue`
+
+
+
+- `code` (`string`)
+- `severity` (`string`)
+- `record_kind` (`string`)
+- `record_id` (`string`)
+- `field_path` (`string`)
+- `message` (`string`)
+- `op_index?` (`integer`)
+
+### `ArkCatalogTransactionResult`
+
+
+
+- `ok` (`boolean`)
+- `previous_revision` (`integer`)
+- `revision` (`integer`)
+- `rolled_back` (`boolean`)
+- `conflict` (`boolean`)
+- `error?` (`string`)
+- `affected_song_ids` (`string[]`)
+- `affected_pack_ids` (`string[]`)
+- `issues` (`ArkCatalogValidationIssue[]`)
+
+### `ArkCatalogUndoOptions`
+
+
+
+- `revision?` (`integer`)
+
+### `ArkCatalogDifficultyUnlocks`
+
+Per-difficulty unlock query result. Integer keys 0..4 hold unlock booleans for difficulties present on the song.
+
+- `valid` (`boolean`)
+- `song_unlocked` (`boolean`)
+
+### `ArkCatalogFavoriteCallback`
+
+
+
+`fun(song_id: string, pack_id: string, cell: nil, is_active: boolean): boolean?`
+
+### `ArkCatalogCellUpdateCallback`
+
+
+
+`fun(song_id: string, rating_class: integer, cell: ArkNode)`
+
+### `ArkCatalogCollisionCallback`
+
+
+
+`fun(report: ArkCatalogCollisionReport)`
+
+### `ArkSongRef`
+
+
+
+- `song_id` (`string`)
+- `provider_mod_id?` (`string`)
+- `provider?` (`string`)
+- `asset_revision?` (`string`)
+- `difficulty?` (`integer`)
+
+### `ArkCatalogAssetEntry`
+
+
+
+- `purpose` (`string`)
+- `difficulty` (`integer`)
+- `relative_path` (`string`)
+- `host_path` (`string`)
+- `vfs_path` (`string`)
+- `digest` (`string`)
+- `required` (`boolean`)
+- `status` (`ArkCatalogAssetStatus`)
+- `detail?` (`string`)
+
+### `ArkResolvedSong`
+
+
+
+- `found` (`boolean`)
+- `origin` (`ArkCatalogSongOrigin`)
+- `song_id` (`string`)
+- `provider_mod_id` (`string`)
+- `pack_id` (`string`)
+- `catalog_revision` (`integer`)
+- `asset_revision` (`string`)
+- `asset_epoch` (`integer`)
+- `content_digest` (`string`)
+- `native_state` (`ArkCatalogNativeApplyState`)
+- `native_diagnostic` (`string`)
+- `playable` (`boolean`)
+- `deactivated` (`boolean`)
+- `pinned_count` (`integer`)
+- `difficulty` (`integer`)
+- `rating_class` (`integer`)
+- `declared_class_mask` (`integer`)
+- `directory` (`string`)
+- `aff_path` (`string`)
+- `aff_vfs_path` (`string`)
+- `audio_path` (`string`)
+- `audio_vfs_path` (`string`)
+- `preview_audio_path` (`string`)
+- `preview_audio_vfs_path` (`string`)
+- `jacket_path` (`string`)
+- `jacket_vfs_path` (`string`)
+- `small_jacket_path` (`string`)
+- `small_jacket_vfs_path` (`string`)
+- `background_path` (`string`)
+- `background_vfs_path` (`string`)
+- `bg_day_path` (`string`)
+- `bg_night_path` (`string`)
+- `assets` (`ArkCatalogAssetEntry[]`)
+
+### `ArkCatalogPublishOptions`
+
+
+
+- `atomic?` (`boolean`)
+- `verify_assets?` (`boolean`)
+- `stage_files?` (`boolean`)
+- `expected_catalog_revision?` (`integer`)
+
+### `ArkCatalogPublishItemReceipt`
+
+
+
+- `song_id` (`string`)
+- `provider_mod_id` (`string`)
+- `asset_revision` (`string`)
+- `content_digest` (`string`)
+- `catalog_revision` (`integer`)
+- `stage` (`ArkCatalogPublishStage`)
+- `native_state` (`ArkCatalogNativeApplyState`)
+- `committed` (`boolean`)
+- `idempotent_reuse` (`boolean`)
+- `rejected` (`boolean`)
+- `playable` (`boolean`)
+- `diagnostic_code` (`string`)
+- `error?` (`string`)
+- `assets` (`ArkCatalogAssetEntry[]`)
+
+### `ArkCatalogPublishReceipt`
+
+
+
+- `receipt_id` (`integer`)
+- `owner_mod_id` (`string`)
+- `atomic_batch` (`boolean`)
+- `ok` (`boolean`)
+- `previous_catalog_revision` (`integer`)
+- `catalog_revision` (`integer`)
+- `stage` (`ArkCatalogPublishStage`)
+- `native_state` (`ArkCatalogNativeApplyState`)
+- `playable` (`boolean`)
+- `committed_count` (`integer`)
+- `idempotent_count` (`integer`)
+- `failed_count` (`integer`)
+- `native_pending_count` (`integer`)
+- `native_applied_count` (`integer`)
+- `native_failed_count` (`integer`)
+- `diagnostic_code` (`string`)
+- `error?` (`string`)
+- `items` (`ArkCatalogPublishItemReceipt[]`)
+
+### `ArkCatalogRevisionEvent`
+
+
+
+- `revision` (`integer`)
+- `song_ids` (`string[]`)
+- `pack_ids` (`string[]`)
+- `song_asset_revisions` (`table<string, string>`)
+- `metadata` (`boolean`)
+- `covers` (`boolean`)
+- `assets` (`boolean`)
+- `song_select` (`boolean`)
+
+### `ArkCatalogRevisionCallback`
+
+
+
+`fun(event: ArkCatalogRevisionEvent)`
+
+### `ArkCatalogReclaimReport`
+
+
+
+- `reclaimed_snapshots` (`integer`)
+- `reclaimed_dirs` (`integer`)
+- `reclaimed_index_buffers` (`integer`)
+- `deferred_pinned_snapshots` (`integer`)
+- `reclaimed_index_bytes` (`integer`)
+- `remaining_retired_index_bytes` (`integer`)
+
+### `ArkCatalogDeleteOptions`
+
+
+
+- `delete_assets?` (`boolean`)
+- `confined_root?` (`string`)
+
 ### `ArkDragCallback`
 
 Design coordinates and deltas. Only false explicitly declines.
@@ -972,6 +1485,36 @@ Relative path and size in bytes.
 - `path` (`string`)
 - `size` (`integer`)
 - `is_dir` (`boolean`)
+
+### `ArkAssetStoreRecord`
+
+
+
+- `namespace` (`string`)
+- `item_id` (`string`)
+- `revision` (`string`)
+- `sha256` (`string`)
+- `root_dir` (`string`)
+- `file_count` (`integer`)
+- `total_bytes` (`integer`)
+
+### `ArkZipExtractOptions`
+
+
+
+- `max_entries?` (`integer`)
+
+### `ArkStoreCommitCallback`
+
+
+
+`fun(record: ArkAssetStoreRecord?, err: string?, request_id: integer)`
+
+### `ArkImportCountCallback`
+
+
+
+`fun(file_count: integer?, err: string?, request_id: integer)`
 
 ### `ArkActiveScene`
 
@@ -1338,8 +1881,8 @@ AFF chart parsing, mutation, and serialization *(since `0.1`)*
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.aff.parse` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(text: string) -> table` — Parse AFF with warnings, source_line and inclusive one-based byte ranges source_start..source_end for headers, group declarations and events, raw arc arctype and editable headers. Keep source_headers and source_arctype intact for round trips. |
-| `ark.aff.serialize` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(doc: table) -> string` — Serialize normalized AFF. Edited arctype takes precedence over is_skyline. Editing headers updates the last occurrence, removing a key removes all its occurrences. |
+| `ark.aff.parse` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(text: string) -> ArkAffDocument` — Parse AFF with warnings, source_line and inclusive one-based byte ranges source_start..source_end for headers, group declarations and events, raw arc arctype and editable headers. Keep source_headers and source_arctype intact for round trips. |
+| `ark.aff.serialize` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(doc: ArkAffDocument) -> string` — Serialize normalized AFF. Edited arctype takes precedence over is_skyline. Editing headers updates the last occurrence, removing a key removes all its occurrences. |
 
 ## `ark.anomaly`
 
@@ -1398,54 +1941,63 @@ Song/pack catalog lookup and hot registration *(since `0.1`)*
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.catalog.reload` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.catalog.list_packs` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.catalog.get_pack` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.catalog.list_songs` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.catalog.get_song` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.catalog.get_chart_path` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.catalog.get_jacket_path` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.catalog.get_audio_path` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.catalog.read_record_json` | `stable` | `standard` | - | `main_gl` | `1.3` | - | `(kind: string, id: string) -> string?` — Read a complete normalized song or pack JSON object, including extension fields. Live registrations take precedence over the indexed catalog. |
-| `ark.catalog.read_aff` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.catalog.resolve_bg_path` | `stable` | `standard` | - | `main_gl` | `2.2` | - | `(song_id: string, difficulty?: integer, opts?: table) -> string?` — Resolve final canonical background VFS path honoring difficulty bg, bg_daynight, bg_inverse, and song bg |
-| `ark.catalog.define_custom_category` | `stable` | `standard` | - | `main_gl` | `2.2` | - | `(category_id: string, spec: table) -> boolean, string?` — Define or update a custom category metadata record for custom packs |
+| `ark.catalog.reload` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `() -> boolean` — Reload and re-index the song and pack catalog from VFS and live overlays |
+| `ark.catalog.list_packs` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `() -> ArkVisiblePack[]` — List all indexed official and custom packs |
+| `ark.catalog.get_pack` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(pack_id: string) -> ArkVisiblePack?` — Look up a single pack by pack_id |
+| `ark.catalog.list_songs` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(filter?: ArkCatalogSongFilter) -> ArkVisibleSong[]` — List indexed songs matching an optional filter |
+| `ark.catalog.get_song` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(song_id: string) -> ArkVisibleSong?` — Look up a single indexed song by song_id |
+| `ark.catalog.get_chart_path` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(song_id: string, rating_class?: integer) -> string` — Return the canonical VFS chart .aff path for a song and difficulty (default 2) |
+| `ark.catalog.get_jacket_path` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(song_id: string, rating_class?: integer) -> string` — Return the canonical VFS jacket image path for a song and optional difficulty |
+| `ark.catalog.get_audio_path` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(song_id: string, rating_class?: integer) -> string` — Return the canonical VFS audio path for a song and optional difficulty |
+| `ark.catalog.read_record_json` | `stable` | `standard` | - | `main_gl` | `1.3` | - | `(kind: ArkCatalogRecordKind, id: string) -> string?` — Read a complete normalized song or pack JSON object, including extension fields. Live registrations take precedence over the indexed catalog. |
+| `ark.catalog.read_aff` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(song_id: string, rating_class?: integer) -> string?` — Read the raw .aff chart text for a song and difficulty (default 2) |
+| `ark.catalog.resolve_bg_path` | `stable` | `standard` | - | `main_gl` | `2.2` | - | `(song_id: string, difficulty?: integer\|ArkCatalogBgResolveOptions, opts?: ArkCatalogBgResolveOptions) -> string?` — Resolve final canonical background VFS path honoring difficulty bg, bg_daynight, bg_inverse, and song bg |
+| `ark.catalog.define_custom_category` | `stable` | `standard` | - | `main_gl` | `2.2` | - | `(category_id: string, spec: ArkCatalogCustomCategorySpec) -> boolean, string?` — Define or update a custom category metadata record for custom packs |
 | `ark.catalog.remove_custom_category` | `stable` | `standard` | - | `main_gl` | `2.2` | - | `(category_id: string) -> boolean` — Remove a custom category owned by this mod |
-| `ark.catalog.list_custom_categories` | `stable` | `standard` | - | `main_gl` | `2.2` | - | `() -> table[]` — List all defined custom categories sorted by order and id |
-| `ark.catalog.set_custom_score_policy` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.catalog.get_custom_score_policy` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
+| `ark.catalog.list_custom_categories` | `stable` | `standard` | - | `main_gl` | `2.2` | - | `() -> ArkCatalogCustomCategory[]` — List all defined custom categories sorted by order and id |
+| `ark.catalog.set_custom_score_policy` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(policy: ArkScorePolicy) -> boolean, string?` — Set the score storage isolation policy for custom songs |
+| `ark.catalog.get_custom_score_policy` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `() -> ArkScorePolicy` — Return the active score storage isolation policy for custom songs |
 | `ark.catalog.get_score_isolation_status` | `stable` | `standard` | - | `main_gl` | `3.2.1` | - | `() -> ArkScoreIsolation` — Inspect native ScoreManager isolated-score hook status, active policy, and st3 custom-row diagnostics |
-| `ark.catalog.purge_custom_scores` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.catalog.hot_register_pack` | `stable` | `standard` | - | `main_gl` | `0.1` | `ArkLiveCatalogAPI.hot_register_pack` |  |
-| `ark.catalog.hot_unregister_pack` | `stable` | `standard` | - | `main_gl` | `2.2` | `ArkLiveCatalogAPI.hot_unregister_pack` | `(pack_id: string, opts?: table) -> boolean, string?` — Hot-unregister a mod-owned custom pack (optionally cascading its custom songs) |
-| `ark.catalog.hot_update_pack` | `stable` | `standard` | - | `main_gl` | `2.2` | `ArkLiveCatalogAPI.hot_update_pack` | `(pack_id: string, patch: table) -> boolean, string?` — Hot-update a mod-owned custom pack's JSON metadata, cover, custom category, or ordering |
+| `ark.catalog.purge_custom_scores` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(song_ids: string\|string[]) -> boolean, string?` — Purge isolated or stray custom song scores for one or more custom song IDs |
+| `ark.catalog.hot_register_pack` | `stable` | `standard` | - | `main_gl` | `0.1` | `ArkLiveCatalogAPI.hot_register_pack` | `(spec: ArkLivePackSpec) -> boolean, string?` — Hot-register a custom pack into the live catalog |
+| `ark.catalog.hot_unregister_pack` | `stable` | `standard` | - | `main_gl` | `2.2` | `ArkLiveCatalogAPI.hot_unregister_pack` | `(pack_id: string, opts?: boolean\|ArkLivePackUnregisterOptions) -> boolean, string?` — Hot-unregister a mod-owned custom pack (optionally cascading its custom songs) |
+| `ark.catalog.hot_update_pack` | `stable` | `standard` | - | `main_gl` | `2.2` | `ArkLiveCatalogAPI.hot_update_pack` | `(pack_id: string, patch: ArkLivePackUpdateSpec) -> boolean, string?` — Hot-update a mod-owned custom pack's JSON metadata, cover, custom category, or ordering |
 | `ark.catalog.move_custom_song` | `stable` | `standard` | - | `main_gl` | `2.2` | `ArkLiveCatalogAPI.move_custom_song` | `(song_id: string, target_pack_id: string) -> boolean, string?` — Move a mod-owned custom song between custom packs (refuses official songs and packs) |
 | `ark.catalog.set_pack_cover` | `stable` | `standard` | - | `main_gl` | `2.2` | `ArkLiveCatalogAPI.set_pack_cover` | `(pack_id: string, host_image_path: string) -> boolean, string?` — Attach or replace a custom pack's cover image via scoped VFS routing |
 | `ark.catalog.set_pack_hidden` | `stable` | `standard` | - | `main_gl` | `3.1` | - | `(pack_id: string, hidden: boolean) -> boolean, string?` — Hide or restore a pack in the live native pack list without mutating packs_by_id or official unlocks; automatically restored when the calling mod unloads |
 | `ark.catalog.is_pack_hidden` | `stable` | `standard` | - | `main_gl` | `3.1` | - | `(pack_id: string) -> boolean` — Return true if the given pack_id is currently hidden from the live native pack list by any active mod |
 | `ark.catalog.list_hidden_packs` | `stable` | `standard` | - | `main_gl` | `3.1` | - | `() -> string[]` — Return sorted pack IDs currently hidden from the live native pack list |
-| `ark.catalog.hot_register_song` | `stable` | `standard` | - | `main_gl` | `0.1` | `ArkLiveCatalogAPI.hot_register_song` |  |
-| `ark.catalog.hot_update_song` | `stable` | `standard` | - | `main_gl` | `1.3` | - | `(song_id: string, patch: table) -> boolean, string?` — Atomically update a hot-registered custom song's JSON metadata, pack assignment, or mounted assets in place, preserving prior state on failure. |
-| `ark.catalog.get_revision` | `stable` | `standard` | - | `main_gl` | `1.3` | - | `() -> integer` — Return the current monotonic catalog revision for optimistic concurrency checks. |
-| `ark.catalog.invalidate` | `stable` | `standard` | - | `main_gl` | `1.3` | - | `(opts?: table) -> table` — Invalidate catalog metadata, cover texture caches, mounted assets, and song-select pointer/list caches by dependency scope. |
-| `ark.catalog.validate_changes` | `stable` | `standard` | - | `main_gl` | `1.3` | - | `(request: table) -> table` — Dry-run validate a batch of catalog insert/update/patch/remove operations, reporting duplicate IDs, difficulty errors, pack_parent cycles, dangling refs, media checks, and JSON pointer paths without mutating state. |
-| `ark.catalog.apply_changes` | `stable` | `standard` | - | `main_gl` | `1.3` | - | `(request: table) -> table` — Atomically validate and commit multi-record custom song/pack changes with optimistic revision conflict detection, automatic rollback on failure, and undo journal recording. |
-| `ark.catalog.undo_changes` | `stable` | `standard` | - | `main_gl` | `1.3` | - | `(opts?: integer\|table) -> table` — Undo the caller's most recent committed catalog transaction (or a specific committed revision), restoring prior records and VFS mounts atomically. |
-| `ark.catalog.hot_register_songs` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.catalog.hot_unregister_song` | `stable` | `standard` | - | `main_gl` | `0.1` | `ArkLiveCatalogAPI.hot_unregister_song` |  |
-| `ark.catalog.hot_unregister_songs` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.catalog.refresh_song_list` | `stable` | `standard` | - | `main_gl` | `0.1` | `ArkLiveCatalogAPI.refresh_song_list` |  |
-| `ark.catalog.check_official_collisions` | `experimental` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.catalog.on_custom_favorite` | `experimental` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.catalog.unregister_custom_favorite` | `experimental` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.catalog.on_custom_cell_update` | `experimental` | `standard` | - | `main_gl` | `0.1` | `ArkLiveCatalogAPI.on_custom_cell_update` |  |
-| `ark.catalog.unregister_custom_cell_update` | `experimental` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.catalog.on_collision_notice` | `experimental` | `standard` | - | `main_gl` | `0.1` | `ArkLiveCatalogAPI.on_collision_notice` |  |
-| `ark.catalog.unregister_collision_notice` | `experimental` | `standard` | - | `main_gl` | `0.1` | `ArkLiveCatalogAPI.unregister_collision_notice` |  |
+| `ark.catalog.hot_register_song` | `stable` | `standard` | - | `main_gl` | `0.1` | `ArkLiveCatalogAPI.hot_register_song` | `(spec: ArkLiveSongSpec) -> boolean, string?` — Hot-register a custom song into the live catalog (idempotent on identical provider, song_id, revision, and content) |
+| `ark.catalog.hot_update_song` | `stable` | `standard` | - | `main_gl` | `1.3` | - | `(song_id: string, patch: ArkLiveSongUpdateSpec) -> boolean, string?` — Atomically update a hot-registered custom song's JSON metadata, pack assignment, or mounted assets in place, preserving prior state on failure. |
+| `ark.catalog.get_revision` | `stable` | `standard` | - | `main_gl` | `1.3` | `ArkLiveCatalogAPI.get_catalog_revision` | `() -> integer` — Return the current monotonic catalog revision for optimistic concurrency checks. |
+| `ark.catalog.invalidate` | `stable` | `standard` | - | `main_gl` | `1.3` | - | `(opts?: ArkCatalogInvalidateOptions) -> ArkCatalogInvalidateResult` — Invalidate catalog metadata, cover texture caches, mounted assets, and song-select pointer/list caches by dependency scope. |
+| `ark.catalog.validate_changes` | `stable` | `standard` | - | `main_gl` | `1.3` | - | `(request: ArkCatalogTransactionRequest) -> ArkCatalogTransactionResult` — Dry-run validate a batch of catalog insert/update/patch/remove operations, reporting duplicate IDs, difficulty errors, pack_parent cycles, dangling refs, media checks, and JSON pointer paths without mutating state. |
+| `ark.catalog.apply_changes` | `stable` | `standard` | - | `main_gl` | `1.3` | - | `(request: ArkCatalogTransactionRequest) -> ArkCatalogTransactionResult` — Atomically validate and commit multi-record custom song/pack changes with optimistic revision conflict detection, automatic rollback on failure, and undo journal recording. |
+| `ark.catalog.undo_changes` | `stable` | `standard` | - | `main_gl` | `1.3` | - | `(opts?: integer\|ArkCatalogUndoOptions) -> ArkCatalogTransactionResult` — Undo the caller's most recent committed catalog transaction (or a specific committed revision), publishing a new monotonic revision and restoring prior records and VFS mounts atomically. |
+| `ark.catalog.hot_register_songs` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(specs: ArkLiveSongSpec[]) -> ArkCatalogBatchRegisterResult?, string?` — Hot-register a batch of custom songs into the live catalog |
+| `ark.catalog.hot_unregister_song` | `stable` | `standard` | - | `main_gl` | `0.1` | `ArkLiveCatalogAPI.hot_unregister_song` | `(song_id: string) -> boolean, string?` — Hot-unregister a single custom song from the live catalog |
+| `ark.catalog.hot_unregister_songs` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `(song_ids: string[]) -> ArkCatalogBatchUnregisterResult?, string?` — Hot-unregister a batch of custom songs from the live catalog |
+| `ark.catalog.refresh_song_list` | `stable` | `standard` | - | `main_gl` | `0.1` | `ArkLiveCatalogAPI.refresh_song_list` | `() -> boolean` — Trigger an immediate SongListLayer refresh if SongSelectScene is active |
+| `ark.catalog.check_official_collisions` | `experimental` | `standard` | - | `main_gl` | `0.1` | - | `(candidate_ids?: string\|string[]) -> ArkCatalogCollisionReport` — Check candidate (or all custom) song IDs against official catalog and evict collisions |
+| `ark.catalog.on_custom_favorite` | `experimental` | `standard` | - | `main_gl` | `0.1` | - | `(cb: ArkCatalogFavoriteCallback, priority?: integer) -> integer` — Subscribe to favorite button clicks on custom songs |
+| `ark.catalog.unregister_custom_favorite` | `experimental` | `standard` | - | `main_gl` | `0.1` | - | `(handle: integer) -> boolean` — Unregister a custom favorite click listener |
+| `ark.catalog.on_custom_cell_update` | `experimental` | `standard` | - | `main_gl` | `0.1` | `ArkLiveCatalogAPI.on_custom_cell_update` | `(cb: ArkCatalogCellUpdateCallback, priority?: integer) -> integer` — Subscribe to SongSelectionCell updates for custom songs |
+| `ark.catalog.unregister_custom_cell_update` | `experimental` | `standard` | - | `main_gl` | `0.1` | - | `(handle: integer) -> boolean` — Unregister a custom cell update listener |
+| `ark.catalog.on_collision_notice` | `experimental` | `standard` | - | `main_gl` | `0.1` | `ArkLiveCatalogAPI.on_collision_notice` | `(cb: ArkCatalogCollisionCallback) -> integer` — Subscribe to official song ID collision eviction notices |
+| `ark.catalog.unregister_collision_notice` | `experimental` | `standard` | - | `main_gl` | `0.1` | `ArkLiveCatalogAPI.unregister_collision_notice` | `(handle: integer) -> boolean` — Unregister a collision notice listener |
 | `ark.catalog.live_status` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `() -> ArkLiveCatalog` |
 | `ark.catalog.set_pack_order` | `stable` | `standard` | - | `main_gl` | `3.2` | - | `(pack_ids: string[]) -> boolean, string?` — Reorder the live native Arcaea pack list to match a custom pack ID sequence |
 | `ark.catalog.get_pack_order` | `stable` | `standard` | - | `main_gl` | `3.2` | - | `() -> string[]` — Return the currently active custom pack ID order override |
-| `ark.catalog.get_difficulty_unlocks` | `stable` | `standard` | - | `main_gl` | `3.2` | - | `(song_id: string) -> table` — Query live native per-difficulty unlock state (0..4) for a song via SongDifficulty::isUnlocked |
+| `ark.catalog.get_difficulty_unlocks` | `stable` | `standard` | - | `main_gl` | `3.2` | - | `(song_id: string) -> ArkCatalogDifficultyUnlocks` — Query live native per-difficulty unlock state (0..4) for a song via SongDifficulty::isUnlocked |
+| `ark.catalog.resolve_song` | `experimental` | `standard` | - | `main_gl` | `1.1` | `ArkLiveCatalogAPI.resolve_song_ref` | `(ref: string\|ArkSongRef, difficulty?: integer) -> ArkResolvedSong?` — F08 unified read-only song resolution returning logical identity, catalog/asset revisions, decoupled native visibility, and canonical asset paths |
+| `ark.catalog.publish_batch` | `experimental` | `standard` | - | `main_gl` | `1.1` | `ArkLiveCatalogAPI.publish_songs_batch_v2` | `(specs: ArkLiveSongSpec[], opts?: ArkCatalogPublishOptions) -> ArkCatalogPublishReceipt` — Run the 6-stage catalog publish pipeline (parse, preflight, stage, atomic commit, decoupled native apply, deferred reclaim) with structured per-item receipts |
+| `ark.catalog.publish_status` | `experimental` | `standard` | - | `main_gl` | `1.1` | `ArkLiveCatalogAPI.get_publish_receipt` | `(receipt_id: integer) -> ArkCatalogPublishReceipt?` — Query the latest native-apply and visibility status for a previous publish receipt |
+| `ark.catalog.on_revision_changed` | `experimental` | `standard` | - | `main_gl` | `1.1` | `ArkLiveCatalogAPI.subscribe_catalog_changed` | `(cb: ArkCatalogRevisionCallback) -> integer` — Subscribe to monotonic catalog revision change notifications (delivered out of lock and auto-cleaned on mod unload) |
+| `ark.catalog.off_revision_changed` | `experimental` | `standard` | - | `main_gl` | `1.1` | `ArkLiveCatalogAPI.unsubscribe_catalog_changed` | `(handle: integer) -> boolean` — Unsubscribe from catalog revision change notifications |
+| `ark.catalog.pin_song` | `experimental` | `standard` | - | `main_gl` | `1.1` | `ArkLiveCatalogAPI.pin_song_snapshot` | `(song_id: string, difficulty?: integer) -> integer?, ArkResolvedSong?` — Acquire an immutable pinned song snapshot lease protecting its revision assets from mid-run deletion or VFS teardown |
+| `ark.catalog.release_song_pin` | `experimental` | `standard` | - | `main_gl` | `1.1` | `ArkLiveCatalogAPI.release_song_snapshot` | `(pin_handle: integer) -> boolean` — Release a previously acquired pinned song snapshot lease and trigger deferred reclamation when unpinned |
+| `ark.catalog.reclaim_retired` | `experimental` | `standard` | - | `main_gl` | `1.1` | `ArkLiveCatalogAPI.reclaim_retired_resources` | `() -> ArkCatalogReclaimReport` — Reclaim unpinned retired song snapshots, deferred asset directories, and retired native index buffers |
+| `ark.catalog.delete_song` | `experimental` | `standard` | - | `main_gl` | `1.1` | - | `(song_id: string, opts?: ArkCatalogDeleteOptions) -> boolean, string?` — Explicitly delete a mod-owned custom song (distinguished from mod-unload deactivation), deferring asset directory removal while active runs hold pins |
 
 ## `ark.chart_pipeline`
 
@@ -1473,7 +2025,7 @@ Custom chart registration and offline isolation *(since `0.1`)*
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.charts.register` | `stable` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.1` | - |  |
+| `ark.charts.register` | `stable` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.1` | - | `(song_id: string, song_json: string, pack_id?: string, pack_json?: string, chart_dir?: string) -> boolean, string?` — Register a static custom chart entry with offline score isolation |
 
 ## `ark.diagnostics`
 
@@ -2002,18 +2554,18 @@ Capability-gated native dialogs, SAF file pickers, ZIP, and asset store *(since 
 | `ark.platform.show_form` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `2.1` | `ArkPlatformBridgeAPI.show_form` |  |
 | `ark.platform.pick_directory` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.pick_directory` |  |
 | `ark.platform.pick_file` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.pick_file` |  |
-| `ark.platform.extract_zip_secure` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.extract_zip_secure` | `(zip_path: string, dest_dir: string, opts?: table) -> boolean, integer\|string, integer?` — Extract a ZIP archive safely into staging or mod private data. Default max_entries is 16384 (optional opts.max_entries up to 32768). |
-| `ark.platform.sha256_file` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.sha256_file` |  |
-| `ark.platform.store_commit` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.store_commit` |  |
-| `ark.platform.store_commit_async` | `experimental` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `3.3` | - | `(namespace: string, item_id: string, staged_dir: string, callback: function) -> integer?, string?` — Commit a staged directory on a worker. Keep the source unchanged until callback(record_or_nil, error, request_id) on Main/GL. A returned ID means accepted. Check store_get before taking further action on an unconfirmed result. |
-| `ark.platform.copy_import_file_async` | `experimental` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `3.3` | - | `(src: string, dst: string, callback: function) -> integer?, string?` — Copy one confined import file on a worker. Keep the paths reserved until callback(file_count_or_nil, error, request_id) on Main/GL. An unconfirmed write may still be running. |
-| `ark.platform.extract_zip_secure_async` | `experimental` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `3.3` | - | `(zip: string, dir: string, max_entries: integer, callback: function) -> integer?, string?` — Extract a confined archive into a fresh staging directory on a worker. Keep the paths reserved until callback(file_count_or_nil, error, request_id) on Main/GL. An unconfirmed write may still be running. |
+| `ark.platform.extract_zip_secure` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.extract_zip_secure` | `(zip_path: string, dest_dir: string, opts?: ArkZipExtractOptions) -> boolean, integer\|string, integer?` — Extract a ZIP archive safely into staging or mod private data. Default max_entries is 16384 (optional opts.max_entries up to 32768). |
+| `ark.platform.sha256_file` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.sha256_file` | `(path: string) -> string?, string?` — Compute the lowercase hex SHA-256 digest of a confined file |
+| `ark.platform.store_commit` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.store_commit` | `(namespace: string, item_id: string, staged_dir: string) -> ArkAssetStoreRecord?, string?` — Atomically commit a staged directory into the SHA-256 revisioned private asset store |
+| `ark.platform.store_commit_async` | `experimental` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `3.3` | - | `(namespace: string, item_id: string, staged_dir: string, callback: ArkStoreCommitCallback) -> integer?, string?` — Commit a staged directory on a worker. Keep the source unchanged until callback(record_or_nil, error, request_id) on Main/GL. A returned ID means accepted. Check store_get before taking further action on an unconfirmed result. |
+| `ark.platform.copy_import_file_async` | `experimental` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `3.3` | - | `(src: string, dst: string, callback: ArkImportCountCallback) -> integer?, string?` — Copy one confined import file on a worker. Keep the paths reserved until callback(file_count_or_nil, error, request_id) on Main/GL. An unconfirmed write may still be running. |
+| `ark.platform.extract_zip_secure_async` | `experimental` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `3.3` | - | `(zip: string, dir: string, max_entries: integer, callback: ArkImportCountCallback) -> integer?, string?` — Extract a confined archive into a fresh staging directory on a worker. Keep the paths reserved until callback(file_count_or_nil, error, request_id) on Main/GL. An unconfirmed write may still be running. |
 | `ark.platform.copy_import_file` | `stable` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `3.1` | - | `(src_path: string, dst_path: string) -> boolean, string?` — Safely copy a non-executable binary file from staging, asset store, or mod private data into staging or mod private data (max 256 MiB, atomic write) |
-| `ark.platform.store_patch_file` | `stable` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `3.1` | - | `(namespace: string, item_id: string, rel_path: string, src_path?: string) -> table?, string?` — Atomically add, replace, or remove (when src_path is nil/empty) a single file in an existing asset store item, creating a new SHA-256 verified revision |
-| `ark.platform.store_get` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.store_get` |  |
-| `ark.platform.store_list` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | - |  |
-| `ark.platform.store_delete` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.store_delete` |  |
-| `ark.platform.store_gc` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.store_gc` |  |
+| `ark.platform.store_patch_file` | `stable` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `3.1` | - | `(namespace: string, item_id: string, rel_path: string, src_path?: string) -> ArkAssetStoreRecord?, string?` — Atomically add, replace, or remove (when src_path is nil/empty) a single file in an existing asset store item, creating a new SHA-256 verified revision |
+| `ark.platform.store_get` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.store_get` | `(namespace: string, item_id: string) -> ArkAssetStoreRecord?` — Look up the current committed asset store record for namespace and item_id |
+| `ark.platform.store_list` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | - | `(namespace: string) -> ArkAssetStoreRecord[]` — List all committed asset store records in a mod's namespace |
+| `ark.platform.store_delete` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.store_delete` | `(namespace: string, item_id: string) -> boolean, string?` — Delete a private asset store item (deferring removal of pinned revision directories until active runs finish) |
+| `ark.platform.store_gc` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.store_gc` | `(namespace: string, item_id: string) -> integer` — Garbage-collect old unpinned revisions of an asset store item and return removed directory count |
 | `ark.platform.show_toast` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `2.2` | `ArkPlatformBridgeAPI.show_toast` | `(message: string, duration?: 'short' \| 'long') -> boolean` — Display a non-blocking OS Toast message (Android native Toast) |
 | `ark.platform.process_image` | `stable` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `2.2` | `ArkPlatformBridgeAPI.process_image` | `(src_path: string, dst_path: string, opts: table, callback?: function) -> integer?, string?` — Asynchronously decode, resize/crop, and encode a cover or background image inside mod-confined directories |
 | `ark.platform.render_placeholder_cover` | `stable` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `2.2` | `ArkPlatformBridgeAPI.render_placeholder_cover` | `(dst_path: string, spec: table, callback?: function) -> integer?, string?` — Asynchronously render a placeholder pack/song cover PNG with gradient, accent frame, and localized title |
@@ -2481,21 +3033,21 @@ Virtual file system asset mounting and resolution *(since `0.1`)*
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
 | `ark.vfs.mount_file` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `0.1` | `ArkHostVfsAPI.mount_file` | `(virtual_path: string, file: string) -> boolean` |
-| `ark.vfs.mount_dir` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `0.1` | `ArkHostVfsAPI.mount_directory` |  |
+| `ark.vfs.mount_dir` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `0.1` | `ArkHostVfsAPI.mount_directory` | `(virtual_prefix: string, host_dir_path: string) -> boolean` — Mount a host directory under a virtual VFS prefix for this mod |
 | `ark.vfs.mount_file_scoped` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `1.2` | `ArkHostVfsAPI.mount_file_scoped` | `(scope: string, virtual_path: string, host_file_path: string) -> boolean` — Mount a single file under a named sub-scope so it can be unmounted independently via unmount_scoped |
 | `ark.vfs.mount_dir_scoped` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `1.2` | `ArkHostVfsAPI.mount_directory_scoped` | `(scope: string, virtual_prefix: string, host_dir_path: string) -> boolean` — Mount a directory under a named sub-scope so it can be unmounted independently via unmount_scoped |
 | `ark.vfs.unmount_scoped` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `1.2` | `ArkHostVfsAPI.unmount_scoped` | `(scope: string) -> boolean` — Unmount all file and directory mounts owned by the given sub-scope |
 | `ark.vfs.unmount_dir` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `1.2` | `ArkHostVfsAPI.unmount_directory` | `(virtual_prefix: string) -> boolean` — Unmount a single directory mount registered by this mod at virtual_prefix |
-| `ark.vfs.resolve_host_path` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.vfs.resolve_host_path` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `0.1` | - | `(virtual_path: string) -> string?` — Resolve a canonical virtual path to a host filesystem path when mounted or overlaid |
 | `ark.vfs.read_song_text` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `0.6` | - | `(song_id: string, filename: string) -> string?, string?` — Read authorized text. UTF-16 LE/BE with BOM is converted to UTF-8. NUL is rejected. Input and output limit: 2 MiB. |
-| `ark.vfs.find_song_asset` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.vfs.add_rewrite_rule` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `2.2` | `ArkHostVfsAPI.add_rewrite_rule` | `(scope: string, pattern: string, target: string, opts?: table) -> integer?, string?` — Register a scoped glob/prefix/exact VFS rewrite rule (rejects protected catalog/database paths) |
+| `ark.vfs.find_song_asset` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `0.6` | - | `(song_id: string, filename: string) -> string?, string?` — Resolve an authorized mounted custom song asset path for song_id and relative filename |
+| `ark.vfs.add_rewrite_rule` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `2.2` | `ArkHostVfsAPI.add_rewrite_rule` | `(scope: string, pattern: string, target: string, opts?: ArkVfsRewriteOptions) -> integer?, string?` — Register a scoped glob/prefix/exact VFS rewrite rule (rejects protected catalog/database paths) |
 | `ark.vfs.remove_rewrite_rule` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `2.2` | `ArkHostVfsAPI.remove_rewrite_rule` | `(rule_id: integer) -> boolean` — Remove a previously registered VFS rewrite rule owned by this mod and purge path caches |
 | `ark.vfs.clear_rewrite_scope` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `2.2` | `ArkHostVfsAPI.clear_rewrite_scope` | `(scope?: string) -> integer` — Remove all VFS rewrite rules under a named scope (or all scopes owned by this mod when omitted) |
-| `ark.vfs.list_assets` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `2.2` | `ArkHostVfsAPI.list_assets` | `(virtual_prefix: string, opts?: table) -> string[]` — List available canonical virtual asset paths under virtual_prefix from APK and mounted VFS layers |
+| `ark.vfs.list_assets` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `2.2` | `ArkHostVfsAPI.list_assets` | `(virtual_prefix: string, opts?: ArkVfsListOptions) -> string[]` — List available canonical virtual asset paths under virtual_prefix from APK and mounted VFS layers |
 | `ark.vfs.exists` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `1.3` | - | `(virtual_path: string) -> boolean` — O(1) check whether a canonical virtual asset exists in VFS overlays, native FileUtils search paths (including cb/active), or bundle assets |
-| `ark.vfs.describe_asset` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `1.3` | - | `(virtual_path: string) -> table?, string?` — Query canonical provenance, source layer, file metadata, and authorized host path for a virtual asset path |
-| `ark.vfs.invalidate_scope` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `1.3` | - | `(scope?: string, opts?: table) -> table?, string?` — Invalidate VFS resolution caches, optional scoped mounts/rewrites, FileUtils path cache, and Cocos2d-x TextureCache for the caller mod |
+| `ark.vfs.describe_asset` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `1.3` | - | `(virtual_path: string) -> ArkVfsAssetInfo?, string?` — Query canonical provenance, source layer, file metadata, and authorized host path for a virtual asset path |
+| `ark.vfs.invalidate_scope` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `1.3` | - | `(scope?: string\|ArkVfsInvalidateOptions, opts?: ArkVfsInvalidateOptions) -> ArkVfsInvalidateResult?, string?` — Invalidate VFS resolution caches, optional scoped mounts/rewrites, FileUtils path cache, and Cocos2d-x TextureCache for the caller mod |
 
 ## `ark.wasm`
 

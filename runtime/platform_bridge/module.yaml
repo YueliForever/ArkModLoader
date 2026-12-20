@@ -19,6 +19,7 @@ extra_links:
   - ark_data
 provides_ports:
   - IPlatformInputPort
+  - IPlatformAssetStorePort
 provided_capabilities:
   - platform_bridge
   - platform_jni_bridge

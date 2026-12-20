@@ -432,11 +432,14 @@ ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, binding_restore_code_patch) ==
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, settings_register_slider) == 264, "ArkRuntimeServicesAPI v1.3 settings_register_slider offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, catalog_reload) == 376, "ArkRuntimeServicesAPI v1.3 tail offset lock");
 
-ARK_STATIC_ASSERT(sizeof(ArkLiveCatalogAPI) == 160, "ArkLiveCatalogAPI v1.2 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkLiveSongSpec) == 88, "ArkLiveSongSpec v1.0 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkLiveCatalogAPI) == 232, "ArkLiveCatalogAPI v1.3 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkLiveCatalogAPI, unregister_mod) == 104, "ArkLiveCatalogAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkLiveCatalogAPI, hot_unregister_songs_batch) == 120, "ArkLiveCatalogAPI v1.1 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkLiveCatalogAPI, hot_unregister_pack) == 128, "ArkLiveCatalogAPI v1.2 hot_unregister_pack offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkLiveCatalogAPI, set_pack_cover) == 152, "ArkLiveCatalogAPI v1.2 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkLiveCatalogAPI, get_catalog_revision) == 160, "ArkLiveCatalogAPI v1.3 get_catalog_revision offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkLiveCatalogAPI, reclaim_retired_resources) == 224, "ArkLiveCatalogAPI v1.3 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkFormFieldSpec) == 40, "ArkFormFieldSpec 64-bit size lock");
 ARK_STATIC_ASSERT(sizeof(ArkImageProcessSpec) == 64, "ArkImageProcessSpec 64-bit size lock");

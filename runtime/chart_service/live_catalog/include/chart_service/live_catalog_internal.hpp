@@ -10,6 +10,9 @@ namespace ark::runtime {
 struct LiveCatalogService::RetiredIndices {
     bindings::CatalogSongIndexBundle indices{};
     uint64_t approx_bytes = 0;
+    uint64_t retired_at_revision = 0;
+    uint64_t retired_at_frame = 0;
+    bool has_native_trees = false;
     /* Deliberately never invokes native destructors during process teardown */
 };
 
@@ -55,12 +58,14 @@ private:
 
 class ScopedLiveParserFlags {
 public:
-    ScopedLiveParserFlags(bool skip_hooks, bool skip_notify)
+    ScopedLiveParserFlags(bool skip_hooks, bool skip_notify, bool in_transaction = false)
         : prev_hooks_(std::exchange(tls_skip_hooks(), skip_hooks)),
-          prev_notify_(std::exchange(tls_skip_notify(), skip_notify)) {}
+          prev_notify_(std::exchange(tls_skip_notify(), skip_notify)),
+          prev_tx_(std::exchange(tls_in_transaction(), in_transaction || tls_in_transaction())) {}
     ~ScopedLiveParserFlags() {
         tls_skip_hooks() = prev_hooks_;
         tls_skip_notify() = prev_notify_;
+        tls_in_transaction() = prev_tx_;
     }
     ScopedLiveParserFlags(const ScopedLiveParserFlags&) = delete;
     ScopedLiveParserFlags& operator=(const ScopedLiveParserFlags&) = delete;
@@ -73,10 +78,15 @@ public:
         static thread_local bool flag = false;
         return flag;
     }
+    static bool& tls_in_transaction() noexcept {
+        static thread_local bool flag = false;
+        return flag;
+    }
 
 private:
     bool prev_hooks_;
     bool prev_notify_;
+    bool prev_tx_;
 };
 
 inline uint32_t effective_declared_mask(const LiveSongSpec& spec) {

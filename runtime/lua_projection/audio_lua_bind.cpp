@@ -119,8 +119,20 @@ int lua_audio_extract_waveform(lua_State* L) {
     const std::string song_id = lua_bind::string_field(L, 1, "song_id");
     const int32_t diff = lua_bind::int_field(L, 1, "difficulty", -1);
     std::optional<std::string> custom_audio;
+    std::string asset_revision;
     if (!song_id.empty()) {
-        if (auto* live = audio_ports(host).live_catalog_service) custom_audio = live->resolve_custom_audio_path(song_id, diff, false);
+        if (auto* live = audio_ports(host).live_catalog_service) {
+            LogicalSongRef lref;
+            lref.song_id = song_id;
+            lref.difficulty = diff >= 0 ? diff : 2;
+            const auto snap = live->resolve_song_ref(lref);
+            if (snap.found) {
+                asset_revision = snap.asset_revision;
+                if (!snap.audio_path.empty()) custom_audio = snap.audio_path;
+            } else {
+                custom_audio = live->resolve_custom_audio_path(song_id, diff, false);
+            }
+        }
     }
     auto* vfs = audio_ports(host).vfs;
     const std::string resolved = FmodAudioService::resolve_waveform_source_path(
@@ -129,6 +141,8 @@ int lua_audio_extract_waveform(lua_State* L) {
     if (resolved.empty()) { lua_pushnil(L); lua_pushliteral(L, "Unable to resolve audio source path"); return 2; }
     WaveformRequest req{};
     req.resolved_path = resolved;
+    req.song_id = song_id;
+    req.asset_revision = asset_revision;
     if (!song_id.empty()) req.cache_key_hint = song_id + ":" + std::to_string(diff) + ":" + resolved;
     if (opts_idx != 0 && lua_istable(L, opts_idx)) {
         req.bins = std::clamp(lua_bind::int_field(L, opts_idx, "bins", 256), 16, 4096);

@@ -12,7 +12,7 @@ c_api:
     - stdint.h
   mod_id: ark
   api_name: live_catalog
-  version: "1.2"
+  version: "1.3"
   declarations:
     - kind: macro
       name: ARK_LIVE_CATALOG_API_MOD_ID
@@ -22,7 +22,86 @@ c_api:
       value: "\"live_catalog\""
     - kind: macro
       name: ARK_LIVE_CATALOG_API_VERSION
-      value: "0x00010002u"
+      value: "0x00010003u"
+    - kind: macro
+      name: ARK_CATALOG_PUBLISH_FLAG_ATOMIC
+      value: "0x0001u"
+    - kind: macro
+      name: ARK_CATALOG_PUBLISH_FLAG_VERIFY_ASSETS
+      value: "0x0002u"
+    - kind: macro
+      name: ARK_CATALOG_PUBLISH_FLAG_STAGE_FILES
+      value: "0x0004u"
+    - kind: enum
+      name: ArkCatalogStatusCode
+      values:
+        - name: ARK_CATALOG_OK
+          value: 0
+        - name: ARK_CATALOG_PENDING
+          value: 1
+        - name: ARK_CATALOG_IDEMPOTENT
+          value: 2
+        - name: ARK_CATALOG_ERR_INVALID_ARG
+          value: -1
+        - name: ARK_CATALOG_ERR_NOT_FOUND
+          value: -2
+        - name: ARK_CATALOG_ERR_CONFLICT
+          value: -3
+        - name: ARK_CATALOG_ERR_COLLISION
+          value: -4
+        - name: ARK_CATALOG_ERR_STALE_REVISION
+          value: -5
+        - name: ARK_CATALOG_ERR_UNAUTHORIZED
+          value: -6
+        - name: ARK_CATALOG_ERR_UNAVAILABLE
+          value: -7
+        - name: ARK_CATALOG_ERR_PREFLIGHT
+          value: -8
+        - name: ARK_CATALOG_ERR_STAGE_FAILED
+          value: -9
+        - name: ARK_CATALOG_ERR_NATIVE_FAILED
+          value: -10
+    - kind: enum
+      name: ArkCatalogSongOrigin
+      values:
+        - name: ARK_CATALOG_ORIGIN_UNKNOWN
+          value: 0
+        - name: ARK_CATALOG_ORIGIN_OFFICIAL
+          value: 1
+        - name: ARK_CATALOG_ORIGIN_CUSTOM
+          value: 2
+    - kind: enum
+      name: ArkCatalogNativeApplyState
+      values:
+        - name: ARK_CATALOG_NATIVE_NOT_APPLICABLE
+          value: 0
+        - name: ARK_CATALOG_NATIVE_PENDING
+          value: 1
+        - name: ARK_CATALOG_NATIVE_APPLIED
+          value: 2
+        - name: ARK_CATALOG_NATIVE_FAILED
+          value: 3
+    - kind: enum
+      name: ArkCatalogPublishStage
+      values:
+        - name: ARK_CATALOG_STAGE_NONE
+          value: 0
+        - name: ARK_CATALOG_STAGE_PARSED
+          value: 1
+        - name: ARK_CATALOG_STAGE_PREFLIGHT_FAILED
+          value: 2
+        - name: ARK_CATALOG_STAGE_STAGED
+          value: 3
+        - name: ARK_CATALOG_STAGE_COMMITTED
+          value: 4
+        - name: ARK_CATALOG_STAGE_NATIVE_PENDING
+          value: 5
+        - name: ARK_CATALOG_STAGE_NATIVE_APPLIED
+          value: 6
+        - name: ARK_CATALOG_STAGE_NATIVE_FAILED
+          value: 7
+        - name: ARK_CATALOG_STAGE_ROLLED_BACK
+          value: 8
     - kind: struct
       name: ArkLivePackSpec
       fields:
@@ -96,6 +175,236 @@ c_api:
       name: ArkCollisionNoticeFn
       return_type: void
       params: "const char* const* collided_ids, size_t count, const char* summary_utf8, void* user_data"
+    - kind: struct
+      name: ArkSongRef
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: difficulty
+          type: int32_t
+        - name: flags
+          type: uint32_t
+        - name: reserved
+          type: uint32_t
+        - name: song_id
+          type: char
+          array: "128"
+        - name: provider_mod_id
+          type: char
+          array: "128"
+        - name: asset_revision
+          type: char
+          array: "64"
+    - kind: struct
+      name: ArkResolvedSong
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: found
+          type: int32_t
+        - name: catalog_revision
+          type: uint64_t
+        - name: asset_epoch
+          type: uint64_t
+        - name: origin
+          type: uint32_t
+        - name: native_state
+          type: uint32_t
+        - name: playable
+          type: int32_t
+        - name: deactivated
+          type: int32_t
+        - name: difficulty
+          type: int32_t
+        - name: rating_class
+          type: int32_t
+        - name: declared_class_mask
+          type: uint32_t
+        - name: pinned_count
+          type: uint32_t
+        - name: song_id
+          type: char
+          array: "128"
+        - name: provider_mod_id
+          type: char
+          array: "128"
+        - name: pack_id
+          type: char
+          array: "128"
+        - name: asset_revision
+          type: char
+          array: "64"
+        - name: content_digest
+          type: char
+          array: "64"
+        - name: directory
+          type: char
+          array: "512"
+        - name: aff_path
+          type: char
+          array: "512"
+        - name: audio_path
+          type: char
+          array: "512"
+        - name: preview_audio_path
+          type: char
+          array: "512"
+        - name: jacket_path
+          type: char
+          array: "512"
+        - name: small_jacket_path
+          type: char
+          array: "512"
+        - name: background_path
+          type: char
+          array: "512"
+        - name: native_diagnostic
+          type: char
+          array: "128"
+    - kind: struct
+      name: ArkLiveSongSpecV2
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: flags
+          type: uint32_t
+        - name: base
+          type: "const ArkLiveSongSpec*"
+        - name: preview_audio_filename
+          type: "const char*"
+        - name: bg_day_filename
+          type: "const char*"
+        - name: bg_night_filename
+          type: "const char*"
+        - name: keep_local_scores
+          type: int32_t
+        - name: reserved
+          type: uint32_t
+    - kind: struct
+      name: ArkCatalogPublishBatchRequest
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: flags
+          type: uint32_t
+        - name: expected_catalog_revision
+          type: uint64_t
+        - name: owner_mod_id
+          type: "const char*"
+        - name: specs
+          type: "const ArkLiveSongSpecV2*"
+        - name: spec_count
+          type: size_t
+    - kind: struct
+      name: ArkCatalogPublishReceipt
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: stage
+          type: uint32_t
+        - name: receipt_id
+          type: uint64_t
+        - name: previous_catalog_revision
+          type: uint64_t
+        - name: catalog_revision
+          type: uint64_t
+        - name: native_state
+          type: uint32_t
+        - name: committed_count
+          type: uint32_t
+        - name: idempotent_count
+          type: uint32_t
+        - name: failed_count
+          type: uint32_t
+        - name: native_pending_count
+          type: uint32_t
+        - name: native_applied_count
+          type: uint32_t
+        - name: native_failed_count
+          type: uint32_t
+        - name: ok
+          type: int32_t
+        - name: playable
+          type: int32_t
+        - name: atomic_batch
+          type: int32_t
+        - name: reserved
+          type: uint32_t
+        - name: diagnostic_code
+          type: char
+          array: "64"
+        - name: error
+          type: char
+          array: "256"
+    - kind: struct
+      name: ArkCatalogRevisionEvent
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: reserved
+          type: uint32_t
+        - name: catalog_revision
+          type: uint64_t
+        - name: song_count
+          type: uint32_t
+        - name: pack_count
+          type: uint32_t
+        - name: metadata_changed
+          type: int32_t
+        - name: covers_changed
+          type: int32_t
+        - name: assets_changed
+          type: int32_t
+        - name: song_select_changed
+          type: int32_t
+        - name: first_song_id
+          type: char
+          array: "128"
+        - name: first_asset_revision
+          type: char
+          array: "64"
+    - kind: struct
+      name: ArkSongPinRequest
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: difficulty
+          type: int32_t
+        - name: run_id
+          type: uint64_t
+        - name: scene_generation
+          type: uint64_t
+        - name: chart_revision
+          type: uint64_t
+        - name: owner_mod_id
+          type: char
+          array: "128"
+        - name: song_id
+          type: char
+          array: "128"
+    - kind: struct
+      name: ArkCatalogReclaimReport
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: reclaimed_snapshots
+          type: uint32_t
+        - name: reclaimed_dirs
+          type: uint32_t
+        - name: reclaimed_index_buffers
+          type: uint32_t
+        - name: deferred_pinned_snapshots
+          type: uint32_t
+        - name: reserved
+          type: uint32_t
+        - name: reclaimed_index_bytes
+          type: uint64_t
+        - name: remaining_retired_index_bytes
+          type: uint64_t
+    - kind: callback
+      name: ArkCatalogRevisionCallbackFn
+      return_type: void
+      params: "const ArkCatalogRevisionEvent* event, void* user_data"
     - kind: api_table
       name: ArkLiveCatalogAPI
       runtime_export: ARK_LIVE_CATALOG_API
@@ -168,6 +477,42 @@ c_api:
           return_type: int32_t
           params: "const char* owner_mod_id, const char* pack_id, const char* host_image_path, char* out_err, size_t out_err_cap"
           lua_equiv: ark.catalog.set_pack_cover
+        - name: get_catalog_revision
+          return_type: uint64_t
+          params: void
+          lua_equiv: ark.catalog.get_revision
+        - name: resolve_song_ref
+          return_type: int32_t
+          params: "const ArkSongRef* ref, ArkResolvedSong* out_resolved"
+          lua_equiv: ark.catalog.resolve_song
+        - name: publish_songs_batch_v2
+          return_type: int32_t
+          params: "const ArkCatalogPublishBatchRequest* req, ArkCatalogPublishReceipt* out_receipt"
+          lua_equiv: ark.catalog.publish_batch
+        - name: get_publish_receipt
+          return_type: int32_t
+          params: "uint64_t receipt_id, ArkCatalogPublishReceipt* out_receipt"
+          lua_equiv: ark.catalog.publish_status
+        - name: subscribe_catalog_changed
+          return_type: uint64_t
+          params: "const char* owner_mod_id, ArkCatalogRevisionCallbackFn cb, void* user_data"
+          lua_equiv: ark.catalog.on_revision_changed
+        - name: unsubscribe_catalog_changed
+          return_type: int32_t
+          params: "uint64_t handle"
+          lua_equiv: ark.catalog.off_revision_changed
+        - name: pin_song_snapshot
+          return_type: int32_t
+          params: "const ArkSongPinRequest* req, uint64_t* out_pin_handle, ArkResolvedSong* out_resolved"
+          lua_equiv: ark.catalog.pin_song
+        - name: release_song_snapshot
+          return_type: int32_t
+          params: "uint64_t pin_handle"
+          lua_equiv: ark.catalog.release_song_pin
+        - name: reclaim_retired_resources
+          return_type: int32_t
+          params: "ArkCatalogReclaimReport* out_report"
+          lua_equiv: ark.catalog.reclaim_retired
 lua:
   types:
     - name: ArkLiveCatalog
@@ -185,6 +530,317 @@ lua:
         - ["get_clear_hooked?", boolean]
         - ["save_score_hooked?", boolean]
         - ["save_clear_hooked?", boolean]
+    - name: ArkCatalogRecordKind
+      alias: "'song'|'pack'"
+    - name: ArkCatalogSongOrigin
+      alias: "'unknown'|'official'|'custom'"
+    - name: ArkCatalogNativeApplyState
+      alias: "'not_applicable'|'pending'|'applied'|'failed'"
+    - name: ArkCatalogPublishStage
+      alias: "'none'|'parsed'|'preflight_failed'|'staged'|'committed'|'native_pending'|'native_applied'|'native_failed'|'rolled_back'"
+    - name: ArkCatalogAssetStatus
+      alias: "'supported'|'optional_missing'|'optional_ignored'|'required_missing'|'unsupported_format'"
+    - name: ArkCatalogSongFilter
+      fields:
+        - ["pack_id?", string]
+        - ["side?", integer]
+        - ["min_rating?", integer]
+        - ["max_rating?", integer]
+        - ["query?", string]
+        - ["custom_only?", boolean]
+    - name: ArkCatalogBgResolveOptions
+      fields:
+        - ["prefer_inverse?", boolean]
+        - ["time_of_day?", "'day'|'night'"]
+        - ["resolution?", "'1080'|'720'"]
+    - name: ArkCatalogCustomCategorySpec
+      fields:
+        - ["order?", integer]
+        - ["accent_color?", string]
+        - ["icon_path?", string]
+        - ["title_localized?", "table<string, string>"]
+        - ["title?", string]
+    - name: ArkCatalogCustomCategory
+      result: ark.catalog.list_custom_categories
+    - name: ArkLivePackSpec
+      fields:
+        - ["pack_id?", string]
+        - ["id?", string]
+        - ["pack_json?", string]
+        - ["json?", string]
+        - ["after_pack_id?", string]
+        - ["before_pack_id?", string]
+        - ["cover_path?", string]
+        - ["custom_category?", string]
+    - name: ArkLivePackUnregisterOptions
+      fields:
+        - ["cascade_songs?", boolean]
+    - name: ArkLivePackUpdateSpec
+      fields:
+        - ["pack_json?", "string|table<string, unknown>"]
+        - ["json?", "string|table<string, unknown>"]
+        - ["cover_path?", string]
+        - ["after_pack_id?", string]
+        - ["before_pack_id?", string]
+        - ["custom_category?", string]
+    - name: ArkDifficultyFileMap
+      alias: "table<integer|string, string>"
+    - name: ArkLiveSongSpec
+      fields:
+        - ["song_id?", string]
+        - ["id?", string]
+        - ["pack_id?", string]
+        - ["set?", string]
+        - ["song_json?", "string|table<string, unknown>"]
+        - ["json?", "string|table<string, unknown>"]
+        - ["directory?", string]
+        - ["aff_filename?", string]
+        - ["jacket_filename?", string]
+        - ["small_jacket_filename?", string]
+        - ["audio_filename?", string]
+        - ["preview_audio_filename?", string]
+        - ["background_filename?", string]
+        - ["revision?", string]
+        - ["rating_class?", integer]
+        - ["declared_class_mask?", integer]
+        - ["keep_local_scores?", boolean]
+        - ["aff_files?", ArkDifficultyFileMap]
+        - ["jacket_files?", ArkDifficultyFileMap]
+        - ["small_jacket_files?", ArkDifficultyFileMap]
+        - ["audio_files?", ArkDifficultyFileMap]
+        - ["background_files?", ArkDifficultyFileMap]
+    - name: ArkLiveSongUpdateSpec
+      fields:
+        - ["pack_id?", string]
+        - ["set?", string]
+        - ["song_json?", "string|table<string, unknown>"]
+        - ["json?", "string|table<string, unknown>"]
+        - ["directory?", string]
+        - ["aff_filename?", string]
+        - ["jacket_filename?", string]
+        - ["small_jacket_filename?", string]
+        - ["audio_filename?", string]
+        - ["preview_audio_filename?", string]
+        - ["background_filename?", string]
+        - ["revision?", string]
+        - ["rating_class?", integer]
+        - ["declared_class_mask?", integer]
+        - ["keep_local_scores?", boolean]
+        - ["aff_files?", ArkDifficultyFileMap]
+        - ["jacket_files?", ArkDifficultyFileMap]
+        - ["small_jacket_files?", ArkDifficultyFileMap]
+        - ["audio_files?", ArkDifficultyFileMap]
+        - ["background_files?", ArkDifficultyFileMap]
+    - name: ArkCatalogBatchFailure
+      fields:
+        - [song_id, string]
+        - [error, string]
+    - name: ArkCatalogBatchRegisterResult
+      fields:
+        - [registered, "string[]"]
+        - [failed, "ArkCatalogBatchFailure[]"]
+        - [index_swaps, integer]
+        - ["request_id?", integer]
+        - ["receipt_id?", integer]
+        - ["catalog_revision?", integer]
+    - name: ArkCatalogBatchUnregisterResult
+      fields:
+        - [unregistered, "string[]"]
+        - [failed, "ArkCatalogBatchFailure[]"]
+        - [index_swaps, integer]
+    - name: ArkCatalogCollisionReport
+      encoder: encode_collision_report
+    - name: ArkCatalogInvalidateOptions
+      fields:
+        - ["metadata?", boolean]
+        - ["covers?", boolean]
+        - ["assets?", boolean]
+        - ["song_select?", boolean]
+        - ["song_ids?", "string[]"]
+        - ["pack_ids?", "string[]"]
+    - name: ArkCatalogInvalidateResult
+      fields:
+        - [ok, boolean]
+        - [revision, integer]
+        - [refreshed_list, boolean]
+    - name: ArkCatalogJsonPatchOp
+      fields:
+        - [op, "'set'|'delete'|'remove'|'merge'"]
+        - [path, "string|(string|integer)[]"]
+        - ["value?", unknown]
+        - ["value_json?", string]
+    - name: ArkCatalogChangeOp
+      fields:
+        - ["kind?", ArkCatalogRecordKind]
+        - ["op?", "'insert'|'update'|'patch'|'remove'|'delete'"]
+        - ["id?", string]
+        - ["spec?", "ArkLiveSongSpec|ArkLivePackSpec"]
+        - ["patch?", "ArkLiveSongUpdateSpec|ArkLivePackUpdateSpec"]
+        - ["json_ops?", "ArkCatalogJsonPatchOp[]"]
+        - ["policy?", "'reject'|'cascade'|'reassign'"]
+        - ["cascade_songs?", boolean]
+        - ["reassign_pack_id?", string]
+        - ["retain_assets?", boolean]
+    - name: ArkCatalogTransactionRequest
+      fields:
+        - ["expected_revision?", integer]
+        - ["verify_media?", boolean]
+        - ["strict_refs?", boolean]
+        - ["ops?", "ArkCatalogChangeOp[]"]
+        - ["changes?", "ArkCatalogChangeOp[]"]
+    - name: ArkCatalogValidationIssue
+      fields:
+        - [code, string]
+        - [severity, string]
+        - [record_kind, string]
+        - [record_id, string]
+        - [field_path, string]
+        - [message, string]
+        - ["op_index?", integer]
+    - name: ArkCatalogTransactionResult
+      fields:
+        - [ok, boolean]
+        - [previous_revision, integer]
+        - [revision, integer]
+        - [rolled_back, boolean]
+        - [conflict, boolean]
+        - ["error?", string]
+        - [affected_song_ids, "string[]"]
+        - [affected_pack_ids, "string[]"]
+        - [issues, "ArkCatalogValidationIssue[]"]
+    - name: ArkCatalogUndoOptions
+      fields:
+        - ["revision?", integer]
+    - name: ArkCatalogDifficultyUnlocks
+      fields:
+        - [valid, boolean]
+        - [song_unlocked, boolean]
+      doc: "Per-difficulty unlock query result. Integer keys 0..4 hold unlock booleans for difficulties present on the song."
+    - name: ArkCatalogFavoriteCallback
+      alias: "fun(song_id: string, pack_id: string, cell: nil, is_active: boolean): boolean?"
+    - name: ArkCatalogCellUpdateCallback
+      alias: "fun(song_id: string, rating_class: integer, cell: ArkNode)"
+    - name: ArkCatalogCollisionCallback
+      alias: "fun(report: ArkCatalogCollisionReport)"
+    - name: ArkSongRef
+      fields:
+        - [song_id, string]
+        - ["provider_mod_id?", string]
+        - ["provider?", string]
+        - ["asset_revision?", string]
+        - ["difficulty?", integer]
+    - name: ArkCatalogAssetEntry
+      fields:
+        - [purpose, string]
+        - [difficulty, integer]
+        - [relative_path, string]
+        - [host_path, string]
+        - [vfs_path, string]
+        - [digest, string]
+        - [required, boolean]
+        - [status, ArkCatalogAssetStatus]
+        - ["detail?", string]
+    - name: ArkResolvedSong
+      fields:
+        - [found, boolean]
+        - [origin, ArkCatalogSongOrigin]
+        - [song_id, string]
+        - [provider_mod_id, string]
+        - [pack_id, string]
+        - [catalog_revision, integer]
+        - [asset_revision, string]
+        - [asset_epoch, integer]
+        - [content_digest, string]
+        - [native_state, ArkCatalogNativeApplyState]
+        - [native_diagnostic, string]
+        - [playable, boolean]
+        - [deactivated, boolean]
+        - [pinned_count, integer]
+        - [difficulty, integer]
+        - [rating_class, integer]
+        - [declared_class_mask, integer]
+        - [directory, string]
+        - [aff_path, string]
+        - [aff_vfs_path, string]
+        - [audio_path, string]
+        - [audio_vfs_path, string]
+        - [preview_audio_path, string]
+        - [preview_audio_vfs_path, string]
+        - [jacket_path, string]
+        - [jacket_vfs_path, string]
+        - [small_jacket_path, string]
+        - [small_jacket_vfs_path, string]
+        - [background_path, string]
+        - [background_vfs_path, string]
+        - [bg_day_path, string]
+        - [bg_night_path, string]
+        - [assets, "ArkCatalogAssetEntry[]"]
+    - name: ArkCatalogPublishOptions
+      fields:
+        - ["atomic?", boolean]
+        - ["verify_assets?", boolean]
+        - ["stage_files?", boolean]
+        - ["expected_catalog_revision?", integer]
+    - name: ArkCatalogPublishItemReceipt
+      fields:
+        - [song_id, string]
+        - [provider_mod_id, string]
+        - [asset_revision, string]
+        - [content_digest, string]
+        - [catalog_revision, integer]
+        - [stage, ArkCatalogPublishStage]
+        - [native_state, ArkCatalogNativeApplyState]
+        - [committed, boolean]
+        - [idempotent_reuse, boolean]
+        - [rejected, boolean]
+        - [playable, boolean]
+        - [diagnostic_code, string]
+        - ["error?", string]
+        - [assets, "ArkCatalogAssetEntry[]"]
+    - name: ArkCatalogPublishReceipt
+      fields:
+        - [receipt_id, integer]
+        - [owner_mod_id, string]
+        - [atomic_batch, boolean]
+        - [ok, boolean]
+        - [previous_catalog_revision, integer]
+        - [catalog_revision, integer]
+        - [stage, ArkCatalogPublishStage]
+        - [native_state, ArkCatalogNativeApplyState]
+        - [playable, boolean]
+        - [committed_count, integer]
+        - [idempotent_count, integer]
+        - [failed_count, integer]
+        - [native_pending_count, integer]
+        - [native_applied_count, integer]
+        - [native_failed_count, integer]
+        - [diagnostic_code, string]
+        - ["error?", string]
+        - [items, "ArkCatalogPublishItemReceipt[]"]
+    - name: ArkCatalogRevisionEvent
+      fields:
+        - [revision, integer]
+        - [song_ids, "string[]"]
+        - [pack_ids, "string[]"]
+        - [song_asset_revisions, "table<string, string>"]
+        - [metadata, boolean]
+        - [covers, boolean]
+        - [assets, boolean]
+        - [song_select, boolean]
+    - name: ArkCatalogRevisionCallback
+      alias: "fun(event: ArkCatalogRevisionEvent)"
+    - name: ArkCatalogReclaimReport
+      fields:
+        - [reclaimed_snapshots, integer]
+        - [reclaimed_dirs, integer]
+        - [reclaimed_index_buffers, integer]
+        - [deferred_pinned_snapshots, integer]
+        - [reclaimed_index_bytes, integer]
+        - [remaining_retired_index_bytes, integer]
+    - name: ArkCatalogDeleteOptions
+      fields:
+        - ["delete_assets?", boolean]
+        - ["confined_root?", string]
   codecs:
     encoders:
       - name: encode_collision_report
@@ -252,6 +908,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean"
+          doc: "Reload and re-index the song and pack catalog from VFS and live overlays"
         - name: list_packs
           bind:
             service: "ICatalogPort"
@@ -265,6 +923,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkVisiblePack[]"
+          doc: "List all indexed official and custom packs"
         - name: get_pack
           bind:
             service: "ICatalogPort"
@@ -281,6 +941,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(pack_id: string) -> ArkVisiblePack?"
+          doc: "Look up a single pack by pack_id"
         - name: list_songs
           bind:
             service: ICatalogPort
@@ -304,6 +966,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(filter?: ArkCatalogSongFilter) -> ArkVisibleSong[]"
+          doc: "List indexed songs matching an optional filter"
         - name: get_song
           bind:
             service: "ICatalogPort"
@@ -320,6 +984,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(song_id: string) -> ArkVisibleSong?"
+          doc: "Look up a single indexed song by song_id"
         - name: get_chart_path
           bind:
             service: ICatalogPort
@@ -336,6 +1002,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(song_id: string, rating_class?: integer) -> string"
+          doc: "Return the canonical VFS chart .aff path for a song and difficulty (default 2)"
         - name: get_jacket_path
           bind:
             service: ICatalogPort
@@ -352,6 +1020,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(song_id: string, rating_class?: integer) -> string"
+          doc: "Return the canonical VFS jacket image path for a song and optional difficulty"
         - name: get_audio_path
           bind:
             service: ICatalogPort
@@ -368,6 +1038,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(song_id: string, rating_class?: integer) -> string"
+          doc: "Return the canonical VFS audio path for a song and optional difficulty"
         - name: read_record_json
           bind:
             service: ICatalogPort
@@ -384,7 +1056,7 @@ lua:
           since: "1.3"
           stability: stable
           auto_gate: false
-          signature: "(kind: string, id: string) -> string?"
+          signature: "(kind: ArkCatalogRecordKind, id: string) -> string?"
           doc: "Read a complete normalized song or pack JSON object, including extension fields. Live registrations take precedence over the indexed catalog."
         - name: read_aff
           bind:
@@ -402,6 +1074,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(song_id: string, rating_class?: integer) -> string?"
+          doc: "Read the raw .aff chart text for a song and difficulty (default 2)"
         - name: resolve_bg_path
           bind:
             service: ICatalogPort
@@ -416,7 +1090,7 @@ lua:
           since: "2.2"
           stability: stable
           auto_gate: false
-          signature: "(song_id: string, difficulty?: integer, opts?: table) -> string?"
+          signature: "(song_id: string, difficulty?: integer|ArkCatalogBgResolveOptions, opts?: ArkCatalogBgResolveOptions) -> string?"
           doc: "Resolve final canonical background VFS path honoring difficulty bg, bg_daynight, bg_inverse, and song bg"
         - name: define_custom_category
           bind:
@@ -445,7 +1119,7 @@ lua:
           since: "2.2"
           stability: stable
           auto_gate: false
-          signature: "(category_id: string, spec: table) -> boolean, string?"
+          signature: "(category_id: string, spec: ArkCatalogCustomCategorySpec) -> boolean, string?"
           doc: "Define or update a custom category metadata record for custom packs"
         - name: remove_custom_category
           bind:
@@ -485,7 +1159,7 @@ lua:
           since: "2.2"
           stability: stable
           auto_gate: false
-          signature: "() -> table[]"
+          signature: "() -> ArkCatalogCustomCategory[]"
           doc: "List all defined custom categories sorted by order and id"
         - name: set_custom_score_policy
           bind:
@@ -502,6 +1176,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(policy: ArkScorePolicy) -> boolean, string?"
+          doc: "Set the score storage isolation policy for custom songs"
         - name: get_custom_score_policy
           bind:
             service: ISandboxIsolationPort
@@ -516,6 +1192,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkScorePolicy"
+          doc: "Return the active score storage isolation policy for custom songs"
         - name: get_score_isolation_status
           c_fn: lua_catalog_get_score_isolation_status
           capability: ARK_CAP_NONE
@@ -542,6 +1220,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(song_ids: string|string[]) -> boolean, string?"
+          doc: "Purge isolated or stray custom song scores for one or more custom song IDs"
         - name: hot_register_pack
           bind:
             service: LiveCatalogService
@@ -569,6 +1249,8 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkLiveCatalogAPI.hot_register_pack
+          signature: "(spec: ArkLivePackSpec) -> boolean, string?"
+          doc: "Hot-register a custom pack into the live catalog"
         - name: hot_unregister_pack
           bind:
             service: LiveCatalogService
@@ -590,7 +1272,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkLiveCatalogAPI.hot_unregister_pack
-          signature: "(pack_id: string, opts?: table) -> boolean, string?"
+          signature: "(pack_id: string, opts?: boolean|ArkLivePackUnregisterOptions) -> boolean, string?"
           doc: "Hot-unregister a mod-owned custom pack (optionally cascading its custom songs)"
         - name: hot_update_pack
           bind:
@@ -619,7 +1301,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkLiveCatalogAPI.hot_update_pack
-          signature: "(pack_id: string, patch: table) -> boolean, string?"
+          signature: "(pack_id: string, patch: ArkLivePackUpdateSpec) -> boolean, string?"
           doc: "Hot-update a mod-owned custom pack's JSON metadata, cover, custom category, or ordering"
         - name: move_custom_song
           bind:
@@ -739,6 +1421,8 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkLiveCatalogAPI.hot_register_song
+          signature: "(spec: ArkLiveSongSpec) -> boolean, string?"
+          doc: "Hot-register a custom song into the live catalog (idempotent on identical provider, song_id, revision, and content)"
         - name: hot_update_song
           c_fn: lua_catalog_hot_update_song
           capability: ARK_CAP_NONE
@@ -747,7 +1431,7 @@ lua:
           since: "1.3"
           stability: stable
           auto_gate: false
-          signature: "(song_id: string, patch: table) -> boolean, string?"
+          signature: "(song_id: string, patch: ArkLiveSongUpdateSpec) -> boolean, string?"
           doc: "Atomically update a hot-registered custom song's JSON metadata, pack assignment, or mounted assets in place, preserving prior state on failure."
         - name: get_revision
           bind:
@@ -764,6 +1448,7 @@ lua:
           since: "1.3"
           stability: stable
           auto_gate: false
+          c_equiv: ArkLiveCatalogAPI.get_catalog_revision
           signature: "() -> integer"
           doc: "Return the current monotonic catalog revision for optimistic concurrency checks."
         - name: invalidate
@@ -774,7 +1459,7 @@ lua:
           since: "1.3"
           stability: stable
           auto_gate: false
-          signature: "(opts?: table) -> table"
+          signature: "(opts?: ArkCatalogInvalidateOptions) -> ArkCatalogInvalidateResult"
           doc: "Invalidate catalog metadata, cover texture caches, mounted assets, and song-select pointer/list caches by dependency scope."
         - name: validate_changes
           c_fn: lua_catalog_validate_changes
@@ -784,7 +1469,7 @@ lua:
           since: "1.3"
           stability: stable
           auto_gate: false
-          signature: "(request: table) -> table"
+          signature: "(request: ArkCatalogTransactionRequest) -> ArkCatalogTransactionResult"
           doc: "Dry-run validate a batch of catalog insert/update/patch/remove operations, reporting duplicate IDs, difficulty errors, pack_parent cycles, dangling refs, media checks, and JSON pointer paths without mutating state."
         - name: apply_changes
           c_fn: lua_catalog_apply_changes
@@ -794,7 +1479,7 @@ lua:
           since: "1.3"
           stability: stable
           auto_gate: false
-          signature: "(request: table) -> table"
+          signature: "(request: ArkCatalogTransactionRequest) -> ArkCatalogTransactionResult"
           doc: "Atomically validate and commit multi-record custom song/pack changes with optimistic revision conflict detection, automatic rollback on failure, and undo journal recording."
         - name: undo_changes
           c_fn: lua_catalog_undo_changes
@@ -804,8 +1489,8 @@ lua:
           since: "1.3"
           stability: stable
           auto_gate: false
-          signature: "(opts?: integer|table) -> table"
-          doc: "Undo the caller's most recent committed catalog transaction (or a specific committed revision), restoring prior records and VFS mounts atomically."
+          signature: "(opts?: integer|ArkCatalogUndoOptions) -> ArkCatalogTransactionResult"
+          doc: "Undo the caller's most recent committed catalog transaction (or a specific committed revision), publishing a new monotonic revision and restoring prior records and VFS mounts atomically."
         - name: hot_register_songs
           bind:
             service: LiveCatalogService
@@ -823,6 +1508,9 @@ lua:
                 - - [string, song_id, first]
                   - [string, error, second]
               - [integer, index_swaps, index_swaps]
+              - [integer, request_id, request_id]
+              - [integer, receipt_id, receipt_id]
+              - [integer, catalog_revision, catalog_revision]
           c_fn: lua_catalog_hot_register_songs
           capability: ARK_CAP_NONE
           tier: standard
@@ -830,6 +1518,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(specs: ArkLiveSongSpec[]) -> ArkCatalogBatchRegisterResult?, string?"
+          doc: "Hot-register a batch of custom songs into the live catalog"
         - name: hot_unregister_song
           bind:
             service: "LiveCatalogService"
@@ -848,6 +1538,8 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkLiveCatalogAPI.hot_unregister_song
+          signature: "(song_id: string) -> boolean, string?"
+          doc: "Hot-unregister a single custom song from the live catalog"
         - name: hot_unregister_songs
           bind:
             service: LiveCatalogService
@@ -872,6 +1564,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(song_ids: string[]) -> ArkCatalogBatchUnregisterResult?, string?"
+          doc: "Hot-unregister a batch of custom songs from the live catalog"
         - name: refresh_song_list
           bind:
             service: LiveCatalogService
@@ -885,6 +1579,8 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkLiveCatalogAPI.refresh_song_list
+          signature: "() -> boolean"
+          doc: "Trigger an immediate SongListLayer refresh if SongSelectScene is active"
         - name: check_official_collisions
           bind:
             service: LiveCatalogService
@@ -902,6 +1598,8 @@ lua:
           since: "0.1"
           stability: experimental
           auto_gate: false
+          signature: "(candidate_ids?: string|string[]) -> ArkCatalogCollisionReport"
+          doc: "Check candidate (or all custom) song IDs against official catalog and evict collisions"
         - name: on_custom_favorite
           bind:
             service: LiveCatalogService
@@ -929,6 +1627,8 @@ lua:
           since: "0.1"
           stability: experimental
           auto_gate: false
+          signature: "(cb: ArkCatalogFavoriteCallback, priority?: integer) -> integer"
+          doc: "Subscribe to favorite button clicks on custom songs"
         - name: unregister_custom_favorite
           bind:
             service: LiveCatalogService
@@ -944,6 +1644,8 @@ lua:
           since: "0.1"
           stability: experimental
           auto_gate: false
+          signature: "(handle: integer) -> boolean"
+          doc: "Unregister a custom favorite click listener"
         - name: on_custom_cell_update
           bind:
             service: LiveCatalogService
@@ -969,6 +1671,8 @@ lua:
           stability: experimental
           auto_gate: false
           c_equiv: ArkLiveCatalogAPI.on_custom_cell_update
+          signature: "(cb: ArkCatalogCellUpdateCallback, priority?: integer) -> integer"
+          doc: "Subscribe to SongSelectionCell updates for custom songs"
         - name: unregister_custom_cell_update
           bind:
             service: LiveCatalogService
@@ -984,6 +1688,8 @@ lua:
           since: "0.1"
           stability: experimental
           auto_gate: false
+          signature: "(handle: integer) -> boolean"
+          doc: "Unregister a custom cell update listener"
         - name: on_collision_notice
           bind:
             service: LiveCatalogService
@@ -1004,6 +1710,8 @@ lua:
           stability: experimental
           auto_gate: false
           c_equiv: ArkLiveCatalogAPI.on_collision_notice
+          signature: "(cb: ArkCatalogCollisionCallback) -> integer"
+          doc: "Subscribe to official song ID collision eviction notices"
         - name: unregister_collision_notice
           bind:
             service: LiveCatalogService
@@ -1020,6 +1728,8 @@ lua:
           stability: experimental
           auto_gate: false
           c_equiv: ArkLiveCatalogAPI.unregister_collision_notice
+          signature: "(handle: integer) -> boolean"
+          doc: "Unregister a collision notice listener"
         - name: live_status
           bind:
             service: LiveCatalogService
@@ -1066,5 +1776,103 @@ lua:
           since: "3.2"
           stability: stable
           auto_gate: false
-          signature: "(song_id: string) -> table"
+          signature: "(song_id: string) -> ArkCatalogDifficultyUnlocks"
           doc: "Query live native per-difficulty unlock state (0..4) for a song via SongDifficulty::isUnlocked"
+        - name: resolve_song
+          c_fn: lua_catalog_resolve_song
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          c_equiv: ArkLiveCatalogAPI.resolve_song_ref
+          signature: "(ref: string|ArkSongRef, difficulty?: integer) -> ArkResolvedSong?"
+          doc: "F08 unified read-only song resolution returning logical identity, catalog/asset revisions, decoupled native visibility, and canonical asset paths"
+        - name: publish_batch
+          c_fn: lua_catalog_publish_batch
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          c_equiv: ArkLiveCatalogAPI.publish_songs_batch_v2
+          signature: "(specs: ArkLiveSongSpec[], opts?: ArkCatalogPublishOptions) -> ArkCatalogPublishReceipt"
+          doc: "Run the 6-stage catalog publish pipeline (parse, preflight, stage, atomic commit, decoupled native apply, deferred reclaim) with structured per-item receipts"
+        - name: publish_status
+          c_fn: lua_catalog_publish_status
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          c_equiv: ArkLiveCatalogAPI.get_publish_receipt
+          signature: "(receipt_id: integer) -> ArkCatalogPublishReceipt?"
+          doc: "Query the latest native-apply and visibility status for a previous publish receipt"
+        - name: on_revision_changed
+          c_fn: lua_catalog_on_revision_changed
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          c_equiv: ArkLiveCatalogAPI.subscribe_catalog_changed
+          signature: "(cb: ArkCatalogRevisionCallback) -> integer"
+          doc: "Subscribe to monotonic catalog revision change notifications (delivered out of lock and auto-cleaned on mod unload)"
+        - name: off_revision_changed
+          c_fn: lua_catalog_off_revision_changed
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          c_equiv: ArkLiveCatalogAPI.unsubscribe_catalog_changed
+          signature: "(handle: integer) -> boolean"
+          doc: "Unsubscribe from catalog revision change notifications"
+        - name: pin_song
+          c_fn: lua_catalog_pin_song
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          c_equiv: ArkLiveCatalogAPI.pin_song_snapshot
+          signature: "(song_id: string, difficulty?: integer) -> integer?, ArkResolvedSong?"
+          doc: "Acquire an immutable pinned song snapshot lease protecting its revision assets from mid-run deletion or VFS teardown"
+        - name: release_song_pin
+          c_fn: lua_catalog_release_song_pin
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          c_equiv: ArkLiveCatalogAPI.release_song_snapshot
+          signature: "(pin_handle: integer) -> boolean"
+          doc: "Release a previously acquired pinned song snapshot lease and trigger deferred reclamation when unpinned"
+        - name: reclaim_retired
+          c_fn: lua_catalog_reclaim_retired
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          c_equiv: ArkLiveCatalogAPI.reclaim_retired_resources
+          signature: "() -> ArkCatalogReclaimReport"
+          doc: "Reclaim unpinned retired song snapshots, deferred asset directories, and retired native index buffers"
+        - name: delete_song
+          c_fn: lua_catalog_delete_song
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(song_id: string, opts?: ArkCatalogDeleteOptions) -> boolean, string?"
+          doc: "Explicitly delete a mod-owned custom song (distinguished from mod-unload deactivation), deferring asset directory removal while active runs hold pins"

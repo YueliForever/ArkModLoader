@@ -19,6 +19,7 @@ public_depends:
 depends:
   - gameplay
   - isolation
+  - live_catalog
   - registry
   - ui_bridge
 extra_links:
@@ -42,6 +43,7 @@ optional_ports:
   - IGameplayPort
   - IHistoryPort
   - IHookArbitrationPort
+  - ILiveCatalogPort
   - IParserExtensionPort
   - ISandboxIsolationPort
 core_facets:

@@ -6,8 +6,8 @@
 ## Summary
 
 - **C-ABI Contract Version**: `v2.2` (FROZEN)
-- **Total C-ABI Table Methods**: `557` (`257` mapped to Lua = **46.1%**; `300` native-only ABI/hook/binary-event primitives)
-- **Total Lua SDK Functions**: `866` (`210` mapped directly to C-ABI = **24.2%**; `656` Lua-only ergonomics & kernel services)
+- **Total C-ABI Table Methods**: `566` (`266` mapped to Lua = **47.0%**; `300` native-only ABI/hook/binary-event primitives)
+- **Total Lua SDK Functions**: `875` (`219` mapped directly to C-ABI = **25.0%**; `656` Lua-only ergonomics & kernel services)
 
 ## Per-Domain Parity Matrix
 
@@ -27,7 +27,7 @@
 | [`gameplay`](../sdk/idl/gameplay.yaml) | `ArkGameplayAPI` | 32 | 23 | 93 | 25 |
 | [`geometry`](../sdk/idl/geometry.yaml) | `ArkGeometryAPI` | 16 | 8 | 0 | 0 |
 | [`chart_pipeline`](../sdk/idl/chart_pipeline.yaml) | `ArkChartPipelineAPI` | 24 | 5 | 54 | 3 |
-| [`live_catalog`](../sdk/idl/live_catalog.yaml) | `ArkLiveCatalogAPI` | 19 | 11 | 48 | 11 |
+| [`live_catalog`](../sdk/idl/live_catalog.yaml) | `ArkLiveCatalogAPI` | 28 | 20 | 57 | 20 |
 | [`input_pipeline`](../sdk/idl/input_pipeline.yaml) | `ArkInputPipelineAPI` | 20 | 6 | 14 | 6 |
 | [`ui_tree`](../sdk/idl/ui_tree.yaml) | `ArkUiTreeAPI` | 70 | 42 | 163 | 31 |
 | [`graphics_media`](../sdk/idl/graphics_media.yaml) | `ArkGraphicsMediaAPI` | 25 | 8 | 21 | 7 |
@@ -123,9 +123,9 @@
 
 ### Domain: `live_catalog` — Live SongDatabase & PackList Hot Registration
 
-- **C-ABI Table**: `ArkLiveCatalogAPI` (11/19 methods mapped to Lua)
+- **C-ABI Table**: `ArkLiveCatalogAPI` (20/28 methods mapped to Lua)
   - Native/C-only (8): `get_status`, `check_and_purge_collisions`, `on_custom_favorite_click`, `unregister_favorite_click`, `unregister_cell_update`, `unregister_mod`, `hot_register_songs_batch`, `hot_unregister_songs_batch`
-- **Lua Functions**: 11/48 mapped directly to C-ABI methods
+- **Lua Functions**: 20/57 mapped directly to C-ABI methods
 
 ### Domain: `input_pipeline` — Multi-Touch Gestures, Dynamic Hitboxes & Input Arbitration
 

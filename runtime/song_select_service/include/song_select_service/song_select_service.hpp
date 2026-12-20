@@ -180,6 +180,7 @@ public:
     /* Optional companion service bindings */
     void bind_history(IHistoryPort* history) noexcept { history_ = history; }
     void bind_gameplay(IGameplayPort* gameplay) noexcept { gameplay_ = gameplay; }
+    void bind_live_catalog(class ILiveCatalogPort* live_catalog) noexcept { live_catalog_ = live_catalog; }
     void set_retry_launcher(RetryLauncherFn launcher);
 
     /* Lifecycle hooks invoked from SceneLifecycleService */
@@ -313,6 +314,7 @@ private:
     core::NativeHookRegistry& hook_registry_;
     IUiBridgePort* bridge_ = nullptr;
     ICatalogPort* catalog_ = nullptr;
+    class ILiveCatalogPort* live_catalog_ = nullptr;
     IHistoryPort* history_ = nullptr;
     IGameplayPort* gameplay_ = nullptr;
     IHookArbitrationPort* hook_arb_ = nullptr;

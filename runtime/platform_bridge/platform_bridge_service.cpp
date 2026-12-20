@@ -776,6 +776,7 @@ PlatformBridgeService::PlatformBridgeService(std::string store_root,
         &capi_repackage_and_install_update,
         &capi_get_safe_area_insets,
         &capi_export_file_to_directory);
+    (void)sweep_uncommitted_staging();
 }
 
 PlatformBridgeService::~PlatformBridgeService() {
@@ -1518,6 +1519,125 @@ std::vector<AssetStoreRecord> PlatformBridgeService::store_list(std::string_view
     return out;
 }
 
+bool PlatformBridgeService::is_store_path_pinned(const std::string& path) const {
+    PathPinGuardFn guard;
+    {
+        std::lock_guard lock(pin_guard_mutex_);
+        guard = path_pin_guard_;
+    }
+    return guard ? guard(path) : false;
+}
+
+void PlatformBridgeService::set_path_pin_guard(PathPinGuardFn guard) {
+    std::lock_guard lock(pin_guard_mutex_);
+    path_pin_guard_ = std::move(guard);
+}
+
+uint32_t PlatformBridgeService::sweep_uncommitted_staging() {
+    uint32_t swept = 0;
+    std::error_code ec;
+    auto is_uncommitted_name = [](std::string_view name) noexcept {
+        return name.rfind(".incoming_", 0) == 0 ||
+               name.rfind(".staging_", 0) == 0 ||
+               name.rfind(".tmp_", 0) == 0 ||
+               (name.size() > 8 && name.ends_with(".rev.tmp"));
+    };
+
+    auto sweep_root = [&](const std::string& raw_root, int max_depth) {
+        if (raw_root.empty()) return;
+        const fs::path root_fs = core::path_from_utf8(raw_root);
+        if (!fs::is_directory(root_fs, ec)) return;
+        const fs::path canon_root = fs::weakly_canonical(root_fs, ec);
+        if (ec) return;
+
+        std::vector<std::pair<fs::path, int>> stack;
+        stack.emplace_back(root_fs, 0);
+        while (!stack.empty()) {
+            auto [dir, depth] = std::move(stack.back());
+            stack.pop_back();
+            for (const auto& ent : fs::directory_iterator(dir, ec)) {
+                if (ec) {
+                    ec.clear();
+                    break;
+                }
+                const fs::path p = ent.path();
+                const std::string name = core::path_to_utf8(p.filename());
+                if (is_uncommitted_name(name)) {
+                    if (path_is_inside_root(p, canon_root)) {
+                        fs::remove_all(p, ec);
+                        if (!ec) ++swept;
+                        ec.clear();
+                    }
+                    continue;
+                }
+                if (depth < max_depth && ent.is_directory(ec)) {
+                    if (name.rfind("rev_", 0) == 0) continue; // Never descend into committed revision snapshots
+                    stack.emplace_back(p, depth + 1);
+                }
+                ec.clear();
+            }
+        }
+    };
+
+    sweep_root(store_root_, 3);
+    if (!staging_root_.empty() && staging_root_ != store_root_) {
+        sweep_root(staging_root_, 1);
+    }
+    return swept;
+}
+
+uint32_t PlatformBridgeService::reclaim_deferred_deletes() {
+    std::vector<std::string> candidates;
+    {
+        std::lock_guard lock(pin_guard_mutex_);
+        candidates.assign(deferred_reclaim_dirs_.begin(), deferred_reclaim_dirs_.end());
+    }
+    if (candidates.empty() || store_root_.empty()) return 0;
+
+    std::error_code ec;
+    const fs::path store_root_fs = core::path_from_utf8(store_root_);
+    const fs::path canon_store = fs::weakly_canonical(store_root_fs, ec);
+    if (ec) return 0;
+
+    uint32_t reclaimed = 0;
+    std::vector<std::string> done;
+    for (const auto& raw : candidates) {
+        if (is_store_path_pinned(raw)) continue;
+        const fs::path p = core::path_from_utf8(raw);
+        if (!fs::exists(p, ec)) {
+            done.push_back(raw);
+            continue;
+        }
+        if (!path_is_inside_root(p, canon_store)) {
+            done.push_back(raw);
+            continue;
+        }
+        fs::remove_all(p, ec);
+        if (!ec) {
+            ++reclaimed;
+            done.push_back(raw);
+            // Clean up empty parent item directory if current.rev was already deleted.
+            const fs::path parent = p.parent_path();
+            if (parent != store_root_fs && path_is_inside_root(parent, canon_store) &&
+                !fs::exists(parent / "current.rev", ec) && fs::is_directory(parent, ec) &&
+                fs::is_empty(parent, ec)) {
+                fs::remove(parent, ec);
+            }
+        }
+        ec.clear();
+    }
+    if (!done.empty()) {
+        std::lock_guard lock(pin_guard_mutex_);
+        for (const auto& d : done) deferred_reclaim_dirs_.erase(d);
+    }
+    return reclaimed;
+}
+
+uint32_t PlatformBridgeService::pending_deferred_delete_count() const {
+    std::lock_guard lock(pin_guard_mutex_);
+    return static_cast<uint32_t>(deferred_reclaim_dirs_.size());
+}
+
 bool PlatformBridgeService::store_delete(std::string_view ns, std::string_view item_id, std::string* out_error) {
     auto writer = begin_store_write(ns, item_id, out_error);
     if (!writer) return false;
@@ -1529,6 +1649,41 @@ bool PlatformBridgeService::store_delete(std::string_view ns, std::string_view i
         if (out_error) *out_error = "Store path escapes store_root";
         return false;
     }
+    if (!fs::exists(item_root, ec)) return true;
+
+    bool any_pinned = false;
+    if (fs::is_directory(item_root, ec)) {
+        for (const auto& ent : fs::directory_iterator(item_root, ec)) {
+            if (ec) break;
+            if (!ent.is_directory()) continue;
+            const std::string pstr = core::path_to_utf8(ent.path());
+            if (is_store_path_pinned(pstr)) {
+                any_pinned = true;
+                std::lock_guard lock(pin_guard_mutex_);
+                deferred_reclaim_dirs_.insert(pstr);
+            }
+        }
+    }
+    if (!any_pinned && is_store_path_pinned(core::path_to_utf8(item_root))) {
+        any_pinned = true;
+        std::lock_guard lock(pin_guard_mutex_);
+        deferred_reclaim_dirs_.insert(core::path_to_utf8(item_root));
+    }
+
+    if (any_pinned) {
+        // Immediately unpublish current.rev & delete unpinned revisions, while keeping pinned revision dirs alive.
+        fs::remove(item_root / "current.rev", ec);
+        ec.clear();
+        for (const auto& ent : fs::directory_iterator(item_root, ec)) {
+            if (ec) break;
+            const std::string pstr = core::path_to_utf8(ent.path());
+            if (is_store_path_pinned(pstr)) continue;
+            fs::remove_all(ent.path(), ec);
+            ec.clear();
+        }
+        return true;
+    }
+
     fs::remove_all(item_root, ec);
     if (ec) {
         if (out_error) *out_error = ec.message();
@@ -1550,6 +1705,12 @@ uint32_t PlatformBridgeService::store_gc(std::string_view ns, std::string_view i
         if (ec || !ent.is_directory()) continue;
         const std::string name = core::path_to_utf8(ent.path().filename());
         if (name.rfind("rev_", 0) == 0 && name != keep_name) {
+            const std::string pstr = core::path_to_utf8(ent.path());
+            if (is_store_path_pinned(pstr)) {
+                std::lock_guard lock(pin_guard_mutex_);
+                deferred_reclaim_dirs_.insert(pstr);
+                continue;
+            }
             fs::remove_all(ent.path(), ec);
             if (!ec) ++removed;
         }

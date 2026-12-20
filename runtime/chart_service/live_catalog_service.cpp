@@ -154,7 +154,7 @@ void LiveCatalogService::discard_pending(const std::function<bool(const LiveSong
             return true;
         });
         if (retired.empty()) return;
-        revision = ++revision_;
+        revision = bump_revision_locked();
     }
     for (const auto& id : retired) unpublish_pending(id);
     notify_catalog_changed(CatalogInvalidation{
@@ -270,6 +270,7 @@ void LiveCatalogService::on_gl_frame_tick() {
 
     std::vector<LiveSongSpec> restore_batch;
     std::vector<std::shared_ptr<live_catalog_detail::Materialization>> batches;
+    std::vector<uint64_t> receipt_ids;
     std::vector<std::string> expired;
     {
         std::lock_guard lock(data_mutex_);
@@ -280,11 +281,15 @@ void LiveCatalogService::on_gl_frame_tick() {
             if ((entry.spec.activation && !entry.spec.activation->active()) ||
                 (entry.batch && !entry.batch->request.live())) {
                 if (entry.batch) entry.batch->resolve(entry.spec.song_id, "Expired catalogue request");
+                update_publish_receipt_native_locked(entry.receipt_id, entry.spec.song_id,
+                                                     CatalogNativeApplyState::Failed,
+                                                     "expired", "Expired catalogue request");
                 expired.push_back(entry.spec.song_id);
                 continue;
             }
             restore_batch.push_back(std::move(entry.spec));
             batches.push_back(std::move(entry.batch));
+            receipt_ids.push_back(entry.receipt_id);
         }
     }
     for (const auto& id : expired) unpublish_pending(id);
@@ -292,6 +297,24 @@ void LiveCatalogService::on_gl_frame_tick() {
         // hot_register_songs_gl already ensures pack materialization. Running
         // the public registration again would re-enter pack parser extensions.
         const auto res = hot_register_songs_gl(restore_batch, true);
+        {
+            std::lock_guard lock(data_mutex_);
+            for (size_t i = 0; i < restore_batch.size(); ++i) {
+                const auto& id = restore_batch[i].song_id;
+                const auto failure = std::find_if(res.failed.begin(), res.failed.end(),
+                                                  [&](const auto& row) { return row.first == id; });
+                if (failure != res.failed.end()) {
+                    update_publish_receipt_native_locked(receipt_ids[i], id,
+                                                         CatalogNativeApplyState::Failed,
+                                                         "native_failed", failure->second);
+                } else if (std::find(res.succeeded_ids.begin(), res.succeeded_ids.end(), id) !=
+                           res.succeeded_ids.end()) {
+                    update_publish_receipt_native_locked(receipt_ids[i], id,
+                                                         CatalogNativeApplyState::Applied,
+                                                         "native_applied");
+                }
+            }
+        }
         for (size_t i = 0; i < restore_batch.size(); ++i) {
             const auto& id = restore_batch[i].song_id;
             const auto failure = std::find_if(res.failed.begin(), res.failed.end(),
@@ -311,6 +334,9 @@ void LiveCatalogService::on_gl_frame_tick() {
         // Our own successful insertion changed the count. It need not restart
         // the startup stability timer before every subsequent 128-song batch.
         stable_catalogue_count_ += res.succeeded_ids.size();
+    }
+    if ((frame % 120) == 0) {
+        (void)reclaim_retired_resources();
     }
 
     bool sync_hidden = false;
@@ -594,6 +620,23 @@ void LiveCatalogService::unregister_mod(std::string_view mod_id) {
         std::erase_if(favorite_listeners_, owned);
         std::erase_if(cell_listeners_, owned);
         std::erase_if(collision_listeners_, owned);
+        std::erase_if(revision_listeners_, owned);
+    }
+    bool released_pins = false;
+    {
+        // Release non-gameplay mod pins held by the retiring mod, while preserving
+        // active gameplay run pins (`run_id != 0 || scene_generation != 0`) until the active run exits.
+        std::lock_guard lock(data_mutex_);
+        const size_t before_pins = active_pins_.size();
+        std::erase_if(active_pins_, [mod_id](const auto& kv) {
+            const auto& p = kv.second;
+            return p.run_id == 0 && p.scene_generation == 0 &&
+                   p.activation == core::current_owner() && p.owner_mod_id == mod_id;
+        });
+        released_pins = active_pins_.size() != before_pins;
+    }
+    if (released_pins) {
+        (void)reclaim_retired_resources();
     }
 
     // Do not wait for an unbound GL thread at startup, or for an idle
@@ -692,7 +735,7 @@ bool LiveCatalogService::unregister_mod_gl(std::string_view mod_id, std::string*
             unhidden_packs.assign(hit->second.begin(), hit->second.end());
             hidden_packs_by_mod_.erase(hit);
             hidden_packs_sync_needed_ = true;
-            unhide_rev = ++revision_;
+            unhide_rev = bump_revision_locked();
         }
         if (pack_order_owner_mod_ == core::resource_key(mod_id)) {
             pack_order_owner_mod_.clear();
@@ -768,9 +811,22 @@ std::vector<std::string> LiveCatalogService::list_live_custom_pack_ids() const {
     return ids;
 }
 
+uint64_t LiveCatalogService::catalog_revision_locked() const {
+    uint64_t rev = revision_;
+    if (catalog_) {
+        rev = std::max(rev, catalog_->catalog_revision());
+    }
+    return rev;
+}
+
+uint64_t LiveCatalogService::bump_revision_locked() {
+    revision_ = catalog_revision_locked() + 1;
+    return revision_;
+}
+
 uint64_t LiveCatalogService::catalog_revision() const {
     std::lock_guard lock(data_mutex_);
-    return revision_;
+    return catalog_revision_locked();
 }
 
 bool LiveCatalogService::invalidate_caches(const CatalogInvalidation& scope, bool* out_refreshed_list) {

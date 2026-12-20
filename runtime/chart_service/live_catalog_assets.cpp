@@ -142,6 +142,14 @@ void LiveCatalogService::mount_song_vfs(const LiveSongSpec& spec) {
         vfs_->mount_file(owner, 300, "img/bg/1080/" + key + ".png", host_bg);
         vfs_->mount_file(owner, 300, base_vpath + fname, host_bg);
     }
+    if (!spec.bg_day_filename.empty()) {
+        vfs_->mount_file(owner, 300, base_vpath + spec.bg_day_filename,
+                         join_path(spec.directory, spec.bg_day_filename));
+    }
+    if (!spec.bg_night_filename.empty()) {
+        vfs_->mount_file(owner, 300, base_vpath + spec.bg_night_filename,
+                         join_path(spec.directory, spec.bg_night_filename));
+    }
 }
 
 void LiveCatalogService::unmount_song_vfs(std::string_view song_id) {
@@ -217,6 +225,11 @@ bool LiveCatalogService::handle_aff_path(void* song, uint32_t rating_class, std:
     std::lock_guard lock(data_mutex_);
     auto it = retained_songs_by_ptr_.find(song);
     if (it == retained_songs_by_ptr_.end() || !it->second) return false;
+    if (auto pinned = active_run_pinned_snapshot_locked(it->second->spec.song_id);
+        pinned && !pinned->aff_path.empty()) {
+        *out_path = pinned->aff_path;
+        return true;
+    }
     const auto& s = it->second->spec;
     *out_path = join_path(s.directory, resolve_aff_file_for_rc(s, static_cast<int32_t>(rating_class)));
     return !out_path->empty();
@@ -228,6 +241,13 @@ bool LiveCatalogService::handle_jacket_path(void* song, uint32_t rating_class,
     std::lock_guard lock(data_mutex_);
     auto it = retained_songs_by_ptr_.find(song);
     if (it == retained_songs_by_ptr_.end() || !it->second) return false;
+    if (auto pinned = active_run_pinned_snapshot_locked(it->second->spec.song_id)) {
+        const std::string& p = small_img ? pinned->small_jacket_path : pinned->jacket_path;
+        if (!p.empty()) {
+            *out_path = p;
+            return true;
+        }
+    }
     const auto& s = it->second->spec;
     *out_path = join_path(s.directory, resolve_jacket_file_for_rc(s, static_cast<int32_t>(rating_class), small_img));
     return !out_path->empty();
@@ -239,6 +259,13 @@ bool LiveCatalogService::handle_audio_path(void* song, uint32_t rating_class,
     std::lock_guard lock(data_mutex_);
     auto it = retained_songs_by_ptr_.find(song);
     if (it == retained_songs_by_ptr_.end() || !it->second) return false;
+    if (auto pinned = active_run_pinned_snapshot_locked(it->second->spec.song_id)) {
+        const std::string& p = preview ? pinned->preview_audio_path : pinned->audio_path;
+        if (!p.empty()) {
+            *out_path = p;
+            return true;
+        }
+    }
     const auto& s = it->second->spec;
     *out_path = join_path(s.directory, resolve_audio_file_for_rc(s, static_cast<int32_t>(rating_class), preview));
     return !out_path->empty();

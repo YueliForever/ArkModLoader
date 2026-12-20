@@ -124,6 +124,18 @@ extern "C" bool ark_test_cpp_sdk_audio_timing_raii(const ArkHostAPI*,
                                                    const ArkModContext*,
                                                    int*);
 extern "C" bool ark_test_cpp_sdk_absent_tables(const ArkHostAPI*, const ArkModContext*);
+extern "C" bool ark_test_c_live_catalog_contract(const ArkHostAPI*,
+                                                 const char*,
+                                                 const char*,
+                                                 const char*,
+                                                 const char*,
+                                                 int*);
+extern "C" bool ark_test_cpp_sdk_live_catalog_raii(const ArkHostAPI*,
+                                                   const ArkModContext*,
+                                                   const char*,
+                                                   const char*,
+                                                   int*);
+extern "C" bool ark_test_cpp_sdk_absent_live_catalog(const ArkHostAPI*, const ArkModContext*);
 
 namespace ark::tests {
 
@@ -717,8 +729,11 @@ void test_c_abi_v1_freeze_and_layout_locks() {
     if (auto* lc = host.module_registry().service<LiveCatalogService>()) {
         ARK_CHECK(lc->export_to_mod_bus(host.loader()->mod_bus()));
         ARK_CHECK(api.import_mod_api(ARK_LIVE_CATALOG_API_MOD_ID, ARK_LIVE_CATALOG_API_NAME,
+                                     0x00010002u, &exp));
+        ARK_CHECK(exp.api_version == ARK_LIVE_CATALOG_API_VERSION && exp.struct_size == sizeof(ArkLiveCatalogAPI));
+        ARK_CHECK(api.import_mod_api(ARK_LIVE_CATALOG_API_MOD_ID, ARK_LIVE_CATALOG_API_NAME,
                                      ARK_LIVE_CATALOG_API_VERSION, &exp));
-        ARK_CHECK(exp.api_version == 0x00010002u && exp.struct_size == sizeof(ArkLiveCatalogAPI));
+        ARK_CHECK(exp.api_version == ARK_LIVE_CATALOG_API_VERSION && exp.struct_size == sizeof(ArkLiveCatalogAPI));
     }
 
     const auto loaded_mods = host.hot_reload()->list_mods();
@@ -2491,7 +2506,62 @@ void test_a11_standalone_c11_and_cpp20_audio_timing_consumers() {
     host.shutdown();
 }
 
+void test_a12_standalone_c11_and_cpp20_live_catalog_consumers() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+
+    files::ScopedTempDir tmp("a12_c11_cpp20_live_catalog");
+    RuntimeHost host;
+    const auto sum = host.start(make_test_runtime_config(tmp.path()));
+    ARK_CHECK(sum.error.empty() && host.is_started());
+    host.main_thread()->bind_current_thread_as_main();
+
+    auto* loader = host.loader();
+    ARK_CHECK(loader != nullptr);
+    host.module_registry().notify_sandbox_changed(ARK_SANDBOX_OFFLINE);
+    loader->set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+
+    // Prepare song assets on disk so verify_assets preflight passes cleanly
+    const fs::path song_dir = tmp.path() / "c11_song";
+    fs::create_directories(song_dir);
+    files::write_text_file(song_dir / "2.aff", "AudioOffset:0\n-\ntiming(0,150.00,4.00);\n");
+    files::write_text_file(song_dir / "base.ogg", "OggS-c11-audio");
+    files::write_text_file(song_dir / "base.jpg", "\xFF\xD8\xFF\xE0-c11-jacket");
+
+    const ArkHostAPI& raw_api = loader->host_api();
+    const auto* owner_ctx = loader->issue_test_mod_context("demo.a12.owner", ARK_CAP_NONE);
+    ARK_CHECK(owner_ctx != nullptr);
+
+    int c_stage = -1;
+    const bool c_ok = ark_test_c_live_catalog_contract(
+        &raw_api, "demo.a12.owner", "c11_song", "c11_pack", song_dir.string().c_str(), &c_stage);
+    if (!c_ok) std::cerr << "ark_test_c_live_catalog_contract failed at stage " << c_stage << '\n';
+    ARK_CHECK(c_ok && c_stage == 0);
+
+    int cpp_stage = -1;
+    const bool cpp_ok = ark_test_cpp_sdk_live_catalog_raii(
+        &raw_api, owner_ctx, "demo.a12.owner", "c11_song", &cpp_stage);
+    if (!cpp_ok) std::cerr << "ark_test_cpp_sdk_live_catalog_raii failed at stage " << cpp_stage << '\n';
+    ARK_CHECK(cpp_ok && cpp_stage == 0);
+
+    // Provider withdrawal & re-export safety
+    auto& bus = loader->mod_bus();
+    ArkModApiExport orig_cat{};
+    ARK_CHECK(bus.import_native_api(ARK_LIVE_CATALOG_API_MOD_ID, ARK_LIVE_CATALOG_API_NAME,
+                                    ARK_LIVE_CATALOG_API_VERSION, &orig_cat));
+    bus.unexport_native_api(ARK_LIVE_CATALOG_API_MOD_ID, ARK_LIVE_CATALOG_API_NAME);
+    ARK_CHECK(ark_test_cpp_sdk_absent_live_catalog(&raw_api, owner_ctx));
+    ARK_CHECK(bus.export_native_api(ARK_LIVE_CATALOG_API_MOD_ID, ARK_LIVE_CATALOG_API_NAME,
+                                    orig_cat.api_version, orig_cat.api_table, orig_cat.struct_size));
+    ARK_CHECK(ark_test_cpp_sdk_live_catalog_raii(
+        &raw_api, owner_ctx, "demo.a12.owner", "c11_song", &cpp_stage) && cpp_stage == 0);
+
+    loader->revoke_mod_context(owner_ctx);
+    host.shutdown();
+}
+
 ARK_REGISTER_TEST(sdk_contracts, test_a11_standalone_c11_and_cpp20_audio_timing_consumers);
+ARK_REGISTER_TEST(sdk_contracts, test_a12_standalone_c11_and_cpp20_live_catalog_consumers);
 ARK_REGISTER_TEST(sdk_contracts, test_domain_api_withdrawal_preserves_replacement);
 ARK_REGISTER_TEST(sdk_contracts, test_lean_core_and_modbus_c_abi);
 ARK_REGISTER_TEST(sdk_contracts, test_declarative_bindings_and_module_self_registration);

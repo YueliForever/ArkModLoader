@@ -24,6 +24,7 @@ public:
         }
         ctx.publish->provide_service(platform_bridge_.get());
         ctx.publish->provide_port<IPlatformInputPort>(platform_bridge_.get());
+        ctx.publish->provide_port<IPlatformAssetStorePort>(platform_bridge_.get());
         if (ctx.events) {
             subs_.subscribe_raw<FrameTickEvent>(
                 *ctx.events,

@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "audio_service/audio_port.hpp"
+#include "chart_service/live_catalog_port.hpp"
 #include "sandbox_service/isolation_port.hpp"
 #include "ark/core/shadow_vtable_manager.hpp"
 
@@ -32,7 +33,59 @@ GameplayContext::GameplayContext(IUiBridgePort* cocos_bridge,
 }
 
 GameplayContext::~GameplayContext() {
+    uint64_t pin_to_release = 0;
+    {
+        std::lock_guard lock(mutex_);
+        pin_to_release = std::exchange(run_.snapshot_pin_handle, 0);
+    }
+    if (pin_to_release && live_catalog_) {
+        (void)live_catalog_->release_song_snapshot(pin_to_release);
+    }
     if (pending_sandbox_) cancel_launch_options_locked(pending_sandbox_->token);
+}
+
+void GameplayContext::ensure_run_snapshot_pinned(std::string_view song_id,
+                                                 int32_t difficulty,
+                                                 uint64_t generation) {
+    if (!live_catalog_ || song_id.empty()) return;
+    uint64_t existing_pin = 0;
+    uint64_t run_id = 0;
+    uint64_t chart_rev = 0;
+    {
+        std::lock_guard lock(mutex_);
+        if (!active_scene_ || scene_generation_ != generation) return;
+        existing_pin = run_.snapshot_pin_handle;
+        run_id = run_.run_id ? run_.run_id : generation;
+        chart_rev = chart_revision_;
+    }
+    if (existing_pin != 0) return;
+
+    SongSnapshotPinRequest req;
+    req.owner_mod_id = "ark:gameplay";
+    req.song_id = std::string(song_id);
+    req.difficulty = difficulty >= 0 ? difficulty : 2;
+    req.run_id = run_id;
+    req.scene_generation = generation;
+    req.chart_revision = chart_rev;
+
+    ResolvedSongSnapshot snap;
+    const uint64_t pin_handle = live_catalog_->pin_song_snapshot(req, &snap);
+    if (pin_handle == 0) return;
+
+    bool stale = false;
+    {
+        std::lock_guard lock(mutex_);
+        if (!active_scene_ || scene_generation_ != generation || run_.snapshot_pin_handle != 0) {
+            stale = true;
+        } else {
+            run_.snapshot_pin_handle = pin_handle;
+            run_.catalog_revision = snap.catalog_revision;
+            run_.asset_revision = snap.asset_revision;
+        }
+    }
+    if (stale) {
+        (void)live_catalog_->release_song_snapshot(pin_handle);
+    }
 }
 
 void GameplayContext::set_sandbox_mode(ArkSandboxMode mode) {
@@ -103,6 +156,7 @@ void GameplayContext::attach_game_scene(void* game_scene, std::string_view song_
     }
     if (capabilities_ && game_scene) capabilities_->scene_changed(generation, true);
     if (isolator_ && game_scene) isolator_->begin_gameplay_session(song_id, game_scene);
+    if (game_scene && !song_id.empty()) ensure_run_snapshot_pinned(song_id, difficulty, generation);
     if (audio_) audio_->forget_song();
     if (game_scene) track_chart_notes(game_scene);
 }
@@ -110,6 +164,7 @@ void GameplayContext::attach_game_scene(void* game_scene, std::string_view song_
 void GameplayContext::detach_game_scene(void* game_scene) {
     void* detached = nullptr;
     uint64_t generation = 0;
+    uint64_t pin_to_release = 0;
     std::vector<TrackLane> retired_lanes;
     std::vector<TrackMesh3D> retired_meshes_3d;
     {
@@ -121,6 +176,7 @@ void GameplayContext::detach_game_scene(void* game_scene) {
                 run_.offline = sandbox_mode() == ARK_SANDBOX_OFFLINE;
                 if (isolator_) run_.not_saved_latched |= isolator_->should_force_result_not_saved({}, active_scene_);
                 run_.phase = RunPhase::Exited;
+                pin_to_release = std::exchange(run_.snapshot_pin_handle, 0);
             }
             detached = active_scene_;
             generation = scene_generation_;
@@ -194,6 +250,9 @@ void GameplayContext::detach_game_scene(void* game_scene) {
         if (telemetry_) telemetry_->set_finish_suppressed(detached, false);
         clear_gauge_override();
         if (isolator_) isolator_->end_gameplay_session(detached);
+    }
+    if (pin_to_release && live_catalog_) {
+        (void)live_catalog_->release_song_snapshot(pin_to_release);
     }
 }
 
@@ -290,6 +349,9 @@ void GameplayContext::refresh_run_facts() {
         if (run_.phase == RunPhase::Entered && !chart_identity_.song_id.empty() && chart_identity_.difficulty >= 0)
             run_.phase = RunPhase::Playing;
         run_.offline = sandbox_mode() == ARK_SANDBOX_OFFLINE;
+    }
+    if (!discovered.empty()) {
+        ensure_run_snapshot_pinned(discovered, chart_identity_.difficulty, generation);
     }
     if (!isolator_) return;
     if (!discovered.empty()) isolator_->begin_gameplay_session(discovered, scene);

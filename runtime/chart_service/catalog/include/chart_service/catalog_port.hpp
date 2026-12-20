@@ -142,6 +142,9 @@ public:
                                     std::string_view /*custom_category*/ = {}) {}
     virtual void remove_live_record(CatalogRecordKind /*kind*/, std::string_view /*id*/) {}
     virtual void clear_live_records() {}
+    virtual void begin_live_batch() {}
+    virtual void end_live_batch(uint64_t /*synced_revision*/ = 0) {}
+    virtual void sync_catalog_revision(uint64_t /*revision*/) {}
     virtual void set_live_bg_override(std::string_view /*song_id*/,
                                       std::string_view /*base_bg_key*/,
                                       std::unordered_map<int32_t, std::string> /*diff_bg_keys*/ = {}) {}

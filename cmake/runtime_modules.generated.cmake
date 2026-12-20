@@ -354,10 +354,11 @@ function(ark_define_kernel_modules)
             runtime/chart_service/live_catalog_assets.cpp
             runtime/chart_service/live_catalog_packs.cpp
             runtime/chart_service/live_catalog_songs.cpp
+            runtime/chart_service/live_catalog_publish.cpp
             runtime/chart_service/live_catalog_transactions.cpp
             runtime/chart_service/live_catalog_module.cpp
         PUBLIC_DEPENDS catalog
-        DEPENDS isolation scene_lifecycle
+        DEPENDS isolation scene_lifecycle platform_bridge
         PUBLIC_LINKS ark_arcaea_bindings
         EXTRA_LINKS ark_data
     )
@@ -389,7 +390,7 @@ function(ark_define_kernel_modules)
             runtime/gameplay_service/gameplay_c_abi_bridge.cpp
             runtime/gameplay_service/gameplay_module.cpp
         PUBLIC_DEPENDS catalog note_pipeline telemetry ui_bridge
-        DEPENDS audio isolation vfs chart_pipeline scene_lifecycle timing touch
+        DEPENDS audio isolation live_catalog vfs chart_pipeline scene_lifecycle timing touch
         PUBLIC_LINKS ark_arcaea_bindings
     )
 
@@ -425,7 +426,7 @@ function(ark_define_kernel_modules)
             runtime/song_select_service/song_launch.cpp
             runtime/song_select_service/song_select_module.cpp
         PUBLIC_DEPENDS catalog storage
-        DEPENDS gameplay isolation registry ui_bridge
+        DEPENDS gameplay isolation live_catalog registry ui_bridge
         EXTRA_LINKS ark_arcaea_bindings
     )
 

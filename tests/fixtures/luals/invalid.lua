@@ -35,3 +35,17 @@ local wf = ark.audio.get_waveform_status(1)
 print(wf.state) -- expect need-check-nil
 local plan_r, extra_r = (ark.game.apply_playback({ action = "apply" })) -- expect unbalanced-assignments
 print(plan_r, extra_r)
+ark.catalog.resolve_song(123) -- expect param-type-mismatch
+local res_song = ark.catalog.resolve_song("demo")
+print(res_song.audio_path) -- expect need-check-nil
+ark.catalog.publish_batch("not_a_list") -- expect param-type-mismatch
+ark.catalog.publish_status("bad_id") -- expect param-type-mismatch
+local pub_st = ark.catalog.publish_status(1)
+print(pub_st.stage) -- expect need-check-nil
+ark.catalog.on_revision_changed(99) -- expect param-type-mismatch
+ark.catalog.pin_song(42) -- expect param-type-mismatch
+ark.catalog.reclaim_retired(1) -- expect redundant-parameter
+ark.catalog.delete_song(true) -- expect param-type-mismatch
+ark.catalog.validate_changes("bad") -- expect param-type-mismatch
+ark.vfs.resolve_host_path(123) -- expect param-type-mismatch
+ark.platform.store_delete(123, "id") -- expect param-type-mismatch

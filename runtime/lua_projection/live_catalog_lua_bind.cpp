@@ -828,6 +828,383 @@ int lua_catalog_get_difficulty_unlocks(lua_State* L) {
     return 1;
 }
 
+namespace {
+
+const char* origin_name(CatalogSongOrigin o) noexcept {
+    switch (o) {
+        case CatalogSongOrigin::Official: return "official";
+        case CatalogSongOrigin::Custom: return "custom";
+        default: return "unknown";
+    }
+}
+
+const char* native_apply_state_name(CatalogNativeApplyState s) noexcept {
+    switch (s) {
+        case CatalogNativeApplyState::Pending: return "pending";
+        case CatalogNativeApplyState::Applied: return "applied";
+        case CatalogNativeApplyState::Failed: return "failed";
+        default: return "not_applicable";
+    }
+}
+
+const char* publish_stage_name(CatalogPublishStage s) noexcept {
+    switch (s) {
+        case CatalogPublishStage::Parsed: return "parsed";
+        case CatalogPublishStage::PreflightFailed: return "preflight_failed";
+        case CatalogPublishStage::Staged: return "staged";
+        case CatalogPublishStage::Committed: return "committed";
+        case CatalogPublishStage::NativePending: return "native_pending";
+        case CatalogPublishStage::NativeApplied: return "native_applied";
+        case CatalogPublishStage::NativeFailed: return "native_failed";
+        case CatalogPublishStage::RolledBack: return "rolled_back";
+        default: return "none";
+    }
+}
+
+const char* asset_status_name(CatalogAssetSupportStatus s) noexcept {
+    switch (s) {
+        case CatalogAssetSupportStatus::Supported: return "supported";
+        case CatalogAssetSupportStatus::OptionalMissing: return "optional_missing";
+        case CatalogAssetSupportStatus::OptionalIgnored: return "optional_ignored";
+        case CatalogAssetSupportStatus::RequiredMissing: return "required_missing";
+        case CatalogAssetSupportStatus::UnsupportedFormat: return "unsupported_format";
+        default: return "supported";
+    }
+}
+
+void push_str_kv(lua_State* L, const char* k, const std::string& v) {
+    lua_pushlstring(L, v.data(), v.size());
+    lua_setfield(L, -2, k);
+}
+
+void push_assets_array(lua_State* L, const std::vector<CatalogAssetEntry>& assets) {
+    lua_createtable(L, static_cast<int>(assets.size()), 0);
+    for (size_t i = 0; i < assets.size(); ++i) {
+        const auto& a = assets[i];
+        lua_createtable(L, 0, 9);
+        push_str_kv(L, "purpose", a.purpose);
+        lua_pushinteger(L, a.difficulty); lua_setfield(L, -2, "difficulty");
+        push_str_kv(L, "relative_path", a.relative_path);
+        push_str_kv(L, "host_path", a.host_path);
+        push_str_kv(L, "vfs_path", a.vfs_path);
+        push_str_kv(L, "digest", a.digest);
+        lua_pushboolean(L, a.required ? 1 : 0); lua_setfield(L, -2, "required");
+        lua_pushstring(L, asset_status_name(a.status)); lua_setfield(L, -2, "status");
+        if (!a.detail.empty()) push_str_kv(L, "detail", a.detail);
+        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+    }
+}
+
+void push_resolved_song(lua_State* L, const ResolvedSongSnapshot& snap) {
+    lua_createtable(L, 0, 32);
+    lua_pushboolean(L, snap.found ? 1 : 0); lua_setfield(L, -2, "found");
+    lua_pushstring(L, origin_name(snap.origin)); lua_setfield(L, -2, "origin");
+    push_str_kv(L, "song_id", snap.song_id);
+    push_str_kv(L, "provider_mod_id", snap.provider_mod_id);
+    push_str_kv(L, "pack_id", snap.pack_id);
+    lua_pushinteger(L, static_cast<lua_Integer>(snap.catalog_revision)); lua_setfield(L, -2, "catalog_revision");
+    push_str_kv(L, "asset_revision", snap.asset_revision);
+    lua_pushinteger(L, static_cast<lua_Integer>(snap.asset_epoch)); lua_setfield(L, -2, "asset_epoch");
+    push_str_kv(L, "content_digest", snap.content_digest);
+    lua_pushstring(L, native_apply_state_name(snap.native_state)); lua_setfield(L, -2, "native_state");
+    push_str_kv(L, "native_diagnostic", snap.native_diagnostic);
+    lua_pushboolean(L, snap.playable ? 1 : 0); lua_setfield(L, -2, "playable");
+    lua_pushboolean(L, snap.deactivated ? 1 : 0); lua_setfield(L, -2, "deactivated");
+    lua_pushinteger(L, static_cast<lua_Integer>(snap.pinned_count)); lua_setfield(L, -2, "pinned_count");
+    lua_pushinteger(L, snap.difficulty); lua_setfield(L, -2, "difficulty");
+    lua_pushinteger(L, snap.rating_class); lua_setfield(L, -2, "rating_class");
+    lua_pushinteger(L, static_cast<lua_Integer>(snap.declared_class_mask)); lua_setfield(L, -2, "declared_class_mask");
+    push_str_kv(L, "directory", snap.directory);
+    push_str_kv(L, "aff_path", snap.aff_path);
+    push_str_kv(L, "aff_vfs_path", snap.aff_vfs_path);
+    push_str_kv(L, "audio_path", snap.audio_path);
+    push_str_kv(L, "audio_vfs_path", snap.audio_vfs_path);
+    push_str_kv(L, "preview_audio_path", snap.preview_audio_path);
+    push_str_kv(L, "preview_audio_vfs_path", snap.preview_audio_vfs_path);
+    push_str_kv(L, "jacket_path", snap.jacket_path);
+    push_str_kv(L, "jacket_vfs_path", snap.jacket_vfs_path);
+    push_str_kv(L, "small_jacket_path", snap.small_jacket_path);
+    push_str_kv(L, "small_jacket_vfs_path", snap.small_jacket_vfs_path);
+    push_str_kv(L, "background_path", snap.background_path);
+    push_str_kv(L, "background_vfs_path", snap.background_vfs_path);
+    push_str_kv(L, "bg_day_path", snap.bg_day_path);
+    push_str_kv(L, "bg_night_path", snap.bg_night_path);
+    push_assets_array(L, snap.assets);
+    lua_setfield(L, -2, "assets");
+}
+
+void push_publish_receipt(lua_State* L, const CatalogPublishReceipt& rec) {
+    lua_createtable(L, 0, 18);
+    lua_pushinteger(L, static_cast<lua_Integer>(rec.receipt_id)); lua_setfield(L, -2, "receipt_id");
+    push_str_kv(L, "owner_mod_id", rec.owner_mod_id);
+    lua_pushboolean(L, rec.atomic_batch ? 1 : 0); lua_setfield(L, -2, "atomic_batch");
+    lua_pushboolean(L, rec.ok ? 1 : 0); lua_setfield(L, -2, "ok");
+    lua_pushinteger(L, static_cast<lua_Integer>(rec.previous_catalog_revision));
+    lua_setfield(L, -2, "previous_catalog_revision");
+    lua_pushinteger(L, static_cast<lua_Integer>(rec.catalog_revision));
+    lua_setfield(L, -2, "catalog_revision");
+    lua_pushstring(L, publish_stage_name(rec.stage)); lua_setfield(L, -2, "stage");
+    lua_pushstring(L, native_apply_state_name(rec.native_state)); lua_setfield(L, -2, "native_state");
+    lua_pushboolean(L, rec.playable ? 1 : 0); lua_setfield(L, -2, "playable");
+    lua_pushinteger(L, static_cast<lua_Integer>(rec.committed_count)); lua_setfield(L, -2, "committed_count");
+    lua_pushinteger(L, static_cast<lua_Integer>(rec.idempotent_count)); lua_setfield(L, -2, "idempotent_count");
+    lua_pushinteger(L, static_cast<lua_Integer>(rec.failed_count)); lua_setfield(L, -2, "failed_count");
+    lua_pushinteger(L, static_cast<lua_Integer>(rec.native_pending_count)); lua_setfield(L, -2, "native_pending_count");
+    lua_pushinteger(L, static_cast<lua_Integer>(rec.native_applied_count)); lua_setfield(L, -2, "native_applied_count");
+    lua_pushinteger(L, static_cast<lua_Integer>(rec.native_failed_count)); lua_setfield(L, -2, "native_failed_count");
+    push_str_kv(L, "diagnostic_code", rec.diagnostic_code);
+    if (!rec.error.empty()) push_str_kv(L, "error", rec.error);
+
+    lua_createtable(L, static_cast<int>(rec.items.size()), 0);
+    for (size_t i = 0; i < rec.items.size(); ++i) {
+        const auto& it = rec.items[i];
+        lua_createtable(L, 0, 14);
+        push_str_kv(L, "song_id", it.song_id);
+        push_str_kv(L, "provider_mod_id", it.provider_mod_id);
+        push_str_kv(L, "asset_revision", it.asset_revision);
+        push_str_kv(L, "content_digest", it.content_digest);
+        lua_pushinteger(L, static_cast<lua_Integer>(it.catalog_revision)); lua_setfield(L, -2, "catalog_revision");
+        lua_pushstring(L, publish_stage_name(it.stage)); lua_setfield(L, -2, "stage");
+        lua_pushstring(L, native_apply_state_name(it.native_state)); lua_setfield(L, -2, "native_state");
+        lua_pushboolean(L, it.committed ? 1 : 0); lua_setfield(L, -2, "committed");
+        lua_pushboolean(L, it.idempotent_reuse ? 1 : 0); lua_setfield(L, -2, "idempotent_reuse");
+        lua_pushboolean(L, it.rejected ? 1 : 0); lua_setfield(L, -2, "rejected");
+        lua_pushboolean(L, it.playable ? 1 : 0); lua_setfield(L, -2, "playable");
+        push_str_kv(L, "diagnostic_code", it.diagnostic_code);
+        if (!it.error.empty()) push_str_kv(L, "error", it.error);
+        push_assets_array(L, it.assets);
+        lua_setfield(L, -2, "assets");
+        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+    }
+    lua_setfield(L, -2, "items");
+}
+
+void push_revision_event(lua_State* L, const CatalogInvalidation& inv) {
+    lua_createtable(L, 0, 8);
+    lua_pushinteger(L, static_cast<lua_Integer>(inv.revision)); lua_setfield(L, -2, "revision");
+    lua_bind::push_string_list(L, inv.song_ids); lua_setfield(L, -2, "song_ids");
+    lua_bind::push_string_list(L, inv.pack_ids); lua_setfield(L, -2, "pack_ids");
+    lua_createtable(L, 0, static_cast<int>(inv.song_asset_revisions.size()));
+    for (const auto& [sid, rev] : inv.song_asset_revisions) {
+        lua_pushlstring(L, rev.data(), rev.size());
+        lua_setfield(L, -2, sid.c_str());
+    }
+    lua_setfield(L, -2, "song_asset_revisions");
+    lua_pushboolean(L, inv.metadata ? 1 : 0); lua_setfield(L, -2, "metadata");
+    lua_pushboolean(L, inv.covers ? 1 : 0); lua_setfield(L, -2, "covers");
+    lua_pushboolean(L, inv.assets ? 1 : 0); lua_setfield(L, -2, "assets");
+    lua_pushboolean(L, inv.song_select ? 1 : 0); lua_setfield(L, -2, "song_select");
+}
+
+} // namespace
+
+int lua_catalog_resolve_song(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* live = live_catalog_ports(host).live_catalog_service;
+    if (!live) {
+        lua_pushnil(L);
+        return 1;
+    }
+    LogicalSongRef ref;
+    if (lua_type(L, 1) == LUA_TSTRING) {
+        ref.song_id = std::string(lua_bind::arg_sv(L, 1));
+        if (lua_isinteger(L, 2)) ref.difficulty = static_cast<int32_t>(lua_tointeger(L, 2));
+    } else if (lua_istable(L, 1)) {
+        ref.song_id = opt_string_field(L, 1, "song_id").value_or("");
+        if (auto p = opt_string_field(L, 1, "provider_mod_id")) ref.provider_mod_id = std::move(*p);
+        else if (auto p2 = opt_string_field(L, 1, "provider")) ref.provider_mod_id = std::move(*p2);
+        if (auto r = opt_string_field(L, 1, "asset_revision")) ref.asset_revision = std::move(*r);
+        lua_getfield(L, 1, "difficulty");
+        if (lua_isinteger(L, -1)) ref.difficulty = static_cast<int32_t>(lua_tointeger(L, -1));
+        lua_pop(L, 1);
+        if (lua_isinteger(L, 2)) ref.difficulty = static_cast<int32_t>(lua_tointeger(L, 2));
+    } else {
+        lua_pushnil(L);
+        return 1;
+    }
+    const auto snap = live->resolve_song_ref(ref);
+    if (!snap.found) {
+        lua_pushnil(L);
+        return 1;
+    }
+    push_resolved_song(L, snap);
+    return 1;
+}
+
+int lua_catalog_publish_batch(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    auto* host = lua_bind::get_host(L);
+    auto* live = live_catalog_ports(host).live_catalog_service;
+    const std::string owner = lua_bind::caller_mod_id(L);
+    if (!live) {
+        CatalogPublishReceipt rec;
+        rec.owner_mod_id = owner;
+        rec.diagnostic_code = "unavailable";
+        rec.error = "live_catalog unavailable";
+        push_publish_receipt(L, rec);
+        return 1;
+    }
+
+    CatalogPublishOptions opts;
+    if (lua_istable(L, 2)) {
+        lua_getfield(L, 2, "atomic");
+        if (lua_isboolean(L, -1)) opts.atomic_batch = (lua_toboolean(L, -1) != 0);
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "verify_assets");
+        if (lua_isboolean(L, -1)) opts.verify_assets = (lua_toboolean(L, -1) != 0);
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "stage_files");
+        if (lua_isboolean(L, -1)) opts.stage_files = (lua_toboolean(L, -1) != 0);
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "expected_catalog_revision");
+        if (lua_isinteger(L, -1)) {
+            opts.expected_catalog_revision = static_cast<uint64_t>(std::max<lua_Integer>(0, lua_tointeger(L, -1)));
+        }
+        lua_pop(L, 1);
+    }
+
+    std::vector<LiveSongSpec> specs;
+    const lua_Integer n = static_cast<lua_Integer>(lua_rawlen(L, 1));
+    specs.reserve(static_cast<size_t>(std::max<lua_Integer>(0, n)));
+    for (lua_Integer i = 1; i <= n; ++i) {
+        lua_rawgeti(L, 1, i);
+        if (lua_istable(L, -1)) {
+            const int idx = lua_gettop(L);
+            LiveSongSpec spec = decode_live_song_spec_ext(L, idx, owner);
+            if (spec.song_json.empty()) {
+                std::string jerr;
+                if (auto sj = opt_json_string_or_table(L, idx, "song_json", "json", jerr)) {
+                    spec.song_json = std::move(*sj);
+                }
+            }
+            specs.push_back(std::move(spec));
+        }
+        lua_pop(L, 1);
+    }
+    push_publish_receipt(L, live->publish_songs_batch(owner, specs, opts));
+    return 1;
+}
+
+int lua_catalog_publish_status(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* live = live_catalog_ports(host).live_catalog_service;
+    const uint64_t id = static_cast<uint64_t>(std::max<lua_Integer>(0, luaL_checkinteger(L, 1)));
+    if (!live || id == 0) {
+        lua_pushnil(L);
+        return 1;
+    }
+    const auto rec = live->get_publish_receipt(id);
+    if (!rec) {
+        lua_pushnil(L);
+        return 1;
+    }
+    push_publish_receipt(L, *rec);
+    return 1;
+}
+
+int lua_catalog_on_revision_changed(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TFUNCTION);
+    auto* host = lua_bind::get_host(L);
+    auto* live = live_catalog_ports(host).live_catalog_service;
+    if (!host || !live) {
+        lua_pushinteger(L, 0);
+        return 1;
+    }
+    const std::string owner = lua_bind::caller_mod_id(L);
+    auto cb_ref = lua_bind::retain_lua_ref(L, host, 1);
+    const uint64_t handle = live->on_revision_changed(
+        owner,
+        [host, cb_ref = std::move(cb_ref), owner](const CatalogInvalidation& inv) {
+            lua_bind::invoke_lua_callback(
+                host, cb_ref, owner, "catalog.on_revision_changed", 1,
+                [&](lua_State* vm_) { push_revision_event(vm_, inv); });
+        });
+    lua_pushinteger(L, static_cast<lua_Integer>(handle));
+    return 1;
+}
+
+int lua_catalog_off_revision_changed(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* live = live_catalog_ports(host).live_catalog_service;
+    const uint64_t h = static_cast<uint64_t>(std::max<lua_Integer>(0, luaL_checkinteger(L, 1)));
+    lua_pushboolean(L, (live && h != 0 && live->unregister_revision_changed(h)) ? 1 : 0);
+    return 1;
+}
+
+int lua_catalog_pin_song(lua_State* L) {
+    const auto song_id = lua_bind::arg_sv(L, 1);
+    const int32_t diff = lua_isinteger(L, 2) ? static_cast<int32_t>(lua_tointeger(L, 2)) : 2;
+    auto* host = lua_bind::get_host(L);
+    auto* live = live_catalog_ports(host).live_catalog_service;
+    if (!live || song_id.empty()) {
+        lua_pushnil(L);
+        return 1;
+    }
+    SongSnapshotPinRequest req;
+    req.owner_mod_id = lua_bind::caller_mod_id(L);
+    req.song_id = std::string(song_id);
+    req.difficulty = diff;
+    ResolvedSongSnapshot snap;
+    const uint64_t h = live->pin_song_snapshot(req, &snap);
+    if (h == 0) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushinteger(L, static_cast<lua_Integer>(h));
+    push_resolved_song(L, snap);
+    return 2;
+}
+
+int lua_catalog_release_song_pin(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* live = live_catalog_ports(host).live_catalog_service;
+    const uint64_t h = static_cast<uint64_t>(std::max<lua_Integer>(0, luaL_checkinteger(L, 1)));
+    lua_pushboolean(L, (live && h != 0 && live->release_song_snapshot(h)) ? 1 : 0);
+    return 1;
+}
+
+int lua_catalog_reclaim_retired(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* live = live_catalog_ports(host).live_catalog_service;
+    CatalogReclaimReport rep;
+    if (live) rep = live->reclaim_retired_resources();
+    lua_createtable(L, 0, 6);
+    lua_pushinteger(L, static_cast<lua_Integer>(rep.reclaimed_snapshots)); lua_setfield(L, -2, "reclaimed_snapshots");
+    lua_pushinteger(L, static_cast<lua_Integer>(rep.reclaimed_dirs)); lua_setfield(L, -2, "reclaimed_dirs");
+    lua_pushinteger(L, static_cast<lua_Integer>(rep.reclaimed_index_buffers)); lua_setfield(L, -2, "reclaimed_index_buffers");
+    lua_pushinteger(L, static_cast<lua_Integer>(rep.deferred_pinned_snapshots)); lua_setfield(L, -2, "deferred_pinned_snapshots");
+    lua_pushinteger(L, static_cast<lua_Integer>(rep.reclaimed_index_bytes)); lua_setfield(L, -2, "reclaimed_index_bytes");
+    lua_pushinteger(L, static_cast<lua_Integer>(rep.remaining_retired_index_bytes)); lua_setfield(L, -2, "remaining_retired_index_bytes");
+    return 1;
+}
+
+int lua_catalog_delete_song(lua_State* L) {
+    const auto song_id = lua_bind::arg_sv(L, 1);
+    auto* host = lua_bind::get_host(L);
+    auto* live = live_catalog_ports(host).live_catalog_service;
+    if (!live) {
+        lua_pushboolean(L, 0);
+        lua_pushliteral(L, "live_catalog unavailable");
+        return 2;
+    }
+    bool delete_assets = false;
+    std::string confined_root;
+    if (lua_istable(L, 2)) {
+        lua_getfield(L, 2, "delete_assets");
+        if (lua_isboolean(L, -1)) delete_assets = (lua_toboolean(L, -1) != 0);
+        lua_pop(L, 1);
+        if (auto r = opt_string_field(L, 2, "confined_root")) confined_root = std::move(*r);
+    }
+    std::string err;
+    const bool ok = live->delete_song(lua_bind::caller_mod_id(L), song_id, delete_assets, confined_root, &err);
+    lua_pushboolean(L, ok ? 1 : 0);
+    if (!ok) {
+        lua_pushlstring(L, err.data(), err.size());
+        return 2;
+    }
+    return 1;
+}
+
 #include "generated/idl_live_catalog_lua_bind.generated.hpp"
 
 namespace lua_bind {

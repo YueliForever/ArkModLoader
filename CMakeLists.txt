@@ -707,6 +707,7 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
         tests/test_audio.cpp
         tests/test_catalog.cpp
         tests/test_parser_extensions.cpp
+        tests/test_a12_catalog_consistency.cpp
     )
     if(WIN32)
         target_link_libraries(ark_test_audio_catalog PRIVATE winsqlite3)

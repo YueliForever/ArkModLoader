@@ -7,6 +7,7 @@
 #include "ark/core/core_facets.hpp"
 #include "audio_service/audio_port.hpp"
 #include "chart_pipeline/chart_pipeline_port.hpp"
+#include "chart_service/live_catalog_port.hpp"
 #include "gameplay_service/telemetry_port.hpp"
 #include "gameplay_service/timing_port.hpp"
 #include "host/runtime_module.hpp"
@@ -27,6 +28,7 @@ struct GameplayDeps {
     IAudioPort* audio = nullptr;
     IChartPipelinePort* chart_pipeline = nullptr;
     IGameplayTimingPort* gameplay_timing = nullptr;
+    ILiveCatalogPort* live_catalog = nullptr;
     INotePipelinePort* note_pipeline = nullptr;
     ITelemetryPort* telemetry = nullptr;
     ITouchRouterPort* touch_router = nullptr;
@@ -50,6 +52,7 @@ public:
         deps_.audio = services.get<IAudioPort>();
         deps_.chart_pipeline = services.get<IChartPipelinePort>();
         deps_.gameplay_timing = services.get<IGameplayTimingPort>();
+        deps_.live_catalog = services.get<ILiveCatalogPort>();
         deps_.note_pipeline = services.get<INotePipelinePort>();
         deps_.telemetry = services.get<ITelemetryPort>();
         deps_.touch_router = services.get<ITouchRouterPort>();
