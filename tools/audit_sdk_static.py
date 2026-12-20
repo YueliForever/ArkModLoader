@@ -918,11 +918,15 @@ def audit_domain_layering_and_di(errors: List[str]) -> None:
             fail(errors, f"{path.relative_to(ROOT).as_posix()} leaked runtime service global(s): {', '.join(leaked)}")
 
     allowed_slot_files = {
+        "runtime/audio_service/audio_c_abi.cpp",
+        "runtime/audio_service/include/audio_service/audio_c_abi.hpp",
         "runtime/c_abi_bridge/c_abi_bridge_module.cpp",
         "runtime/c_abi_bridge/include/c_abi_bridge/runtime_services_facade.hpp",
         "runtime/chart_service/live_catalog_hooks.cpp",
         "runtime/gameplay_service/gameplay_c_abi_bridge.cpp",
         "runtime/gameplay_service/gameplay/include/gameplay_service/gameplay_c_abi_bridge.hpp",
+        "runtime/gameplay_service/timing_c_abi.cpp",
+        "runtime/gameplay_service/timing/include/gameplay_service/timing_c_abi.hpp",
         "runtime/graphics_service/graphics_media_service.cpp",
         "runtime/graphics_service/include/graphics_service/graphics_media_service.hpp",
         "runtime/host/include/host/runtime_host.hpp",

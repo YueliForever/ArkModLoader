@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <string_view>
 
+#include "ark/core/activation.hpp"
 #include "ark_api.h"
 
 namespace ark::core {
@@ -44,6 +45,10 @@ public:
     virtual ~IModBusFacet() = default;
     [[nodiscard]] virtual ModBus& mod_bus() noexcept = 0;
     [[nodiscard]] virtual const ModBus& mod_bus() const noexcept = 0;
+    [[nodiscard]] virtual OwnerToken authenticate_context(const ArkModContext* ctx) const noexcept {
+        (void)ctx;
+        return {};
+    }
 };
 
 class ICodePatchFacet {

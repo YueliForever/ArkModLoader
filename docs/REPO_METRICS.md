@@ -11,11 +11,11 @@
 | Runtime kernel modules | **28** (0 in-process extensions) | `runtime/**/module.yaml` |
 | Declared narrow service ports | **31** | `runtime/**/module.yaml` |
 | Standalone C-ABI first-party extensions | **8** | `extensions/*/mod.json` |
-| SDK IDL domains | **30** | `sdk/idl/manifest.yaml` |
+| SDK IDL domains | **32** | `sdk/idl/manifest.yaml` |
 | Converged C-ABI version | **v2.2** (`ArkHostAPI`: **18** bootstrap methods) | `sdk/idl/manifest.yaml` / `sdk/c_api/abi_v2.0.lock.json` |
-| Public C-ABI headers / structs / enums | **28** / **139** / **21** | `sdk/c_api/*.h` |
+| Public C-ABI headers / structs / enums | **30** / **161** / **32** | `sdk/c_api/*.h` |
 | Unified IDL event catalog entries | **23** | `sdk/idl/*.yaml` |
-| Declarative Lua SDK namespaces / functions | **49** / **855** | `sdk/idl/*.yaml` |
+| Declarative Lua SDK namespaces / functions | **49** / **866** | `sdk/idl/*.yaml` |
 | Validated mod & extension manifests (`mod.json`) | **18** | `examples/`, `extensions/`, `mods_builtin/` |
 | Formal JSON Schemas (Draft 2020-12) | **5** | `schemas/*.schema.json` |
 | Non-proprietary binding fact snapshots | **5** | `bindings/profiles/*.facts.json` |
@@ -41,7 +41,7 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **330** across **24** suites
+- **Per-test CTest registrations**: **338** across **24** suites
 - **Python tooling tests (`tools/test_tools_suite.py`)**: **39**
 - **libFuzzer untrusted-input targets**: **7** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest, fuzz_wasm_module`)
 
@@ -49,22 +49,22 @@
 | :--- | :---: |
 | `UxLayoutSettings` | 5 |
 | `api_extensions` | 21 |
-| `audio_catalog` | 32 |
+| `audio_catalog` | 35 |
 | `backup_restore` | 8 |
 | `binding_profiles` | 17 |
 | `configuration` | 8 |
 | `core_hooks` | 17 |
-| `extensions` | 10 |
-| `gameplay_charts` | 17 |
+| `extensions` | 11 |
+| `gameplay_charts` | 19 |
 | `hook_contracts` | 3 |
 | `lifecycle` | 7 |
 | `mod_isolation` | 27 |
-| `mods_sandbox` | 31 |
+| `mods_sandbox` | 32 |
 | `ops_extensions` | 6 |
 | `package_trust` | 9 |
 | `runtime_contracts` | 42 |
 | `sdk_audit` | 8 |
-| `sdk_contracts` | 11 |
+| `sdk_contracts` | 12 |
 | `ui_ipc` | 14 |
 | `wasm_host` | 7 |
 | `webview` | 11 |

@@ -424,6 +424,7 @@ int lua_ark_root_index(lua_State* L) {
     const int id_ud = lua_upvalueindex(1);
     const int cache = lua_upvalueindex(2);
     const int tpl = lua_upvalueindex(3);
+    auto* env = static_cast<LuaSandboxEnv*>(lua_touserdata(L, lua_upvalueindex(4)));
 
     lua_pushvalue(L, 2);
     lua_rawget(L, cache);
@@ -431,6 +432,14 @@ int lua_ark_root_index(lua_State* L) {
         return 1;
     }
     lua_pop(L, 1);
+
+    if (env && lua_type(L, 2) == LUA_TSTRING) {
+        size_t klen = 0;
+        const char* kstr = lua_tolstring(L, 2, &klen);
+        if (kstr && klen > 0) {
+            env->materialize_top_key_locked(L, std::string_view(kstr, klen));
+        }
+    }
 
     lua_pushvalue(L, 2);
     lua_rawget(L, tpl);
@@ -451,6 +460,10 @@ int lua_ark_root_pairs(lua_State* L) {
     const int id_ud = lua_upvalueindex(1);
     const int cache = lua_upvalueindex(2);
     const int tpl = lua_upvalueindex(3);
+    auto* env = static_cast<LuaSandboxEnv*>(lua_touserdata(L, lua_upvalueindex(4)));
+    if (env) {
+        env->materialize_all_namespaces_locked(L);
+    }
 
     lua_pushnil(L);
     while (lua_next(L, tpl) != 0) {
@@ -473,7 +486,7 @@ int lua_ark_root_pairs(lua_State* L) {
     return 3;
 }
 
-int push_lazy_mod_ark_proxy(lua_State* L, int template_idx, int identity_ud_idx) {
+int push_lazy_mod_ark_proxy(lua_State* L, int template_idx, int identity_ud_idx, LuaSandboxEnv* env) {
     const int tpl = lua_absindex(L, template_idx);
     const int id_ud = lua_absindex(L, identity_ud_idx);
 
@@ -488,7 +501,8 @@ int push_lazy_mod_ark_proxy(lua_State* L, int template_idx, int identity_ud_idx)
     lua_pushvalue(L, id_ud);
     lua_pushvalue(L, cache);
     lua_pushvalue(L, tpl);
-    lua_pushcclosure(L, lua_ark_root_index, 3);
+    lua_pushlightuserdata(L, env);
+    lua_pushcclosure(L, lua_ark_root_index, 4);
     lua_setfield(L, -2, "__index");
 
     lua_pushcfunction(L, lua_readonly_newindex);
@@ -497,7 +511,8 @@ int push_lazy_mod_ark_proxy(lua_State* L, int template_idx, int identity_ud_idx)
     lua_pushvalue(L, id_ud);
     lua_pushvalue(L, cache);
     lua_pushvalue(L, tpl);
-    lua_pushcclosure(L, lua_ark_root_pairs, 3);
+    lua_pushlightuserdata(L, env);
+    lua_pushcclosure(L, lua_ark_root_pairs, 4);
     lua_setfield(L, -2, "__pairs");
 
     lua_pushstring(L, lua_bind::kReadOnlyProxyMetaTag);
@@ -506,6 +521,14 @@ int push_lazy_mod_ark_proxy(lua_State* L, int template_idx, int identity_ud_idx)
     lua_setmetatable(L, -2);
     lua_remove(L, cache);
     return cache_ref;
+}
+
+lua_State* main_thread_state(lua_State* L) {
+    if (!L) return nullptr;
+    lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_MAINTHREAD);
+    lua_State* main_L = lua_tothread(L, -1);
+    lua_pop(L, 1);
+    return main_L ? main_L : L;
 }
 
 } // namespace
@@ -519,16 +542,48 @@ int LuaSandboxEnv::lua_mod_identity_gc(lua_State* L) {
     return 0;
 }
 
+bool LuaSandboxEnv::has_top_level_namespace_locked(std::string_view key) const {
+    if (key.empty()) return false;
+    for (const auto& ns : registered_namespaces_) {
+        if (ns.path.empty()) continue;
+        const size_t dot = ns.path.find('.');
+        const std::string_view seg = (dot == std::string::npos)
+                                         ? std::string_view(ns.path)
+                                         : std::string_view(ns.path).substr(0, dot);
+        if (seg == key) return true;
+    }
+    return false;
+}
+
+void LuaSandboxEnv::run_custom_hooks_for_key_locked(lua_State* L, std::string_view key) {
+    const int template_ref = ark_template_ref(L);
+    if (template_ref == LUA_NOREF) return;
+    for (const auto& [hk, hook] : custom_namespace_hooks_) {
+        if (hook && hk == key) {
+            lua_rawgeti(L, LUA_REGISTRYINDEX, template_ref);
+            hook(L, lua_gettop(L));
+            lua_pop(L, 1);
+        }
+    }
+}
+
 void LuaSandboxEnv::init_template_locked(lua_State* L, bool system,
                                          const std::function<void()>& replay_native_namespaces) {
     if (!L) return;
+    lua_State* vm_L = main_thread_state(L);
     lua_newtable(L);
     const int template_ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    if (system) system_vm_ = L;
-    ark_templates_.insert_or_assign(L, template_ref);
+    if (system) system_vm_ = vm_L;
+    ark_templates_.insert_or_assign(vm_L, template_ref);
+    materialized_top_keys_.erase(vm_L);
+    all_materialized_.erase(vm_L);
 
+    // Eagerly materialize only root-level `ark.*` functions; named namespaces
+    // materialize on first `ark.<ns>` index or `pairs(ark)` to keep per-mod VM memory compact.
     for (const auto& ns : registered_namespaces_) {
-        apply_namespace_to_template_locked(L, ns);
+        if (ns.path.empty()) {
+            apply_namespace_to_template_locked(L, ns);
+        }
     }
     if (replay_native_namespaces) {
         replay_native_namespaces();
@@ -536,10 +591,52 @@ void LuaSandboxEnv::init_template_locked(lua_State* L, bool system,
     lua_rawgeti(L, LUA_REGISTRYINDEX, template_ref);
     const int tpl_idx = lua_gettop(L);
     for (const auto& [key, hook] : custom_namespace_hooks_) {
-        (void)key;
-        if (hook) hook(L, tpl_idx);
+        if (hook && !has_top_level_namespace_locked(key)) {
+            hook(L, tpl_idx);
+        }
     }
     lua_pop(L, 1);
+}
+
+void LuaSandboxEnv::materialize_top_key_locked(lua_State* L, std::string_view top_key) {
+    if (!L || top_key.empty()) return;
+    lua_State* vm_L = main_thread_state(L);
+    if (all_materialized_.contains(vm_L)) return;
+    auto& keys = materialized_top_keys_[vm_L];
+    const std::string k(top_key);
+    if (!keys.insert(k).second) return;
+    for (const auto& ns : registered_namespaces_) {
+        if (ns.path.empty()) continue;
+        const size_t dot = ns.path.find('.');
+        const std::string_view seg = (dot == std::string::npos)
+                                         ? std::string_view(ns.path)
+                                         : std::string_view(ns.path).substr(0, dot);
+        if (seg == top_key) {
+            apply_namespace_to_template_locked(L, ns);
+        }
+    }
+    run_custom_hooks_for_key_locked(L, top_key);
+}
+
+void LuaSandboxEnv::materialize_all_namespaces_locked(lua_State* L) {
+    if (!L) return;
+    lua_State* vm_L = main_thread_state(L);
+    if (all_materialized_.contains(vm_L)) return;
+    all_materialized_.insert(vm_L);
+    auto& keys = materialized_top_keys_[vm_L];
+    std::unordered_set<std::string> newly_materialized;
+    for (const auto& ns : registered_namespaces_) {
+        if (ns.path.empty()) continue;
+        const size_t dot = ns.path.find('.');
+        const std::string seg = (dot == std::string::npos) ? ns.path : ns.path.substr(0, dot);
+        if (keys.contains(seg)) continue;
+        apply_namespace_to_template_locked(L, ns);
+        newly_materialized.insert(seg);
+    }
+    for (const auto& seg : newly_materialized) {
+        run_custom_hooks_for_key_locked(L, seg);
+    }
+    keys.clear();
 }
 
 void LuaSandboxEnv::reset_for_vm_close_locked() {
@@ -547,15 +644,21 @@ void LuaSandboxEnv::reset_for_vm_close_locked() {
     deprecated_warned_.clear();
     system_vm_ = nullptr;
     ark_templates_.clear();
+    materialized_top_keys_.clear();
+    all_materialized_.clear();
 }
 
 void LuaSandboxEnv::forget_vm_locked(lua_State* L) {
-    if (system_vm_ == L) system_vm_ = nullptr;
-    ark_templates_.erase(L);
+    lua_State* vm_L = main_thread_state(L);
+    if (system_vm_ == vm_L) system_vm_ = nullptr;
+    ark_templates_.erase(vm_L);
+    materialized_top_keys_.erase(vm_L);
+    all_materialized_.erase(vm_L);
 }
 
 int LuaSandboxEnv::ark_template_ref(lua_State* L) const noexcept {
-    const auto it = ark_templates_.find(L);
+    lua_State* vm_L = main_thread_state(L);
+    const auto it = ark_templates_.find(vm_L);
     return it == ark_templates_.end() ? LUA_NOREF : it->second;
 }
 
@@ -593,7 +696,7 @@ void LuaSandboxEnv::apply_namespace_to_template_locked(lua_State* L, const Owned
 
     for (const OwnedFunctionSpec* entry : ns.functions) {
         if (!entry || !entry->spec.fn || entry->name.empty()) continue;
-        if (entry->spec.tier == LuaAccessTier::Manager && L != system_vm_) continue;
+        if (entry->spec.tier == LuaAccessTier::Manager && main_thread_state(L) != system_vm_) continue;
         lua_pushlstring(L, entry->name.data(), entry->name.size());
         const bool needs_gate =
             (entry->spec.auto_gate_capability && entry->spec.required_capability != ARK_CAP_NONE) ||
@@ -675,7 +778,7 @@ int LuaSandboxEnv::ensure_mod_env_locked(lua_State* L,
     if (const int template_ref = ark_template_ref(L); template_ref != LUA_NOREF) {
         lua_rawgeti(L, LUA_REGISTRYINDEX, template_ref);
         const int tpl_idx = lua_gettop(L);
-        ark_cache_ref = push_lazy_mod_ark_proxy(L, tpl_idx, identity_ud_idx);
+        ark_cache_ref = push_lazy_mod_ark_proxy(L, tpl_idx, identity_ud_idx, this);
         lua_setfield(L, env_idx, "ark");
         lua_pop(L, 1);
     }
@@ -774,7 +877,17 @@ void LuaSandboxEnv::register_namespace_locked(lua_State* L, const LuaNamespaceSp
     }
 
     (void)L;
-    for (const auto& [state, _] : ark_templates_) apply_namespace_to_template_locked(state, *ns_it);
+    const size_t dot = ns_it->path.find('.');
+    const std::string top_key = (dot == std::string::npos) ? ns_it->path : ns_it->path.substr(0, dot);
+    for (const auto& [state, _] : ark_templates_) {
+        if (ns_it->path.empty() || all_materialized_.contains(state) ||
+            (materialized_top_keys_.contains(state) && materialized_top_keys_[state].contains(top_key))) {
+            apply_namespace_to_template_locked(state, *ns_it);
+            if (!top_key.empty()) {
+                run_custom_hooks_for_key_locked(state, top_key);
+            }
+        }
+    }
 }
 
 void LuaSandboxEnv::register_custom_namespace_hook_locked(lua_State* L,
@@ -791,7 +904,12 @@ void LuaSandboxEnv::register_custom_namespace_hook_locked(lua_State* L,
     }
     (void)L;
     if (it->second) {
+        const bool is_named_ns = has_top_level_namespace_locked(k);
         for (const auto& [state, ref] : ark_templates_) {
+            if (is_named_ns && !all_materialized_.contains(state) &&
+                (!materialized_top_keys_.contains(state) || !materialized_top_keys_[state].contains(k))) {
+                continue;
+            }
             lua_rawgeti(state, LUA_REGISTRYINDEX, ref);
             it->second(state, lua_gettop(state));
             lua_pop(state, 1);

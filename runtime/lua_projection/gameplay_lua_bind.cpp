@@ -73,6 +73,26 @@ static const char* telemetry_source_name(const GameplayTelemetry& stats) {
     return stats.source == JudgementSource::Delegate ? "delegate" : "scene";
 }
 
+static void push_float_value(lua_State* L, float v) {
+    lua_pushnumber(L, static_cast<lua_Number>(v));
+}
+
+static const char* playback_plan_state_name(PlaybackPlanState s) noexcept {
+    switch (s) {
+        case PlaybackPlanState::Rejected: return "rejected";
+        case PlaybackPlanState::Accepted: return "accepted";
+        case PlaybackPlanState::Applying: return "applying";
+        case PlaybackPlanState::Active: return "active";
+        case PlaybackPlanState::Degraded: return "degraded";
+        case PlaybackPlanState::Failed: return "failed";
+        case PlaybackPlanState::Cancelled: return "cancelled";
+        case PlaybackPlanState::TimedOut: return "timed_out";
+        case PlaybackPlanState::Unconfirmed: return "unconfirmed";
+        case PlaybackPlanState::HeldFailure: return "held_failure";
+        default: return "none";
+    }
+}
+
 #include "generated/idl_gameplay_lua_bind.generated.hpp"
 
 static void push_active_note(lua_State* L, const LiveNoteSnapshot& n) {
@@ -592,6 +612,246 @@ int lua_game_cancel_preview(lua_State* L) {
     PreviewSeekResult res{};
     if (auto* game = preview_port(L, res)) res = game->cancel_preview(restore_ms);
     encode_preview_seek_result(L, res);
+    return 1;
+}
+
+static int push_rejected_plan_receipt(lua_State* L, int32_t code, std::string_view err_code) {
+    PlaybackPlanReceipt r{};
+    r.state = PlaybackPlanState::Rejected;
+    r.status_code = code;
+    r.ok = false;
+    r.terminal = true;
+    r.error_code = std::string(err_code);
+    encode_playback_plan_receipt(L, r);
+    return 1;
+}
+
+int lua_game_apply_playback(lua_State* L) {
+    auto* host = get_host(L);
+    luaL_checktype(L, 1, LUA_TTABLE);
+    auto* timing = gameplay_ports(host).gameplay_timing;
+    if (!timing) {
+        return push_rejected_plan_receipt(L, -4, "unavailable");
+    }
+
+    PlaybackPlanSpec spec{};
+    const auto read_u64 = [L](int tbl, const char* key, uint64_t& dst) -> bool {
+        lua_getfield(L, tbl, key);
+        if (lua_isnil(L, -1)) { lua_pop(L, 1); return true; }
+        int ok = 0;
+        const lua_Integer v = lua_tointegerx(L, -1, &ok);
+        lua_pop(L, 1);
+        if (!ok || v < 0) return false;
+        dst = static_cast<uint64_t>(v);
+        return true;
+    };
+    const auto read_i32 = [L](int tbl, const char* key, int32_t& dst, bool& present) -> bool {
+        present = false;
+        lua_getfield(L, tbl, key);
+        if (lua_isnil(L, -1)) { lua_pop(L, 1); return true; }
+        int ok = 0;
+        const lua_Integer v = lua_tointegerx(L, -1, &ok);
+        lua_pop(L, 1);
+        if (!ok || !std::in_range<int32_t>(v)) return false;
+        dst = static_cast<int32_t>(v);
+        present = true;
+        return true;
+    };
+
+    lua_getfield(L, 1, "action");
+    if (!lua_isnil(L, -1)) {
+        if (lua_type(L, -1) != LUA_TSTRING) { lua_pop(L, 1); return push_rejected_plan_receipt(L, -1, "invalid_action"); }
+        const std::string_view act = lua_tostring(L, -1);
+        if (act == "apply") spec.action = PlaybackAction::ApplyOnly;
+        else if (act == "seek") spec.action = PlaybackAction::Seek;
+        else if (act == "prepare_segment") spec.action = PlaybackAction::PrepareSegment;
+        else if (act == "restart") spec.action = PlaybackAction::Restart;
+        else { lua_pop(L, 1); return push_rejected_plan_receipt(L, -1, "invalid_action"); }
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, 1, "rate");
+    if (!lua_isnil(L, -1)) {
+        if (lua_type(L, -1) == LUA_TSTRING && std::string_view(lua_tostring(L, -1)) == "clear") {
+            spec.rate_op = PlaybackFieldOp::Clear;
+        } else if (lua_type(L, -1) == LUA_TNUMBER) {
+            spec.rate_op = PlaybackFieldOp::Set;
+            spec.rate_value = static_cast<float>(lua_tonumber(L, -1));
+        } else {
+            lua_pop(L, 1);
+            return push_rejected_plan_receipt(L, -1, "invalid_rate");
+        }
+    }
+    lua_pop(L, 1);
+
+    auto read_bool_or_clear = [L](const char* key, PlaybackFieldOp& op, bool& val) -> bool {
+        lua_getfield(L, 1, key);
+        if (lua_isnil(L, -1)) { lua_pop(L, 1); return true; }
+        if (lua_type(L, -1) == LUA_TSTRING && std::string_view(lua_tostring(L, -1)) == "clear") {
+            op = PlaybackFieldOp::Clear;
+            lua_pop(L, 1);
+            return true;
+        }
+        if (lua_type(L, -1) == LUA_TBOOLEAN) {
+            op = PlaybackFieldOp::Set;
+            val = (lua_toboolean(L, -1) != 0);
+            lua_pop(L, 1);
+            return true;
+        }
+        lua_pop(L, 1);
+        return false;
+    };
+    if (!read_bool_or_clear("preserve_scroll", spec.preserve_scroll_op, spec.preserve_scroll_value) ||
+        !read_bool_or_clear("pitch_preserve", spec.pitch_preserve_op, spec.pitch_preserve_value)) {
+        return push_rejected_plan_receipt(L, -1, "invalid_boolean_field");
+    }
+
+    lua_getfield(L, 1, "range");
+    if (!lua_isnil(L, -1)) {
+        if (lua_type(L, -1) == LUA_TSTRING && std::string_view(lua_tostring(L, -1)) == "clear") {
+            spec.range_op = PlaybackFieldOp::Clear;
+        } else if (lua_istable(L, -1)) {
+            const int rtbl = lua_gettop(L);
+            spec.range_op = PlaybackFieldOp::Set;
+            bool has_a = false, has_b = false;
+            int32_t a = INT32_MIN, b = INT32_MAX;
+            if (!read_i32(rtbl, "a_ms", a, has_a) || !read_i32(rtbl, "b_ms", b, has_b)) {
+                lua_pop(L, 1);
+                return push_rejected_plan_receipt(L, -1, "invalid_range");
+            }
+            spec.range_a_ms = has_a ? a : INT32_MIN;
+            spec.range_b_ms = has_b ? b : INT32_MAX;
+        } else {
+            lua_pop(L, 1);
+            return push_rejected_plan_receipt(L, -1, "invalid_range");
+        }
+    }
+    lua_pop(L, 1);
+
+    bool present = false;
+    int32_t tmp_i32 = 0;
+    if (!read_i32(1, "target_ms", tmp_i32, present)) return push_rejected_plan_receipt(L, -1, "invalid_target_ms");
+    if (present) spec.target_ms = tmp_i32;
+    if (!read_i32(1, "preroll_real_ms", tmp_i32, present)) return push_rejected_plan_receipt(L, -1, "invalid_preroll");
+    if (present) spec.preroll_real_ms = tmp_i32;
+    if (!read_i32(1, "timeout_ms", tmp_i32, present) || (present && tmp_i32 < 0)) {
+        return push_rejected_plan_receipt(L, -1, "invalid_timeout");
+    }
+    if (present) spec.timeout_ms = static_cast<uint32_t>(tmp_i32);
+
+    if (!read_u64(1, "expected_scene_generation", spec.expected_scene_generation) ||
+        !read_u64(1, "expected_run_id", spec.expected_run_id) ||
+        !read_u64(1, "expected_chart_revision", spec.expected_chart_revision) ||
+        !read_u64(1, "expected_source_generation", spec.expected_source_generation)) {
+        return push_rejected_plan_receipt(L, -1, "invalid_generation");
+    }
+
+    auto read_opt_bool = [L](const char* key, bool& dst) {
+        lua_getfield(L, 1, key);
+        if (!lua_isnil(L, -1)) dst = (lua_toboolean(L, -1) != 0);
+        lua_pop(L, 1);
+    };
+    read_opt_bool("allow_degrade", spec.allow_degrade);
+    read_opt_bool("pause_after", spec.pause_after);
+    read_opt_bool("keep_combo", spec.keep_combo);
+    read_opt_bool("suppress_until_start", spec.suppress_until_start);
+    read_opt_bool("freeze_enwiden", spec.freeze_enwiden);
+    read_opt_bool("with_audio", spec.with_audio);
+
+    const auto receipt = timing->apply_playback_plan(spec);
+    encode_playback_plan_receipt(L, receipt);
+    return 1;
+}
+
+int lua_game_get_playback_status(lua_State* L) {
+    auto* host = get_host(L);
+    auto* timing = gameplay_ports(host).gameplay_timing;
+    if (!timing) {
+        lua_pushnil(L);
+        return 1;
+    }
+    uint64_t plan_id = 0;
+    if (!lua_isnoneornil(L, 1)) {
+        int ok = 0;
+        const lua_Integer v = lua_tointegerx(L, 1, &ok);
+        if (!ok || v < 0) {
+            lua_pushnil(L);
+            return 1;
+        }
+        plan_id = static_cast<uint64_t>(v);
+    }
+    if (const auto rec = timing->playback_plan_status(plan_id)) {
+        encode_playback_plan_receipt(L, *rec);
+    } else {
+        lua_pushnil(L);
+    }
+    return 1;
+}
+
+int lua_game_cancel_playback(lua_State* L) {
+    auto* host = get_host(L);
+    auto* timing = gameplay_ports(host).gameplay_timing;
+    if (!timing) {
+        return push_rejected_plan_receipt(L, -4, "unavailable");
+    }
+    uint64_t plan_id = 0;
+    if (!lua_isnoneornil(L, 1)) {
+        int ok = 0;
+        const lua_Integer v = lua_tointegerx(L, 1, &ok);
+        if (!ok || v < 0) return push_rejected_plan_receipt(L, -1, "invalid_plan_id");
+        plan_id = static_cast<uint64_t>(v);
+    }
+    encode_playback_plan_receipt(L, timing->cancel_playback_plan(plan_id));
+    return 1;
+}
+
+int lua_game_recover_playback(lua_State* L) {
+    auto* host = get_host(L);
+    auto* timing = gameplay_ports(host).gameplay_timing;
+    if (!timing) {
+        return push_rejected_plan_receipt(L, -4, "unavailable");
+    }
+    const bool force_clear = !lua_isnoneornil(L, 1) && lua_toboolean(L, 1) != 0;
+    encode_playback_plan_receipt(L, timing->recover_playback(force_clear));
+    return 1;
+}
+
+int lua_game_request_restart(lua_State* L) {
+    auto* host = get_host(L);
+    auto* timing = gameplay_ports(host).gameplay_timing;
+    if (!timing) {
+        return push_rejected_plan_receipt(L, -4, "unavailable");
+    }
+    int ok = 0;
+    const lua_Integer start = lua_tointegerx(L, 1, &ok);
+    if (!ok || !std::in_range<int32_t>(start)) {
+        return push_rejected_plan_receipt(L, -1, "invalid_start_ms");
+    }
+    uint64_t expected_gen = 0;
+    uint32_t timeout_ms = 5000;
+    if (lua_istable(L, 2)) {
+        lua_getfield(L, 2, "expected_scene_generation");
+        if (!lua_isnil(L, -1)) {
+            int gok = 0;
+            const lua_Integer gv = lua_tointegerx(L, -1, &gok);
+            lua_pop(L, 1);
+            if (!gok || gv < 0) return push_rejected_plan_receipt(L, -1, "invalid_generation");
+            expected_gen = static_cast<uint64_t>(gv);
+        } else {
+            lua_pop(L, 1);
+        }
+        lua_getfield(L, 2, "timeout_ms");
+        if (!lua_isnil(L, -1)) {
+            int tok = 0;
+            const lua_Integer tv = lua_tointegerx(L, -1, &tok);
+            lua_pop(L, 1);
+            if (!tok || tv < 0 || tv > 60000) return push_rejected_plan_receipt(L, -1, "invalid_timeout");
+            timeout_ms = static_cast<uint32_t>(tv);
+        } else {
+            lua_pop(L, 1);
+        }
+    }
+    encode_playback_plan_receipt(L, timing->request_restart(static_cast<int32_t>(start), expected_gen, timeout_ms));
     return 1;
 }
 

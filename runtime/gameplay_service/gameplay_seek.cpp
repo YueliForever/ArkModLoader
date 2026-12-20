@@ -867,8 +867,9 @@ bool GameplayContext::prepare_segment(int32_t start_ms, PrepareSegmentOptions op
     // Check before changing either cutoff, even when the caller already queried.
     const auto eligibility = get_eligibility();
     if (!eligibility.practice.allows()) return false;
-    if (opts.strict_end_ms.has_value() && *opts.strict_end_ms < start_ms) {
-        if (logger_) logger_->log(ARK_LOG_WARN, "GameplayContext", "Blocked prepare_segment(): strict_end_ms < start_ms");
+    if (opts.strict_end_ms.has_value() &&
+        (*opts.strict_end_ms < start_ms || (opts.suppress_until_start && *opts.strict_end_ms <= start_ms))) {
+        if (logger_) logger_->log(ARK_LOG_WARN, "GameplayContext", "Blocked prepare_segment(): strict_end_ms <= start_ms");
         return false;
     }
 
@@ -898,13 +899,16 @@ bool GameplayContext::prepare_segment(int32_t start_ms, PrepareSegmentOptions op
     if (!protect_write("prepare_segment", true)) return false;
     const int32_t old_a = timing_->note_hide_before_ms();
     const int32_t old_b = timing_->note_hide_after_ms();
-    if (!timing_->set_note_hide_before_ms(opts.suppress_until_start ? start_ms : std::numeric_limits<int32_t>::min())) {
+    const int32_t new_a = opts.suppress_until_start ? start_ms : std::numeric_limits<int32_t>::min();
+    const int32_t new_b = opts.strict_end_ms.value_or(std::numeric_limits<int32_t>::max());
+    if (!timing_->set_ab_range(new_a, new_b)) {
         return false;
     }
-    if (!timing_->set_note_hide_after_ms(opts.strict_end_ms.value_or(std::numeric_limits<int32_t>::max())) ||
-        !seek_to_ms(seek_target, /*reset_notes=*/true, /*reset_score=*/!opts.keep_combo)) {
-        (void)timing_->set_note_hide_before_ms(old_a);
-        (void)timing_->set_note_hide_after_ms(old_b);
+    const uint64_t written_ver = timing_->write_version();
+    if (!seek_to_ms(seek_target, /*reset_notes=*/true, /*reset_score=*/!opts.keep_combo)) {
+        if (timing_->write_version() == written_ver) {
+            (void)timing_->set_ab_range(old_a, old_b);
+        }
         return false;
     }
 

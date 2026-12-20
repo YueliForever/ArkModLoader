@@ -20,6 +20,7 @@ struct TimingDeps {
     IChartPipelinePort* chart_pipeline = nullptr;
     INotePipelinePort* note_pipeline = nullptr;
     core::IHookFacet* hook_facet = nullptr;
+    core::IModBusFacet* mod_bus_facet = nullptr;
 };
 
 class TimingModuleBase : public ManifestRuntimeModule {
@@ -35,6 +36,7 @@ public:
         deps_.chart_pipeline = services.get<IChartPipelinePort>();
         deps_.note_pipeline = services.get<INotePipelinePort>();
         deps_.hook_facet = facets.hook;
+        deps_.mod_bus_facet = facets.mod_bus;
     }
 
 protected:

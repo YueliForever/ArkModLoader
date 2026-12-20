@@ -19,12 +19,17 @@
 #include <unordered_map>
 #include <unordered_set>
 #include "ark/core/vfs.hpp"
+#include "ark_audio_api.h"
+#include "audio_service/audio_c_abi.hpp"
 #include "audio_service/fmod_audio_service.hpp"
 #include "gameplay_service/gameplay_context.hpp"
 #include "script_host/lua_script_host.hpp"
 #include "support/test_lua_host.hpp"
 #include "ui_service/cocos_bridge.hpp"
 
+#include "host/runtime_host.hpp"
+#include "support/test_files.hpp"
+#include "support/test_runtime_config.hpp"
 #include "support/result_isolation.hpp"
 
 namespace ark::tests {
@@ -927,6 +932,584 @@ void test_activation_audio_control_and_timing() {
     ARK_CHECK(audio.bgm_control_owner().empty() && timing.clock_rate() == 1.0f);
 }
 
+void test_a11_red_counterexamples() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+    namespace fs = std::filesystem;
+
+    int failures = 0;
+    auto record = [&](const char* name, bool ok) {
+        std::fprintf(stderr, "[A11-CHECK] %s: %s\n", name, ok ? "PASS" : "FAIL");
+        if (!ok) ++failures;
+    };
+
+    // 1. practice_kit.apply_practice_state must NOT return true when sub-calls fail or loop API is missing
+    {
+        TestLuaBindings sb{};
+        sb.sandbox_mode = ARK_SANDBOX_OFFLINE;
+        TestLuaHost lua(std::move(sb));
+        const auto pk_src = files::read_text_file(
+            fs::path(__FILE__).parent_path().parent_path() / "runtime/lua_stdlib/practice_kit.lua");
+        std::string err;
+        const bool ok = lua.execute_script("test.pk", 0, R"LUA(
+            local ark = { get_sandbox_mode = function() return "offline" end, game = {
+                timeline_ready = function() return true end,
+                set_clock_rate = function() return false end,
+            }}
+            local kit = (function()
+        )LUA" + pk_src + R"LUA(
+            end)()
+            local applied = kit.apply_practice_state({ rate = 1.25, loop_enabled = true, a_ms = 0, b_ms = 5000 })
+            assert(applied == false, "apply_practice_state falsely reported success")
+        )LUA", &err);
+        record("practice_kit_rejects_failed_subcalls", ok);
+    }
+
+    // 2. FmodAudioService must not copy desired_rate into applied_rate before application,
+    //    and pitch DSP failure at 1.5x (<= 2.0x) must not silently report clean success
+    {
+        MockFmodChannel ch{};
+        MockFmodGroup grp{&ch};
+        FmodAudioService audio;
+        auto api = make_mock_fmod_api();
+        static void* kFakeSys = reinterpret_cast<void*>(0x2000);
+        api.channel_get_system_object = [](void*, void** s) -> int { *s = kFakeSys; return 0; };
+        api.system_create_dsp_by_type = [](void*, int, void** d) -> int { *d = nullptr; return 1; };
+        api.dsp_set_parameter_float = [](void*, int, float) -> int { return 0; };
+        api.channel_add_dsp = [](void*, int, void*) -> int { return 0; };
+        api.channel_remove_dsp = [](void*, void*) -> int { return 0; };
+        api.dsp_release = [](void*) -> int { return 0; };
+        audio.bind_api_table(api);
+
+        audio.set_desired_song_rate(1.5f);
+        const auto pre_st = audio.rate_status();
+        record("audio_unapplied_rate_not_forged_as_applied",
+               std::fabs(pre_st.applied_rate - 1.5f) > 1e-3f && !pre_st.measured_rate.has_value());
+
+        audio.set_pitch_preserve(true);
+        const bool rate_ok = audio.set_rate(&grp, 1.5f);
+        const auto post_st = audio.rate_status();
+        record("audio_pitch_dsp_failure_at_1_5x_honestly_reported",
+               !rate_ok || post_st.fallback_active || !post_st.diagnostic_code.empty());
+    }
+
+    // 3. Waveform cache must NOT return stale cached data after underlying WAV file is overwritten
+    {
+        files::ScopedTempDir tmp("a11_red_wave");
+        const fs::path wav = tmp.path() / "sample.wav";
+        auto write_wav = [&](int16_t amp) {
+            constexpr uint32_t sr = 8000;
+            constexpr uint32_t samples = 800;
+            const uint32_t data_bytes = samples * 2;
+            const uint32_t riff_size = 36 + data_bytes;
+            std::ofstream ofs(wav, std::ios::binary | std::ios::trunc);
+            auto w32 = [&](uint32_t v) { ofs.write(reinterpret_cast<const char*>(&v), 4); };
+            auto w16 = [&](uint16_t v) { ofs.write(reinterpret_cast<const char*>(&v), 2); };
+            ofs.write("RIFF", 4); w32(riff_size); ofs.write("WAVE", 4);
+            ofs.write("fmt ", 4); w32(16); w16(1); w16(1); w32(sr); w32(sr * 2); w16(2); w16(16);
+            ofs.write("data", 4); w32(data_bytes);
+            for (uint32_t i = 0; i < samples; ++i) {
+                const int16_t v = (i % 2 == 0) ? amp : static_cast<int16_t>(-amp);
+                ofs.write(reinterpret_cast<const char*>(&v), 2);
+            }
+        };
+        write_wav(4000);
+        MainThreadDispatcher disp;
+        disp.bind_current_thread_as_main();
+        FmodAudioService audio(nullptr, &disp, nullptr);
+        WaveformRequest req{};
+        req.resolved_path = wav.generic_string();
+        req.bins = 16;
+        req.rms_mode = false;
+        WaveformResult r1{}, r2{};
+        bool got1 = false, got2 = false;
+        ARK_CHECK(audio.extract_waveform("test.wave", req, [&](uint64_t, const WaveformResult& r) { r1 = r; got1 = true; }) != 0);
+        for (int i = 0; i < 200 && !got1; ++i) { std::this_thread::sleep_for(std::chrono::milliseconds(5)); disp.drain(); }
+        // Overwrite with much higher amplitude and different file length so mtime/size changes immediately
+        {
+            constexpr uint32_t sr = 8000;
+            constexpr uint32_t samples = 1600;
+            const uint32_t data_bytes = samples * 2;
+            const uint32_t riff_size = 36 + data_bytes;
+            std::ofstream ofs(wav, std::ios::binary | std::ios::trunc);
+            auto w32 = [&](uint32_t v) { ofs.write(reinterpret_cast<const char*>(&v), 4); };
+            auto w16 = [&](uint16_t v) { ofs.write(reinterpret_cast<const char*>(&v), 2); };
+            ofs.write("RIFF", 4); w32(riff_size); ofs.write("WAVE", 4);
+            ofs.write("fmt ", 4); w32(16); w16(1); w16(1); w32(sr); w32(sr * 2); w16(2); w16(16);
+            ofs.write("data", 4); w32(data_bytes);
+            for (uint32_t i = 0; i < samples; ++i) {
+                const int16_t v = (i % 2 == 0) ? 28000 : -28000;
+                ofs.write(reinterpret_cast<const char*>(&v), 2);
+            }
+        }
+        ARK_CHECK(audio.extract_waveform("test.wave", req, [&](uint64_t, const WaveformResult& r) { r2 = r; got2 = true; }) != 0);
+        for (int i = 0; i < 200 && !got2; ++i) { std::this_thread::sleep_for(std::chrono::milliseconds(5)); disp.drain(); }
+        record("waveform_cache_invalidates_on_file_overwrite",
+               got1 && got2 && r1.ok && r2.ok && !r2.cache_hit && !r2.bins.empty() && r2.bins[0] > 0.7f);
+    }
+
+    // 4. GameplayTimingService::detach_scene must NOT unconditionally overwrite unowned external audio rate
+    {
+        FmodAudioService audio;
+        audio.set_desired_song_rate(1.25f);
+        GameplayTimingService timing(&audio, nullptr);
+        timing.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+        int fake_scene = 1;
+        timing.attach_scene(&fake_scene);
+        timing.detach_scene(&fake_scene);
+        record("timing_detach_does_not_overwrite_unowned_audio_rate",
+               std::fabs(audio.rate_status().requested_rate - 1.25f) < 1e-4f);
+    }
+
+    // 5. Timing A/B cutoffs must not allow transient illegal A > B state
+    {
+        GameplayTimingService timing(nullptr, nullptr);
+        timing.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+        const bool set_a = timing.set_note_hide_before_ms(20000);
+        const bool set_b = timing.set_note_hide_after_ms(10000);
+        const bool illegal_left = set_a && set_b && (timing.note_hide_before_ms() >= timing.note_hide_after_ms());
+        record("timing_rejects_illegal_ab_range_a_ge_b", !illegal_left);
+    }
+
+    // 6. RuntimeHost must export independent ArkTimingAPI ("ark:timing") and ArkAudioAPI ("ark:audio")
+    {
+        files::ScopedTempDir tmp("a11_red_host");
+        RuntimeHost host;
+        (void)host.start(make_test_runtime_config(tmp.path()));
+        const auto& api = host.loader()->host_api();
+        ArkModApiExport t_exp{}, a_exp{};
+        const bool has_timing = api.import_mod_api("ark", "timing", 0x00010000u, &t_exp);
+        const bool has_audio = api.import_mod_api("ark", "audio", 0x00010000u, &a_exp);
+        host.shutdown();
+        record("host_exports_ark_timing_and_ark_audio_apis", has_timing && has_audio);
+    }
+
+    // 7. Chart Studio audio_preview.lua must check acquire_bgm_control() failure and not pass integer 0 to get_length_ms
+    {
+        TestLuaBindings sb{};
+        sb.sandbox_mode = ARK_SANDBOX_OFFLINE;
+        TestLuaHost lua(std::move(sb));
+        const auto preview_src = files::read_text_file(
+            fs::path(__FILE__).parent_path().parent_path() / "examples/ark.chart_studio/bridge/audio_preview.lua");
+        std::string err;
+        const bool ok = lua.execute_script("test.preview", 0, R"LUA(
+            local bad_len_arg = false
+            local allow_acquire = false
+            local require = function(name)
+                if name == "core.utils" then
+                    return {
+                        clamp = function(v, lo, hi) return math.max(lo, math.min(hi, v)) end,
+                        now_ms = function() return 1000 end,
+                        join_path = function(a, b) return a .. "/" .. b end,
+                    }
+                elseif name == "core.state" then
+                    return { data = { songs = {} }, settings = { auto_preview_bgm = true } }
+                end
+                error("unexpected require: " .. tostring(name))
+            end
+            local ark = {
+                audio = {
+                    is_ready = function() return true end,
+                    acquire_bgm_control = function() return allow_acquire end,
+                    release_bgm_control = function() return true end,
+                    load_bgm = function() return true end,
+                    play_bgm = function() return true end,
+                    set_bgm_paused = function() return true end,
+                    set_bgm_volume = function() return true end,
+                    set_bgm_position = function() return true end,
+                    get_bgm_position = function() return 1000 end,
+                    get_length_ms = function(arg) if type(arg) == "number" then bad_len_arg = true end return 60000 end,
+                }
+            }
+            local prev = (function()
+        )LUA" + preview_src + R"LUA(
+            end)()
+            local acquired = prev.acquire_control()
+            assert(acquired == false and prev.has_control == false, "acquire_control ignored denied lease")
+            local played_denied = prev.play_song({ id = "demo", audio_preview = 1000, audio_preview_end = 15000 }, 2)
+            assert(played_denied == false and prev.is_playing == false, "play_song played without control")
+            allow_acquire = true
+            local played_ok = prev.play_song({ id = "demo", audio_preview = 1000, audio_preview_end = 15000 }, 2)
+            assert(played_ok == true and prev.track_len_ms == 60000)
+            local st = prev.get_status()
+            assert(st.is_playing == true)
+            assert(not bad_len_arg, "get_length_ms received numeric channel")
+        )LUA", &err);
+        record("chart_studio_audio_preview_checks_acquire_and_length_args", ok);
+    }
+
+    ARK_CHECK(failures == 0);
+}
+
+void test_a11_audio_c_abi_contracts_and_isolation() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+
+    MockFmodChannel ch{};
+    MockFmodGroup grp{&ch};
+    VirtualFileSystem vfs;
+    MainThreadDispatcher disp;
+    disp.bind_current_thread_as_main();
+    ProtectedRunIsolation isolator;
+    int fake_scene = 1;
+    isolator.begin_gameplay_session("song_cabi", &fake_scene);
+    isolator.bind_result_run(&fake_scene, 1, 1, 2, 10);
+
+    FmodAudioService audio(nullptr, &disp, &vfs);
+    audio.bind_isolation(&isolator);
+    audio.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+
+    static int g_fail_dsp_call = 0;
+    static int g_dsp_calls = 0;
+    static void* g_fake_sys = reinterpret_cast<void*>(0x4400);
+    static void* g_fake_dsps[2] = {reinterpret_cast<void*>(0x4401), reinterpret_cast<void*>(0x4402)};
+    g_fail_dsp_call = 0;
+    g_dsp_calls = 0;
+
+    auto fmod_api = make_mock_fmod_api();
+    fmod_api.channel_get_system_object = [](void*, void** s) -> int { *s = g_fake_sys; return 0; };
+    fmod_api.system_create_dsp_by_type = [](void*, int, void** d) -> int {
+        const int n = ++g_dsp_calls;
+        if (g_fail_dsp_call > 0 && n >= g_fail_dsp_call) { *d = nullptr; return 1; }
+        *d = g_fake_dsps[(n - 1) % 2];
+        return 0;
+    };
+    fmod_api.dsp_set_parameter_float = [](void*, int, float) -> int { return 0; };
+    fmod_api.channel_add_dsp = [](void*, int, void*) -> int { return 0; };
+    fmod_api.channel_remove_dsp = [](void*, void*) -> int { return 0; };
+    fmod_api.dsp_release = [](void*) -> int { return 0; };
+    audio.bind_api_table(fmod_api);
+
+    std::vector<uint8_t> provider_buf(0x400, 0);
+    const auto b = ark::bindings::ResolvedBindings::baseline();
+    std::vector<uint8_t> slot_vec(b.audio.fmod_channel_record_size, 0);
+    void* ch_p = &ch;
+    void* grp_p = &grp;
+    uint8_t* sb_p = slot_vec.data();
+    uint8_t* se_p = slot_vec.data() + slot_vec.size();
+    std::memcpy(slot_vec.data() + b.audio.fmod_channel_in_record_offset, &ch_p, sizeof(ch_p));
+    std::memcpy(provider_buf.data() + b.audio.fmod_channel_vector_offset, &sb_p, sizeof(sb_p));
+    std::memcpy(provider_buf.data() + b.audio.fmod_channel_vector_offset + sizeof(void*), &se_p, sizeof(se_p));
+    std::memcpy(provider_buf.data() + b.audio.audio_provider_channel_group_offset, &grp_p, sizeof(grp_p));
+
+    g_mock_ap = {};
+    AudioProviderApiTable ap{};
+    ap.load_bgm = &mock_ap_load_bgm;
+    ap.play_bgm = &mock_ap_play_bgm;
+    ap.unload_bgm = &mock_ap_unload_bgm;
+    ap.set_bgm_paused = &mock_ap_set_paused;
+    ap.set_bgm_volume = &mock_ap_set_vol;
+    ap.get_bgm_position = &mock_ap_get_pos;
+    ap.set_bgm_position = &mock_ap_set_pos;
+    ap.play_sfx = &mock_ap_play_sfx;
+    ap.stop_sfx = &mock_ap_stop_sfx;
+    ap.preload_sfx = &mock_ap_preload_sfx;
+    audio.bind_provider_table(ap, false);
+    audio.set_provider_override(provider_buf.data());
+
+    ModManifest m_owner; m_owner.id = "cabi.owner"; m_owner.capabilities = ARK_CAP_AUDIO_CONTROL;
+    ModManifest m_rival; m_rival.id = "cabi.rival"; m_rival.capabilities = ARK_CAP_AUDIO_CONTROL;
+    ModManifest m_noperm; m_noperm.id = "cabi.noperm"; m_noperm.capabilities = ARK_CAP_NONE;
+    auto t_owner = issue_owner(m_owner, Backend::Native);
+    auto t_rival = issue_owner(m_rival, Backend::Native);
+    auto t_noperm = issue_owner(m_noperm, Backend::Native);
+    auto* ctx_owner = reinterpret_cast<const ArkModContext*>(t_owner.get());
+    auto* ctx_rival = reinterpret_cast<const ArkModContext*>(t_rival.get());
+    auto* ctx_noperm = reinterpret_cast<const ArkModContext*>(t_noperm.get());
+
+    ModBus bus;
+    AudioCAbiBridgeConfig cfg{};
+    cfg.audio = &audio;
+    cfg.isolation = &isolator;
+    cfg.authenticate_context = [&](const ArkModContext* ctx) -> OwnerToken {
+        if (ctx == ctx_owner) return t_owner;
+        if (ctx == ctx_rival) return t_rival;
+        if (ctx == ctx_noperm) return t_noperm;
+        return {};
+    };
+    cfg.is_main_thread = [&]() { return disp.is_main_thread(); };
+    AudioCAbiBridge bridge(std::move(cfg));
+    ARK_CHECK(bridge.export_to_mod_bus(bus));
+
+    ArkModApiExport exp{};
+    ARK_CHECK(bus.import_native_api(ARK_AUDIO_API_MOD_ID, ARK_AUDIO_API_NAME, ARK_AUDIO_API_VERSION, &exp));
+    const auto* api = static_cast<const ArkAudioAPI*>(exp.api_table);
+    ARK_CHECK(api && api->struct_size == sizeof(ArkAudioAPI));
+
+    // 1. Read-only queries succeed even without audio_control permission
+    ArkAudioStatus ast{}; ast.struct_size = sizeof(ast);
+    ARK_CHECK(api->get_status(ctx_noperm, &ast) == ARK_AUDIO_OK && ast.backend_ready && ast.provider_ready);
+    ArkAudioRateStatus rst{}; rst.struct_size = sizeof(rst);
+    ARK_CHECK(api->get_rate_status(ctx_noperm, &rst) == ARK_AUDIO_OK && !rst.has_applied_rate);
+
+    // 2. Unauthorized / permission denied / wrong thread rejections
+    ARK_CHECK(api->acquire_bgm_control(nullptr, 0) == ARK_AUDIO_ERR_UNAUTHORIZED);
+    ARK_CHECK(api->acquire_bgm_control(ctx_noperm, 0) == ARK_AUDIO_ERR_PERMISSION_DENIED);
+    int32_t bg_rc = 0;
+    std::thread bg([&] { bg_rc = api->acquire_bgm_control(ctx_owner, 0); });
+    bg.join();
+    ARK_CHECK(bg_rc == ARK_AUDIO_ERR_WRONG_THREAD);
+
+    // 3. BGM lease + conflict refusal + BGM command dispatch
+    ARK_CHECK(api->acquire_bgm_control(ctx_owner, 0) == ARK_AUDIO_OK);
+    ARK_CHECK(api->acquire_bgm_control(ctx_rival, 0) == ARK_AUDIO_ERR_CONFLICT);
+    ArkAudioBgmCommand cmd{}; cmd.struct_size = sizeof(cmd);
+    cmd.op = ARK_AUDIO_BGM_LOAD;
+    cmd.path = "/songs/demo/base.ogg";
+    cmd.path_len = std::strlen(cmd.path);
+    ArkAudioBgmReceipt brec{}; brec.struct_size = sizeof(brec);
+    ARK_CHECK(api->control_bgm(ctx_rival, &cmd, &brec) == ARK_AUDIO_ERR_CONFLICT);
+    ARK_CHECK(api->control_bgm(ctx_owner, &cmd, &brec) == ARK_AUDIO_OK && g_mock_ap.last_bgm == "/songs/demo/base.ogg");
+    cmd.op = ARK_AUDIO_BGM_PLAY;
+    ARK_CHECK(api->control_bgm(ctx_owner, &cmd, &brec) == ARK_AUDIO_OK && g_mock_ap.bgm_playing);
+    cmd.op = ARK_AUDIO_BGM_SEEK; cmd.position_ms = 12345;
+    ARK_CHECK(api->control_bgm(ctx_owner, &cmd, &brec) == ARK_AUDIO_OK && g_mock_ap.bgm_pos_ms == 12345);
+    cmd.op = ARK_AUDIO_BGM_SET_VOLUME; cmd.volume = std::numeric_limits<float>::quiet_NaN();
+    ARK_CHECK(api->control_bgm(ctx_owner, &cmd, &brec) == ARK_AUDIO_ERR_INVALID_ARG);
+    cmd.volume = 0.65f;
+    ARK_CHECK(api->control_bgm(ctx_owner, &cmd, &brec) == ARK_AUDIO_OK && std::fabs(g_mock_ap.bgm_vol - 0.65f) < 1e-4f);
+    ARK_CHECK(api->release_bgm_control(ctx_owner) == ARK_AUDIO_OK);
+
+    // 4. Direct song rate write latches pre-write isolation protection + honest DSP failure reporting
+    ArkAudioRateRequest rreq{}; rreq.struct_size = sizeof(rreq);
+    rreq.rate = std::numeric_limits<float>::infinity();
+    ARK_CHECK(api->set_song_rate_policy(ctx_owner, &rreq, &rst) == ARK_AUDIO_ERR_INVALID_ARG);
+    ARK_CHECK(!isolator.is_session_modified());
+
+    // Result isolation unavailable -> fail closed BEFORE writing rate!
+    isolator.available = false;
+    rreq.rate = 1.25f;
+    rreq.flags = ARK_AUDIO_RATE_FLAG_SYNC_NOW;
+    ARK_CHECK(api->set_song_rate_policy(ctx_owner, &rreq, &rst) == ARK_AUDIO_ERR_NOT_OFFLINE);
+    ARK_CHECK(!isolator.is_session_modified());
+    isolator.available = true;
+
+    // Simulate stage-1 pitch DSP failure at 1.50x (<= 2.0x) with allow_degrade flag -> honest diagnostic
+    g_fail_dsp_call = 1;
+    g_dsp_calls = 0;
+    rreq.rate = 1.50f;
+    rreq.flags = ARK_AUDIO_RATE_FLAG_PITCH_PRESERVE | ARK_AUDIO_RATE_FLAG_ALLOW_DEGRADE | ARK_AUDIO_RATE_FLAG_SYNC_NOW;
+    const int32_t rc15 = api->set_song_rate_policy(ctx_owner, &rreq, &rst);
+    ARK_CHECK(rc15 == ARK_AUDIO_DEGRADED);
+    ARK_CHECK(isolator.is_session_modified() && isolator.should_force_result_not_saved("song_cabi"));
+    ARK_CHECK(rst.fallback_active && std::string_view(rst.diagnostic_code) == "pitch_dsp_failed");
+
+    // Simulate stage-2 pitch DSP failure at 2.25x (> 2.0x) -> rolls back to 2.00x with stage2 diagnostic
+    g_fail_dsp_call = 2;
+    g_dsp_calls = 0;
+    rreq.rate = 2.25f;
+    rreq.flags = ARK_AUDIO_RATE_FLAG_PITCH_PRESERVE | ARK_AUDIO_RATE_FLAG_ALLOW_DEGRADE | ARK_AUDIO_RATE_FLAG_SYNC_NOW;
+    (void)api->set_song_rate_policy(ctx_owner, &rreq, &rst);
+    ARK_CHECK(rst.fallback_active && std::string_view(rst.diagnostic_code) == "pitch_dsp_stage2_failed");
+    ARK_CHECK(std::fabs(rst.applied_rate - 2.0f) < 1e-3f);
+    g_fail_dsp_call = 0;
+
+    // 5. BGM source override fail-closed without native hooks, plus clear & SFX resolver owner cleanup
+    ArkAudioSourceOverrideSpec ov{}; ov.struct_size = sizeof(ov);
+    ov.song_id = "song_cabi"; ov.song_id_len = 9;
+    ov.difficulty = 2; ov.rate = 1.25f;
+    ov.host_audio_path = "/custom/song_125.ogg"; ov.host_audio_path_len = 20;
+    // Without verified native loadBGM/playBGM hooks and an existing file, C ABI register fails closed!
+    ARK_CHECK(api->register_bgm_source_override(ctx_owner, &ov) == ARK_AUDIO_ERR_INVALID_ARG);
+    {
+        OwnerScope scope(t_owner);
+        ARK_CHECK(audio.set_bgm_source_override("cabi.owner", "song_cabi", 2, 1.25f, "/custom/song_125.ogg"));
+    }
+    ARK_CHECK(audio.find_bgm_source_override("song_cabi", 2, 1.25f).value_or("") == "/custom/song_125.ogg");
+    ARK_CHECK(api->clear_bgm_source_override(ctx_rival, "song_cabi", 9, 2) == ARK_AUDIO_ERR_NOT_FOUND);
+    ARK_CHECK(api->clear_bgm_source_override(ctx_owner, "song_cabi", 9, 2) == ARK_AUDIO_OK);
+    ARK_CHECK(!audio.find_bgm_source_override("song_cabi", 2, 1.25f).has_value());
+
+    uint64_t r_handle = 0;
+    auto sfx_cb = +[](const char* raw, size_t len, char* out, size_t cap, size_t* out_len, void*) -> bool {
+        if (std::string_view(raw, len) != "tap.wav") return false;
+        const std::string_view repl = "/override/tap_custom.wav";
+        if (repl.size() >= cap) return false;
+        std::memcpy(out, repl.data(), repl.size());
+        out[repl.size()] = '\0';
+        *out_len = repl.size();
+        return true;
+    };
+    ARK_CHECK(api->register_sfx_resolver(ctx_owner, sfx_cb, nullptr, 10, &r_handle) == ARK_AUDIO_OK && r_handle != 0);
+    ARK_CHECK(audio.resolve_sfx_path("tap.wav") == "/override/tap_custom.wav");
+    ARK_CHECK(api->unregister_sfx_resolver(ctx_rival, r_handle) == ARK_AUDIO_ERR_NOT_FOUND);
+    ARK_CHECK(api->unregister_sfx_resolver(ctx_owner, r_handle) == ARK_AUDIO_OK);
+    ARK_CHECK(audio.resolve_sfx_path("tap.wav") == "tap.wav");
+
+    t_owner->revoke();
+    ARK_CHECK(api->acquire_bgm_control(ctx_owner, 0) == ARK_AUDIO_ERR_UNAUTHORIZED);
+    t_rival->revoke();
+    t_noperm->revoke();
+    bridge.unexport();
+}
+
+void test_a11_waveform_budget_cancel_and_state_subscriptions() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+    namespace fs = std::filesystem;
+
+    files::ScopedTempDir tmp("a11_wave_sub");
+    auto write_wav = [&](const fs::path& p, uint32_t samples, int16_t amp) {
+        const uint32_t data_bytes = samples * 2u;
+        const uint32_t riff_size = 36u + data_bytes;
+        std::ofstream ofs(p, std::ios::binary | std::ios::trunc);
+        auto w32 = [&](uint32_t v) { ofs.write(reinterpret_cast<const char*>(&v), 4); };
+        auto w16 = [&](uint16_t v) { ofs.write(reinterpret_cast<const char*>(&v), 2); };
+        ofs.write("RIFF", 4); w32(riff_size); ofs.write("WAVE", 4);
+        ofs.write("fmt ", 4); w32(16); w16(1); w16(1); w32(8000); w32(16000); w16(2); w16(16);
+        ofs.write("data", 4); w32(data_bytes);
+        for (uint32_t i = 0; i < samples; ++i) {
+            const int16_t v = (i % 2 == 0) ? amp : static_cast<int16_t>(-amp);
+            ofs.write(reinterpret_cast<const char*>(&v), 2);
+        }
+    };
+
+    MainThreadDispatcher disp;
+    disp.bind_current_thread_as_main();
+    FmodAudioService audio(nullptr, &disp, nullptr);
+
+    // 1. Waveform budget (2 MiB + 32 LRU), cancel, owner-scoped status, and overwrite invalidation
+    for (int i = 0; i < 36; ++i) {
+        const fs::path p = tmp.path() / ("w_" + std::to_string(i) + ".wav");
+        write_wav(p, 800, static_cast<int16_t>(2000 + i * 200));
+        WaveformRequest req{};
+        req.resolved_path = p.generic_string();
+        req.bins = 64;
+        bool done = false;
+        WaveformResult out{};
+        const uint64_t id = audio.extract_waveform("wave.owner_a", req, [&](uint64_t, const WaveformResult& r) {
+            out = r; done = true;
+        });
+        ARK_CHECK(id != 0);
+        for (int t = 0; t < 200 && !done; ++t) { std::this_thread::sleep_for(std::chrono::milliseconds(2)); disp.drain(); }
+        ARK_CHECK(done && out.ok && out.bins.size() == 64u);
+    }
+    ARK_CHECK(audio.waveform_cache_size() <= 32u && audio.waveform_cache_bytes() <= (2u * 1024u * 1024u));
+    // Verify w_0.wav was evicted (cache_hit == false on re-request) while w_35.wav is still cached (cache_hit == true)
+    {
+        WaveformRequest req0{};
+        req0.resolved_path = (tmp.path() / "w_0.wav").generic_string();
+        req0.bins = 64;
+        bool done0 = false;
+        WaveformResult out0{};
+        (void)audio.extract_waveform("wave.owner_a", req0, [&](uint64_t, const WaveformResult& r) {
+            out0 = r; done0 = true;
+        });
+        for (int t = 0; t < 200 && !done0; ++t) { std::this_thread::sleep_for(std::chrono::milliseconds(2)); disp.drain(); }
+        ARK_CHECK(done0 && out0.ok && !out0.cache_hit);
+
+        WaveformRequest req35{};
+        req35.resolved_path = (tmp.path() / "w_35.wav").generic_string();
+        req35.bins = 64;
+        bool done35 = false;
+        WaveformResult out35{};
+        (void)audio.extract_waveform("wave.owner_a", req35, [&](uint64_t, const WaveformResult& r) {
+            out35 = r; done35 = true;
+        });
+        for (int t = 0; t < 200 && !done35; ++t) { std::this_thread::sleep_for(std::chrono::milliseconds(2)); disp.drain(); }
+        ARK_CHECK(done35 && out35.ok && out35.cache_hit);
+    }
+
+    // Owner isolation on waveform_status & cancel_waveform via OwnerScope
+    const fs::path cancel_wav = tmp.path() / "cancel_target.wav";
+    write_wav(cancel_wav, 8000, 12000);
+    {
+        ModManifest ma; ma.id = "wave.owner_a";
+        ModManifest mb; mb.id = "wave.owner_b";
+        auto tok_a = issue_owner(ma, Backend::Native);
+        auto tok_b = issue_owner(mb, Backend::Native);
+
+        WaveformRequest req{};
+        req.resolved_path = cancel_wav.generic_string();
+        req.bins = 32;
+        bool delivered = false;
+        uint64_t rid = 0;
+        {
+            OwnerScope scope(tok_a);
+            rid = audio.extract_waveform("wave.owner_a", req, [&](uint64_t, const WaveformResult&) {
+                delivered = true;
+            });
+        }
+        ARK_CHECK(rid != 0);
+        // Rival cannot inspect or cancel owner_a's waveform request
+        {
+            OwnerScope scope(tok_b);
+            ARK_CHECK(!audio.waveform_status(rid).has_value());
+            ARK_CHECK(!audio.cancel_waveform(rid));
+        }
+        {
+            OwnerScope scope(tok_a);
+            ARK_CHECK(audio.waveform_status(rid).has_value());
+            (void)audio.cancel_waveform(rid);
+        }
+        for (int t = 0; t < 100; ++t) { std::this_thread::sleep_for(std::chrono::milliseconds(2)); disp.drain(); }
+        {
+            OwnerScope scope(tok_a);
+            const auto final_st = audio.waveform_status(rid);
+            ARK_CHECK(final_st.has_value() && final_st->terminal);
+        }
+        tok_a->revoke();
+        tok_b->revoke();
+        (void)delivered;
+    }
+
+    // 2. F04 subscribe_audio_state: dedup, monotonic seq, unsubscribe-in-callback (no deadlock),
+    //    unload one of two subscribers mid-flight, off-main-thread marshalling, interrupt/resume!
+    std::vector<AudioStateEvent> ev_a, ev_b;
+    uint64_t h_a = 0, h_b = 0;
+    bool unsub_b_inside_a = false;
+    h_a = audio.subscribe_audio_state("sub.a", [&](const AudioStateEvent& ev) {
+        ARK_CHECK(disp.is_main_thread());
+        ev_a.push_back(ev);
+        if (unsub_b_inside_a && h_b != 0) {
+            ARK_CHECK(audio.unsubscribe_audio_state(h_b));
+            h_b = 0;
+        }
+    });
+    h_b = audio.subscribe_audio_state("sub.b", [&](const AudioStateEvent& ev) {
+        ARK_CHECK(disp.is_main_thread());
+        ev_b.push_back(ev);
+    });
+    ARK_CHECK(h_a != 0 && h_b != 0);
+
+    // Interruption emits Interrupted, duplicate set_interrupted(true) is deduplicated
+    audio.set_interrupted(true);
+    audio.set_interrupted(true);
+    disp.drain();
+    ARK_CHECK(ev_a.size() == 1u && ev_b.size() == 1u);
+    ARK_CHECK(ev_a[0].kind == AudioStateEventKind::Interrupted && ev_a[0].interrupted);
+
+    // Unsubscribe sibling B from INSIDE subscriber A's callback during Resumed dispatch:
+    // zero deadlock AND B must NOT receive this event!
+    unsub_b_inside_a = true;
+    audio.set_interrupted(false);
+    disp.drain();
+    ARK_CHECK(ev_a.size() == 2u && ev_b.size() == 1u);
+    ARK_CHECK(ev_a[1].kind == AudioStateEventKind::Recovered && ev_a[1].sequence > ev_a[0].sequence);
+    unsub_b_inside_a = false;
+
+    // Re-add subscriber B, then unload sub.b via unregister_mod; sub.a keeps receiving events!
+    h_b = audio.subscribe_audio_state("sub.b", [&](const AudioStateEvent& ev) { ev_b.push_back(ev); });
+    ARK_CHECK(h_b != 0);
+    ARK_CHECK(audio.unregister_mod("sub.b") >= 1u);
+
+    // Off-main-thread interruption must marshal delivery onto main thread via dispatcher!
+    std::thread bg_int([&] { audio.set_interrupted(true); });
+    bg_int.join();
+    ARK_CHECK(ev_a.size() == 2u); // Not yet delivered before main-thread drain
+    disp.drain();
+    ARK_CHECK(ev_a.size() == 3u && ev_b.size() == 1u);
+    ARK_CHECK(ev_a[2].sequence > ev_a[1].sequence);
+
+    ARK_CHECK(audio.unsubscribe_audio_state(h_a));
+    audio.set_interrupted(false);
+    disp.drain();
+    ARK_CHECK(ev_a.size() == 3u);
+}
+
+ARK_REGISTER_TEST(audio_catalog, test_a11_red_counterexamples);
+ARK_REGISTER_TEST(audio_catalog, test_a11_audio_c_abi_contracts_and_isolation);
+ARK_REGISTER_TEST(audio_catalog, test_a11_waveform_budget_cancel_and_state_subscriptions);
 ARK_REGISTER_TEST(audio_catalog, test_activation_audio_control_and_timing);
 ARK_REGISTER_TEST(audio_catalog, test_fmod_audio_service_channelgroup_unwrap);
 ARK_REGISTER_TEST(audio_catalog, test_audio_provider_and_lua_audio_sdk);

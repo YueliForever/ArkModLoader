@@ -62,6 +62,7 @@
 #include "gameplay_service/gameplay_events.hpp"
 #include "gameplay_service/gameplay_port.hpp"
 #include "gameplay_service/gameplay_telemetry.hpp"
+#include "gameplay_service/gameplay_timing_service.hpp"
 #include "graphics_service/graphics_media_service.hpp"
 #include "history_service/history_service.hpp"
 #include "host/gameplay_probe.hpp"
@@ -113,6 +114,16 @@
 
 extern "C" bool ark_test_c_integer(const ArkHostAPI*, const char*, size_t, int64_t*);
 extern "C" bool ark_test_c_replay_ready(const ArkHostAPI*);
+extern "C" bool ark_test_c_audio_and_timing_contract(const ArkHostAPI*,
+                                                     const ArkModContext*,
+                                                     const ArkModContext*,
+                                                     int*);
+extern "C" bool ark_test_c_short_table_safety(const ArkHostAPI*);
+extern "C" bool ark_test_cpp_sdk_audio_timing_raii(const ArkHostAPI*,
+                                                   const ArkModContext*,
+                                                   const ArkModContext*,
+                                                   int*);
+extern "C" bool ark_test_cpp_sdk_absent_tables(const ArkHostAPI*, const ArkModContext*);
 
 namespace ark::tests {
 
@@ -2402,6 +2413,85 @@ void test_domain_api_withdrawal_preserves_replacement() {
     ARK_CHECK(!platform.export_to_mod_bus(bus));
 }
 
+void test_a11_standalone_c11_and_cpp20_audio_timing_consumers() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+
+    files::ScopedTempDir tmp("a11_c11_cpp20_consumers");
+    RuntimeHost host;
+    const auto sum = host.start(make_test_runtime_config(tmp.path()));
+    ARK_CHECK(sum.error.empty() && host.is_started());
+    host.main_thread()->bind_current_thread_as_main();
+
+    auto* loader = host.loader();
+    auto* audio = host.module_registry().service<FmodAudioService>();
+    auto* timing = host.module_registry().service<GameplayTimingService>();
+    ARK_CHECK(loader && audio && timing);
+
+    // Provide a lightweight mock audio provider so BGM control acquisition succeeds cleanly.
+    AudioProviderApiTable ap{};
+    ap.set_bgm_paused = [](void*, bool, int) {};
+    ap.set_bgm_volume = [](void*, float, int) {};
+    ap.get_bgm_position = [](void*, int) { return 0; };
+    ap.set_bgm_position = [](void*, int, int) {};
+    audio->bind_provider_table(ap, true);
+    int fake_provider = 1;
+    audio->set_provider_override(&fake_provider);
+
+    host.module_registry().notify_sandbox_changed(ARK_SANDBOX_OFFLINE);
+    loader->set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+
+    const ArkHostAPI& raw_api = loader->host_api();
+    const uint32_t caps = ARK_CAP_AUDIO_CONTROL | ARK_CAP_TIMELINE_CONTROL;
+    const auto* owner_ctx = loader->issue_test_mod_context("demo.a11.owner", caps);
+    const auto* rival_ctx = loader->issue_test_mod_context("demo.a11.rival", caps);
+    ARK_CHECK(owner_ctx && rival_ctx);
+
+    // 1. Independent C11 consumer (strictly public sdk/c_api/*.h)
+    int c_stage = -1;
+    const bool c_ok = ark_test_c_audio_and_timing_contract(&raw_api, owner_ctx, rival_ctx, &c_stage);
+    if (!c_ok) std::cerr << "ark_test_c_audio_and_timing_contract failed at stage " << c_stage << '\n';
+    ARK_CHECK(c_ok && c_stage == 0);
+
+    // 2. Independent C++20 SDK consumer (strictly public sdk/c_api/*.h + sdk/cpp/ark_sdk.hpp)
+    int cpp_stage = -1;
+    const bool cpp_ok = ark_test_cpp_sdk_audio_timing_raii(&raw_api, owner_ctx, rival_ctx, &cpp_stage);
+    if (!cpp_ok) std::cerr << "ark_test_cpp_sdk_audio_timing_raii failed at stage " << cpp_stage << '\n';
+    ARK_CHECK(cpp_ok && cpp_stage == 0);
+
+    // 3. Truncated/absent table graceful degradation & provider withdrawal/re-export
+    auto& bus = loader->mod_bus();
+    ArkModApiExport orig_audio{}, orig_timing{};
+    ARK_CHECK(bus.import_native_api(ARK_AUDIO_API_MOD_ID, ARK_AUDIO_API_NAME, ARK_AUDIO_API_VERSION, &orig_audio));
+    ARK_CHECK(bus.import_native_api(ARK_TIMING_API_MOD_ID, ARK_TIMING_API_NAME, ARK_TIMING_API_VERSION, &orig_timing));
+
+    bus.unexport_native_api(ARK_AUDIO_API_MOD_ID, ARK_AUDIO_API_NAME);
+    bus.unexport_native_api(ARK_TIMING_API_MOD_ID, ARK_TIMING_API_NAME);
+    ARK_CHECK(ark_test_c_short_table_safety(&raw_api));
+    ARK_CHECK(ark_test_cpp_sdk_absent_tables(&raw_api, owner_ctx));
+
+    // Export an intentionally truncated ArkAudioAPI (simulating older/short table) -> consumer must reject safely
+    ArkAudioAPI short_audio{};
+    short_audio.api_version = ARK_AUDIO_API_VERSION;
+    short_audio.struct_size = static_cast<uint32_t>(offsetof(ArkAudioAPI, subscribe_audio_state));
+    ARK_CHECK(bus.export_native_api(ARK_AUDIO_API_MOD_ID, ARK_AUDIO_API_NAME, ARK_AUDIO_API_VERSION,
+                                    &short_audio, short_audio.struct_size));
+    ARK_CHECK(ark_test_c_short_table_safety(&raw_api));
+    bus.unexport_native_api(ARK_AUDIO_API_MOD_ID, ARK_AUDIO_API_NAME);
+
+    // Re-export original tables -> consumers re-import cleanly
+    ARK_CHECK(bus.export_native_api(ARK_AUDIO_API_MOD_ID, ARK_AUDIO_API_NAME, orig_audio.api_version,
+                                    orig_audio.api_table, orig_audio.struct_size));
+    ARK_CHECK(bus.export_native_api(ARK_TIMING_API_MOD_ID, ARK_TIMING_API_NAME, orig_timing.api_version,
+                                    orig_timing.api_table, orig_timing.struct_size));
+    ARK_CHECK(ark_test_cpp_sdk_audio_timing_raii(&raw_api, owner_ctx, rival_ctx, &cpp_stage) && cpp_stage == 0);
+
+    loader->revoke_mod_context(owner_ctx);
+    loader->revoke_mod_context(rival_ctx);
+    host.shutdown();
+}
+
+ARK_REGISTER_TEST(sdk_contracts, test_a11_standalone_c11_and_cpp20_audio_timing_consumers);
 ARK_REGISTER_TEST(sdk_contracts, test_domain_api_withdrawal_preserves_replacement);
 ARK_REGISTER_TEST(sdk_contracts, test_lean_core_and_modbus_c_abi);
 ARK_REGISTER_TEST(sdk_contracts, test_declarative_bindings_and_module_self_registration);

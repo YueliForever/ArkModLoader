@@ -4,8 +4,8 @@
 > Runtime reflection is also available directly inside Lua via `ark.registry.api_metadata([namespace], [stability])`.
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
-- **C-ABI Version**: `v2.2` (frozen) — `31` versioned tables, `529` C functions
-- **Lua SDK**: `49` namespaces (including root `ark`), `855` functions (`767` stable / `88` experimental / `0` deprecated), `17` root constants
+- **C-ABI Version**: `v2.2` (frozen) — `33` versioned tables, `557` C functions
+- **Lua SDK**: `49` namespaces (including root `ark`), `866` functions (`767` stable / `99` experimental / `0` deprecated), `17` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
 
@@ -23,6 +23,8 @@
 | `ArkHostLuaBridgeAPI` | [`ark_host_lua_bridge_api.h`](../sdk/c_api/ark_host_lua_bridge_api.h) | `ark:lua_bridge` | `1.0` | 19 |
 | `ArkHostJsonAPI` | [`ark_host_json_api.h`](../sdk/c_api/ark_host_json_api.h) | `ark:json` | `1.0` | 12 |
 | `ArkCapabilitiesAPI` | [`ark_capabilities_api.h`](../sdk/c_api/ark_capabilities_api.h) | `ark:capabilities` | `1.0` | 8 |
+| `ArkAudioAPI` | [`ark_audio_api.h`](../sdk/c_api/ark_audio_api.h) | `ark:audio` | `1.0` | 16 |
+| `ArkTimingAPI` | [`ark_timing_api.h`](../sdk/c_api/ark_timing_api.h) | `ark:timing` | `1.0` | 12 |
 | `ArkGameplayAPI` | [`ark_gameplay_api.h`](../sdk/c_api/ark_gameplay_api.h) | `ark:gameplay` | `1.6` | 32 |
 | `ArkGeometryAPI` | [`ark_geometry_api.h`](../sdk/c_api/ark_geometry_api.h) | `ark:geometry` | `1.0` | 16 |
 | `ArkChartPipelineAPI` | [`ark_chart_pipeline_api.h`](../sdk/c_api/ark_chart_pipeline_api.h) | `ark:chart_pipeline` | `1.1` | 24 |
@@ -78,7 +80,7 @@
 | [`ark`](#ark) | 4 | `0.1` | Core ArkModLoader runtime info, logging, and constants |
 | [`ark.aff`](#arkaff) | 2 | `0.1` | AFF chart parsing, mutation, and serialization |
 | [`ark.anomaly`](#arkanomaly) | 5 | `0.1` | SpecialSceneModifier policies and timeline events |
-| [`ark.audio`](#arkaudio) | 27 | `0.1` | FMOD BGM/SFX playback, rate control, and SFX resolvers |
+| [`ark.audio`](#arkaudio) | 32 | `0.1` | FMOD BGM/SFX playback, rate control, and SFX resolvers |
 | [`ark.catalog`](#arkcatalog) | 48 | `0.1` | Song/pack catalog lookup and hot registration |
 | [`ark.chart_pipeline`](#arkchart_pipeline) | 13 | `0.5` | 4-stage native chart compilation pipeline hooks |
 | [`ark.charts`](#arkcharts) | 1 | `0.1` | Custom chart registration and offline isolation |
@@ -86,7 +88,7 @@
 | [`ark.dispatch`](#arkdispatch) | 2 | `2.1` | Synchronous JSON request and response between Mods |
 | [`ark.events`](#arkevents) | 6 | `0.1` | Lifecycle, scene, note judgement, and per-frame event hooks |
 | [`ark.fx`](#arkfx) | 11 | `0.1` | Frame-driven tween and visual effect presets |
-| [`ark.game`](#arkgame) | 77 | `0.1` | Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks |
+| [`ark.game`](#arkgame) | 83 | `0.1` | Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks |
 | [`ark.gfx`](#arkgfx) | 21 | `0.5` | Dynamic GLSL shaders, screen FX, 3D quads, video, and presentation masks |
 | [`ark.history`](#arkhistory) | 10 | `0.2` | Offline play history, best scores, and clear lamps |
 | [`ark.hooks`](#arkhooks) | 10 | `0.2` | Observer, modifier, and exclusive replacement hook arbitration |
@@ -532,6 +534,322 @@ Current status even when querying an older run. Without isolation only not_saved
 - `reasons?` (`string[]`)
 - `receipt?` (`ArkResultReceipt`) Absent for no matching run, eviction or unavailable isolation. Reading never settles or replays a result.
 
+### `ArkJudgementSuppressOptions`
+
+Independent toggles for judgement settlement, visual burst, and hit SFX suppression.
+
+- `suppress_judge?` (`boolean`)
+- `suppress_burst?` (`boolean`)
+- `suppress_hit_sfx?` (`boolean`)
+
+### `ArkTrackVec3`
+
+3D track-space point or vector.
+
+- `x` (`number`)
+- `y` (`number`)
+- `z` (`number`)
+
+### `ArkTrackLaneSpec`
+
+Track lane geometry specification registered on an active track node.
+
+- `origin` (`ArkTrackVec3`)
+- `width` (`number`)
+- `tilt_deg?` (`number`)
+- `min_z` (`number`)
+- `max_z` (`number`)
+
+### `ArkTrackMeshVertex`
+
+2D track lane mesh triangle vertex (color channels default to 255).
+
+- `x` (`number`)
+- `z` (`number`)
+- `r?` (`integer`)
+- `g?` (`integer`)
+- `b?` (`integer`)
+- `a?` (`integer`)
+
+### `ArkTrackMesh3DVertex`
+
+3D track mesh triangle vertex (color channels default to 255).
+
+- `x` (`number`)
+- `y` (`number`)
+- `z` (`number`)
+- `r?` (`integer`)
+- `g?` (`integer`)
+- `b?` (`integer`)
+- `a?` (`integer`)
+
+### `ArkTrackHit`
+
+Track lane raycast hit.
+
+- `lane` (`integer`)
+- `world` (`ArkTrackVec3`)
+- `lane_x` (`number`)
+- `lane_z` (`number`)
+- `distance` (`number`)
+
+### `ArkTrackTouch`
+
+Track-space touch sample with optional lane intersection.
+
+- `sequence` (`integer`)
+- `touch_id` (`integer`)
+- `phase` (`integer`)
+- `x` (`number`)
+- `y` (`number`)
+- `hit?` (`ArkTrackHit`)
+
+### `ArkNoteHitbox`
+
+Active note collision volume.
+
+- `plane` (`'xz'|'xy'`)
+- `min_x` (`number`)
+- `max_x` (`number`)
+- `min_v` (`number`)
+- `max_v` (`number`)
+- `depth` (`number`)
+
+### `ArkActiveNote`
+
+Snapshot of a live note inside the active query window.
+
+- `note_id` (`integer`)
+- `handle?` (`integer`)
+- `kind` (`string`)
+- `timing_group` (`integer`)
+- `timing_group_index` (`integer`)
+- `start_time_ms` (`integer`)
+- `end_time_ms` (`integer`)
+- `lane` (`number`)
+- `sky_x` (`number`)
+- `sky_y` (`number`)
+- `end_sky_x` (`number`)
+- `end_sky_y` (`number`)
+- `world_x` (`number`)
+- `world_y` (`number`)
+- `world_z` (`number`)
+- `arc_color` (`integer`)
+- `is_skyline` (`boolean`)
+- `judged` (`boolean`)
+- `missed` (`boolean`)
+- `active` (`boolean`)
+- `held` (`boolean`)
+- `hitbox_visible` (`boolean`)
+- `hitbox?` (`ArkNoteHitbox`)
+- `track_lane?` (`string`)
+- `hitbox_screen` (`ArkPoint[]`)
+- `owner_mod_id?` (`string`)
+- `custom_type?` (`string`)
+
+### `ArkAffSourceRange`
+
+
+
+- `source_line?` (`integer`)
+- `source_start?` (`integer`)
+- `source_end?` (`integer`)
+
+### `ArkAffHeaderEntry`
+
+
+
+- `key` (`string`)
+- `value` (`string`)
+- `source_line?` (`integer`)
+- `source_start?` (`integer`)
+- `source_end?` (`integer`)
+
+### `ArkAffTimingGroup`
+
+
+
+- `id` (`integer`)
+- `attributes` (`string`)
+- `source_line?` (`integer`)
+- `source_start?` (`integer`)
+- `source_end?` (`integer`)
+
+### `ArkAffEvent`
+
+
+
+- `type` (`'timing'|'tap'|'hold'|'arc'|'camera'|'scenecontrol'|'custom'`)
+- `timing_group?` (`integer`)
+- `time_ms` (`integer`)
+- `end_time_ms?` (`integer`)
+- `bpm?` (`number`)
+- `beats?` (`number`)
+- `lane?` (`number`)
+- `x1?` (`number`)
+- `x2?` (`number`)
+- `y1?` (`number`)
+- `y2?` (`number`)
+- `easing?` (`string`)
+- `color?` (`integer`)
+- `fx?` (`string`)
+- `arctype?` (`string`)
+- `source_arctype?` (`string`)
+- `is_skyline?` (`boolean`)
+- `arctaps?` (`integer[]`)
+- `tx?` (`number`)
+- `ty?` (`number`)
+- `tz?` (`number`)
+- `rx?` (`number`)
+- `ry?` (`number`)
+- `rz?` (`number`)
+- `duration_ms?` (`integer`)
+- `sc_type?` (`string`)
+- `params?` (`string[]`)
+- `keyword?` (`string`)
+- `raw?` (`string`)
+- `args?` (`string[]`)
+- `source_line?` (`integer`)
+- `source_start?` (`integer`)
+- `source_end?` (`integer`)
+
+### `ArkAffDocument`
+
+Parsed live AFF chart document snapshot.
+
+- `audio_offset` (`integer`)
+- `density_factor?` (`number`)
+- `headers` (`table<string, string>`)
+- `source_headers` (`ArkAffHeaderEntry[]`)
+- `timing_groups` (`ArkAffTimingGroup[]`)
+- `events` (`ArkAffEvent[]`)
+- `revision?` (`integer`)
+- `source_audio_offset?` (`ArkAffSourceRange`)
+- `source_density_factor?` (`ArkAffSourceRange`)
+
+### `ArkChartEditOptions`
+
+Optional revision and timestamp preservation guards for live chart edits.
+
+- `preserve_time_ms?` (`integer`)
+- `expected_revision?` (`integer`)
+- `root?` (`ArkNode`)
+
+### `ArkChartMutationOp`
+
+Single atomic mutation entry for ark.game.edit_chart.
+
+- `op` (`'add'|'update'|'remove'|'set_header'|'replace_all'`)
+- `index?` (`integer`)
+- `event?` (`ArkAffEvent`)
+- `key?` (`string`)
+- `value?` (`string`)
+- `aff?` (`string`)
+
+### `ArkPlaybackPlanState`
+
+
+
+`'none'|'rejected'|'accepted'|'applying'|'active'|'degraded'|'failed'|'cancelled'|'timed_out'|'unconfirmed'|'held_failure'`
+
+### `ArkPlaybackAction`
+
+
+
+`'apply'|'seek'|'prepare_segment'|'restart'`
+
+### `ArkPlaybackRangeSpec`
+
+Paired A-B chart millisecond bounds (strictly a_ms < b_ms when both bounded).
+
+- `a_ms?` (`integer`)
+- `b_ms?` (`integer`)
+
+### `ArkPlaybackPlanSpec`
+
+Unified single-commit recoverable playback plan specification (experimental, ADR-003).
+
+- `action?` (`ArkPlaybackAction`)
+- `rate?` (`number|'clear'`)
+- `preserve_scroll?` (`boolean|'clear'`)
+- `pitch_preserve?` (`boolean|'clear'`)
+- `range?` (`ArkPlaybackRangeSpec|'clear'`)
+- `target_ms?` (`integer`)
+- `preroll_real_ms?` (`integer`)
+- `timeout_ms?` (`integer`)
+- `expected_scene_generation?` (`integer`)
+- `expected_run_id?` (`integer`)
+- `expected_chart_revision?` (`integer`)
+- `expected_source_generation?` (`integer`)
+- `allow_degrade?` (`boolean`)
+- `pause_after?` (`boolean`)
+- `keep_combo?` (`boolean`)
+- `suppress_until_start?` (`boolean`)
+- `freeze_enwiden?` (`boolean`)
+- `with_audio?` (`boolean`)
+
+### `ArkPlaybackPlanReceipt`
+
+Terminal or pending receipt for a unified playback plan or restart request.
+
+- `plan_id` (`integer`)
+- `request_id` (`integer`)
+- `state` (`ArkPlaybackPlanState`)
+- `status_code` (`integer`)
+- `settled_ms` (`integer`)
+- `scene_generation` (`integer`)
+- `run_id` (`integer`)
+- `chart_revision` (`integer`)
+- `source_generation` (`integer`)
+- `write_version` (`integer`)
+- `requested_rate` (`number`)
+- `applied_rate` (`number`)
+- `measured_rate?` (`number`)
+- `ok` (`boolean`)
+- `terminal` (`boolean`)
+- `degraded` (`boolean`)
+- `rolled_back` (`boolean`)
+- `held_failure` (`boolean`)
+- `not_saved_latched` (`boolean`)
+- `error_code` (`string`)
+- `diagnostic_code` (`string`)
+
+### `ArkRestartOptions`
+
+
+
+- `expected_scene_generation?` (`integer`)
+- `timeout_ms?` (`integer`)
+
+### `ArkTimelineStatus`
+
+Read-only snapshot of timeline state, A/B bounds, generations, write version, control ownership, and held_failure status.
+
+- `active` (`boolean`)
+- `clock_hooked` (`boolean`)
+- `scroll_speed_hooked` (`boolean`)
+- `clock_rate` (`number`)
+- `preserve_scroll_speed` (`boolean`)
+- `chart_time_ms` (`integer`)
+- `has_range_a` (`boolean`)
+- `has_range_b` (`boolean`)
+- `range_a_ms?` (`integer`)
+- `range_b_ms?` (`integer`)
+- `relaunching` (`boolean`)
+- `restart_pending` (`boolean`)
+- `held_failure` (`boolean`)
+- `held_failure_reason` (`string`)
+- `control_busy` (`boolean`)
+- `control_owned_by_caller` (`boolean`)
+- `control_lease_id` (`integer`)
+- `scene_generation` (`integer`)
+- `run_id` (`integer`)
+- `chart_revision` (`integer`)
+- `source_generation` (`integer`)
+- `write_version` (`integer`)
+- `active_plan_id` (`integer`)
+- `active_plan_state` (`ArkPlaybackPlanState`)
+
 ### `ArkLiveCatalog`
 
 Empty table when unavailable. Revision describes the list, independent of asset and parsed chart epochs.
@@ -666,16 +984,96 @@ Primary scene snapshot or a live custom proxy. A retired proxy loses its root. N
 
 ### `ArkAudioRate`
 
-Requested and applied multipliers can differ. Check fallback_active and diagnostic_code.
+Requested, applied, and measured multipliers stay distinct. Check has_applied_rate, fallback_active, interrupted, and diagnostic_code.
 
 - `requested_rate` (`number`)
 - `applied_rate` (`number`)
+- `has_applied_rate` (`boolean`)
+- `measured_rate?` (`number`)
 - `source_rate` (`number`)
 - `source_override` (`boolean`)
 - `pitch_dsp_stages` (`integer`)
 - `pitch_preserve` (`boolean`)
 - `fallback_active` (`boolean`)
+- `channel_resolved` (`boolean`)
+- `interrupted` (`boolean`)
+- `source_generation` (`integer`)
+- `write_version` (`integer`)
 - `diagnostic_code` (`string`)
+
+### `ArkAudioScope`
+
+Logical audio source scope.
+
+`'unknown'|'menu_bgm'|'gameplay_song'|'preview'|'ui_sfx'`
+
+### `ArkAudioStatus`
+
+Read-only snapshot of active audio backend readiness, source generation, scope, playback position/length, and control ownership.
+
+- `scope` (`ArkAudioScope`)
+- `source_generation` (`integer`)
+- `monotonic_ms` (`integer`)
+- `position_ms` (`integer`)
+- `length_ms` (`integer`)
+- `active_bgm_channel` (`integer`)
+- `mixer_resume_swallowed` (`integer`)
+- `backend_ready` (`boolean`)
+- `provider_ready` (`boolean`)
+- `channel_resolved` (`boolean`)
+- `interrupted` (`boolean`)
+- `playing` (`boolean`)
+- `paused` (`boolean`)
+- `bgm_control_busy` (`boolean`)
+- `bgm_control_owned` (`boolean`)
+- `song_control_busy` (`boolean`)
+- `song_control_owned` (`boolean`)
+
+### `ArkAudioStateEventKind`
+
+
+
+`'none'|'source_changed'|'channel_rebuilt'|'interrupted'|'recovered'|'rate_changed'|'degraded'|'control_changed'`
+
+### `ArkAudioStateEvent`
+
+Main-thread deduplicated audio state notification delivered outside internal locks.
+
+- `kind` (`ArkAudioStateEventKind`)
+- `sequence` (`integer`)
+- `source_generation` (`integer`)
+- `monotonic_ms` (`integer`)
+- `scope` (`ArkAudioScope`)
+- `applied_rate` (`number`)
+- `measured_rate?` (`number`)
+- `interrupted` (`boolean`)
+- `fallback_active` (`boolean`)
+- `channel_resolved` (`boolean`)
+- `diagnostic_code` (`string`)
+
+### `ArkAudioStateCallback`
+
+Main-thread audio state change listener. Safe to unsubscribe inside the callback.
+
+`fun(event: ArkAudioStateEvent)`
+
+### `ArkWaveformState`
+
+
+
+`'unknown'|'queued'|'decoding'|'succeeded'|'failed'|'cancelled'|'timed_out'`
+
+### `ArkWaveformStatus`
+
+Current lifecycle status for a bounded async waveform extraction request.
+
+- `request_id` (`integer`)
+- `state` (`ArkWaveformState`)
+- `duration_ms` (`integer`)
+- `ok` (`boolean`)
+- `cache_hit` (`boolean`)
+- `terminal` (`boolean`)
+- `error` (`string`)
 
 ### `ArkWaveSource`
 
@@ -988,6 +1386,11 @@ FMOD BGM/SFX playback, rate control, and SFX resolvers *(since `0.1`)*
 | `ark.audio.acquire_bgm_control` | `stable` | `standard` | - | `main_gl` | `3.2` | - | `() -> boolean` — Acquire exclusive BGM control, suppressing native menu/song-select BGM overlaps until released |
 | `ark.audio.release_bgm_control` | `stable` | `standard` | - | `main_gl` | `3.2` | - | `() -> boolean` — Release exclusive BGM control held by the calling mod |
 | `ark.audio.stop_all_bgm` | `stable` | `standard` | - | `main_gl` | `3.2` | - | `() -> boolean` — Pause and mute all native FMOD BGM slots cleanly without invalidating AudioManager handles |
+| `ark.audio.get_status` | `experimental` | `standard` | - | `main_gl` | `1.1` | `ArkAudioAPI.get_status` | `() -> ArkAudioStatus` — Read-only audio backend, scope, source generation, position/length, interruption, and control ownership snapshot (experimental, ADR-003) |
+| `ark.audio.cancel_waveform` | `experimental` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `1.1` | `ArkAudioAPI.cancel_waveform` | `(request_id: integer) -> boolean` — Cancel an in-flight waveform extraction owned by this mod (experimental, ADR-003) |
+| `ark.audio.get_waveform_status` | `experimental` | `standard` | - | `main_gl` | `1.1` | `ArkAudioAPI.get_waveform_status` | `(request_id: integer) -> ArkWaveformStatus?` — Query the lifecycle status of a waveform extraction request owned by this mod (experimental, ADR-003) |
+| `ark.audio.on_state_changed` | `experimental` | `standard` | - | `main_gl` | `1.1` | `ArkAudioAPI.subscribe_audio_state` | `(callback: ArkAudioStateCallback) -> integer` — Subscribe to main-thread deduplicated audio state changes (source/channel/interrupt/recovery/rate/degrade). Returns non-zero token or 0 on failure (experimental, ADR-003) |
+| `ark.audio.off_state_changed` | `experimental` | `standard` | - | `main_gl` | `1.1` | `ArkAudioAPI.unsubscribe_audio_state` | `(token: integer) -> boolean` — Unsubscribe a previously registered audio state listener; safe inside the callback (experimental, ADR-003) |
 
 ## `ark.catalog`
 
@@ -1136,58 +1539,58 @@ Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks *(since `0.
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.game.is_active` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.get_time_ms` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.get_hp` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
+| `ark.game.is_active` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `() -> boolean` |
+| `ark.game.get_time_ms` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `() -> integer` |
+| `ark.game.get_hp` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `() -> number` |
 | `ark.game.get_state` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGameplayAPI.get_gameplay_snapshot` | `() -> ArkGameState` |
-| `ark.game.set_hp` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.add_hp` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.end_game` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
+| `ark.game.set_hp` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(hp: number) -> boolean` |
+| `ark.game.add_hp` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(delta: number) -> boolean` |
+| `ark.game.end_game` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(track_lost: boolean) -> boolean` |
 | `ark.game.set_not_saved` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(enabled: boolean) -> boolean` — Cannot release already latched run protection. |
 | `ark.game.get_not_saved_state` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(run_id?: integer) -> ArkNotSavedState` — Read-only. No automatic capability gate. Absent, zero and non-integer values select the current run. An unknown integer omits receipt. Top-level fields always describe current state. |
 | `ark.game.get_ui_layer` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `() -> integer` — Borrowed handle, zero if unavailable. |
-| `ark.game.get_hp_bar` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.get_track_layer` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.get_track_camera_mask` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.register_track_lane` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGeometryAPI.register_track_lane` |  |
-| `ark.game.unregister_track_lane` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGeometryAPI.unregister_track_lane` |  |
-| `ark.game.set_track_lane_mesh` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGeometryAPI.set_track_lane_mesh` |  |
-| `ark.game.register_mesh_3d` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.set_mesh_3d` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.unregister_mesh_3d` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.pick_track_lane` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGeometryAPI.pick_track_lane` |  |
-| `ark.game.get_track_lane_quad` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGeometryAPI.get_track_lane_quad` |  |
-| `ark.game.read_track_touches` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGeometryAPI.read_track_touches` |  |
-| `ark.game.project_world_to_screen` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGeometryAPI.project_world_to_screen` |  |
-| `ark.game.get_active_notes` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
+| `ark.game.get_hp_bar` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `() -> integer` |
+| `ark.game.get_track_layer` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `() -> integer` |
+| `ark.game.get_track_camera_mask` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `() -> integer` |
+| `ark.game.register_track_lane` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGeometryAPI.register_track_lane` | `(track: ArkNode, id: string, spec: ArkTrackLaneSpec) -> integer` |
+| `ark.game.unregister_track_lane` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGeometryAPI.unregister_track_lane` | `(lane: integer) -> boolean` |
+| `ark.game.set_track_lane_mesh` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGeometryAPI.set_track_lane_mesh` | `(lane: integer, vertices: ArkTrackMeshVertex[]) -> boolean` |
+| `ark.game.register_mesh_3d` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(track: ArkNode, id: string) -> integer` |
+| `ark.game.set_mesh_3d` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(mesh: integer, vertices: ArkTrackMesh3DVertex[]) -> boolean` |
+| `ark.game.unregister_mesh_3d` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(mesh: integer) -> boolean` |
+| `ark.game.pick_track_lane` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGeometryAPI.pick_track_lane` | `(x: number, y: number) -> ArkTrackHit?` |
+| `ark.game.get_track_lane_quad` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGeometryAPI.get_track_lane_quad` | `(lane: integer) -> ArkTrackVec3[]?` |
+| `ark.game.read_track_touches` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGeometryAPI.read_track_touches` | `(after?: integer) -> ArkTrackTouch[]` |
+| `ark.game.project_world_to_screen` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGeometryAPI.project_world_to_screen` | `(x: number, y: number, z: number) -> number, number, boolean, number` |
+| `ark.game.get_active_notes` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(past_ms?: integer, future_ms?: integer, include_judged?: boolean, include_screen_hitbox?: boolean) -> ArkActiveNote[]` |
 | `ark.game.get_scene` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(root?: ArkNode) -> ArkGameScene?` — Nil for an absent scene or mismatched root. |
-| `ark.game.draw_hitboxes` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.seek` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGameplayAPI.seek_to_ms` |  |
-| `ark.game.set_time_frozen` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.is_time_frozen` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.set_finish_suppressed` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.is_finish_suppressed` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.set_blank_sandbox` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
+| `ark.game.draw_hitboxes` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(draw_node: ArkNode, past_ms?: integer, future_ms?: integer, line_width?: number, include_sky?: boolean) -> integer` |
+| `ark.game.seek` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGameplayAPI.seek_to_ms` | `(target_ms: integer, reset_notes?: boolean, reset_score?: boolean) -> boolean` — Bidirectional GameScene seek in chart ms. reset_notes defaults to true; reset_score defaults to false. |
+| `ark.game.set_time_frozen` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(frozen: boolean, frozen_ms?: integer) -> boolean` — Defaults frozen_ms=-1. |
+| `ark.game.is_time_frozen` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `() -> boolean` |
+| `ark.game.set_finish_suppressed` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(suppressed: boolean) -> boolean` |
+| `ark.game.is_finish_suppressed` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `() -> boolean` |
+| `ark.game.set_blank_sandbox` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(enabled: boolean) -> boolean` |
 | `ark.game.is_blank_sandbox` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `() -> boolean` |
-| `ark.game.exit_sandbox` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
+| `ark.game.exit_sandbox` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `() -> boolean` |
 | `ark.game.spawn_sandbox` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(options?: ArkSandboxOptions) -> boolean, string?` |
-| `ark.game.has_pending_sandbox` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.set_side` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.set_background` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.set_metadata` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.get_chart_revision` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.get_chart_aff` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.get_chart_doc` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.apply_chart_aff` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGameplayAPI.apply_chart_aff` |  |
-| `ark.game.edit_chart` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.add_note` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.update_note` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.remove_note` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.get_scroll_speed` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.get_track_depth_at` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.set_scroll_speed` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.set_bpm_base` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.has_hot_rebuild` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
+| `ark.game.has_pending_sandbox` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `() -> boolean` |
+| `ark.game.set_side` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(side: integer, track_texture?: string, background_texture?: string, root?: ArkNode) -> boolean` |
+| `ark.game.set_background` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(texture_path: string, root?: ArkNode) -> boolean` |
+| `ark.game.set_metadata` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(title?: string, artist?: string, difficulty_text?: string, jacket_path?: string, root?: ArkNode) -> boolean` |
+| `ark.game.get_chart_revision` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(root?: ArkNode) -> integer` |
+| `ark.game.get_chart_aff` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(root?: ArkNode) -> string?` |
+| `ark.game.get_chart_doc` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(root?: ArkNode) -> ArkAffDocument?` |
+| `ark.game.apply_chart_aff` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | `ArkGameplayAPI.apply_chart_aff` | `(aff_text: string, opts?: ArkChartEditOptions) -> boolean, integer\|string` |
+| `ark.game.edit_chart` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(ops: ArkChartMutationOp[], opts?: ArkChartEditOptions) -> boolean, integer\|string` |
+| `ark.game.add_note` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(event: ArkAffEvent, opts?: ArkChartEditOptions) -> boolean, integer\|string` |
+| `ark.game.update_note` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(index: integer, event: ArkAffEvent, opts?: ArkChartEditOptions) -> boolean, integer\|string` |
+| `ark.game.remove_note` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(index: integer, opts?: ArkChartEditOptions) -> boolean, integer\|string` |
+| `ark.game.get_scroll_speed` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(root?: ArkNode) -> number?, number?, number?, number?` |
+| `ark.game.get_track_depth_at` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(time_ms: integer, timing_group: integer, reference_ms: integer) -> number?` |
+| `ark.game.set_scroll_speed` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(speed: number, opts?: ArkChartEditOptions) -> boolean, integer\|string` |
+| `ark.game.set_bpm_base` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(bpm?: number, opts?: ArkChartEditOptions) -> boolean, integer\|string` |
+| `ark.game.has_hot_rebuild` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `() -> boolean` |
 | `ark.game.timeline_ready` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `() -> boolean` — Timing availability only. Does not acquire control. |
 | `ark.game.get_telemetry` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `() -> ArkTelemetry` |
 | `ark.game.set_clock_rate` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - | `(rate: number) -> boolean` — Finite rates clamp to 0.25 through 2.50. Bad argument types raise. Missing service, denial or joint control conflict returns false. |
@@ -1204,7 +1607,7 @@ Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks *(since `0.
 | `ark.game.set_no_fail` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.2` | `ArkGameplayAPI.set_no_fail` | `(enabled: boolean) -> boolean` — Override the active offline game's native No-Fail flag or restore its original value |
 | `ark.game.is_no_fail` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.2` | `ArkGameplayAPI.is_no_fail` | `() -> boolean` — Read the active offline game's native No-Fail flag |
 | `ark.game.quit_to_song_select` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.2` | `ArkGameplayAPI.quit_to_song_select` | `() -> boolean` — Exit an active offline game through the native quit route and latch NOT SAVED |
-| `ark.game.set_judgement_suppressed` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.2` | `ArkGameplayAPI.set_judgement_suppressed` | `(enabled: boolean, opts?: table) -> boolean` — Independently suppress judgement settlement, visual feedback, and hit sounds in an offline session |
+| `ark.game.set_judgement_suppressed` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.2` | `ArkGameplayAPI.set_judgement_suppressed` | `(enabled: boolean, opts?: ArkJudgementSuppressOptions) -> boolean` — Independently suppress judgement settlement, visual feedback, and hit sounds in an offline session |
 | `ark.game.get_clock_sample` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `1.3` | - | `() -> ArkClockSample?` — Read the last cached audio clock observation without polling. Reports sequence, monotonic_ms, chart_ms, audio_ms, audio_origin_ms, drift_ms, correction_ms and rejected. Nil until sampled or after reset. |
 | `ark.game.get_timing_policy` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `1.1` | - | `() -> ArkTimingPolicy` — Query the active GameplayTimingService offset scaling and smooth audio sync policy |
 | `ark.game.set_note_hide_after_ms` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.3` | - | `(cutoff_ms?: integer) -> boolean` — Signed 32-bit chart ms. Omit to clear the upper cutoff. — Defaults cutoff_ms=INT32_MAX. |
@@ -1213,6 +1616,12 @@ Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks *(since `0.
 | `ark.game.get_eligibility` | `stable` | `standard` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.3` | `ArkGameplayAPI.get_eligibility` | `() -> ArkEligibility` — Read session eligibility and capability_version. The preview, practice and no_fail records report supported, ready, permitted, eligible, busy, reason and retryable for this caller. Writes check again. |
 | `ark.game.preview_seek` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.3` | `ArkGameplayAPI.execute_preview_transaction` | `(req: ArkPreviewOptions\|integer, preview_id?: integer) -> ArkPreviewResult` — Execute a confirmable paused preview seek transaction with stale-ID rejection, atomic rollback, and irreversible NOT SAVED latch |
 | `ark.game.cancel_preview` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.3` | `ArkGameplayAPI.cancel_preview` | `(restore_ms?: integer) -> ArkPreviewResult` — Cancel an active preview session, restoring timeline to the original anchor while keeping BGM paused and NOT SAVED latched |
+| `ark.game.apply_playback` | `experimental` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `1.1` | `ArkTimingAPI.apply_playback_plan` | `(plan: ArkPlaybackPlanSpec) -> ArkPlaybackPlanReceipt` — Submit a unified single-commit recoverable playback plan with pre-write protection and reverse compensation on partial failure (experimental, ADR-003) |
+| `ark.game.get_playback_status` | `experimental` | `standard` | - | `main_gl` | `1.1` | `ArkTimingAPI.get_playback_plan_status` | `(plan_id?: integer) -> ArkPlaybackPlanReceipt?` — Query the current or named playback plan receipt without mutating state (experimental, ADR-003) |
+| `ark.game.cancel_playback` | `experimental` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `1.1` | `ArkTimingAPI.cancel_playback_plan` | `(plan_id?: integer) -> ArkPlaybackPlanReceipt` — Cancel an in-flight asynchronous playback plan; returns existing terminal receipt if already settled (experimental, ADR-003) |
+| `ark.game.recover_playback` | `experimental` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `1.1` | `ArkTimingAPI.recover_playback` | `(force_clear?: boolean) -> ArkPlaybackPlanReceipt` — Explicitly recover from held_failure and optionally clear active timeline controls owned by this mod (experimental, ADR-003) |
+| `ark.game.request_restart` | `experimental` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `1.1` | `ArkTimingAPI.request_restart` | `(start_ms: integer, opts?: ArkRestartOptions) -> ArkPlaybackPlanReceipt` — Request an asynchronously confirmed GameScene restart awaiting next generation plus valid clock and audio evidence (experimental, ADR-003) |
+| `ark.game.get_timeline_status` | `experimental` | `standard` | - | `main_gl` | `1.1` | `ArkTimingAPI.get_timeline_status` | `() -> ArkTimelineStatus` — Read-only timeline status snapshot including A/B bounds, generations, write version, control lease, and held_failure state (experimental, ADR-003) |
 
 ## `ark.gfx`
 

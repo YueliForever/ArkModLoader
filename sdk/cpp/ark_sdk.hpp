@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "ark_api.h"
+#include "ark_audio_api.h"
 #include "ark_capabilities_api.h"
 #include "ark_host_binding_api.h"
 #include "ark_host_binding_meta_api.h"
@@ -29,6 +30,7 @@
 #include "ark_host_lua_bridge_api.h"
 #include "ark_host_vfs_api.h"
 #include "ark_net_api.h"
+#include "ark_timing_api.h"
 #include "ark_ui_tree_api.h"
 
 #if defined(_WIN32)
@@ -126,6 +128,20 @@ struct ApiTraits<ArkEventV2API> {
     static constexpr const char* kModId = "ark";
     static constexpr const char* kName = "event_v2";
     static constexpr uint32_t kMinVersion = ARK_EVENT_V2_API_VERSION;
+};
+
+template <>
+struct ApiTraits<ArkAudioAPI> {
+    static constexpr const char* kModId = ARK_AUDIO_API_MOD_ID;
+    static constexpr const char* kName = ARK_AUDIO_API_NAME;
+    static constexpr uint32_t kMinVersion = ARK_AUDIO_API_VERSION;
+};
+
+template <>
+struct ApiTraits<ArkTimingAPI> {
+    static constexpr const char* kModId = ARK_TIMING_API_MOD_ID;
+    static constexpr const char* kName = ARK_TIMING_API_NAME;
+    static constexpr uint32_t kMinVersion = ARK_TIMING_API_VERSION;
 };
 
 [[nodiscard]] constexpr uint32_t dispatch_signature_hash(std::string_view signature) noexcept {
@@ -906,6 +922,293 @@ private:
     std::string payload_type_;
 };
 
+class ScopedBgmControl {
+public:
+    ScopedBgmControl() = default;
+    ScopedBgmControl(const ArkModContext* ctx, const ArkAudioAPI* audio) noexcept
+        : ctx_(ctx), audio_(audio), active_(ctx != nullptr && audio != nullptr) {}
+
+    ScopedBgmControl(const ScopedBgmControl&) = delete;
+    ScopedBgmControl& operator=(const ScopedBgmControl&) = delete;
+
+    ScopedBgmControl(ScopedBgmControl&& other) noexcept
+        : ctx_(std::exchange(other.ctx_, nullptr)),
+          audio_(std::exchange(other.audio_, nullptr)),
+          active_(std::exchange(other.active_, false)) {}
+
+    ScopedBgmControl& operator=(ScopedBgmControl&& other) noexcept {
+        if (this != &other) {
+            reset();
+            ctx_ = std::exchange(other.ctx_, nullptr);
+            audio_ = std::exchange(other.audio_, nullptr);
+            active_ = std::exchange(other.active_, false);
+        }
+        return *this;
+    }
+
+    ~ScopedBgmControl() { reset(); }
+
+    [[nodiscard]] bool active() const noexcept { return active_ && ctx_ != nullptr && audio_ != nullptr; }
+    explicit operator bool() const noexcept { return active(); }
+
+    void release_without_cleanup() noexcept {
+        ctx_ = nullptr;
+        audio_ = nullptr;
+        active_ = false;
+    }
+
+    void reset() noexcept {
+        if (active() && ARK_API_HAS_FIELD(audio_, ArkAudioAPI, release_bgm_control) &&
+            audio_->release_bgm_control) {
+            (void)audio_->release_bgm_control(ctx_);
+        }
+        release_without_cleanup();
+    }
+
+private:
+    const ArkModContext* ctx_ = nullptr;
+    const ArkAudioAPI* audio_ = nullptr;
+    bool active_ = false;
+};
+
+class ScopedAudioStateSub {
+public:
+    ScopedAudioStateSub() = default;
+    ScopedAudioStateSub(const ArkModContext* ctx, const ArkAudioAPI* audio, uint64_t handle) noexcept
+        : ctx_(ctx), audio_(audio), handle_(handle) {}
+
+    ScopedAudioStateSub(const ScopedAudioStateSub&) = delete;
+    ScopedAudioStateSub& operator=(const ScopedAudioStateSub&) = delete;
+
+    ScopedAudioStateSub(ScopedAudioStateSub&& other) noexcept
+        : ctx_(std::exchange(other.ctx_, nullptr)),
+          audio_(std::exchange(other.audio_, nullptr)),
+          handle_(std::exchange(other.handle_, 0)) {}
+
+    ScopedAudioStateSub& operator=(ScopedAudioStateSub&& other) noexcept {
+        if (this != &other) {
+            reset();
+            ctx_ = std::exchange(other.ctx_, nullptr);
+            audio_ = std::exchange(other.audio_, nullptr);
+            handle_ = std::exchange(other.handle_, 0);
+        }
+        return *this;
+    }
+
+    ~ScopedAudioStateSub() { reset(); }
+
+    [[nodiscard]] bool active() const noexcept { return ctx_ != nullptr && audio_ != nullptr && handle_ != 0; }
+    explicit operator bool() const noexcept { return active(); }
+    [[nodiscard]] uint64_t handle() const noexcept { return handle_; }
+
+    void reset() noexcept {
+        if (active() && ARK_API_HAS_FIELD(audio_, ArkAudioAPI, unsubscribe_audio_state) &&
+            audio_->unsubscribe_audio_state) {
+            (void)audio_->unsubscribe_audio_state(ctx_, handle_);
+        }
+        ctx_ = nullptr;
+        audio_ = nullptr;
+        handle_ = 0;
+    }
+
+private:
+    const ArkModContext* ctx_ = nullptr;
+    const ArkAudioAPI* audio_ = nullptr;
+    uint64_t handle_ = 0;
+};
+
+class ScopedAudioSfxResolver {
+public:
+    ScopedAudioSfxResolver() = default;
+    ScopedAudioSfxResolver(const ArkModContext* ctx, const ArkAudioAPI* audio, uint64_t handle) noexcept
+        : ctx_(ctx), audio_(audio), handle_(handle) {}
+
+    ScopedAudioSfxResolver(const ScopedAudioSfxResolver&) = delete;
+    ScopedAudioSfxResolver& operator=(const ScopedAudioSfxResolver&) = delete;
+
+    ScopedAudioSfxResolver(ScopedAudioSfxResolver&& other) noexcept
+        : ctx_(std::exchange(other.ctx_, nullptr)),
+          audio_(std::exchange(other.audio_, nullptr)),
+          handle_(std::exchange(other.handle_, 0)) {}
+
+    ScopedAudioSfxResolver& operator=(ScopedAudioSfxResolver&& other) noexcept {
+        if (this != &other) {
+            reset();
+            ctx_ = std::exchange(other.ctx_, nullptr);
+            audio_ = std::exchange(other.audio_, nullptr);
+            handle_ = std::exchange(other.handle_, 0);
+        }
+        return *this;
+    }
+
+    ~ScopedAudioSfxResolver() { reset(); }
+
+    [[nodiscard]] bool active() const noexcept { return ctx_ != nullptr && audio_ != nullptr && handle_ != 0; }
+    explicit operator bool() const noexcept { return active(); }
+    [[nodiscard]] uint64_t handle() const noexcept { return handle_; }
+
+    void reset() noexcept {
+        if (active() && ARK_API_HAS_FIELD(audio_, ArkAudioAPI, unregister_sfx_resolver) &&
+            audio_->unregister_sfx_resolver) {
+            (void)audio_->unregister_sfx_resolver(ctx_, handle_);
+        }
+        ctx_ = nullptr;
+        audio_ = nullptr;
+        handle_ = 0;
+    }
+
+private:
+    const ArkModContext* ctx_ = nullptr;
+    const ArkAudioAPI* audio_ = nullptr;
+    uint64_t handle_ = 0;
+};
+
+class ScopedWaveformRequest {
+public:
+    ScopedWaveformRequest() = default;
+    ScopedWaveformRequest(const ArkModContext* ctx, const ArkAudioAPI* audio, uint64_t request_id) noexcept
+        : ctx_(ctx), audio_(audio), request_id_(request_id) {}
+
+    ScopedWaveformRequest(const ScopedWaveformRequest&) = delete;
+    ScopedWaveformRequest& operator=(const ScopedWaveformRequest&) = delete;
+
+    ScopedWaveformRequest(ScopedWaveformRequest&& other) noexcept
+        : ctx_(std::exchange(other.ctx_, nullptr)),
+          audio_(std::exchange(other.audio_, nullptr)),
+          request_id_(std::exchange(other.request_id_, 0)) {}
+
+    ScopedWaveformRequest& operator=(ScopedWaveformRequest&& other) noexcept {
+        if (this != &other) {
+            reset();
+            ctx_ = std::exchange(other.ctx_, nullptr);
+            audio_ = std::exchange(other.audio_, nullptr);
+            request_id_ = std::exchange(other.request_id_, 0);
+        }
+        return *this;
+    }
+
+    ~ScopedWaveformRequest() { reset(); }
+
+    [[nodiscard]] bool active() const noexcept { return ctx_ != nullptr && audio_ != nullptr && request_id_ != 0; }
+    explicit operator bool() const noexcept { return active(); }
+    [[nodiscard]] uint64_t request_id() const noexcept { return request_id_; }
+
+    void detach() noexcept {
+        ctx_ = nullptr;
+        audio_ = nullptr;
+        request_id_ = 0;
+    }
+
+    void reset() noexcept {
+        if (active() && ARK_API_HAS_FIELD(audio_, ArkAudioAPI, cancel_waveform) && audio_->cancel_waveform) {
+            (void)audio_->cancel_waveform(ctx_, request_id_);
+        }
+        detach();
+    }
+
+private:
+    const ArkModContext* ctx_ = nullptr;
+    const ArkAudioAPI* audio_ = nullptr;
+    uint64_t request_id_ = 0;
+};
+
+class ScopedTimingControl {
+public:
+    ScopedTimingControl() = default;
+    ScopedTimingControl(const ArkModContext* ctx, const ArkTimingAPI* timing, uint64_t lease_id) noexcept
+        : ctx_(ctx), timing_(timing), lease_id_(lease_id) {}
+
+    ScopedTimingControl(const ScopedTimingControl&) = delete;
+    ScopedTimingControl& operator=(const ScopedTimingControl&) = delete;
+
+    ScopedTimingControl(ScopedTimingControl&& other) noexcept
+        : ctx_(std::exchange(other.ctx_, nullptr)),
+          timing_(std::exchange(other.timing_, nullptr)),
+          lease_id_(std::exchange(other.lease_id_, 0)) {}
+
+    ScopedTimingControl& operator=(ScopedTimingControl&& other) noexcept {
+        if (this != &other) {
+            reset();
+            ctx_ = std::exchange(other.ctx_, nullptr);
+            timing_ = std::exchange(other.timing_, nullptr);
+            lease_id_ = std::exchange(other.lease_id_, 0);
+        }
+        return *this;
+    }
+
+    ~ScopedTimingControl() { reset(); }
+
+    [[nodiscard]] bool active() const noexcept { return ctx_ != nullptr && timing_ != nullptr && lease_id_ != 0; }
+    explicit operator bool() const noexcept { return active(); }
+    [[nodiscard]] uint64_t lease_id() const noexcept { return lease_id_; }
+
+    void reset() noexcept {
+        if (active() && ARK_API_HAS_FIELD(timing_, ArkTimingAPI, release_control) && timing_->release_control) {
+            (void)timing_->release_control(ctx_, lease_id_);
+        }
+        ctx_ = nullptr;
+        timing_ = nullptr;
+        lease_id_ = 0;
+    }
+
+private:
+    const ArkModContext* ctx_ = nullptr;
+    const ArkTimingAPI* timing_ = nullptr;
+    uint64_t lease_id_ = 0;
+};
+
+class ScopedPlaybackPlan {
+public:
+    ScopedPlaybackPlan() = default;
+    ScopedPlaybackPlan(const ArkModContext* ctx, const ArkTimingAPI* timing, uint64_t plan_id) noexcept
+        : ctx_(ctx), timing_(timing), plan_id_(plan_id) {}
+
+    ScopedPlaybackPlan(const ScopedPlaybackPlan&) = delete;
+    ScopedPlaybackPlan& operator=(const ScopedPlaybackPlan&) = delete;
+
+    ScopedPlaybackPlan(ScopedPlaybackPlan&& other) noexcept
+        : ctx_(std::exchange(other.ctx_, nullptr)),
+          timing_(std::exchange(other.timing_, nullptr)),
+          plan_id_(std::exchange(other.plan_id_, 0)) {}
+
+    ScopedPlaybackPlan& operator=(ScopedPlaybackPlan&& other) noexcept {
+        if (this != &other) {
+            reset();
+            ctx_ = std::exchange(other.ctx_, nullptr);
+            timing_ = std::exchange(other.timing_, nullptr);
+            plan_id_ = std::exchange(other.plan_id_, 0);
+        }
+        return *this;
+    }
+
+    ~ScopedPlaybackPlan() { reset(); }
+
+    [[nodiscard]] bool active() const noexcept { return ctx_ != nullptr && timing_ != nullptr && plan_id_ != 0; }
+    explicit operator bool() const noexcept { return active(); }
+    [[nodiscard]] uint64_t plan_id() const noexcept { return plan_id_; }
+
+    void detach() noexcept {
+        ctx_ = nullptr;
+        timing_ = nullptr;
+        plan_id_ = 0;
+    }
+
+    void reset() noexcept {
+        if (active() && ARK_API_HAS_FIELD(timing_, ArkTimingAPI, cancel_playback_plan) &&
+            timing_->cancel_playback_plan) {
+            ArkPlaybackPlanReceipt ignored{};
+            ignored.struct_size = static_cast<uint32_t>(sizeof(ignored));
+            (void)timing_->cancel_playback_plan(ctx_, plan_id_, &ignored);
+        }
+        detach();
+    }
+
+private:
+    const ArkModContext* ctx_ = nullptr;
+    const ArkTimingAPI* timing_ = nullptr;
+    uint64_t plan_id_ = 0;
+};
+
 class SubscriptionBag {
 public:
     void add(ScopedSceneEnterSub sub) {
@@ -969,6 +1272,8 @@ public:
         json_ = ark::sdk::import_api<ArkHostJsonAPI>(host_);
         capabilities_ = ark::sdk::import_api<ArkCapabilitiesAPI>(host_);
         shadow_vtable_ = ark::sdk::import_api<ArkShadowVTableAPI>(host_);
+        audio_ = ark::sdk::import_api<ArkAudioAPI>(host_);
+        timing_ = ark::sdk::import_api<ArkTimingAPI>(host_);
         return true;
     }
 
@@ -983,6 +1288,8 @@ public:
         json_ = nullptr;
         capabilities_ = nullptr;
         shadow_vtable_ = nullptr;
+        audio_ = nullptr;
+        timing_ = nullptr;
     }
 
     [[nodiscard]] bool bound() const noexcept { return ctx_ != nullptr && host_ != nullptr; }
@@ -998,6 +1305,51 @@ public:
     [[nodiscard]] const ArkHostJsonAPI* json() const noexcept { return json_; }
     [[nodiscard]] const ArkCapabilitiesAPI* capabilities() const noexcept { return capabilities_; }
     [[nodiscard]] const ArkShadowVTableAPI* shadow_vtable() const noexcept { return shadow_vtable_; }
+    [[nodiscard]] const ArkAudioAPI* audio() const noexcept { return audio_; }
+    [[nodiscard]] const ArkTimingAPI* timing() const noexcept { return timing_; }
+
+    [[nodiscard]] ScopedBgmControl acquire_bgm_control(uint32_t flags = 0) const noexcept {
+        if (!ctx_ || !ARK_API_HAS_FIELD(audio_, ArkAudioAPI, acquire_bgm_control) ||
+            !audio_->acquire_bgm_control) return {};
+        return (audio_->acquire_bgm_control(ctx_, flags) == ARK_AUDIO_OK)
+                   ? ScopedBgmControl(ctx_, audio_)
+                   : ScopedBgmControl{};
+    }
+
+    [[nodiscard]] ScopedAudioStateSub on_audio_state_changed(ArkAudioStateCallback cb,
+                                                             void* user_data) const noexcept {
+        if (!ctx_ || !cb || !ARK_API_HAS_FIELD(audio_, ArkAudioAPI, subscribe_audio_state) ||
+            !audio_->subscribe_audio_state) return {};
+        uint64_t handle = 0;
+        if (audio_->subscribe_audio_state(ctx_, cb, user_data, &handle) != ARK_AUDIO_OK || handle == 0) return {};
+        return ScopedAudioStateSub(ctx_, audio_, handle);
+    }
+
+    [[nodiscard]] ScopedAudioSfxResolver register_sfx_resolver(ArkAudioSfxResolverFn cb,
+                                                               void* user_data,
+                                                               int32_t priority = 0) const noexcept {
+        if (!ctx_ || !cb || !ARK_API_HAS_FIELD(audio_, ArkAudioAPI, register_sfx_resolver) ||
+            !audio_->register_sfx_resolver) return {};
+        uint64_t handle = 0;
+        if (audio_->register_sfx_resolver(ctx_, cb, user_data, priority, &handle) != ARK_AUDIO_OK || handle == 0) {
+            return {};
+        }
+        return ScopedAudioSfxResolver(ctx_, audio_, handle);
+    }
+
+    [[nodiscard]] ScopedTimingControl acquire_timing_control(uint32_t flags = 0,
+                                                             ArkTimingControlReceipt* out_receipt = nullptr) const noexcept {
+        if (!ctx_ || !ARK_API_HAS_FIELD(timing_, ArkTimingAPI, acquire_control) ||
+            !timing_->acquire_control) return {};
+        ArkTimingControlReceipt local{};
+        local.struct_size = static_cast<uint32_t>(sizeof(local));
+        ArkTimingControlReceipt* dst = out_receipt ? out_receipt : &local;
+        if (dst->struct_size < sizeof(ArkTimingControlReceipt)) {
+            dst->struct_size = static_cast<uint32_t>(sizeof(ArkTimingControlReceipt));
+        }
+        if (timing_->acquire_control(ctx_, flags, dst) != ARK_TIMING_OK || dst->lease_id == 0) return {};
+        return ScopedTimingControl(ctx_, timing_, dst->lease_id);
+    }
 
     void log(ArkLogLevel level, const char* tag, std::string_view message) const {
         if (!host_ || !host_->log) return;
@@ -1220,6 +1572,8 @@ private:
     const ArkHostJsonAPI* json_ = nullptr;
     const ArkCapabilitiesAPI* capabilities_ = nullptr;
     const ArkShadowVTableAPI* shadow_vtable_ = nullptr;
+    const ArkAudioAPI* audio_ = nullptr;
+    const ArkTimingAPI* timing_ = nullptr;
 };
 
 } // namespace ark::sdk

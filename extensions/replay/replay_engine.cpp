@@ -528,8 +528,13 @@ void StandaloneReplayExtension::on_chart_ready(const ArkGameplayChartReadyEvent&
         last_known_time_ms_ = 0;
         live_judgements_ = {};
         is_pb_playback = playback_active_;
+        const bool rev_mismatch = (playback_data_.summary.chart_revision != 0 &&
+                                   ev.chart_revision != 0 &&
+                                   ev.chart_revision != playback_data_.summary.chart_revision);
         wrong_chart = playback_active_ &&
-            (song_id != playback_data_.summary.song_id || ev.difficulty != playback_data_.summary.difficulty);
+            (song_id != playback_data_.summary.song_id ||
+             ev.difficulty != playback_data_.summary.difficulty ||
+             rev_mismatch);
         if (!playback_active_ && auto_record_.load(std::memory_order_acquire) && !song_id.empty()) {
             start_rec = true;
         }

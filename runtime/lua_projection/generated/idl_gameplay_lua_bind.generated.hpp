@@ -19,6 +19,11 @@ int lua_game_set_scroll_speed(lua_State* L);
 int lua_game_set_bpm_base(lua_State* L);
 int lua_game_preview_seek(lua_State* L);
 int lua_game_cancel_preview(lua_State* L);
+int lua_game_apply_playback(lua_State* L);
+int lua_game_get_playback_status(lua_State* L);
+int lua_game_cancel_playback(lua_State* L);
+int lua_game_recover_playback(lua_State* L);
+int lua_game_request_restart(lua_State* L);
 
 [[maybe_unused]] inline void encode_telemetry(lua_State* L, const GameplayTelemetry& value) {
     lua_createtable(L, 0, 18);
@@ -366,6 +371,101 @@ int lua_game_cancel_preview(lua_State* L);
     lua_setfield(L, -2, "x");
     lua_pushnumber(L, static_cast<lua_Number>(value.y));
     lua_setfield(L, -2, "y");
+}
+
+[[maybe_unused]] inline void encode_playback_plan_receipt(lua_State* L, const PlaybackPlanReceipt& value) {
+    lua_createtable(L, 0, 21);
+    lua_pushinteger(L, static_cast<lua_Integer>(value.plan_id));
+    lua_setfield(L, -2, "plan_id");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.request_id));
+    lua_setfield(L, -2, "request_id");
+    lua_pushstring(L, playback_plan_state_name(value.state));
+    lua_setfield(L, -2, "state");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.status_code));
+    lua_setfield(L, -2, "status_code");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.settled_ms));
+    lua_setfield(L, -2, "settled_ms");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.scene_generation));
+    lua_setfield(L, -2, "scene_generation");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.run_id));
+    lua_setfield(L, -2, "run_id");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.chart_revision));
+    lua_setfield(L, -2, "chart_revision");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.source_generation));
+    lua_setfield(L, -2, "source_generation");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.write_version));
+    lua_setfield(L, -2, "write_version");
+    lua_pushnumber(L, static_cast<lua_Number>(value.requested_rate));
+    lua_setfield(L, -2, "requested_rate");
+    lua_pushnumber(L, static_cast<lua_Number>(value.applied_rate));
+    lua_setfield(L, -2, "applied_rate");
+    if (value.measured_rate) { push_float_value(L, *value.measured_rate); lua_setfield(L, -2, "measured_rate"); }
+    lua_pushboolean(L, static_cast<bool>(value.ok));
+    lua_setfield(L, -2, "ok");
+    lua_pushboolean(L, static_cast<bool>(value.terminal));
+    lua_setfield(L, -2, "terminal");
+    lua_pushboolean(L, static_cast<bool>(value.degraded));
+    lua_setfield(L, -2, "degraded");
+    lua_pushboolean(L, static_cast<bool>(value.rolled_back));
+    lua_setfield(L, -2, "rolled_back");
+    lua_pushboolean(L, static_cast<bool>(value.held_failure));
+    lua_setfield(L, -2, "held_failure");
+    lua_pushboolean(L, static_cast<bool>(value.not_saved_latched));
+    lua_setfield(L, -2, "not_saved_latched");
+    lua_pushlstring(L, value.error_code.data(), value.error_code.size());
+    lua_setfield(L, -2, "error_code");
+    lua_pushlstring(L, value.diagnostic_code.data(), value.diagnostic_code.size());
+    lua_setfield(L, -2, "diagnostic_code");
+}
+
+[[maybe_unused]] inline void encode_timeline_status(lua_State* L, const TimelineStatusSnapshot& value) {
+    lua_createtable(L, 0, 24);
+    lua_pushboolean(L, static_cast<bool>(value.active));
+    lua_setfield(L, -2, "active");
+    lua_pushboolean(L, static_cast<bool>(value.clock_hooked));
+    lua_setfield(L, -2, "clock_hooked");
+    lua_pushboolean(L, static_cast<bool>(value.scroll_speed_hooked));
+    lua_setfield(L, -2, "scroll_speed_hooked");
+    lua_pushnumber(L, static_cast<lua_Number>(value.clock_rate));
+    lua_setfield(L, -2, "clock_rate");
+    lua_pushboolean(L, static_cast<bool>(value.preserve_scroll_speed));
+    lua_setfield(L, -2, "preserve_scroll_speed");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.chart_time_ms));
+    lua_setfield(L, -2, "chart_time_ms");
+    lua_pushboolean(L, static_cast<bool>(value.has_range_a));
+    lua_setfield(L, -2, "has_range_a");
+    lua_pushboolean(L, static_cast<bool>(value.has_range_b));
+    lua_setfield(L, -2, "has_range_b");
+    if (value.has_range_a) { lua_pushinteger(L, static_cast<lua_Integer>(value.range_a_ms)); lua_setfield(L, -2, "range_a_ms"); }
+    if (value.has_range_b) { lua_pushinteger(L, static_cast<lua_Integer>(value.range_b_ms)); lua_setfield(L, -2, "range_b_ms"); }
+    lua_pushboolean(L, static_cast<bool>(value.relaunching));
+    lua_setfield(L, -2, "relaunching");
+    lua_pushboolean(L, static_cast<bool>(value.restart_pending));
+    lua_setfield(L, -2, "restart_pending");
+    lua_pushboolean(L, static_cast<bool>(value.held_failure));
+    lua_setfield(L, -2, "held_failure");
+    lua_pushlstring(L, value.held_failure_reason.data(), value.held_failure_reason.size());
+    lua_setfield(L, -2, "held_failure_reason");
+    lua_pushboolean(L, static_cast<bool>(value.control_busy));
+    lua_setfield(L, -2, "control_busy");
+    lua_pushboolean(L, static_cast<bool>(value.control_owned_by_caller));
+    lua_setfield(L, -2, "control_owned_by_caller");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.control_lease_id));
+    lua_setfield(L, -2, "control_lease_id");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.scene_generation));
+    lua_setfield(L, -2, "scene_generation");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.run_id));
+    lua_setfield(L, -2, "run_id");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.chart_revision));
+    lua_setfield(L, -2, "chart_revision");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.source_generation));
+    lua_setfield(L, -2, "source_generation");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.write_version));
+    lua_setfield(L, -2, "write_version");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.active_plan_id));
+    lua_setfield(L, -2, "active_plan_id");
+    lua_pushstring(L, playback_plan_state_name(value.active_plan_state));
+    lua_setfield(L, -2, "active_plan_state");
 }
 
 static int lua_game_is_active(lua_State* L) {
@@ -1320,60 +1420,73 @@ static int lua_game_get_eligibility(lua_State* L) {
     return 1;
 }
 
+static int lua_game_get_timeline_status(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* service = gameplay_ports(host).gameplay_timing;
+    if (!service) {
+        const auto value = decltype(service->timeline_status()){};
+        encode_timeline_status(L, value);
+        return 1;
+    }
+    const auto value = service->timeline_status();
+    encode_timeline_status(L, value);
+    return 1;
+}
+
 static void idl_register_game(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_game_functions[] = {
-        {"is_active", lua_game_is_active, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_time_ms", lua_game_get_time_ms, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_hp", lua_game_get_hp, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"is_active", lua_game_is_active, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_time_ms", lua_game_get_time_ms, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_hp", lua_game_get_hp, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> number", "0.1", nullptr, false, LuaApiStability::Stable},
         {"get_state", lua_game_get_state, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> ArkGameState", "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_hp", lua_game_set_hp, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"add_hp", lua_game_add_hp, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"end_game", lua_game_end_game, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_hp", lua_game_set_hp, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(hp: number) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"add_hp", lua_game_add_hp, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(delta: number) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"end_game", lua_game_end_game, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(track_lost: boolean) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
         {"set_not_saved", lua_game_set_not_saved, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(enabled: boolean) -> boolean", "0.1", "Cannot release already latched run protection.", false, LuaApiStability::Stable},
         {"get_not_saved_state", lua_game_get_not_saved_state, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(run_id?: integer) -> ArkNotSavedState", "0.1", "Read-only. No automatic capability gate. Absent, zero and non-integer values select the current run. An unknown integer omits receipt. Top-level fields always describe current state.", false, LuaApiStability::Stable},
         {"get_ui_layer", lua_game_get_ui_layer, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> integer", "0.1", "Borrowed handle, zero if unavailable.", false, LuaApiStability::Stable},
-        {"get_hp_bar", lua_game_get_hp_bar, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_track_layer", lua_game_get_track_layer, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_track_camera_mask", lua_game_get_track_camera_mask, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"register_track_lane", lua_game_register_track_lane, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"unregister_track_lane", lua_game_unregister_track_lane, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_track_lane_mesh", lua_game_set_track_lane_mesh, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"register_mesh_3d", lua_game_register_mesh_3d, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_mesh_3d", lua_game_set_mesh_3d, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"unregister_mesh_3d", lua_game_unregister_mesh_3d, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"pick_track_lane", lua_game_pick_track_lane, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_track_lane_quad", lua_game_get_track_lane_quad, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"read_track_touches", lua_game_read_track_touches, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"project_world_to_screen", lua_game_project_world_to_screen, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_active_notes", lua_game_get_active_notes, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_hp_bar", lua_game_get_hp_bar, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_track_layer", lua_game_get_track_layer, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_track_camera_mask", lua_game_get_track_camera_mask, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"register_track_lane", lua_game_register_track_lane, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(track: ArkNode, id: string, spec: ArkTrackLaneSpec) -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"unregister_track_lane", lua_game_unregister_track_lane, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(lane: integer) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_track_lane_mesh", lua_game_set_track_lane_mesh, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(lane: integer, vertices: ArkTrackMeshVertex[]) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"register_mesh_3d", lua_game_register_mesh_3d, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(track: ArkNode, id: string) -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_mesh_3d", lua_game_set_mesh_3d, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(mesh: integer, vertices: ArkTrackMesh3DVertex[]) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"unregister_mesh_3d", lua_game_unregister_mesh_3d, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(mesh: integer) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"pick_track_lane", lua_game_pick_track_lane, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(x: number, y: number) -> ArkTrackHit?", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_track_lane_quad", lua_game_get_track_lane_quad, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(lane: integer) -> ArkTrackVec3[]?", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"read_track_touches", lua_game_read_track_touches, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(after?: integer) -> ArkTrackTouch[]", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"project_world_to_screen", lua_game_project_world_to_screen, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(x: number, y: number, z: number) -> number, number, boolean, number", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_active_notes", lua_game_get_active_notes, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(past_ms?: integer, future_ms?: integer, include_judged?: boolean, include_screen_hitbox?: boolean) -> ArkActiveNote[]", "0.1", nullptr, false, LuaApiStability::Stable},
         {"get_scene", lua_game_get_scene, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(root?: ArkNode) -> ArkGameScene?", "0.1", "Nil for an absent scene or mismatched root.", false, LuaApiStability::Stable},
-        {"draw_hitboxes", lua_game_draw_hitboxes, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"seek", lua_game_seek, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_time_frozen", lua_game_set_time_frozen, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"is_time_frozen", lua_game_is_time_frozen, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_finish_suppressed", lua_game_set_finish_suppressed, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"is_finish_suppressed", lua_game_is_finish_suppressed, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_blank_sandbox", lua_game_set_blank_sandbox, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"draw_hitboxes", lua_game_draw_hitboxes, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(draw_node: ArkNode, past_ms?: integer, future_ms?: integer, line_width?: number, include_sky?: boolean) -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"seek", lua_game_seek, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(target_ms: integer, reset_notes?: boolean, reset_score?: boolean) -> boolean", "0.1", "Bidirectional GameScene seek in chart ms. reset_notes defaults to true; reset_score defaults to false.", false, LuaApiStability::Stable},
+        {"set_time_frozen", lua_game_set_time_frozen, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(frozen: boolean, frozen_ms?: integer) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"is_time_frozen", lua_game_is_time_frozen, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_finish_suppressed", lua_game_set_finish_suppressed, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(suppressed: boolean) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"is_finish_suppressed", lua_game_is_finish_suppressed, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_blank_sandbox", lua_game_set_blank_sandbox, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(enabled: boolean) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
         {"is_blank_sandbox", lua_game_is_blank_sandbox, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
-        {"exit_sandbox", lua_game_exit_sandbox, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"exit_sandbox", lua_game_exit_sandbox, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
         {"spawn_sandbox", lua_game_spawn_sandbox, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(options?: ArkSandboxOptions) -> boolean, string?", "0.1", nullptr, false, LuaApiStability::Stable},
-        {"has_pending_sandbox", lua_game_has_pending_sandbox, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_side", lua_game_set_side, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_background", lua_game_set_background, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_metadata", lua_game_set_metadata, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_chart_revision", lua_game_get_chart_revision, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_chart_aff", lua_game_get_chart_aff, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_chart_doc", lua_game_get_chart_doc, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"apply_chart_aff", lua_game_apply_chart_aff, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"edit_chart", lua_game_edit_chart, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"add_note", lua_game_add_note, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"update_note", lua_game_update_note, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"remove_note", lua_game_remove_note, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_scroll_speed", lua_game_get_scroll_speed, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_track_depth_at", lua_game_get_track_depth_at, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_scroll_speed", lua_game_set_scroll_speed, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_bpm_base", lua_game_set_bpm_base, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"has_hot_rebuild", lua_game_has_hot_rebuild, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"has_pending_sandbox", lua_game_has_pending_sandbox, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_side", lua_game_set_side, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(side: integer, track_texture?: string, background_texture?: string, root?: ArkNode) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_background", lua_game_set_background, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(texture_path: string, root?: ArkNode) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_metadata", lua_game_set_metadata, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(title?: string, artist?: string, difficulty_text?: string, jacket_path?: string, root?: ArkNode) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_chart_revision", lua_game_get_chart_revision, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(root?: ArkNode) -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_chart_aff", lua_game_get_chart_aff, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(root?: ArkNode) -> string?", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_chart_doc", lua_game_get_chart_doc, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(root?: ArkNode) -> ArkAffDocument?", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"apply_chart_aff", lua_game_apply_chart_aff, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(aff_text: string, opts?: ArkChartEditOptions) -> boolean, integer|string", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"edit_chart", lua_game_edit_chart, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(ops: ArkChartMutationOp[], opts?: ArkChartEditOptions) -> boolean, integer|string", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"add_note", lua_game_add_note, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(event: ArkAffEvent, opts?: ArkChartEditOptions) -> boolean, integer|string", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"update_note", lua_game_update_note, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(index: integer, event: ArkAffEvent, opts?: ArkChartEditOptions) -> boolean, integer|string", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"remove_note", lua_game_remove_note, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(index: integer, opts?: ArkChartEditOptions) -> boolean, integer|string", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_scroll_speed", lua_game_get_scroll_speed, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(root?: ArkNode) -> number?, number?, number?, number?", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_track_depth_at", lua_game_get_track_depth_at, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(time_ms: integer, timing_group: integer, reference_ms: integer) -> number?", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_scroll_speed", lua_game_set_scroll_speed, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(speed: number, opts?: ArkChartEditOptions) -> boolean, integer|string", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_bpm_base", lua_game_set_bpm_base, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(bpm?: number, opts?: ArkChartEditOptions) -> boolean, integer|string", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"has_hot_rebuild", lua_game_has_hot_rebuild, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
         {"timeline_ready", lua_game_timeline_ready, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> boolean", "0.1", "Timing availability only. Does not acquire control.", false, LuaApiStability::Stable},
         {"get_telemetry", lua_game_get_telemetry, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> ArkTelemetry", "0.1", nullptr, false, LuaApiStability::Stable},
         {"set_clock_rate", lua_game_set_clock_rate, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(rate: number) -> boolean", "0.1", "Finite rates clamp to 0.25 through 2.50. Bad argument types raise. Missing service, denial or joint control conflict returns false.", false, LuaApiStability::Stable},
@@ -1390,7 +1503,7 @@ static void idl_register_game(ILuaBindingRegistrar& reg) {
         {"set_no_fail", lua_game_set_no_fail, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(enabled: boolean) -> boolean", "2.2", "Override the active offline game's native No-Fail flag or restore its original value", false, LuaApiStability::Stable},
         {"is_no_fail", lua_game_is_no_fail, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> boolean", "2.2", "Read the active offline game's native No-Fail flag", false, LuaApiStability::Stable},
         {"quit_to_song_select", lua_game_quit_to_song_select, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> boolean", "2.2", "Exit an active offline game through the native quit route and latch NOT SAVED", false, LuaApiStability::Stable},
-        {"set_judgement_suppressed", lua_game_set_judgement_suppressed, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(enabled: boolean, opts?: table) -> boolean", "2.2", "Independently suppress judgement settlement, visual feedback, and hit sounds in an offline session", false, LuaApiStability::Stable},
+        {"set_judgement_suppressed", lua_game_set_judgement_suppressed, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(enabled: boolean, opts?: ArkJudgementSuppressOptions) -> boolean", "2.2", "Independently suppress judgement settlement, visual feedback, and hit sounds in an offline session", false, LuaApiStability::Stable},
         {"get_clock_sample", lua_game_get_clock_sample, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> ArkClockSample?", "1.3", "Read the last cached audio clock observation without polling. Reports sequence, monotonic_ms, chart_ms, audio_ms, audio_origin_ms, drift_ms, correction_ms and rejected. Nil until sampled or after reset.", false, LuaApiStability::Stable},
         {"get_timing_policy", lua_game_get_timing_policy, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> ArkTimingPolicy", "1.1", "Query the active GameplayTimingService offset scaling and smooth audio sync policy", false, LuaApiStability::Stable},
         {"set_note_hide_after_ms", lua_game_set_note_hide_after_ms, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(cutoff_ms?: integer) -> boolean", "2.3", "Signed 32-bit chart ms. Omit to clear the upper cutoff.", false, LuaApiStability::Stable},
@@ -1399,6 +1512,12 @@ static void idl_register_game(ILuaBindingRegistrar& reg) {
         {"get_eligibility", lua_game_get_eligibility, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkEligibility", "2.3", "Read session eligibility and capability_version. The preview, practice and no_fail records report supported, ready, permitted, eligible, busy, reason and retryable for this caller. Writes check again.", false, LuaApiStability::Stable},
         {"preview_seek", lua_game_preview_seek, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(req: ArkPreviewOptions|integer, preview_id?: integer) -> ArkPreviewResult", "2.3", "Execute a confirmable paused preview seek transaction with stale-ID rejection, atomic rollback, and irreversible NOT SAVED latch", false, LuaApiStability::Stable},
         {"cancel_preview", lua_game_cancel_preview, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(restore_ms?: integer) -> ArkPreviewResult", "2.3", "Cancel an active preview session, restoring timeline to the original anchor while keeping BGM paused and NOT SAVED latched", false, LuaApiStability::Stable},
+        {"apply_playback", lua_game_apply_playback, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(plan: ArkPlaybackPlanSpec) -> ArkPlaybackPlanReceipt", "1.1", "Submit a unified single-commit recoverable playback plan with pre-write protection and reverse compensation on partial failure (experimental, ADR-003)", false, LuaApiStability::Experimental},
+        {"get_playback_status", lua_game_get_playback_status, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(plan_id?: integer) -> ArkPlaybackPlanReceipt?", "1.1", "Query the current or named playback plan receipt without mutating state (experimental, ADR-003)", false, LuaApiStability::Experimental},
+        {"cancel_playback", lua_game_cancel_playback, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(plan_id?: integer) -> ArkPlaybackPlanReceipt", "1.1", "Cancel an in-flight asynchronous playback plan; returns existing terminal receipt if already settled (experimental, ADR-003)", false, LuaApiStability::Experimental},
+        {"recover_playback", lua_game_recover_playback, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(force_clear?: boolean) -> ArkPlaybackPlanReceipt", "1.1", "Explicitly recover from held_failure and optionally clear active timeline controls owned by this mod (experimental, ADR-003)", false, LuaApiStability::Experimental},
+        {"request_restart", lua_game_request_restart, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(start_ms: integer, opts?: ArkRestartOptions) -> ArkPlaybackPlanReceipt", "1.1", "Request an asynchronously confirmed GameScene restart awaiting next generation plus valid clock and audio evidence (experimental, ADR-003)", false, LuaApiStability::Experimental},
+        {"get_timeline_status", lua_game_get_timeline_status, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkTimelineStatus", "1.1", "Read-only timeline status snapshot including A/B bounds, generations, write version, control lease, and held_failure state (experimental, ADR-003)", false, LuaApiStability::Experimental},
     };
     reg.register_namespace({"game", k_game_functions, std::size(k_game_functions), "0.1", "Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks", LuaApiStability::Stable});
 }

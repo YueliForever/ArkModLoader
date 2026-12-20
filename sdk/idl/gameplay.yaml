@@ -764,6 +764,192 @@ lua:
       notes:
         custom_score_policy: Legacy two-way summary. Use receipt.policy for the run or catalog.get_score_isolation_status for current three-way policy.
         receipt: Absent for no matching run, eviction or unavailable isolation. Reading never settles or replays a result.
+    - name: ArkJudgementSuppressOptions
+      fields:
+        - ["suppress_judge?", boolean]
+        - ["suppress_burst?", boolean]
+        - ["suppress_hit_sfx?", boolean]
+      doc: "Independent toggles for judgement settlement, visual burst, and hit SFX suppression."
+    - name: ArkTrackVec3
+      encoder: encode_track_point
+      doc: "3D track-space point or vector."
+    - name: ArkTrackLaneSpec
+      fields:
+        - [origin, ArkTrackVec3]
+        - [width, number]
+        - ["tilt_deg?", number]
+        - [min_z, number]
+        - [max_z, number]
+      doc: "Track lane geometry specification registered on an active track node."
+    - name: ArkTrackMeshVertex
+      fields:
+        - [x, number]
+        - [z, number]
+        - ["r?", integer]
+        - ["g?", integer]
+        - ["b?", integer]
+        - ["a?", integer]
+      doc: "2D track lane mesh triangle vertex (color channels default to 255)."
+    - name: ArkTrackMesh3DVertex
+      fields:
+        - [x, number]
+        - [y, number]
+        - [z, number]
+        - ["r?", integer]
+        - ["g?", integer]
+        - ["b?", integer]
+        - ["a?", integer]
+      doc: "3D track mesh triangle vertex (color channels default to 255)."
+    - name: ArkTrackHit
+      encoder: encode_track_hit
+      types:
+        world: ArkTrackVec3
+      doc: "Track lane raycast hit."
+    - name: ArkTrackTouch
+      encoder: encode_track_touch
+      fields:
+        - ["hit?", ArkTrackHit]
+      doc: "Track-space touch sample with optional lane intersection."
+    - name: ArkNoteHitbox
+      encoder: encode_note_hitbox
+      types:
+        plane: "'xz'|'xy'"
+      doc: "Active note collision volume."
+    - name: ArkActiveNote
+      encoder: encode_active_note
+      types:
+        hitbox: ArkNoteHitbox
+        hitbox_screen: "ArkPoint[]"
+      fields:
+        - ["owner_mod_id?", string]
+        - ["custom_type?", string]
+      doc: "Snapshot of a live note inside the active query window."
+    - name: ArkAffSourceRange
+      fields:
+        - ["source_line?", integer]
+        - ["source_start?", integer]
+        - ["source_end?", integer]
+    - name: ArkAffHeaderEntry
+      fields:
+        - [key, string]
+        - [value, string]
+        - ["source_line?", integer]
+        - ["source_start?", integer]
+        - ["source_end?", integer]
+    - name: ArkAffTimingGroup
+      fields:
+        - [id, integer]
+        - [attributes, string]
+        - ["source_line?", integer]
+        - ["source_start?", integer]
+        - ["source_end?", integer]
+    - name: ArkAffEvent
+      fields:
+        - [type, "'timing'|'tap'|'hold'|'arc'|'camera'|'scenecontrol'|'custom'"]
+        - ["timing_group?", integer]
+        - [time_ms, integer]
+        - ["end_time_ms?", integer]
+        - ["bpm?", number]
+        - ["beats?", number]
+        - ["lane?", number]
+        - ["x1?", number]
+        - ["x2?", number]
+        - ["y1?", number]
+        - ["y2?", number]
+        - ["easing?", string]
+        - ["color?", integer]
+        - ["fx?", string]
+        - ["arctype?", string]
+        - ["source_arctype?", string]
+        - ["is_skyline?", boolean]
+        - ["arctaps?", "integer[]"]
+        - ["tx?", number]
+        - ["ty?", number]
+        - ["tz?", number]
+        - ["rx?", number]
+        - ["ry?", number]
+        - ["rz?", number]
+        - ["duration_ms?", integer]
+        - ["sc_type?", string]
+        - ["params?", "string[]"]
+        - ["keyword?", string]
+        - ["raw?", string]
+        - ["args?", "string[]"]
+        - ["source_line?", integer]
+        - ["source_start?", integer]
+        - ["source_end?", integer]
+    - name: ArkAffDocument
+      fields:
+        - [audio_offset, integer]
+        - ["density_factor?", number]
+        - [headers, "table<string, string>"]
+        - [source_headers, "ArkAffHeaderEntry[]"]
+        - [timing_groups, "ArkAffTimingGroup[]"]
+        - [events, "ArkAffEvent[]"]
+        - ["revision?", integer]
+        - ["source_audio_offset?", ArkAffSourceRange]
+        - ["source_density_factor?", ArkAffSourceRange]
+      doc: "Parsed live AFF chart document snapshot."
+    - name: ArkChartEditOptions
+      fields:
+        - ["preserve_time_ms?", integer]
+        - ["expected_revision?", integer]
+        - ["root?", ArkNode]
+      doc: "Optional revision and timestamp preservation guards for live chart edits."
+    - name: ArkChartMutationOp
+      fields:
+        - [op, "'add'|'update'|'remove'|'set_header'|'replace_all'"]
+        - ["index?", integer]
+        - ["event?", ArkAffEvent]
+        - ["key?", string]
+        - ["value?", string]
+        - ["aff?", string]
+      doc: "Single atomic mutation entry for ark.game.edit_chart."
+    - name: ArkPlaybackPlanState
+      alias: "'none'|'rejected'|'accepted'|'applying'|'active'|'degraded'|'failed'|'cancelled'|'timed_out'|'unconfirmed'|'held_failure'"
+    - name: ArkPlaybackAction
+      alias: "'apply'|'seek'|'prepare_segment'|'restart'"
+    - name: ArkPlaybackRangeSpec
+      fields:
+        - ["a_ms?", integer]
+        - ["b_ms?", integer]
+      doc: "Paired A-B chart millisecond bounds (strictly a_ms < b_ms when both bounded)."
+    - name: ArkPlaybackPlanSpec
+      fields:
+        - ["action?", ArkPlaybackAction]
+        - ["rate?", "number|'clear'"]
+        - ["preserve_scroll?", "boolean|'clear'"]
+        - ["pitch_preserve?", "boolean|'clear'"]
+        - ["range?", "ArkPlaybackRangeSpec|'clear'"]
+        - ["target_ms?", integer]
+        - ["preroll_real_ms?", integer]
+        - ["timeout_ms?", integer]
+        - ["expected_scene_generation?", integer]
+        - ["expected_run_id?", integer]
+        - ["expected_chart_revision?", integer]
+        - ["expected_source_generation?", integer]
+        - ["allow_degrade?", boolean]
+        - ["pause_after?", boolean]
+        - ["keep_combo?", boolean]
+        - ["suppress_until_start?", boolean]
+        - ["freeze_enwiden?", boolean]
+        - ["with_audio?", boolean]
+      doc: "Unified single-commit recoverable playback plan specification (experimental, ADR-003)."
+    - name: ArkPlaybackPlanReceipt
+      encoder: encode_playback_plan_receipt
+      types:
+        state: ArkPlaybackPlanState
+        measured_rate: number
+      doc: "Terminal or pending receipt for a unified playback plan or restart request."
+    - name: ArkRestartOptions
+      fields:
+        - ["expected_scene_generation?", integer]
+        - ["timeout_ms?", integer]
+    - name: ArkTimelineStatus
+      encoder: encode_timeline_status
+      types:
+        active_plan_state: ArkPlaybackPlanState
+      doc: "Read-only snapshot of timeline state, A/B bounds, generations, write version, control ownership, and held_failure status."
   codecs:
     encoders:
       - name: encode_specialscene_action
@@ -1000,6 +1186,59 @@ lua:
           - [number, lane, lane]
           - [number, x, x]
           - [number, y, y]
+      - name: encode_playback_plan_receipt
+        source: runtime/lua_projection/gameplay_lua_bind.cpp
+        cpp_type: PlaybackPlanReceipt
+        fields:
+          - [integer, plan_id, plan_id]
+          - [integer, request_id, request_id]
+          - [convert, state, playback_plan_state_name, state, cstr]
+          - [integer, status_code, status_code]
+          - [integer, settled_ms, settled_ms]
+          - [integer, scene_generation, scene_generation]
+          - [integer, run_id, run_id]
+          - [integer, chart_revision, chart_revision]
+          - [integer, source_generation, source_generation]
+          - [integer, write_version, write_version]
+          - [number, requested_rate, requested_rate]
+          - [number, applied_rate, applied_rate]
+          - [opt_encoder, measured_rate, push_float_value, measured_rate]
+          - [bool, ok, ok]
+          - [bool, terminal, terminal]
+          - [bool, degraded, degraded]
+          - [bool, rolled_back, rolled_back]
+          - [bool, held_failure, held_failure]
+          - [bool, not_saved_latched, not_saved_latched]
+          - [string, error_code, error_code]
+          - [string, diagnostic_code, diagnostic_code]
+      - name: encode_timeline_status
+        source: runtime/lua_projection/gameplay_lua_bind.cpp
+        cpp_type: TimelineStatusSnapshot
+        fields:
+          - [bool, active, active]
+          - [bool, clock_hooked, clock_hooked]
+          - [bool, scroll_speed_hooked, scroll_speed_hooked]
+          - [number, clock_rate, clock_rate]
+          - [bool, preserve_scroll_speed, preserve_scroll_speed]
+          - [integer, chart_time_ms, chart_time_ms]
+          - [bool, has_range_a, has_range_a]
+          - [bool, has_range_b, has_range_b]
+          - [cond_field, range_a_ms, has_range_a, integer, range_a_ms]
+          - [cond_field, range_b_ms, has_range_b, integer, range_b_ms]
+          - [bool, relaunching, relaunching]
+          - [bool, restart_pending, restart_pending]
+          - [bool, held_failure, held_failure]
+          - [string, held_failure_reason, held_failure_reason]
+          - [bool, control_busy, control_busy]
+          - [bool, control_owned_by_caller, control_owned_by_caller]
+          - [integer, control_lease_id, control_lease_id]
+          - [integer, scene_generation, scene_generation]
+          - [integer, run_id, run_id]
+          - [integer, chart_revision, chart_revision]
+          - [integer, source_generation, source_generation]
+          - [integer, write_version, write_version]
+          - [integer, active_plan_id, active_plan_id]
+          - [convert, active_plan_state, playback_plan_state_name, active_plan_state, cstr]
       - name: encode_aff_parsed_event
         source: runtime/lua_projection/note_pipeline_lua_bind.cpp
         cpp_type: AffParsedEvent
@@ -1071,6 +1310,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "() -> boolean"
         - name: get_time_ms
           bind:
             service: IGameplayPort
@@ -1083,6 +1324,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "() -> integer"
         - name: get_hp
           bind:
             service: IGameplayPort
@@ -1096,6 +1339,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "() -> number"
         - name: get_state
           bind:
             service: "IGameplayPort"
@@ -1127,6 +1372,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(hp: number) -> boolean"
         - name: add_hp
           bind:
             service: IGameplayPort
@@ -1142,6 +1389,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(delta: number) -> boolean"
         - name: end_game
           bind:
             service: IGameplayPort
@@ -1157,6 +1406,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(track_lost: boolean) -> boolean"
         - name: set_not_saved
           bind:
             service: IGameplayPort
@@ -1214,6 +1465,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "() -> integer"
         - name: get_track_layer
           bind:
             service: IGameplayPort
@@ -1227,6 +1480,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "() -> integer"
         - name: get_track_camera_mask
           bind:
             service: "IGameplayPort"
@@ -1240,6 +1495,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "() -> integer"
         - name: register_track_lane
           c_fn: lua_game_register_track_lane
           capability: ARK_CAP_TIMELINE_CONTROL
@@ -1248,6 +1505,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(track: ArkNode, id: string, spec: ArkTrackLaneSpec) -> integer"
           c_equiv: ArkGeometryAPI.register_track_lane
         - name: unregister_track_lane
           bind:
@@ -1267,6 +1525,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(lane: integer) -> boolean"
           c_equiv: ArkGeometryAPI.unregister_track_lane
         - name: set_track_lane_mesh
           c_fn: lua_game_set_track_lane_mesh
@@ -1276,6 +1535,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(lane: integer, vertices: ArkTrackMeshVertex[]) -> boolean"
           c_equiv: ArkGeometryAPI.set_track_lane_mesh
         - name: register_mesh_3d
           bind:
@@ -1296,6 +1556,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(track: ArkNode, id: string) -> integer"
         - name: set_mesh_3d
           c_fn: lua_game_set_mesh_3d
           capability: ARK_CAP_TIMELINE_CONTROL
@@ -1304,6 +1565,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(mesh: integer, vertices: ArkTrackMesh3DVertex[]) -> boolean"
         - name: unregister_mesh_3d
           bind:
             service: IGameplayPort
@@ -1322,6 +1584,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(mesh: integer) -> boolean"
         - name: pick_track_lane
           bind:
             service: IGameplayPort
@@ -1340,6 +1603,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(x: number, y: number) -> ArkTrackHit?"
           c_equiv: ArkGeometryAPI.pick_track_lane
         - name: get_track_lane_quad
           bind:
@@ -1358,6 +1623,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(lane: integer) -> ArkTrackVec3[]?"
           c_equiv: ArkGeometryAPI.get_track_lane_quad
         - name: read_track_touches
           c_fn: lua_game_read_track_touches
@@ -1367,6 +1633,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(after?: integer) -> ArkTrackTouch[]"
           c_equiv: ArkGeometryAPI.read_track_touches
         - name: project_world_to_screen
           bind:
@@ -1392,6 +1659,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(x: number, y: number, z: number) -> number, number, boolean, number"
           c_equiv: ArkGeometryAPI.project_world_to_screen
         - name: get_active_notes
           bind:
@@ -1412,6 +1681,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(past_ms?: integer, future_ms?: integer, include_judged?: boolean, include_screen_hitbox?: boolean) -> ArkActiveNote[]"
         - name: get_scene
           c_fn: lua_game_get_scene
           capability: ARK_CAP_TIMELINE_CONTROL
@@ -1441,6 +1711,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(draw_node: ArkNode, past_ms?: integer, future_ms?: integer, line_width?: number, include_sky?: boolean) -> integer"
         - name: seek
           bind:
             service: "IGameplayPort"
@@ -1458,6 +1729,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(target_ms: integer, reset_notes?: boolean, reset_score?: boolean) -> boolean"
+          doc: "Bidirectional GameScene seek in chart ms. reset_notes defaults to true; reset_score defaults to false."
           c_equiv: ArkGameplayAPI.seek_to_ms
         - name: set_time_frozen
           bind:
@@ -1475,6 +1748,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(frozen: boolean, frozen_ms?: integer) -> boolean"
         - name: is_time_frozen
           bind:
             service: IGameplaySandboxPort
@@ -1487,6 +1762,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "() -> boolean"
         - name: set_finish_suppressed
           bind:
             service: IGameplaySandboxPort
@@ -1502,6 +1779,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(suppressed: boolean) -> boolean"
         - name: is_finish_suppressed
           bind:
             service: IGameplaySandboxPort
@@ -1514,6 +1793,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "() -> boolean"
         - name: set_blank_sandbox
           bind:
             service: IGameplaySandboxPort
@@ -1529,6 +1810,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(enabled: boolean) -> boolean"
         - name: is_blank_sandbox
           bind:
             service: IGameplaySandboxPort
@@ -1555,6 +1838,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "() -> boolean"
         - name: spawn_sandbox
           bind:
             service: IGameplaySandboxPort
@@ -1598,6 +1883,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "() -> boolean"
         - name: set_side
           c_fn: lua_game_set_side
           capability: ARK_CAP_TIMELINE_CONTROL
@@ -1606,6 +1893,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(side: integer, track_texture?: string, background_texture?: string, root?: ArkNode) -> boolean"
         - name: set_background
           bind:
             service: IGameplayPort
@@ -1622,6 +1910,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(texture_path: string, root?: ArkNode) -> boolean"
         - name: set_metadata
           bind:
             service: IGameplayPort
@@ -1641,6 +1930,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(title?: string, artist?: string, difficulty_text?: string, jacket_path?: string, root?: ArkNode) -> boolean"
         - name: get_chart_revision
           bind:
             service: IGameplayPort
@@ -1654,6 +1944,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(root?: ArkNode) -> integer"
         - name: get_chart_aff
           bind:
             service: ILiveChartPort
@@ -1667,6 +1958,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(root?: ArkNode) -> string?"
         - name: get_chart_doc
           c_fn: lua_game_get_chart_doc
           capability: ARK_CAP_TIMELINE_CONTROL
@@ -1675,6 +1967,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(root?: ArkNode) -> ArkAffDocument?"
         - name: apply_chart_aff
           c_fn: lua_game_apply_chart_aff
           capability: ARK_CAP_TIMELINE_CONTROL
@@ -1683,6 +1976,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(aff_text: string, opts?: ArkChartEditOptions) -> boolean, integer|string"
           c_equiv: ArkGameplayAPI.apply_chart_aff
         - name: edit_chart
           c_fn: lua_game_edit_chart
@@ -1692,6 +1986,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(ops: ArkChartMutationOp[], opts?: ArkChartEditOptions) -> boolean, integer|string"
         - name: add_note
           c_fn: lua_game_add_note
           capability: ARK_CAP_TIMELINE_CONTROL
@@ -1700,6 +1995,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(event: ArkAffEvent, opts?: ArkChartEditOptions) -> boolean, integer|string"
         - name: update_note
           c_fn: lua_game_update_note
           capability: ARK_CAP_TIMELINE_CONTROL
@@ -1708,6 +2004,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(index: integer, event: ArkAffEvent, opts?: ArkChartEditOptions) -> boolean, integer|string"
         - name: remove_note
           c_fn: lua_game_remove_note
           capability: ARK_CAP_TIMELINE_CONTROL
@@ -1716,6 +2013,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(index: integer, opts?: ArkChartEditOptions) -> boolean, integer|string"
         - name: get_scroll_speed
           bind:
             service: IGameplayPort
@@ -1735,6 +2033,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(root?: ArkNode) -> number?, number?, number?, number?"
         - name: get_track_depth_at
           bind:
             service: ILiveChartPort
@@ -1752,6 +2051,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(time_ms: integer, timing_group: integer, reference_ms: integer) -> number?"
         - name: set_scroll_speed
           c_fn: lua_game_set_scroll_speed
           capability: ARK_CAP_TIMELINE_CONTROL
@@ -1760,6 +2061,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(speed: number, opts?: ArkChartEditOptions) -> boolean, integer|string"
         - name: set_bpm_base
           c_fn: lua_game_set_bpm_base
           capability: ARK_CAP_TIMELINE_CONTROL
@@ -1768,6 +2070,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(bpm?: number, opts?: ArkChartEditOptions) -> boolean, integer|string"
         - name: has_hot_rebuild
           bind:
             service: ILiveChartPort
@@ -1780,6 +2083,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "() -> boolean"
         - name: timeline_ready
           bind:
             service: IGameplayTimingPort
@@ -2092,7 +2397,7 @@ lua:
           thread: main_gl
           since: "2.2"
           stability: stable
-          signature: "(enabled: boolean, opts?: table) -> boolean"
+          signature: "(enabled: boolean, opts?: ArkJudgementSuppressOptions) -> boolean"
           doc: "Independently suppress judgement settlement, visual feedback, and hit sounds in an offline session"
           c_equiv: ArkGameplayAPI.set_judgement_suppressed
         - name: get_clock_sample
@@ -2233,6 +2538,78 @@ lua:
           signature: "(restore_ms?: integer) -> ArkPreviewResult"
           doc: "Cancel an active preview session, restoring timeline to the original anchor while keeping BGM paused and NOT SAVED latched"
           c_equiv: ArkGameplayAPI.cancel_preview
+        - name: apply_playback
+          c_fn: lua_game_apply_playback
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(plan: ArkPlaybackPlanSpec) -> ArkPlaybackPlanReceipt"
+          doc: "Submit a unified single-commit recoverable playback plan with pre-write protection and reverse compensation on partial failure (experimental, ADR-003)"
+          c_equiv: ArkTimingAPI.apply_playback_plan
+        - name: get_playback_status
+          c_fn: lua_game_get_playback_status
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(plan_id?: integer) -> ArkPlaybackPlanReceipt?"
+          doc: "Query the current or named playback plan receipt without mutating state (experimental, ADR-003)"
+          c_equiv: ArkTimingAPI.get_playback_plan_status
+        - name: cancel_playback
+          c_fn: lua_game_cancel_playback
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(plan_id?: integer) -> ArkPlaybackPlanReceipt"
+          doc: "Cancel an in-flight asynchronous playback plan; returns existing terminal receipt if already settled (experimental, ADR-003)"
+          c_equiv: ArkTimingAPI.cancel_playback_plan
+        - name: recover_playback
+          c_fn: lua_game_recover_playback
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(force_clear?: boolean) -> ArkPlaybackPlanReceipt"
+          doc: "Explicitly recover from held_failure and optionally clear active timeline controls owned by this mod (experimental, ADR-003)"
+          c_equiv: ArkTimingAPI.recover_playback
+        - name: request_restart
+          c_fn: lua_game_request_restart
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(start_ms: integer, opts?: ArkRestartOptions) -> ArkPlaybackPlanReceipt"
+          doc: "Request an asynchronously confirmed GameScene restart awaiting next generation plus valid clock and audio evidence (experimental, ADR-003)"
+          c_equiv: ArkTimingAPI.request_restart
+        - name: get_timeline_status
+          bind:
+            service: IGameplayTimingPort
+            method: timeline_status
+            result: encoder
+            encoder: encode_timeline_status
+            missing: default
+          c_fn: lua_game_get_timeline_status
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          signature: "() -> ArkTimelineStatus"
+          doc: "Read-only timeline status snapshot including A/B bounds, generations, write version, control lease, and held_failure state (experimental, ADR-003)"
+          c_equiv: ArkTimingAPI.get_timeline_status
     - path: notes
       since: "0.4"
       doc: "Composable custom AFF keywords, note types, and render transforms"

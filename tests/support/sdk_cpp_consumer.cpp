@@ -1,0 +1,206 @@
+// Independent C++20 SDK consumer.
+// Architectural invariant: ONLY public headers from `sdk/c_api/` and `sdk/cpp/` may be included here.
+#include "ark_audio_api.h"
+#include "ark_sdk.hpp"
+#include "ark_timing_api.h"
+
+#include <cmath>
+#include <cstring>
+#include <type_traits>
+#include <utility>
+
+namespace {
+
+static_assert(!std::is_copy_constructible_v<ark::sdk::ScopedBgmControl>);
+static_assert(!std::is_copy_assignable_v<ark::sdk::ScopedBgmControl>);
+static_assert(std::is_move_constructible_v<ark::sdk::ScopedBgmControl>);
+static_assert(std::is_move_assignable_v<ark::sdk::ScopedBgmControl>);
+
+static_assert(!std::is_copy_constructible_v<ark::sdk::ScopedAudioStateSub>);
+static_assert(!std::is_copy_assignable_v<ark::sdk::ScopedAudioStateSub>);
+static_assert(std::is_move_constructible_v<ark::sdk::ScopedAudioStateSub>);
+
+static_assert(!std::is_copy_constructible_v<ark::sdk::ScopedAudioSfxResolver>);
+static_assert(std::is_move_constructible_v<ark::sdk::ScopedAudioSfxResolver>);
+
+static_assert(!std::is_copy_constructible_v<ark::sdk::ScopedWaveformRequest>);
+static_assert(std::is_move_constructible_v<ark::sdk::ScopedWaveformRequest>);
+
+static_assert(!std::is_copy_constructible_v<ark::sdk::ScopedTimingControl>);
+static_assert(std::is_move_constructible_v<ark::sdk::ScopedTimingControl>);
+
+static_assert(!std::is_copy_constructible_v<ark::sdk::ScopedPlaybackPlan>);
+static_assert(std::is_move_constructible_v<ark::sdk::ScopedPlaybackPlan>);
+
+} // namespace
+
+extern "C" bool ark_test_cpp_sdk_audio_timing_raii(const ArkHostAPI* host,
+                                                   const ArkModContext* owner_ctx,
+                                                   const ArkModContext* rival_ctx,
+                                                   int* out_stage) {
+    auto fail = [&](int stage) -> bool {
+        if (out_stage) *out_stage = stage;
+        return false;
+    };
+
+    ark::sdk::HostClient client;
+    if (!client.bind(owner_ctx, host)) return fail(1);
+    const auto* audio = client.audio();
+    const auto* timing = client.timing();
+    if (!audio || !timing) return fail(2);
+
+    ark::sdk::HostClient rival;
+    if (!rival.bind(rival_ctx, host)) return fail(3);
+
+    // 1. Read-only status queries through imported ArkAudioAPI & ArkTimingAPI
+    ArkAudioStatus ast{};
+    ast.struct_size = static_cast<uint32_t>(sizeof(ast));
+    if (audio->get_status(owner_ctx, &ast) != ARK_AUDIO_OK) return fail(4);
+
+    ArkAudioRateStatus rst{};
+    rst.struct_size = static_cast<uint32_t>(sizeof(rst));
+    if (audio->get_rate_status(owner_ctx, &rst) != ARK_AUDIO_OK) return fail(5);
+
+    ArkTimelineStatus tst{};
+    tst.struct_size = static_cast<uint32_t>(sizeof(tst));
+    if (timing->get_timeline_status(owner_ctx, &tst) != ARK_TIMING_OK) return fail(6);
+
+    ArkTimingClockSample cs{};
+    cs.struct_size = static_cast<uint32_t>(sizeof(cs));
+    if (timing->get_clock_sample(owner_ctx, &cs) != ARK_TIMING_OK) return fail(7);
+
+    // 2. ScopedBgmControl move semantics, rival conflict refusal & idempotent double reset
+    {
+        auto bgm = client.acquire_bgm_control();
+        if (!bgm) return fail(8);
+        auto bgm_moved = std::move(bgm);
+        if (bgm || !bgm_moved) return fail(9);
+
+        // Rival must be rejected with conflict while owner holds lease
+        if (rival.audio()->acquire_bgm_control(rival_ctx, 0) != ARK_AUDIO_ERR_CONFLICT) return fail(10);
+
+        bgm_moved.reset();
+        bgm_moved.reset(); // Idempotent double reset
+        if (bgm_moved) return fail(11);
+    }
+    // After release, rival can acquire and release cleanly
+    {
+        auto rival_bgm = rival.acquire_bgm_control();
+        if (!rival_bgm) return fail(12);
+    }
+
+    // 3. ScopedAudioStateSub & ScopedAudioSfxResolver move semantics & RAII cleanup
+    {
+        int state_events = 0;
+        auto sub = client.on_audio_state_changed(
+            [](const ArkAudioStateEvent* ev, void* ud) {
+                if (ev && ud) ++(*static_cast<int*>(ud));
+            },
+            &state_events);
+        if (!sub || sub.handle() == 0) return fail(13);
+        auto sub2 = std::move(sub);
+        if (sub || !sub2) return fail(14);
+
+        auto res = client.register_sfx_resolver(
+            [](const char* orig, size_t, char* out, size_t cap, size_t* out_len, void*) -> bool {
+                if (!orig || !out || cap < 16) return false;
+                const char* repl = "/cpp_sdk/sfx.ogg";
+                const size_t n = std::strlen(repl);
+                if (n + 1 > cap) return false;
+                std::memcpy(out, repl, n + 1);
+                if (out_len) *out_len = n;
+                return true;
+            },
+            nullptr, 5);
+        if (!res || res.handle() == 0) return fail(15);
+        auto res2 = std::move(res);
+        if (res || !res2) return fail(16);
+
+        sub2.reset();
+        sub2.reset();
+        res2.reset();
+        res2.reset();
+    }
+
+    // 4. ScopedTimingControl + ScopedPlaybackPlan + conflict + recover
+    {
+        ArkTimingControlReceipt ctrl_rec{};
+        ctrl_rec.struct_size = static_cast<uint32_t>(sizeof(ctrl_rec));
+        auto tctrl = client.acquire_timing_control(0, &ctrl_rec);
+        if (!tctrl || tctrl.lease_id() == 0) return fail(17);
+        auto tctrl2 = std::move(tctrl);
+        if (tctrl || !tctrl2) return fail(18);
+
+        ArkTimingControlReceipt rival_rec{};
+        rival_rec.struct_size = static_cast<uint32_t>(sizeof(rival_rec));
+        if (rival.timing()->acquire_control(rival_ctx, 0, &rival_rec) != ARK_TIMING_ERR_CONFLICT) return fail(19);
+
+        ArkPlaybackPlanSpec plan{};
+        plan.struct_size = static_cast<uint32_t>(sizeof(plan));
+        plan.rate_op = ARK_TIMING_FIELD_SET;
+        plan.rate_value = 0.75f;
+        plan.preserve_scroll_op = ARK_TIMING_FIELD_SET;
+        plan.preserve_scroll_value = 1;
+        plan.range_op = ARK_TIMING_FIELD_SET;
+        plan.range_a_ms = 2000;
+        plan.range_b_ms = 8000;
+        plan.action = ARK_PLAYBACK_ACTION_APPLY_ONLY;
+
+        ArkPlaybackPlanReceipt rec{};
+        rec.struct_size = static_cast<uint32_t>(sizeof(rec));
+        if (timing->apply_playback_plan(owner_ctx, &plan, &rec) != ARK_TIMING_OK) return fail(20);
+        if (!rec.ok || rec.state != ARK_PLAYBACK_PLAN_ACTIVE || rec.plan_id == 0) return fail(21);
+        if (std::fabs(rec.applied_rate - 0.75f) > 1e-4f) return fail(22);
+
+        ark::sdk::ScopedPlaybackPlan scoped_plan(owner_ctx, timing, rec.plan_id);
+        auto scoped_plan2 = std::move(scoped_plan);
+        if (scoped_plan || !scoped_plan2) return fail(23);
+
+        // Query plan status
+        ArkPlaybackPlanReceipt status_rec{};
+        status_rec.struct_size = static_cast<uint32_t>(sizeof(status_rec));
+        if (timing->get_playback_plan_status(owner_ctx, rec.plan_id, &status_rec) != ARK_TIMING_OK ||
+            status_rec.plan_id != rec.plan_id || status_rec.state != ARK_PLAYBACK_PLAN_ACTIVE) {
+            return fail(24);
+        }
+
+        // Rival cannot apply plan while owner holds timing control
+        ArkPlaybackPlanReceipt rival_plan_rec{};
+        rival_plan_rec.struct_size = static_cast<uint32_t>(sizeof(rival_plan_rec));
+        if (rival.timing()->apply_playback_plan(rival_ctx, &plan, &rival_plan_rec) != ARK_TIMING_ERR_CONFLICT) {
+            return fail(25);
+        }
+
+        // Detach completed plan or cancel (late cancel on terminal plan must remain safe)
+        scoped_plan2.reset();
+        scoped_plan2.reset();
+
+        // Explicit recovery restores defaults cleanly, then ScopedTimingControl releases lease
+        ArkPlaybackPlanReceipt rec_out{};
+        rec_out.struct_size = static_cast<uint32_t>(sizeof(rec_out));
+        if (timing->recover_playback(owner_ctx, 0, &rec_out) != ARK_TIMING_OK || !rec_out.ok) {
+            return fail(26);
+        }
+
+        tctrl2.reset();
+        tctrl2.reset();
+    }
+
+    // 5. ScopedWaveformRequest empty/move/reset safety
+    {
+        ark::sdk::ScopedWaveformRequest wf;
+        auto wf2 = std::move(wf);
+        if (wf || wf2) return fail(27);
+        wf2.reset();
+    }
+
+    if (out_stage) *out_stage = 0;
+    return true;
+}
+
+extern "C" bool ark_test_cpp_sdk_absent_tables(const ArkHostAPI* host, const ArkModContext* ctx) {
+    ark::sdk::HostClient client;
+    if (!client.bind(ctx, host)) return false;
+    return client.audio() == nullptr && client.timing() == nullptr &&
+           !client.acquire_bgm_control() && !client.acquire_timing_control();
+}

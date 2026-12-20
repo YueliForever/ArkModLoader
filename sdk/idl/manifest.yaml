@@ -17,6 +17,8 @@ modules:
   - host_lua_bridge.yaml
   - host_json.yaml
   - capabilities.yaml
+  - audio.yaml
+  - timing.yaml
   - gameplay.yaml
   - geometry.yaml
   - chart_pipeline.yaml

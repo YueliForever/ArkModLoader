@@ -19,10 +19,12 @@
 #include "ark_gameplay_api.h"
 #include "ark_modes_api.h"
 #include "ark_replay_api.h"
+#include "ark_timing_api.h"
 #include "chart_pipeline/chart_compilation_service.hpp"
 #include "extensions/first_party_extensions.hpp"
 #include "game/targets.hpp"
 #include "gameplay_service/gameplay_events.hpp"
+#include "gameplay_service/gameplay_timing_service.hpp"
 #include "hook_service/hook_arbitration_service.hpp"
 #include "host/runtime_host.hpp"
 #include "host/main_thread_dispatcher.hpp"
@@ -32,6 +34,7 @@
 #include "sandbox_service/online_sync_isolator.hpp"
 #include "script_host/lua_script_host.hpp"
 #include "support/test_dso.hpp"
+#include "support/test_files.hpp"
 #include "support/test_lua_host.hpp"
 #include "support/test_runtime_config.hpp"
 #include "song_select_service/song_select_service.hpp"
@@ -1538,6 +1541,109 @@ void test_modes_hidden_plus_disable_after_overlapping_relaunch() {
     fs::remove_all(root, ec);
 }
 
+void test_a11_replay_seek_scrub_conflict_and_reload() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+
+    files::ScopedTempDir tmp("a11_replay_verify");
+    MockNodeOps* ops = nullptr;
+    RuntimeHost host;
+    ARK_CHECK(host.start(make_replay_host_config(tmp.path(), &ops)).error.empty());
+    host.main_thread()->bind_current_thread_as_main();
+
+    auto& modules = host.module_registry();
+    auto* cocos = modules.service<CocosBridge>();
+    auto* isolator = modules.service<OnlineSyncIsolator>();
+    auto* input_pipe = modules.service<AdvancedInputService>();
+    auto* timing = modules.service<GameplayTimingService>();
+    auto* lua = host.lua_host();
+    ARK_CHECK(cocos && isolator && input_pipe && timing && lua && ops);
+
+    modules.notify_sandbox_changed(ARK_SANDBOX_OFFLINE);
+    lua->set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    host.loader()->set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+
+    // Record a replay on chart_revision = 42 with multi-touch holds & judgements
+    std::string err;
+    ARK_CHECK(lua->execute_script("replay.a11", 0, R"LUA(
+        assert(ark.replay.start_recording("rev_song", 2, 42))
+    )LUA", &err));
+    auto& bus = host.loader()->mod_bus();
+    auto pub_touch = [&](int32_t t, uint8_t ph, int64_t tid, float x, float y) {
+        ArkGameplayTouchSampleEvent ev{};
+        ev.time_ms = t; ev.phase = ph; ev.touch_id = tid; ev.design_x = x; ev.design_y = y;
+        (void)bus.publish_binary("ark", ARK_GAMEPLAY_TOPIC_TOUCH_SAMPLE, ARK_GAMEPLAY_TAG_TOUCH_SAMPLE, &ev, sizeof(ev));
+    };
+    pub_touch(500, 0, 7, 100.0f, 200.0f);
+    pub_touch(1800, 2, 7, 100.0f, 200.0f);
+    pub_touch(2200, 0, 8, 300.0f, 200.0f);
+    pub_touch(4500, 2, 8, 300.0f, 200.0f);
+    auto pub_j = [&](int32_t t, int32_t score, int32_t combo) {
+        ArkGameplayNoteJudgedEvent ev{};
+        ev.note.hit_time_ms = t; ev.note.note_time_ms = t; ev.note.judge_type = 0;
+        ev.snapshot.time_ms = t; ev.snapshot.score = score; ev.snapshot.combo = combo; ev.snapshot.hp = 100.0f;
+        (void)bus.publish_binary("ark", ARK_GAMEPLAY_TOPIC_NOTE_JUDGED, ARK_GAMEPLAY_TAG_NOTE_JUDGED, &ev, sizeof(ev));
+    };
+    pub_j(1000, 2500000, 1);
+    pub_j(3000, 7500000, 2);
+
+    ARK_CHECK(lua->execute_script("replay.a11", 0, R"LUA(
+        local s = assert(ark.replay.stop_recording(true))
+        assert(s.chart_revision == 42)
+        _G.rep_id = s.replay_id
+    )LUA", &err));
+
+    // Start playback -> playfield controlled -> unified timing plan MUST refuse with CONFLICT!
+    isolator->begin_gameplay_session("rev_song");
+    ARK_CHECK(lua->execute_script("replay.a11", 0, R"LUA(
+        assert(ark.replay.start_playback(_G.rep_id, { launch_song = false }))
+    )LUA", &err));
+    ARK_CHECK(isolator->is_playfield_controlled());
+
+    ModManifest m_prac; m_prac.id = "prac.conflict"; m_prac.capabilities = ARK_CAP_TIMELINE_CONTROL;
+    auto t_prac = issue_owner(m_prac, Backend::Native);
+    {
+        OwnerScope s(t_prac);
+        PlaybackPlanSpec spec{};
+        spec.rate_op = PlaybackFieldOp::Set;
+        spec.rate_value = 0.75f;
+        const auto rec = timing->apply_playback_plan(spec);
+        ARK_CHECK(!rec.ok && rec.status_code == ARK_TIMING_ERR_CONFLICT && rec.error_code == "playfield_controlled");
+    }
+    t_prac->revoke();
+
+    // Rapid scrub forward -> backward -> touch release consistency
+    ARK_CHECK(lua->execute_script("replay.a11", 0, R"LUA(
+        assert(ark.replay.seek_playback(3500))
+        local s1 = ark.replay.get_playback_state()
+        assert(s1.expected_score == 7500000 and #s1.active_touches == 1 and s1.active_touches[1].id == 8)
+        assert(ark.replay.seek_playback(1200))
+        local s2 = ark.replay.get_playback_state()
+        assert(s2.expected_score == 2500000 and #s2.active_touches == 1 and s2.active_touches[1].id == 7)
+        assert(ark.replay.seek_playback(4600))
+        local s3 = ark.replay.get_playback_state()
+        assert(#s3.active_touches == 0)
+    )LUA", &err));
+
+    // Mismatched chart_revision on ChartReady MUST abort replay playback cleanly!
+    MockNode* gs = ops->alloc_node("GameScene");
+    const ArkNodeHandle root = cocos->register_scene_root(gs, "GameScene");
+    modules.events().publish(ChartReadyEvent{RuntimeChartEvent{gs, root, "rev_song", 2, 999}});
+    ARK_CHECK(lua->execute_script("replay.a11", 0, "assert(not ark.replay.get_playback_state().active)", &err));
+    ARK_CHECK(!isolator->is_playfield_controlled());
+
+    host.shutdown();
+
+    // Reload in fresh host: clean state, zero residual playback/playfield lock, saved replay intact
+    RuntimeHost host2;
+    ARK_CHECK(host2.start(make_replay_host_config(tmp.path())).error.empty());
+    ARK_CHECK(!host2.module_registry().service<OnlineSyncIsolator>()->is_playfield_controlled());
+    ARK_CHECK(host2.lua_host()->execute_script("replay.a11.reload", 0,
+        "assert(#ark.replay.list('rev_song', 2) == 1 and not ark.replay.get_playback_state().active)", &err));
+    host2.shutdown();
+}
+
+ARK_REGISTER_TEST(extensions, test_a11_replay_seek_scrub_conflict_and_reload);
 ARK_REGISTER_TEST(extensions, test_replay_persistence_failure_and_retry);
 ARK_REGISTER_TEST(extensions, test_modes_restore_from_settings_cfg_and_offline_guard);
 ARK_REGISTER_TEST(extensions, test_modes_hidden_plus_disable_after_overlapping_relaunch);

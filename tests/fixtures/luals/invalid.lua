@@ -22,3 +22,16 @@ ark.platform.show_alert("Title", "Message", "OK", true) -- expect param-type-mis
 ark.ui.set_size(1, "wide", 12) -- expect param-type-mismatch
 local scene = ark.scenes.current()
 print(scene.root) -- expect need-check-nil
+ark.game.apply_playback({ action = "bogus_action" }) -- expect assign-type-mismatch
+ark.game.apply_playback({ rate = {} }) -- expect assign-type-mismatch
+local plan_st = ark.game.get_playback_status()
+print(plan_st.state) -- expect need-check-nil
+ark.game.get_timeline_status(1) -- expect redundant-parameter
+ark.game.request_restart("bad_ms") -- expect param-type-mismatch
+ark.game.set_judgement_suppressed(true, "bad_opts") -- expect param-type-mismatch
+ark.audio.get_status(1) -- expect redundant-parameter
+ark.audio.on_state_changed(42) -- expect param-type-mismatch
+local wf = ark.audio.get_waveform_status(1)
+print(wf.state) -- expect need-check-nil
+local plan_r, extra_r = (ark.game.apply_playback({ action = "apply" })) -- expect unbalanced-assignments
+print(plan_r, extra_r)

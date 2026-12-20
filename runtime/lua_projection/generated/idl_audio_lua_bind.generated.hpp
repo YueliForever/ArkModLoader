@@ -5,6 +5,7 @@ int lua_audio_extract_waveform(lua_State* L);
 int lua_audio_acquire_bgm_control(lua_State* L);
 int lua_audio_release_bgm_control(lua_State* L);
 int lua_audio_stop_all_bgm(lua_State* L);
+int lua_audio_on_state_changed(lua_State* L);
 
 [[maybe_unused]] inline void encode_waveform_result(lua_State* L, const WaveformResult& value) {
     lua_createtable(L, 0, 7);
@@ -20,11 +21,14 @@ int lua_audio_stop_all_bgm(lua_State* L);
 }
 
 [[maybe_unused]] inline void encode_audio_rate_status(lua_State* L, const AudioRateStatus& value) {
-    lua_createtable(L, 0, 8);
+    lua_createtable(L, 0, 14);
     lua_pushnumber(L, static_cast<lua_Number>(value.requested_rate));
     lua_setfield(L, -2, "requested_rate");
     lua_pushnumber(L, static_cast<lua_Number>(value.applied_rate));
     lua_setfield(L, -2, "applied_rate");
+    lua_pushboolean(L, static_cast<bool>(value.has_applied_rate));
+    lua_setfield(L, -2, "has_applied_rate");
+    if (value.measured_rate) { push_float_value(L, *value.measured_rate); lua_setfield(L, -2, "measured_rate"); }
     lua_pushnumber(L, static_cast<lua_Number>(value.source_rate));
     lua_setfield(L, -2, "source_rate");
     lua_pushboolean(L, static_cast<bool>(value.source_override));
@@ -35,8 +39,97 @@ int lua_audio_stop_all_bgm(lua_State* L);
     lua_setfield(L, -2, "pitch_preserve");
     lua_pushboolean(L, static_cast<bool>(value.fallback_active));
     lua_setfield(L, -2, "fallback_active");
+    lua_pushboolean(L, static_cast<bool>(value.channel_resolved));
+    lua_setfield(L, -2, "channel_resolved");
+    lua_pushboolean(L, static_cast<bool>(value.interrupted));
+    lua_setfield(L, -2, "interrupted");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.source_generation));
+    lua_setfield(L, -2, "source_generation");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.write_version));
+    lua_setfield(L, -2, "write_version");
     lua_pushlstring(L, value.diagnostic_code.data(), value.diagnostic_code.size());
     lua_setfield(L, -2, "diagnostic_code");
+}
+
+[[maybe_unused]] inline void encode_audio_status(lua_State* L, const AudioStatusSnapshot& value) {
+    lua_createtable(L, 0, 17);
+    lua_pushstring(L, audio_scope_name(value.scope));
+    lua_setfield(L, -2, "scope");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.source_generation));
+    lua_setfield(L, -2, "source_generation");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.monotonic_ms));
+    lua_setfield(L, -2, "monotonic_ms");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.position_ms));
+    lua_setfield(L, -2, "position_ms");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.length_ms));
+    lua_setfield(L, -2, "length_ms");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.active_bgm_channel));
+    lua_setfield(L, -2, "active_bgm_channel");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.mixer_resume_swallowed));
+    lua_setfield(L, -2, "mixer_resume_swallowed");
+    lua_pushboolean(L, static_cast<bool>(value.backend_ready));
+    lua_setfield(L, -2, "backend_ready");
+    lua_pushboolean(L, static_cast<bool>(value.provider_ready));
+    lua_setfield(L, -2, "provider_ready");
+    lua_pushboolean(L, static_cast<bool>(value.channel_resolved));
+    lua_setfield(L, -2, "channel_resolved");
+    lua_pushboolean(L, static_cast<bool>(value.interrupted));
+    lua_setfield(L, -2, "interrupted");
+    lua_pushboolean(L, static_cast<bool>(value.playing));
+    lua_setfield(L, -2, "playing");
+    lua_pushboolean(L, static_cast<bool>(value.paused));
+    lua_setfield(L, -2, "paused");
+    lua_pushboolean(L, static_cast<bool>(value.bgm_control_busy));
+    lua_setfield(L, -2, "bgm_control_busy");
+    lua_pushboolean(L, static_cast<bool>(value.bgm_control_owned));
+    lua_setfield(L, -2, "bgm_control_owned");
+    lua_pushboolean(L, static_cast<bool>(value.song_control_busy));
+    lua_setfield(L, -2, "song_control_busy");
+    lua_pushboolean(L, static_cast<bool>(value.song_control_owned));
+    lua_setfield(L, -2, "song_control_owned");
+}
+
+[[maybe_unused]] inline void encode_audio_state_event(lua_State* L, const AudioStateEvent& value) {
+    lua_createtable(L, 0, 11);
+    lua_pushstring(L, audio_event_kind_name(value.kind));
+    lua_setfield(L, -2, "kind");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.sequence));
+    lua_setfield(L, -2, "sequence");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.source_generation));
+    lua_setfield(L, -2, "source_generation");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.monotonic_ms));
+    lua_setfield(L, -2, "monotonic_ms");
+    lua_pushstring(L, audio_scope_name(value.scope));
+    lua_setfield(L, -2, "scope");
+    lua_pushnumber(L, static_cast<lua_Number>(value.applied_rate));
+    lua_setfield(L, -2, "applied_rate");
+    if (value.measured_rate) { push_float_value(L, *value.measured_rate); lua_setfield(L, -2, "measured_rate"); }
+    lua_pushboolean(L, static_cast<bool>(value.interrupted));
+    lua_setfield(L, -2, "interrupted");
+    lua_pushboolean(L, static_cast<bool>(value.fallback_active));
+    lua_setfield(L, -2, "fallback_active");
+    lua_pushboolean(L, static_cast<bool>(value.channel_resolved));
+    lua_setfield(L, -2, "channel_resolved");
+    lua_pushlstring(L, value.diagnostic_code.data(), value.diagnostic_code.size());
+    lua_setfield(L, -2, "diagnostic_code");
+}
+
+[[maybe_unused]] inline void encode_waveform_status(lua_State* L, const AudioWaveformStatus& value) {
+    lua_createtable(L, 0, 7);
+    lua_pushinteger(L, static_cast<lua_Integer>(value.request_id));
+    lua_setfield(L, -2, "request_id");
+    lua_pushstring(L, waveform_state_name(value.state));
+    lua_setfield(L, -2, "state");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.duration_ms));
+    lua_setfield(L, -2, "duration_ms");
+    lua_pushboolean(L, static_cast<bool>(value.ok));
+    lua_setfield(L, -2, "ok");
+    lua_pushboolean(L, static_cast<bool>(value.cache_hit));
+    lua_setfield(L, -2, "cache_hit");
+    lua_pushboolean(L, static_cast<bool>(value.terminal));
+    lua_setfield(L, -2, "terminal");
+    lua_pushlstring(L, value.error.data(), value.error.size());
+    lua_setfield(L, -2, "error");
 }
 
 static int lua_audio_is_ready(lua_State* L) {
@@ -415,6 +508,66 @@ static int lua_audio_set_bgm_source_override(lua_State* L) {
     return 1;
 }
 
+static int lua_audio_get_status(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* service = audio_ports(host).audio;
+    if (!service) {
+        const auto value = decltype(service->audio_status()){};
+        encode_audio_status(L, value);
+        return 1;
+    }
+    const auto value = service->audio_status();
+    encode_audio_status(L, value);
+    return 1;
+}
+
+static int lua_audio_cancel_waveform(lua_State* L) {
+    const auto arg1_raw = luaL_checkinteger(L, 1);
+    if (arg1_raw <= 0) { lua_pushboolean(L, false); return 1; }
+    const uint64_t arg1 = static_cast<uint64_t>(arg1_raw);
+    auto* host = lua_bind::get_host(L);
+    auto* service = audio_ports(host).audio;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    lua_pushboolean(L, static_cast<bool>(service->cancel_waveform(arg1)));
+    return 1;
+}
+
+static int lua_audio_get_waveform_status(lua_State* L) {
+    const auto arg1_raw = luaL_checkinteger(L, 1);
+    if (arg1_raw <= 0) { lua_pushboolean(L, false); return 1; }
+    const uint64_t arg1 = static_cast<uint64_t>(arg1_raw);
+    auto* host = lua_bind::get_host(L);
+    auto* service = audio_ports(host).audio;
+    if (!service) {
+        lua_pushnil(L);
+        return 1;
+    }
+    const auto value = service->waveform_status(arg1);
+    if (!value) {
+        lua_pushnil(L);
+        return 1;
+    }
+    encode_waveform_status(L, (*value));
+    return 1;
+}
+
+static int lua_audio_off_state_changed(lua_State* L) {
+    const auto arg1_raw = luaL_checkinteger(L, 1);
+    if (arg1_raw <= 0) { lua_pushboolean(L, false); return 1; }
+    const uint64_t arg1 = static_cast<uint64_t>(arg1_raw);
+    auto* host = lua_bind::get_host(L);
+    auto* service = audio_ports(host).audio;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    lua_pushboolean(L, static_cast<bool>(service->unsubscribe_audio_state(arg1)));
+    return 1;
+}
+
 static void idl_register_audio(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_audio_functions[] = {
         {"is_ready", lua_audio_is_ready, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean", "0.1", "True if the native backend or provider is ready. False without a service. Read-only, no automatic gate.", false, LuaApiStability::Stable},
@@ -444,6 +597,11 @@ static void idl_register_audio(ILuaBindingRegistrar& reg) {
         {"acquire_bgm_control", lua_audio_acquire_bgm_control, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean", "3.2", "Acquire exclusive BGM control, suppressing native menu/song-select BGM overlaps until released", false, LuaApiStability::Stable},
         {"release_bgm_control", lua_audio_release_bgm_control, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean", "3.2", "Release exclusive BGM control held by the calling mod", false, LuaApiStability::Stable},
         {"stop_all_bgm", lua_audio_stop_all_bgm, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean", "3.2", "Pause and mute all native FMOD BGM slots cleanly without invalidating AudioManager handles", false, LuaApiStability::Stable},
+        {"get_status", lua_audio_get_status, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkAudioStatus", "1.1", "Read-only audio backend, scope, source generation, position/length, interruption, and control ownership snapshot (experimental, ADR-003)", false, LuaApiStability::Experimental},
+        {"cancel_waveform", lua_audio_cancel_waveform, ARK_CAP_AUDIO_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(request_id: integer) -> boolean", "1.1", "Cancel an in-flight waveform extraction owned by this mod (experimental, ADR-003)", false, LuaApiStability::Experimental},
+        {"get_waveform_status", lua_audio_get_waveform_status, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(request_id: integer) -> ArkWaveformStatus?", "1.1", "Query the lifecycle status of a waveform extraction request owned by this mod (experimental, ADR-003)", false, LuaApiStability::Experimental},
+        {"on_state_changed", lua_audio_on_state_changed, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(callback: ArkAudioStateCallback) -> integer", "1.1", "Subscribe to main-thread deduplicated audio state changes (source/channel/interrupt/recovery/rate/degrade). Returns non-zero token or 0 on failure (experimental, ADR-003)", false, LuaApiStability::Experimental},
+        {"off_state_changed", lua_audio_off_state_changed, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(token: integer) -> boolean", "1.1", "Unsubscribe a previously registered audio state listener; safe inside the callback (experimental, ADR-003)", false, LuaApiStability::Experimental},
     };
     reg.register_namespace({"audio", k_audio_functions, std::size(k_audio_functions), "0.1", "FMOD BGM/SFX playback, rate control, and SFX resolvers", LuaApiStability::Stable});
 }

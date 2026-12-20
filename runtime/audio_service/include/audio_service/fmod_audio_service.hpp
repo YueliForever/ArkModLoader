@@ -220,21 +220,28 @@ public:
      * Resets cached base sample frequency & resolved channel handle when loading a new track.
      */
     void forget_song() override;
-    uint64_t source_generation() const noexcept override { return source_generation_.load(); }
-    bool interrupted() const noexcept override { return interrupted_.load() || has_pending_mixer_resume_.load(); }
+    uint64_t source_generation() const noexcept override { return source_generation_.load(std::memory_order_acquire); }
+    uint64_t rate_write_version() const noexcept override { return rate_version_.load(std::memory_order_acquire); }
+    bool interrupted() const noexcept override { return interrupted_.load(std::memory_order_acquire) || has_pending_mixer_resume_.load(std::memory_order_acquire); }
+    AudioScope active_scope() const noexcept override { return active_scope_.load(std::memory_order_acquire); }
+    AudioStatusSnapshot audio_status() const override;
     void set_interrupted(bool value);
     void set_pitch_preserve(bool enabled) noexcept override;
-    bool set_pitch_preserve_and_sync(bool enabled) {
-        set_pitch_preserve(enabled);
-        (void)sync_active_song_rate();
-        return true;
-    }
+    bool set_pitch_preserve_and_sync(bool enabled);
     [[nodiscard]] bool is_pitch_preserve() const noexcept override { return pitch_preserve(); }
     [[nodiscard]] bool pitch_preserve() const noexcept { return pitch_preserve_.load(std::memory_order_acquire); }
     [[nodiscard]] static int compute_pitch_dsp_stages(float rate,
                                                       float& out_stage1,
                                                       float& out_stage2) noexcept;
     void set_desired_song_rate(float rate) override;
+    bool apply_song_rate_and_pitch(float rate, bool pitch_preserve, bool allow_degrade,
+                                   bool sync_now, AudioRateStatus* out_status = nullptr) override;
+    bool restore_song_rate_if_matching(const core::OwnerToken& expected_owner,
+                                       uint64_t expected_source_gen,
+                                       uint64_t expected_write_version,
+                                       float prior_rate,
+                                       bool prior_pitch_preserve,
+                                       bool sync_channel) override;
     [[nodiscard]] float effective_song_rate() const noexcept override {
         const float applied = applied_rate_.load(std::memory_order_acquire);
         return applied > 0.0f ? applied : desired_song_rate_.load(std::memory_order_acquire);
@@ -244,20 +251,34 @@ public:
     void on_load_bgm_post(void* provider, const char* path, int slot);
     void bind_isolation(ISandboxIsolationPort* isolation) noexcept { isolation_ = isolation; }
     void set_sandbox_mode(ArkSandboxMode mode) noexcept { sandbox_mode_.store(mode, std::memory_order_release); }
+    [[nodiscard]] ArkSandboxMode sandbox_mode() const noexcept {
+        return static_cast<ArkSandboxMode>(sandbox_mode_.load(std::memory_order_acquire));
+    }
     [[nodiscard]] bool bgm_override_active() const noexcept {
         return bgm_override_rate_.load(std::memory_order_acquire) > 0.0f;
     }
     void on_play_bgm_post(void* provider, bool loop, int start_ms, int slot);
 
-    /* Background PCM waveform envelope extraction with LRU cache (WAV native + FMOD decode) */
+    /* Main-thread out-of-lock audio state change subscriptions (F04) */
+    uint64_t subscribe_audio_state(std::string_view owner_mod_id, AudioStateCallbackFn cb) override;
+    bool unsubscribe_audio_state(uint64_t handle) override;
+
+    /* Background PCM waveform envelope extraction with bounded LRU cache & cancel/status (WAV native + FMOD decode) */
+    static constexpr size_t kWaveformMaxCacheBytes = 2u * 1024u * 1024u;
+    static constexpr size_t kWaveformMaxInFlight = 16u;
+    static constexpr size_t kWaveformRetainedStatuses = 128u;
     using HostPathResolverFn = std::function<std::optional<std::string>(std::string_view)>;
     [[nodiscard]] static std::string resolve_waveform_source_path(std::string_view song_id,
                                                                   int32_t difficulty,
                                                                   std::string_view explicit_path,
                                                                   const std::optional<std::string>& custom_audio_override,
                                                                   const HostPathResolverFn& vfs_resolver);
-    uint64_t extract_waveform(std::string owner_mod_id, WaveformRequest req, WaveformCallback cb);
+    uint64_t extract_waveform(std::string owner_mod_id, WaveformRequest req, WaveformCallback cb,
+                              std::chrono::milliseconds timeout = std::chrono::seconds(30));
+    bool cancel_waveform(uint64_t request_id) override;
+    [[nodiscard]] std::optional<AudioWaveformStatus> waveform_status(uint64_t request_id) const override;
     [[nodiscard]] size_t waveform_cache_size() const;
+    [[nodiscard]] size_t waveform_cache_bytes() const;
 
     /* Pre-rendered BGM source override hook slot (for high-quality offline time-stretch extensions) */
     bool set_bgm_source_override(std::string_view owner_mod_id,
@@ -267,6 +288,9 @@ public:
                                  std::string_view host_audio_path);
     bool register_bgm_source_override(std::string_view owner_mod_id, std::string_view song_id,
                                       int32_t difficulty, float rate, std::string_view host_audio_path);
+    bool clear_bgm_source_override(std::string_view owner_mod_id,
+                                   std::string_view song_id,
+                                   int32_t difficulty);
     [[nodiscard]] std::optional<std::string> find_bgm_source_override(std::string_view song_id,
                                                                       int32_t difficulty,
                                                                       float rate, float* matched_rate = nullptr) const;
@@ -314,7 +338,7 @@ public:
     bool preload_sfx_file(std::string_view path) override;
     bool set_sfx_volume(std::string_view path, float volume);
     bool set_active_bgm_rate(float rate);
-    [[nodiscard]] int32_t active_bgm_length_ms();
+    [[nodiscard]] int32_t active_bgm_length_ms() override;
     [[nodiscard]] int32_t loaded_song_length_ms(std::string_view song_id);
 
 private:
@@ -325,10 +349,35 @@ private:
     struct PendingWaveformJob {
         AsyncRequest request;
         WaveformRequest req;
+        std::string file_fingerprint;
         // FMOD System is borrowed until the service joins its worker. No
         // live game provider or playback channel crosses the queue.
-        void* system;
-        FmodApiTable api;
+        void* system = nullptr;
+        FmodApiTable api{};
+    };
+    struct WaveformRecord {
+        AsyncRequest request;
+        core::OwnerToken owner;
+        std::string owner_mod_id;
+        AudioWaveformStatus status;
+    };
+    struct AudioStateSubscriber {
+        uint64_t id = 0;
+        std::string owner_mod_id;
+        core::OwnerToken owner;
+        std::shared_ptr<std::atomic<bool>> alive;
+        AudioStateCallbackFn cb;
+    };
+    struct StateEventSignature {
+        AudioStateEventKind kind = AudioStateEventKind::None;
+        uint64_t source_generation = 0;
+        AudioScope scope = AudioScope::Unknown;
+        int32_t applied_millis = 0;
+        bool interrupted = false;
+        bool fallback_active = false;
+        bool channel_resolved = false;
+        std::string diagnostic_code;
+        bool operator==(const StateEventSignature&) const = default;
     };
     struct BgmSourceOverride {
         std::string owner_mod_id;
@@ -342,6 +391,9 @@ private:
     [[nodiscard]] float source_rate(int slot = 0) const noexcept;
     bool apply_channel_rate(void* channel_or_group, float rate, float rendered_rate);
     void invalidate_channel();
+    void emit_state_event(AudioStateEventKind kind);
+    void dispatch_state_event_now(const AudioStateEvent& ev);
+    void clear_audio_state_subscribers();
     void record_scheduled_sfx(void* provider, size_t first, const std::vector<int32_t>& times);
     [[nodiscard]] bool has_scheduled_sfx(void* provider, void* channel) const;
     void retime_scheduled_sfx(void* provider, void* channel, int32_t position_ms, bool seek);
@@ -354,9 +406,14 @@ private:
     void ensure_waveform_worker_locked();
     void waveform_worker_loop();
     MainThreadDispatcher* active_dispatcher() noexcept;
-    [[nodiscard]] static std::string build_waveform_cache_key(const WaveformRequest& req);
+    [[nodiscard]] static std::string compute_waveform_file_fingerprint(const std::string& resolved_path);
+    [[nodiscard]] static std::string build_waveform_cache_key(const WaveformRequest& req,
+                                                              const std::string& file_fingerprint);
     [[nodiscard]] std::optional<WaveformResult> lookup_waveform_cache(const std::string& key);
     void store_waveform_cache(const std::string& key, const WaveformResult& res);
+    void record_waveform_state_locked(uint64_t id, AudioWaveformState state,
+                                      const WaveformResult* res = nullptr,
+                                      std::string_view error = {});
     [[nodiscard]] void* waveform_system() const;
     WaveformResult decode_waveform_sync(const PendingWaveformJob& job);
     static bool decode_waveform_via_fmod(const PendingWaveformJob& job, WaveformResult& out);
@@ -393,6 +450,10 @@ private:
     std::atomic<void*> provider_override_{nullptr};
     std::atomic<void*> live_provider_{nullptr};
     std::atomic<bool> song_audio_active_{false};
+    std::atomic<AudioScope> active_scope_{AudioScope::Unknown};
+    std::atomic<int32_t> active_bgm_channel_{0};
+    std::atomic<bool> last_bgm_playing_{false};
+    std::atomic<bool> last_bgm_paused_{false};
     std::atomic<float> desired_song_rate_{1.0f};
     std::atomic<float> requested_rate_{1.0f};
     std::atomic<bool> pitch_preserve_{false};
@@ -455,13 +516,24 @@ private:
     std::unordered_set<std::string> preloaded_sfx_;
     uint64_t next_sfx_resolver_id_ = 1;
 
+    mutable std::mutex state_sub_mutex_;
+    std::shared_ptr<std::atomic<bool>> service_alive_ = std::make_shared<std::atomic<bool>>(true);
+    uint64_t next_state_sub_id_ = 1;
+    uint64_t state_event_seq_ = 0;
+    std::optional<StateEventSignature> last_state_sig_;
+    std::vector<AudioStateSubscriber> state_subs_;
+
     mutable std::mutex waveform_mutex_;
     std::condition_variable waveform_cv_;
     bool waveform_stop_ = false;
     std::thread waveform_worker_;
     std::deque<PendingWaveformJob> waveform_queue_;
+    size_t waveform_in_flight_ = 0;
+    size_t waveform_cache_bytes_ = 0;
     std::list<std::pair<std::string, WaveformResult>> waveform_lru_;
     std::unordered_map<std::string, std::list<std::pair<std::string, WaveformResult>>::iterator> waveform_cache_idx_;
+    std::unordered_map<uint64_t, WaveformRecord> waveform_records_;
+    std::deque<uint64_t> waveform_records_order_;
 };
 
 } // namespace ark::runtime

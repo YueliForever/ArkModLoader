@@ -1,10 +1,12 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <memory>
@@ -20,6 +22,7 @@
 #include "host/typed_event_bus.hpp"
 #include "script_host/bindings/lua_bindings.hpp"
 #include "script_host/lua_script_host.hpp"
+#include "support/result_isolation.hpp"
 #include "support/test_host_fixtures.hpp"
 #include "support/test_nodes.hpp"
 #include "audio_service/fmod_audio_service.hpp"
@@ -528,8 +531,161 @@ int main(int argc, char** argv) {
         results.push_back(run_bench("History reopen", 5, 60, [&] {
             if (HistoryService(path).profile().total_plays != 65) std::abort();
         }));
+
+        // A11 benchmarks: unified playback plan apply / rollback, clock drift & waveform budget
+        {
+            ark::tests::ProtectedRunIsolation a11_iso;
+            MainThreadDispatcher a11_disp;
+            a11_disp.bind_current_thread_as_main();
+            FmodAudioService a11_audio(nullptr, &a11_disp, nullptr);
+            a11_audio.bind_isolation(&a11_iso);
+            a11_audio.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+            GameplayTimingService a11_timing(&a11_audio, &a11_iso, nullptr, &a11_disp);
+            a11_timing.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+            int a11_scene = 1;
+            a11_iso.begin_gameplay_session("bench_a11", &a11_scene);
+            a11_iso.bind_result_run(&a11_scene, 1, 1, 2, 1);
+            a11_timing.attach_scene(&a11_scene);
+            a11_timing.bind_run(&a11_scene, 1);
+
+            ModManifest bm;
+            bm.id = "bench.a11";
+            bm.capabilities = ARK_CAP_TIMELINE_CONTROL | ARK_CAP_AUDIO_CONTROL;
+            auto b_owner = issue_owner(bm, Backend::Native);
+            OwnerScope b_scope(b_owner);
+            PlaybackPlanSpec ok_plan{};
+            ok_plan.rate_op = PlaybackFieldOp::Set;
+            ok_plan.rate_value = 0.75f;
+            ok_plan.preserve_scroll_op = PlaybackFieldOp::Set;
+            ok_plan.preserve_scroll_value = true;
+            ok_plan.range_op = PlaybackFieldOp::Set;
+            ok_plan.range_a_ms = 1000;
+            ok_plan.range_b_ms = 8000;
+            ok_plan.action = PlaybackAction::ApplyOnly;
+            results.push_back(run_bench("A11 PlaybackPlan apply+confirm", 100, 5000, [&] {
+                const auto r = a11_timing.apply_playback_plan(ok_plan);
+                if (!r.ok) std::abort();
+            }));
+            a11_timing.set_fault_hook_for_test([](PlaybackFaultStage s) {
+                return s == PlaybackFaultStage::AudioWrite;
+            });
+            results.push_back(run_bench("A11 PlaybackPlan apply+rollback", 50, 2000, [&] {
+                const auto r = a11_timing.apply_playback_plan(ok_plan);
+                if (r.ok || !r.rolled_back) std::abort();
+            }));
+            a11_timing.set_fault_hook_for_test({});
+            (void)a11_timing.recover_playback(true);
+            a11_timing.detach_scene(&a11_scene);
+            b_owner->revoke();
+        }
     }
     print_table(results);
+
+    // A11 Clock/Audio Drift & Waveform Resource Budget Report
+    {
+        using namespace ark::runtime;
+        std::cout << "=== A11 Clock/Audio Drift Simulation (600 polls per rate) ===\n";
+        for (float rate : {0.75f, 1.00f, 1.50f, 2.25f}) {
+            static int32_t g_sim_bgm_ms = 0;
+            FmodAudioService sim_audio;
+            AudioProviderApiTable ap{};
+            ap.load_bgm = [](void*, const char*, int) {};
+            ap.play_bgm = [](void*, bool, int, int) {};
+            ap.unload_bgm = [](void*, int) {};
+            ap.set_bgm_volume = [](void*, float, int) {};
+            ap.get_bgm_position = [](void*, int) { return g_sim_bgm_ms; };
+            ap.set_bgm_position = [](void*, int, int) {};
+            ap.set_bgm_paused = [](void*, bool, int) {};
+            sim_audio.bind_provider_table(ap, false);
+            sim_audio.set_provider_override(&ap);
+
+            AudioClockSync sync;
+            std::vector<double> abs_drifts;
+            abs_drifts.reserve(600);
+            int corrections = 0;
+            int drops = 0;
+            int64_t mono_ms = 1000;
+            double chart_ms = 500.0;
+            double audio_ms = 500.0;
+            for (int tick = 0; tick < 600; ++tick) {
+                mono_ms += 250;
+                const double ideal_step = 250.0 * static_cast<double>(rate);
+                chart_ms += ideal_step;
+                // Deterministic pseudo-jitter (+-4 ms) + small 1.2 ms/poll oscillator skew + 2 injected 900 ms outliers
+                audio_ms += ideal_step + 1.2;
+                const int jitter = ((tick * 17) % 9) - 4;
+                const int outlier = (tick == 200 || tick == 450) ? 900 : 0;
+                g_sim_bgm_ms = static_cast<int32_t>(std::llround(audio_ms)) + jitter + outlier;
+                const int32_t corr = sync.poll(sim_audio, mono_ms, static_cast<int32_t>(std::llround(chart_ms)), 0, true, 1);
+                if (corr != 0) {
+                    ++corrections;
+                    chart_ms += static_cast<double>(corr);
+                }
+                if (const auto snap = sync.snapshot(&sim_audio)) {
+                    if (snap->rejected) ++drops;
+                    else abs_drifts.push_back(std::fabs(static_cast<double>(snap->drift_ms)));
+                }
+            }
+            std::sort(abs_drifts.begin(), abs_drifts.end());
+            auto pct_d = [&](double q) -> double {
+                if (abs_drifts.empty()) return 0.0;
+                return abs_drifts[std::min(abs_drifts.size() - 1,
+                                           static_cast<size_t>(q * static_cast<double>(abs_drifts.size() - 1)))];
+            };
+            std::cout << std::fixed << std::setprecision(2)
+                      << "  rate=" << rate << "x | valid=" << abs_drifts.size()
+                      << " | p50_drift_ms=" << pct_d(0.50)
+                      << " | p95_drift_ms=" << pct_d(0.95)
+                      << " | max_drift_ms=" << pct_d(1.0)
+                      << " | corrections=" << corrections
+                      << " | rejected_outliers=" << drops << "\n";
+        }
+
+        // Waveform cold / warm / cancel latency & post-release memory check
+        ark::tests::files::ScopedTempDir wtmp("ark_bench_a11_wave");
+        const auto wav = wtmp.path() / "bench.wav";
+        {
+            constexpr uint32_t samples = 16000;
+            const uint32_t data_bytes = samples * 2u;
+            std::ofstream ofs(wav, std::ios::binary | std::ios::trunc);
+            auto w32 = [&](uint32_t v) { ofs.write(reinterpret_cast<const char*>(&v), 4); };
+            auto w16 = [&](uint16_t v) { ofs.write(reinterpret_cast<const char*>(&v), 2); };
+            ofs.write("RIFF", 4); w32(36u + data_bytes); ofs.write("WAVE", 4);
+            ofs.write("fmt ", 4); w32(16); w16(1); w16(1); w32(8000); w32(16000); w16(2); w16(16);
+            ofs.write("data", 4); w32(data_bytes);
+            for (uint32_t i = 0; i < samples; ++i) {
+                const int16_t v = static_cast<int16_t>((i % 32) * 512);
+                ofs.write(reinterpret_cast<const char*>(&v), 2);
+            }
+        }
+        MainThreadDispatcher wdisp;
+        wdisp.bind_current_thread_as_main();
+        FmodAudioService waudio(nullptr, &wdisp, nullptr);
+        WaveformRequest wreq{};
+        wreq.resolved_path = wav.generic_string();
+        wreq.bins = 128;
+        auto run_wave = [&]() -> std::pair<double, bool> {
+            bool done = false, hit = false;
+            const auto t0 = Clock::now();
+            (void)waudio.extract_waveform("bench.wave", wreq, [&](uint64_t, const WaveformResult& r) {
+                hit = r.cache_hit; done = true;
+            });
+            while (!done) { wdisp.drain(); }
+            const double us = static_cast<double>(
+                std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - t0).count());
+            return {us, hit};
+        };
+        const auto [cold_us, cold_hit] = run_wave();
+        const auto [warm_us, warm_hit] = run_wave();
+        const size_t cache_entries = waudio.waveform_cache_size();
+        const size_t cache_bytes = waudio.waveform_cache_bytes();
+        std::cout << "=== A11 Waveform Latency & Budget ===\n"
+                  << "  cold_us=" << cold_us << " (hit=" << cold_hit << ")"
+                  << " | warm_us=" << warm_us << " (hit=" << warm_hit << ")"
+                  << " | cache_entries=" << cache_entries
+                  << " | cache_bytes=" << cache_bytes
+                  << " | budget_bytes=" << (2u * 1024u * 1024u) << "\n\n";
+    }
 
     std::cout << "=== Lua memory and callback counts (per-mod VMs) ===\n";
     std::cout << "  Total live Lua memory (system + user VMs): " << multi_mod_vm_bytes << " bytes, "

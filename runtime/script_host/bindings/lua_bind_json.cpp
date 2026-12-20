@@ -524,6 +524,9 @@ int lua_dispatch_call(lua_State* L) {
 void register_json(ILuaBindingRegistrar& reg) {
     idl_register_json(reg);
     idl_register_dispatch(reg);
+    reg.register_custom_namespace_hook("json_codec", [](lua_State* L, int) {
+        initialize_json_array_tag(L);
+    });
     reg.register_custom_namespace_hook("json", [](lua_State* L, int ark_idx) {
         initialize_json_array_tag(L);
         lua_getfield(L, ark_idx, "json");

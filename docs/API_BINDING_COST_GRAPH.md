@@ -10,7 +10,7 @@
 - **Cost Score Formula (per unique binding key)**:
   - Base weights: `code_patch=12`, `struct_offset=5`, `data_rva=4`, `vtable_slot=2`, `symbol=1`, `rtti=1`.
   - Empirical cross-version churn bonus (per structural value shift observed across verified profiles): `code_patch=+4`, `struct_offset=+3`, `vtable_slot=+2`.
-- **Provenance Sources**: `module.yaml` / `extensions/*/mod.json` (`required_binding_keys`, build links, Lua domain port providers), `bindings/generated/` and `bindings/game/views/` (typed View method attribution), `sdk/idl/*.yaml` (49 Lua namespaces, 28 C-ABI headers), and `mods_builtin/` + `examples/` Lua call sites.
+- **Provenance Sources**: `module.yaml` / `extensions/*/mod.json` (`required_binding_keys`, build links, Lua domain port providers), `bindings/generated/` and `bindings/game/views/` (typed View method attribution), `sdk/idl/*.yaml` (49 Lua namespaces, 30 C-ABI headers), and `mods_builtin/` + `examples/` Lua call sites.
 
 | Binding Category | Profile Universe | Structural Cross-Version Churn (6.x ↔ 7.3.1 ↔ 7.3.1c) |
 | :--- | ---: | ---: |
@@ -21,7 +21,7 @@
 | Code Patches (`code_patches`) | 6 | **5** |
 | RTTI Targets (`rtti`) | 70 | 0 missing |
 
-- **Lua API Coverage Snapshot**: **306/855** functions (35.8%) referenced across `mods_builtin/` + `examples/`; **14/49** Lua namespaces carry zero direct game-binary binding cost (pure host/infra services).
+- **Lua API Coverage Snapshot**: **312/866** functions (36.0%) referenced across `mods_builtin/` + `examples/`; **14/49** Lua namespaces carry zero direct game-binary binding cost (pure host/infra services).
 
 ## 2. Runtime Modules & Standalone Extensions Ranked by Direct Binding Cost
 
@@ -64,12 +64,12 @@
 
 | Lua Namespace | Domain | Functions | Used in Built-in/Examples | Direct Cost | Transitive Cost | Direct Offsets | Direct VTables | Direct Symbols | Direct Patches | Churned | Backing Component(s) |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
-| `ark.game` | `gameplay` | 77 | 23/77 (30%) | **1650** | 1991 | 227 | 69 | 51 | 0 | 93 | `catalog`, `gameplay`, `isolation`, `note_pipeline`, `telemetry`, `timing`, `ui_bridge` |
+| `ark.game` | `gameplay` | 83 | 28/83 (34%) | **1650** | 1991 | 227 | 69 | 51 | 0 | 93 | `catalog`, `gameplay`, `isolation`, `note_pipeline`, `telemetry`, `timing`, `ui_bridge` |
 | `ark.scenes` | `lua_services` | 10 | 4/10 (40%) | **1630** | 2033 | 219 | 67 | 39 | 0 | 92 | `gameplay`, `registry`, `scene_lifecycle`, `song_select`, `ui_bridge`, `vfs` |
 | `ark.song_select` | `lua_services` | 23 | 3/23 (13%) | **1586** | 2033 | 217 | 66 | 36 | 0 | 90 | `catalog`, `gameplay`, `song_select`, `storage`, `ui_bridge` |
 | `ark.play` | `lua_services` | 6 | 2/6 (33%) | **1586** | 2033 | 217 | 66 | 36 | 0 | 90 | `catalog`, `gameplay`, `song_select`, `storage`, `ui_bridge` |
 | `ark.results` | `lua_services` | 5 | 1/5 (20%) | **1586** | 2033 | 217 | 66 | 36 | 0 | 90 | `catalog`, `gameplay`, `song_select`, `storage`, `ui_bridge` |
-| `ark.audio` | `lua_services` | 27 | 20/27 (74%) | **647** | 841 | 80 | 56 | 54 | 0 | 21 | `audio`, `isolation`, `live_catalog`, `ui_bridge`, `vfs` |
+| `ark.audio` | `lua_services` | 32 | 21/32 (66%) | **647** | 841 | 80 | 56 | 54 | 0 | 21 | `audio`, `isolation`, `live_catalog`, `ui_bridge`, `vfs` |
 | `ark.catalog` | `live_catalog` | 48 | 31/48 (65%) | **603** | 752 | 78 | 56 | 41 | 0 | 18 | `catalog`, `isolation`, `live_catalog`, `ui_bridge` |
 | `ark.ui` | `ui_tree` | 92 | 60/92 (65%) | **504** | 2094 | 57 | 58 | 17 | 0 | 24 | `native_menu`, `touch`, `ui_bridge` |
 | `ark.reflect` | `reflect` | 5 | 0/5 (0%) | **428** | 428 | 51 | 55 | 12 | 0 | 15 | `isolation`, `ui_bridge` |
@@ -135,10 +135,12 @@
 | `ark_api.h` | `ark_api.h` | 30 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `ark_loader` |
 | `ark:lua_bridge` | `ark_host_lua_bridge_api.h` | 19 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `ark_loader`, `script_host` |
 | `ark:replay` | `ark_replay_api.h` | 18 | **0** | 2130 | 0 | 0 | 0 | 0 | 0 | `ark.replay` |
+| `ark:audio` | `ark_audio_api.h` | 16 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `ark:hook` | `ark_host_hook_api.h` | 16 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `ark_loader`, `registry` |
 | `ark:modes` | `ark_modes_api.h` | 16 | **0** | 2130 | 0 | 0 | 0 | 0 | 0 | `ark.modes` |
 | `ark:json` | `ark_host_json_api.h` | 12 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `ark:net` | `ark_net_api.h` | 12 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `ark:timing` | `ark_timing_api.h` | 12 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `ark:vfs` | `ark_host_vfs_api.h` | 11 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `ark_loader`, `vfs` |
 | `ark:webview` | `ark_webview_api.h` | 11 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `webview` |
 | `ark:diagnostics` | `ark_diagnostics_api.h` | 9 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | — |

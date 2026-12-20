@@ -1,0 +1,538 @@
+# ArkModLoader SDK Contract IDL — Domain: timing
+# Authoritative source for C-ABI header (ArkTimingAPI), API docs & parity checks.
+
+domain: timing
+summary: "Unified Chart Timeline, Clock Sync, Control Leases & Recoverable Playback Plans (ark:timing)"
+stability: stable
+c_api:
+  header: ark_timing_api.h
+  guard: ARK_TIMING_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  local_includes:
+    - ark_api.h
+  mod_id: ark
+  api_name: timing
+  version: "1.0"
+  doc: |-
+    Independent Timing & Playback Control ModBus service (`"ark"`, `"timing"`),
+    exported directly by the `timing` kernel module.
+    Discovered via `host->import_mod_api("ark", "timing", ARK_TIMING_API_VERSION, &exp)`.
+    Provides read-only clock snapshots, timeline status, timing policy controls,
+    fixed-order control leases, single-commit recoverable playback plans, restart
+    requests, and structured seek operations with pre-write isolation protection.
+  declarations:
+    - kind: macro
+      name: ARK_TIMING_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_TIMING_API_NAME
+      value: "\"timing\""
+    - kind: macro
+      name: ARK_TIMING_API_VERSION
+      value: "0x00010000u"
+    - kind: macro
+      name: ARK_TIMING_CTRL_FLAG_WITH_AUDIO
+      value: "0x0001u"
+    - kind: macro
+      name: ARK_TIMING_POLICY_MASK_SCALE_DEVICE_OFFSET
+      value: "0x0001u"
+    - kind: macro
+      name: ARK_TIMING_POLICY_MASK_SMOOTH_AUDIO_SYNC
+      value: "0x0002u"
+    - kind: macro
+      name: ARK_TIMING_POLICY_MASK_SAMPLE_INTERVAL_MS
+      value: "0x0004u"
+    - kind: macro
+      name: ARK_TIMING_POLICY_MASK_DEADBAND_MS
+      value: "0x0008u"
+    - kind: macro
+      name: ARK_TIMING_POLICY_MASK_MAX_STEP_MS
+      value: "0x0010u"
+    - kind: macro
+      name: ARK_TIMING_POLICY_MASK_HARD_SYNC_MS
+      value: "0x0020u"
+    - kind: macro
+      name: ARK_TIMING_POLICY_MASK_REJECT_DRIFT_MS
+      value: "0x0040u"
+    - kind: macro
+      name: ARK_TIMING_POLICY_MASK_SAMPLE_AT_UNITY
+      value: "0x0080u"
+    - kind: macro
+      name: ARK_PLAYBACK_PLAN_FLAG_ALLOW_DEGRADE
+      value: "0x0001u"
+    - kind: macro
+      name: ARK_PLAYBACK_PLAN_FLAG_PAUSE_AFTER
+      value: "0x0002u"
+    - kind: macro
+      name: ARK_PLAYBACK_PLAN_FLAG_KEEP_COMBO
+      value: "0x0004u"
+    - kind: macro
+      name: ARK_PLAYBACK_PLAN_FLAG_SUPPRESS_UNTIL_START
+      value: "0x0008u"
+    - kind: macro
+      name: ARK_PLAYBACK_PLAN_FLAG_FREEZE_ENWIDEN
+      value: "0x0010u"
+    - kind: macro
+      name: ARK_PLAYBACK_PLAN_FLAG_WITH_AUDIO
+      value: "0x0020u"
+    - kind: macro
+      name: ARK_PLAYBACK_RECOVER_FLAG_FORCE_CLEAR
+      value: "0x0001u"
+    - kind: enum
+      name: ArkTimingStatusCode
+      values:
+        - name: ARK_TIMING_OK
+          value: 0
+        - name: ARK_TIMING_DEGRADED
+          value: 1
+        - name: ARK_TIMING_PENDING
+          value: 2
+        - name: ARK_TIMING_ERR_INVALID_ARG
+          value: -1
+        - name: ARK_TIMING_ERR_UNAUTHORIZED
+          value: -2
+        - name: ARK_TIMING_ERR_PERMISSION_DENIED
+          value: -3
+        - name: ARK_TIMING_ERR_UNAVAILABLE
+          value: -4
+        - name: ARK_TIMING_ERR_NOT_OFFLINE
+          value: -5
+        - name: ARK_TIMING_ERR_CONFLICT
+          value: -6
+        - name: ARK_TIMING_ERR_STALE_GENERATION
+          value: -7
+        - name: ARK_TIMING_ERR_NOT_FOUND
+          value: -8
+        - name: ARK_TIMING_ERR_FAILED
+          value: -9
+        - name: ARK_TIMING_ERR_CANCELLED
+          value: -10
+        - name: ARK_TIMING_ERR_TIMED_OUT
+          value: -11
+        - name: ARK_TIMING_ERR_UNCONFIRMED
+          value: -12
+        - name: ARK_TIMING_ERR_HELD_FAILURE
+          value: -13
+        - name: ARK_TIMING_ERR_WRONG_THREAD
+          value: -14
+        - name: ARK_TIMING_ERR_NOT_ELIGIBLE
+          value: -15
+    - kind: enum
+      name: ArkTimingClockStatus
+      values:
+        - name: ARK_CLOCK_STATUS_NEVER
+          value: 0
+        - name: ARK_CLOCK_STATUS_RESET
+          value: 1
+        - name: ARK_CLOCK_STATUS_MISSING
+          value: 2
+        - name: ARK_CLOCK_STATUS_INTERRUPTED
+          value: 3
+        - name: ARK_CLOCK_STATUS_SOURCE_CHANGED
+          value: 4
+        - name: ARK_CLOCK_STATUS_REJECTED
+          value: 5
+        - name: ARK_CLOCK_STATUS_VALID
+          value: 6
+    - kind: enum
+      name: ArkTimingFieldOp
+      values:
+        - name: ARK_TIMING_FIELD_UNCHANGED
+          value: 0
+        - name: ARK_TIMING_FIELD_SET
+          value: 1
+        - name: ARK_TIMING_FIELD_CLEAR
+          value: 2
+    - kind: enum
+      name: ArkPlaybackAction
+      values:
+        - name: ARK_PLAYBACK_ACTION_APPLY_ONLY
+          value: 0
+        - name: ARK_PLAYBACK_ACTION_SEEK
+          value: 1
+        - name: ARK_PLAYBACK_ACTION_PREPARE_SEGMENT
+          value: 2
+        - name: ARK_PLAYBACK_ACTION_RESTART
+          value: 3
+    - kind: enum
+      name: ArkPlaybackPlanState
+      values:
+        - name: ARK_PLAYBACK_PLAN_NONE
+          value: 0
+        - name: ARK_PLAYBACK_PLAN_REJECTED
+          value: 1
+        - name: ARK_PLAYBACK_PLAN_ACCEPTED
+          value: 2
+        - name: ARK_PLAYBACK_PLAN_APPLYING
+          value: 3
+        - name: ARK_PLAYBACK_PLAN_ACTIVE
+          value: 4
+        - name: ARK_PLAYBACK_PLAN_DEGRADED
+          value: 5
+        - name: ARK_PLAYBACK_PLAN_FAILED
+          value: 6
+        - name: ARK_PLAYBACK_PLAN_CANCELLED
+          value: 7
+        - name: ARK_PLAYBACK_PLAN_TIMED_OUT
+          value: 8
+        - name: ARK_PLAYBACK_PLAN_UNCONFIRMED
+          value: 9
+        - name: ARK_PLAYBACK_PLAN_HELD_FAILURE
+          value: 10
+    - kind: struct
+      name: ArkTimingClockSample
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: status
+          type: uint32_t
+        - name: sequence
+          type: uint64_t
+        - name: monotonic_ms
+          type: int64_t
+        - name: drift_ms
+          type: int64_t
+        - name: source_generation
+          type: uint64_t
+        - name: run_id
+          type: uint64_t
+        - name: chart_ms
+          type: int32_t
+        - name: audio_ms
+          type: int32_t
+        - name: audio_origin_ms
+          type: int32_t
+        - name: correction_ms
+          type: int32_t
+        - name: rejected
+          type: uint8_t
+        - name: valid
+          type: uint8_t
+        - name: _pad0
+          type: uint8_t
+          array: "6"
+    - kind: struct
+      name: ArkTimelineStatus
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: active_plan_state
+          type: uint32_t
+        - name: scene_generation
+          type: uint64_t
+        - name: run_id
+          type: uint64_t
+        - name: chart_revision
+          type: uint64_t
+        - name: source_generation
+          type: uint64_t
+        - name: write_version
+          type: uint64_t
+        - name: active_plan_id
+          type: uint64_t
+        - name: control_lease_id
+          type: uint64_t
+        - name: clock_rate
+          type: float
+        - name: chart_time_ms
+          type: int32_t
+        - name: range_a_ms
+          type: int32_t
+        - name: range_b_ms
+          type: int32_t
+        - name: active
+          type: uint8_t
+        - name: clock_hooked
+          type: uint8_t
+        - name: scroll_speed_hooked
+          type: uint8_t
+        - name: preserve_scroll_speed
+          type: uint8_t
+        - name: has_range_a
+          type: uint8_t
+        - name: has_range_b
+          type: uint8_t
+        - name: relaunching
+          type: uint8_t
+        - name: restart_pending
+          type: uint8_t
+        - name: held_failure
+          type: uint8_t
+        - name: control_busy
+          type: uint8_t
+        - name: control_owned_by_caller
+          type: uint8_t
+        - name: _pad0
+          type: uint8_t
+          array: "5"
+        - name: held_failure_reason
+          type: char
+          array: "64"
+    - kind: struct
+      name: ArkTimingPolicy
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: sample_interval_ms
+          type: int32_t
+        - name: deadband_ms
+          type: int32_t
+        - name: max_step_ms
+          type: int32_t
+        - name: hard_sync_ms
+          type: int32_t
+        - name: reject_drift_ms
+          type: int32_t
+        - name: scale_device_offset
+          type: uint8_t
+        - name: smooth_audio_sync
+          type: uint8_t
+        - name: sample_at_unity
+          type: uint8_t
+        - name: _pad0
+          type: uint8_t
+          array: "5"
+    - kind: struct
+      name: ArkTimingPolicyPatch
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: field_mask
+          type: uint32_t
+        - name: sample_interval_ms
+          type: int32_t
+        - name: deadband_ms
+          type: int32_t
+        - name: max_step_ms
+          type: int32_t
+        - name: hard_sync_ms
+          type: int32_t
+        - name: reject_drift_ms
+          type: int32_t
+        - name: scale_device_offset
+          type: uint8_t
+        - name: smooth_audio_sync
+          type: uint8_t
+        - name: sample_at_unity
+          type: uint8_t
+        - name: _pad0
+          type: uint8_t
+    - kind: struct
+      name: ArkTimingControlReceipt
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: status_code
+          type: int32_t
+        - name: lease_id
+          type: uint64_t
+        - name: scene_generation
+          type: uint64_t
+        - name: run_id
+          type: uint64_t
+        - name: owns_timeline
+          type: uint8_t
+        - name: owns_audio
+          type: uint8_t
+        - name: _pad0
+          type: uint8_t
+          array: "6"
+    - kind: struct
+      name: ArkPlaybackPlanSpec
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: flags
+          type: uint32_t
+        - name: action
+          type: uint32_t
+        - name: timeout_ms
+          type: uint32_t
+        - name: expected_scene_generation
+          type: uint64_t
+        - name: expected_run_id
+          type: uint64_t
+        - name: expected_chart_revision
+          type: uint64_t
+        - name: expected_source_generation
+          type: uint64_t
+        - name: rate_op
+          type: uint8_t
+        - name: preserve_scroll_op
+          type: uint8_t
+        - name: pitch_preserve_op
+          type: uint8_t
+        - name: range_op
+          type: uint8_t
+        - name: preserve_scroll_value
+          type: uint8_t
+        - name: pitch_preserve_value
+          type: uint8_t
+        - name: _pad0
+          type: uint8_t
+          array: "2"
+        - name: rate_value
+          type: float
+        - name: range_a_ms
+          type: int32_t
+        - name: range_b_ms
+          type: int32_t
+        - name: preroll_real_ms
+          type: int32_t
+        - name: target_ms
+          type: int32_t
+        - name: _pad1
+          type: int32_t
+    - kind: struct
+      name: ArkPlaybackPlanReceipt
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: state
+          type: uint32_t
+        - name: status_code
+          type: int32_t
+        - name: settled_ms
+          type: int32_t
+        - name: plan_id
+          type: uint64_t
+        - name: request_id
+          type: uint64_t
+        - name: scene_generation
+          type: uint64_t
+        - name: run_id
+          type: uint64_t
+        - name: chart_revision
+          type: uint64_t
+        - name: source_generation
+          type: uint64_t
+        - name: write_version
+          type: uint64_t
+        - name: requested_rate
+          type: float
+        - name: applied_rate
+          type: float
+        - name: measured_rate
+          type: float
+        - name: _pad_rate
+          type: uint32_t
+        - name: ok
+          type: uint8_t
+        - name: terminal
+          type: uint8_t
+        - name: degraded
+          type: uint8_t
+        - name: rolled_back
+          type: uint8_t
+        - name: held_failure
+          type: uint8_t
+        - name: not_saved_latched
+          type: uint8_t
+        - name: has_measured_rate
+          type: uint8_t
+        - name: _pad0
+          type: uint8_t
+        - name: error_code
+          type: char
+          array: "64"
+        - name: diagnostic_code
+          type: char
+          array: "64"
+    - kind: struct
+      name: ArkTimingSeekRequest
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: target_ms
+          type: int32_t
+        - name: expected_scene_generation
+          type: uint64_t
+        - name: expected_chart_revision
+          type: uint64_t
+        - name: with_audio
+          type: uint8_t
+        - name: reset_notes
+          type: uint8_t
+        - name: reset_score
+          type: uint8_t
+        - name: _pad0
+          type: uint8_t
+          array: "5"
+    - kind: struct
+      name: ArkTimingSeekReceipt
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: status_code
+          type: int32_t
+        - name: scene_generation
+          type: uint64_t
+        - name: run_id
+          type: uint64_t
+        - name: chart_revision
+          type: uint64_t
+        - name: settled_ms
+          type: int32_t
+        - name: ok
+          type: uint8_t
+        - name: not_saved_latched
+          type: uint8_t
+        - name: _pad0
+          type: uint8_t
+          array: "2"
+        - name: error_code
+          type: char
+          array: "64"
+    - kind: api_table
+      name: ArkTimingAPI
+      runtime_export: ARK_TIMING_API
+      methods:
+        - name: get_clock_sample
+          return_type: int32_t
+          params: "const ArkModContext* ctx, ArkTimingClockSample* out_sample"
+          lua_equiv: ark.game.get_clock_sample
+        - name: get_timeline_status
+          return_type: int32_t
+          params: "const ArkModContext* ctx, ArkTimelineStatus* out_status"
+          lua_equiv: ark.game.get_timeline_status
+        - name: get_timing_policy
+          return_type: int32_t
+          params: "const ArkModContext* ctx, ArkTimingPolicy* out_policy"
+          lua_equiv: ark.game.get_timing_policy
+        - name: set_timing_policy
+          return_type: int32_t
+          params: "const ArkModContext* ctx, const ArkTimingPolicyPatch* patch"
+          lua_equiv: ark.game.set_timing_policy
+        - name: acquire_control
+          return_type: int32_t
+          params: "const ArkModContext* ctx, uint32_t flags, ArkTimingControlReceipt* out_receipt"
+        - name: release_control
+          return_type: int32_t
+          params: "const ArkModContext* ctx, uint64_t lease_id"
+        - name: apply_playback_plan
+          return_type: int32_t
+          params: "const ArkModContext* ctx, const ArkPlaybackPlanSpec* spec, ArkPlaybackPlanReceipt* out_receipt"
+          lua_equiv: ark.game.apply_playback
+        - name: get_playback_plan_status
+          return_type: int32_t
+          params: "const ArkModContext* ctx, uint64_t plan_id, ArkPlaybackPlanReceipt* out_receipt"
+          lua_equiv: ark.game.get_playback_status
+        - name: cancel_playback_plan
+          return_type: int32_t
+          params: "const ArkModContext* ctx, uint64_t plan_id, ArkPlaybackPlanReceipt* out_receipt"
+          lua_equiv: ark.game.cancel_playback
+        - name: recover_playback
+          return_type: int32_t
+          params: "const ArkModContext* ctx, uint32_t flags, ArkPlaybackPlanReceipt* out_receipt"
+          lua_equiv: ark.game.recover_playback
+        - name: request_restart
+          return_type: int32_t
+          params: "const ArkModContext* ctx, int32_t start_ms, uint64_t expected_scene_generation, uint32_t timeout_ms, ArkPlaybackPlanReceipt* out_receipt"
+          lua_equiv: ark.game.request_restart
+        - name: seek
+          return_type: int32_t
+          params: "const ArkModContext* ctx, const ArkTimingSeekRequest* req, ArkTimingSeekReceipt* out_receipt"
+          lua_equiv: ark.game.seek

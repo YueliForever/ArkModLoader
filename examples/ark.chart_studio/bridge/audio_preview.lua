@@ -28,6 +28,7 @@ M.last_real_pos = -1
 M.stall_accum = 0
 M.restart_count = 0
 M.aux_silence_until = 0
+M.source_generation = 0
 
 local FADE_IN_SEC = 0.42
 local LOOP_FADE_OUT_MS = 550
@@ -173,18 +174,61 @@ local function silence_aux_slots()
     end
 end
 
-function M.acquire_control()
-    if ark and ark.audio and ark.audio.acquire_bgm_control then
-        pcall(ark.audio.acquire_bgm_control)
-        M.has_control = true
-    else
-        M.silence_all_bgm()
+local function query_audio_status()
+    if ark and ark.audio and type(ark.audio.get_status) == "function" then
+        local ok, st = pcall(ark.audio.get_status)
+        if ok and type(st) == "table" then
+            return st
+        end
     end
+    return nil
+end
+
+local function query_active_length_ms()
+    local st = query_audio_status()
+    if st and type(st.length_ms) == "number" and st.length_ms > 0 then
+        return st.length_ms
+    end
+    if ark and ark.audio and type(ark.audio.get_length_ms) == "function" then
+        -- Active BGM length takes NO arguments; never pass numeric channel index!
+        local ok_cur, cur_len = pcall(ark.audio.get_length_ms)
+        if ok_cur and type(cur_len) == "number" and cur_len > 0 then
+            return cur_len
+        end
+        if type(M.playing_song_id) == "string" and M.playing_song_id ~= "" then
+            local ok_song, song_len = pcall(ark.audio.get_length_ms, M.playing_song_id)
+            if ok_song and type(song_len) == "number" and song_len > 0 then
+                return song_len
+            end
+        end
+    end
+    return 0
+end
+
+function M.acquire_control()
+    if ark and ark.audio and type(ark.audio.acquire_bgm_control) == "function" then
+        local ok, acquired = pcall(ark.audio.acquire_bgm_control)
+        M.has_control = (ok and acquired == true)
+        return M.has_control
+    end
+    -- Compatibility fallback for older 3.2.0 hosts without acquire_bgm_control:
+    -- still refuse if gameplay is active so preview never hijacks live play.
+    if ark and ark.game and type(ark.game.is_active) == "function" then
+        local ok_g, active = pcall(ark.game.is_active)
+        if ok_g and active == true then
+            M.has_control = false
+            return false
+        end
+    end
+    M.has_control = true
+    M.silence_all_bgm()
+    return true
 end
 
 function M.release_control()
+    local had = M.has_control
     M.has_control = false
-    if ark and ark.audio and ark.audio.release_bgm_control then
+    if had and ark and ark.audio and type(ark.audio.release_bgm_control) == "function" then
         pcall(ark.audio.release_bgm_control)
     end
 end
@@ -202,7 +246,7 @@ end
 function M.stop()
     env.mode = "idle"
     env.vol = 0.0
-    if ark and ark.audio then
+    if ark and ark.audio and M.has_control then
         if M.is_playing or M.is_menu_bgm then
             M.silence_all_bgm()
         end
@@ -212,6 +256,7 @@ function M.stop()
     M.playing_song_id = ""
     M.loaded_path = ""
     M.position_ms = 0
+    M.source_generation = 0
 end
 
 function M.fade_out_and_stop(duration_sec)
@@ -243,7 +288,12 @@ function M.play_song(song, diff)
     end
 
     if not M.has_control then
-        M.acquire_control()
+        if not M.acquire_control() then
+            M.is_playing = false
+            M.is_menu_bgm = false
+            env.mode = "idle"
+            return false
+        end
     end
     M.silence_all_bgm()
     silence_slot(M.channel)
@@ -284,13 +334,8 @@ function M.play_song(song, diff)
 
     local start_ms = is_dedicated_preview and 0 or math.max(0, tonumber(song.audio_preview) or 0)
     local end_ms = is_dedicated_preview and 0 or math.max(0, tonumber(song.audio_preview_end) or 0)
-    local actual_len = 0
-    if ark.audio.get_length_ms then
-        local ok_l, len_v = pcall(ark.audio.get_length_ms, M.channel)
-        if ok_l and tonumber(len_v) and tonumber(len_v) > 1000 then
-            actual_len = tonumber(len_v)
-        end
-    end
+    local actual_len = query_active_length_ms()
+    if actual_len <= 1000 then actual_len = 0 end
     if actual_len > 3000 and end_ms > 0 then
         -- Clamp end_ms slightly before actual EOF so FMOD never terminates the stream early
         end_ms = math.min(end_ms, actual_len - 350)
@@ -305,6 +350,8 @@ function M.play_song(song, diff)
         pcall(ark.audio.set_bgm_position, start_ms, M.channel)
     end
 
+    local st_now = query_audio_status()
+    M.source_generation = (st_now and tonumber(st_now.source_generation)) or 0
     M.playing_song_id = song.id
     M.loaded_path = path
     M.is_dedicated_preview = is_dedicated_preview
@@ -330,11 +377,7 @@ function M.seek_ratio(ratio)
     local span_start = M.start_ms or 0
     local span_end = M.end_ms or 0
     if span_end <= span_start + 1000 then
-        local total_ms = 0
-        if ark.audio.get_length_ms then
-            local ok, l = pcall(ark.audio.get_length_ms, M.channel)
-            if ok and tonumber(l) and tonumber(l) > 0 then total_ms = tonumber(l) end
-        end
+        local total_ms = query_active_length_ms()
         if total_ms <= 0 then total_ms = 30000 end
         span_start = 0
         span_end = total_ms
@@ -381,7 +424,26 @@ function M.tick(dt)
         silence_aux_slots()
     end
 
-    -- 2. Track playback position (real FMOD position if available, fallback monotonic advance)
+    -- 2. Track playback status & position (prefer unified ArkAudioStatus snapshot)
+    local audio_st = query_audio_status()
+    if audio_st then
+        if audio_st.interrupted == true then
+            -- Do not treat OS audio interruption as a stall-restart loop.
+            M.stall_accum = 0
+            return
+        end
+        if M.has_control and type(audio_st.bgm_control_owner) == "string"
+            and audio_st.bgm_control_owner ~= ""
+            and audio_st.bgm_control_owner ~= "ark.chart_studio" then
+            -- Another owner took control; step back cleanly without mutating their BGM.
+            M.has_control = false
+            M.is_playing = false
+            M.is_menu_bgm = false
+            env.mode = "idle"
+            return
+        end
+    end
+
     local pos = nil
     if ark and ark.audio and ark.audio.get_bgm_position then
         local ok, p = pcall(ark.audio.get_bgm_position, M.channel)
@@ -390,7 +452,9 @@ function M.tick(dt)
         end
     end
     local fmod_playing = nil
-    if ark and ark.audio and ark.audio.is_playing then
+    if audio_st ~= nil then
+        fmod_playing = (audio_st.playing == true) and (audio_st.paused ~= true)
+    elseif ark and ark.audio and type(ark.audio.is_playing) == "function" then
         local ok_p, ip = pcall(ark.audio.is_playing, M.channel)
         if ok_p and type(ip) == "boolean" then
             fmod_playing = ip
@@ -479,11 +543,8 @@ function M.get_status()
         if span_end > span_start + 1000 then
             progress = utils.clamp((M.position_ms - span_start) / (span_end - span_start), 0.0, 1.0)
         else
-            local len = 30000
-            if ark and ark.audio and ark.audio.get_length_ms then
-                local ok, l = pcall(ark.audio.get_length_ms, M.channel)
-                if ok and tonumber(l) and tonumber(l) > 1000 then len = tonumber(l) end
-            end
+            local len = query_active_length_ms()
+            if len <= 1000 then len = 30000 end
             progress = utils.clamp((M.position_ms % len) / len, 0.0, 1.0)
         end
     end
@@ -542,7 +603,9 @@ function M.play_menu_bgm()
     local path = resolve_menu_bgm_path()
     if not path then return false end
     if not M.has_control then
-        M.acquire_control()
+        if not M.acquire_control() then
+            return false
+        end
     end
     M.silence_all_bgm()
     silence_slot(M.channel)
@@ -551,6 +614,8 @@ function M.play_menu_bgm()
     if ark.audio.play_bgm then pcall(ark.audio.play_bgm, true, 0, M.channel) end
     if ark.audio.set_bgm_paused then pcall(ark.audio.set_bgm_paused, false, M.channel) end
     set_vol(0.75)
+    local st_now = query_audio_status()
+    M.source_generation = (st_now and tonumber(st_now.source_generation)) or 0
     M.is_playing = false
     M.is_menu_bgm = true
     M.playing_song_id = ""
@@ -568,21 +633,32 @@ function M.play_menu_bgm()
 end
 
 function M.restore_main_menu_bgm()
+    local had_control = M.has_control
+    local replaced = M.did_replace_bgm
     M.stop()
-    M.release_control()
-    if not M.did_replace_bgm then return false end
+    if not had_control or not replaced then
+        M.did_replace_bgm = false
+        M.release_control()
+        return false
+    end
     M.did_replace_bgm = false
-    if not ark or not ark.audio or not ark.audio.load_bgm then return false end
-    local path = resolve_menu_bgm_path()
-    if not path then return false end
-    M.silence_all_bgm()
-    silence_slot(M.channel)
-    local ok_load, loaded = pcall(ark.audio.load_bgm, path, M.channel)
-    if not ok_load or loaded == false then return false end
-    if ark.audio.play_bgm then pcall(ark.audio.play_bgm, true, 0, M.channel) end
-    if ark.audio.set_bgm_paused then pcall(ark.audio.set_bgm_paused, false, M.channel) end
-    set_vol(1.0)
-    return true
+    local restored = false
+    if ark and ark.audio and ark.audio.load_bgm then
+        local path = resolve_menu_bgm_path()
+        if path then
+            M.silence_all_bgm()
+            silence_slot(M.channel)
+            local ok_load, loaded = pcall(ark.audio.load_bgm, path, M.channel)
+            if ok_load and loaded ~= false then
+                if ark.audio.play_bgm then pcall(ark.audio.play_bgm, true, 0, M.channel) end
+                if ark.audio.set_bgm_paused then pcall(ark.audio.set_bgm_paused, false, M.channel) end
+                set_vol(1.0)
+                restored = true
+            end
+        end
+    end
+    M.release_control()
+    return restored
 end
 
 return M

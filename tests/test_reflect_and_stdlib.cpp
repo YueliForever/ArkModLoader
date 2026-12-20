@@ -477,21 +477,61 @@ void test_ark_stdlib_readonly_sandbox_and_capability_enforcement() {
         assert(card == nil)
     )LUA", &err));
 
-    // The helper reports readiness, even if the optional operations fail or are missing.
+    // A11 contract: apply_practice_state must fail honestly (and roll back partial writes)
+    // when any requested sub-operation fails or is unsupported — replacing the pre-A11
+    // assertion that previously pinned false-positive `true` return on failed sub-calls.
     const auto helper = files::read_text_file(std::filesystem::path(__FILE__).parent_path().parent_path() /
                                                "runtime/lua_stdlib/practice_kit.lua");
     ARK_CHECK(!helper.empty());
     const std::string composite = R"LUA(
-        local writes = 0
+        local rate_cur = 1.0
+        local scroll_cur = false
+        local before_cur, after_cur = nil, nil
+        local fail_rate = false
+        local fail_scroll = false
+        local has_loop = false
         local ark = { get_sandbox_mode = function() return "offline" end, game = {
             timeline_ready = function() return true end,
-            set_clock_rate = function(rate) writes = writes + 1; assert(rate == 1.25); return false end
+            get_clock_rate = function() return rate_cur end,
+            is_preserve_scroll_speed = function() return scroll_cur end,
+            get_note_hide_before_ms = function() return before_cur end,
+            get_note_hide_after_ms = function() return after_cur end,
+            set_clock_rate = function(r) if fail_rate then return false end; rate_cur = r; return true end,
+            set_preserve_scroll_speed = function(v) if fail_scroll then return false end; scroll_cur = v; return true end,
         }}
         local kit = (function()
     )LUA" + helper + R"LUA(
         end)()
-        assert(kit.apply_practice_state({rate = 1.25, loop_enabled = true, a_ms = 0, b_ms = 5000}))
-        assert(writes == 1)
+        -- 1. Missing loop API when loop_enabled=true must fail without writing rate
+        local ok1, reason1 = kit.apply_practice_state({rate = 1.25, loop_enabled = true, a_ms = 0, b_ms = 5000})
+        assert(ok1 == false and reason1 == "loop_unsupported" and rate_cur == 1.0)
+        -- 2. Failing set_clock_rate returns false
+        fail_rate = true
+        local ok2, reason2 = kit.apply_practice_state({rate = 1.25})
+        assert(ok2 == false and reason2 == "set_clock_rate_failed" and rate_cur == 1.0)
+        -- 3. Failing set_preserve_scroll_speed rolls back rate_cur to 1.0
+        fail_rate = false
+        fail_scroll = true
+        local ok3, reason3 = kit.apply_practice_state({rate = 1.25, preserve_scroll = true})
+        assert(ok3 == false and reason3 == "set_preserve_scroll_failed" and rate_cur == 1.0 and scroll_cur == false)
+        -- 4. Full success with hide_before/after setters
+        fail_scroll = false
+        ark.game.set_note_hide_before_ms = function(v) before_cur = v; return true end
+        ark.game.set_note_hide_after_ms = function(v) after_cur = v; return true end
+        local ok4 = kit.apply_practice_state({rate = 1.25, preserve_scroll = true, loop_enabled = true, a_ms = 1000, b_ms = 5000})
+        assert(ok4 == true and rate_cur == 1.25 and scroll_cur == true and before_cur == 1000 and after_cur == 5000)
+        -- 5. Unified apply_playback path propagates receipt.ok and error_code faithfully
+        ark.game.apply_playback = function(plan)
+            assert(plan.rate == 0.75 and plan.range.a_ms == 2000 and plan.range.b_ms == 6000)
+            return { ok = false, state = "failed", error_code = "control_conflict" }
+        end
+        local ok5, reason5 = kit.apply_practice_state({rate = 0.75, loop_enabled = true, a_ms = 2000, b_ms = 6000})
+        assert(ok5 == false and reason5 == "control_conflict")
+        ark.game.apply_playback = function(plan)
+            return { ok = true, state = "active", applied_rate = plan.rate }
+        end
+        local ok6 = kit.apply_practice_state({rate = 0.75, loop_enabled = true, a_ms = 2000, b_ms = 6000})
+        assert(ok6 == true)
     )LUA";
     ARK_CHECK(lua.execute_script("mod.unpriv_stdlib", 0, composite, &err));
 

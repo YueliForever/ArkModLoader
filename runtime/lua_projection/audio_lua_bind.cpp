@@ -54,7 +54,47 @@ static bool any_audio_backend_ready(const IAudioPort& audio) {
     return audio.ready() || audio.provider_ready();
 }
 
+static const char* audio_scope_name(AudioScope s) noexcept {
+    switch (s) {
+        case AudioScope::MenuBgm: return "menu_bgm";
+        case AudioScope::GameplaySong: return "gameplay_song";
+        case AudioScope::Preview: return "preview";
+        case AudioScope::UiSfx: return "ui_sfx";
+        default: return "unknown";
+    }
+}
+
+static const char* audio_event_kind_name(AudioStateEventKind k) noexcept {
+    switch (k) {
+        case AudioStateEventKind::SourceChanged: return "source_changed";
+        case AudioStateEventKind::ChannelRebuilt: return "channel_rebuilt";
+        case AudioStateEventKind::Interrupted: return "interrupted";
+        case AudioStateEventKind::Recovered: return "recovered";
+        case AudioStateEventKind::RateChanged: return "rate_changed";
+        case AudioStateEventKind::Degraded: return "degraded";
+        case AudioStateEventKind::ControlChanged: return "control_changed";
+        default: return "none";
+    }
+}
+
+static const char* waveform_state_name(AudioWaveformState s) noexcept {
+    switch (s) {
+        case AudioWaveformState::Queued: return "queued";
+        case AudioWaveformState::Decoding: return "decoding";
+        case AudioWaveformState::Succeeded: return "succeeded";
+        case AudioWaveformState::Failed: return "failed";
+        case AudioWaveformState::Cancelled: return "cancelled";
+        case AudioWaveformState::TimedOut: return "timed_out";
+        default: return "unknown";
+    }
+}
+
+static void push_float_value(lua_State* L, float v) {
+    lua_pushnumber(L, static_cast<lua_Number>(v));
+}
+
 inline void encode_waveform_result(lua_State* L, const WaveformResult& value);
+inline void encode_audio_state_event(lua_State* L, const AudioStateEvent& value);
 
 static bool is_offline_sandbox_host(const LuaScriptHost* host) noexcept {
     return host && host->sandbox_mode() == ARK_SANDBOX_OFFLINE;
@@ -140,6 +180,25 @@ int lua_audio_stop_all_bgm(lua_State* L) {
         return 1;
     }
     lua_pushboolean(L, reserve_live_audio(*audio, host, "stop_all_bgm") && audio->stop_all_bgm());
+    return 1;
+}
+
+int lua_audio_on_state_changed(lua_State* L) {
+    auto* host = get_host(L);
+    luaL_checktype(L, 1, LUA_TFUNCTION);
+    auto* audio = audio_ports(host).audio;
+    if (!audio) {
+        lua_pushinteger(L, 0);
+        return 1;
+    }
+    auto fn_guard = retain_lua_ref(L, host, 1);
+    const std::string mod_id = caller_mod_id(L);
+    const uint64_t handle = audio->subscribe_audio_state(
+        mod_id, [host, fn_guard, mod_id](const AudioStateEvent& ev) {
+            lua_bind::invoke_lua_callback(host, fn_guard, mod_id, "Audio state callback error", 1,
+                [&ev](lua_State* vm) { encode_audio_state_event(vm, ev); });
+        });
+    lua_pushinteger(L, static_cast<lua_Integer>(handle));
     return 1;
 }
 

@@ -8,6 +8,7 @@
   "loader_api": "^1.2.0",
   "type": "FUN",
   "sandbox": true,
+  "experimental_apis": true,
   "entry_script": "main.lua",
   "permissions": ["timeline_control", "platform_ui", "hud_overlay", "audio_control"],
   "settings": {

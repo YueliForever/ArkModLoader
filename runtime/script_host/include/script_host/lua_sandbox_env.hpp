@@ -40,6 +40,8 @@ public:
     void init_template_locked(lua_State* L, bool system, const std::function<void()>& replay_native_namespaces);
     void reset_for_vm_close_locked();
     void forget_vm_locked(lua_State* L);
+    void materialize_top_key_locked(lua_State* L, std::string_view top_key);
+    void materialize_all_namespaces_locked(lua_State* L);
 
     /* Per-mod environment & isolation (caller holds VM mutex) */
     int ensure_mod_env_locked(lua_State* L,
@@ -96,9 +98,13 @@ private:
     };
 
     void apply_namespace_to_template_locked(lua_State* L, const OwnedNamespaceRecord& ns);
+    [[nodiscard]] bool has_top_level_namespace_locked(std::string_view key) const;
+    void run_custom_hooks_for_key_locked(lua_State* L, std::string_view key);
 
     lua_State* system_vm_ = nullptr;
     std::unordered_map<lua_State*, int> ark_templates_;
+    std::unordered_map<lua_State*, std::unordered_set<std::string>> materialized_top_keys_;
+    std::unordered_set<lua_State*> all_materialized_;
     std::deque<OwnedFunctionSpec> owned_fn_specs_;
     std::vector<OwnedNamespaceRecord> registered_namespaces_;
     std::vector<std::pair<std::string, CustomNamespaceHook>> custom_namespace_hooks_;

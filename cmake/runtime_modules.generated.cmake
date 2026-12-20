@@ -164,6 +164,10 @@ function(ark_define_kernel_modules)
         INCLUDES runtime/audio_service/include
         SOURCES
             runtime/audio_service/fmod_audio_service.cpp
+            runtime/audio_service/audio_playback_control.cpp
+            runtime/audio_service/audio_waveform.cpp
+            runtime/audio_service/audio_overrides.cpp
+            runtime/audio_service/audio_c_abi.cpp
             runtime/audio_service/audio_module.cpp
         DEPENDS isolation
         PUBLIC_LINKS ark_arcaea_bindings
@@ -365,6 +369,8 @@ function(ark_define_kernel_modules)
         SOURCES
             runtime/gameplay_service/audio_clock_sync.cpp
             runtime/gameplay_service/gameplay_timing_service.cpp
+            runtime/gameplay_service/playback_plan_coordinator.cpp
+            runtime/gameplay_service/timing_c_abi.cpp
             runtime/gameplay_service/timing_module.cpp
         DEPENDS audio chart_pipeline isolation note_pipeline
         PUBLIC_LINKS ark_arcaea_bindings

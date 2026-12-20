@@ -36,6 +36,10 @@ local restarting = false
 local pending_segment = false
 local segment_wait_started = nil
 local loop_relaunch_failed = false
+local owns_controls = false
+local active_plan_id = 0
+local held_failure_active = false
+local session_song_key = nil
 local panel_node = 0
 local hidden_pause_node = 0
 local drag_ids = {}
@@ -55,10 +59,65 @@ local function is_pitch_preserve_enabled()
     return false
 end
 
+local function current_song_key(node)
+    if ark.game and type(ark.game.get_scene) == "function" then
+        local ok, sc = pcall(ark.game.get_scene, node)
+        if ok and type(sc) == "table" and type(sc.chart) == "table"
+            and type(sc.chart.song_id) == "string" and sc.chart.song_id ~= "" then
+            return sc.chart.song_id .. ":" .. tostring(sc.chart.difficulty or 0)
+        end
+    end
+    return nil
+end
+
+local function try_apply_playback_plan(spec)
+    if not ark.game or type(ark.game.apply_playback) ~= "function" then
+        return false, nil
+    end
+    local ok_call, receipt = pcall(ark.game.apply_playback, spec)
+    if not ok_call or type(receipt) ~= "table" then
+        return false, nil
+    end
+    return true, receipt
+end
+
+local function has_in_flight_plan()
+    if active_plan_id ~= 0 and ark.game and type(ark.game.get_playback_status) == "function" then
+        local ok_st, st = pcall(ark.game.get_playback_status, active_plan_id)
+        if ok_st and type(st) == "table" then
+            if st.state == "accepted" or st.state == "applying" then
+                return true
+            end
+            if st.terminal == true or st.state == "active" or st.state == "degraded"
+                or st.state == "failed" or st.state == "cancelled"
+                or st.state == "timed_out" or st.state == "unconfirmed"
+                or st.state == "held_failure" then
+                restarting = false
+                if st.held_failure == true or st.state == "held_failure" then
+                    held_failure_active = true
+                end
+                return false
+            end
+        end
+    end
+    return restarting
+end
+
 if ark.settings and ark.settings.on_change then
     ark.settings.on_change(pitch_preserve_opt, function(_, opt)
-        if root ~= 0 and ark.audio and ark.audio.set_pitch_preserve then
-            ark.audio.set_pitch_preserve(tonumber(opt) == 1)
+        if root == 0 or not owns_controls then return end
+        local want = (tonumber(opt) == 1)
+        local used_plan, receipt = try_apply_playback_plan({
+            pitch_preserve = want,
+            allow_degrade = true,
+            action = "apply",
+        })
+        if used_plan and receipt then
+            if receipt.held_failure then held_failure_active = true end
+            return
+        end
+        if ark.audio and ark.audio.set_pitch_preserve then
+            ark.audio.set_pitch_preserve(want)
         end
     end)
 end
@@ -134,15 +193,37 @@ local function close_panel(restore_preview)
     end
 end
 
-local function set_loop_cutoffs()
-    ark.game.set_note_hide_before_ms(range.loop and range.a or nil)
-    if ark.game.set_note_hide_after_ms then
-        ark.game.set_note_hide_after_ms(range.loop and range.b or nil)
+local function set_loop_cutoffs_checked(loop_enabled, a_ms, b_ms)
+    if loop_enabled then
+        -- Clear after-cutoff before raising before-cutoff so range shifts never trip transient A >= old_B.
+        if ark.game.set_note_hide_after_ms then
+            if ark.game.set_note_hide_after_ms(nil) == false then return false end
+        end
+        if ark.game.set_note_hide_before_ms then
+            if ark.game.set_note_hide_before_ms(a_ms) == false then return false end
+        end
+        if ark.game.set_note_hide_after_ms then
+            if ark.game.set_note_hide_after_ms(b_ms) == false then return false end
+        end
+        return true
     end
+    if ark.game.set_note_hide_before_ms then
+        if ark.game.set_note_hide_before_ms(nil) == false then return false end
+    end
+    if ark.game.set_note_hide_after_ms then
+        if ark.game.set_note_hide_after_ms(nil) == false then return false end
+    end
+    return true
 end
 
-local function loop_seek_target()
-    return range.a - math.floor(lead_ms * range.rate + 0.5)
+local function set_loop_cutoffs()
+    return set_loop_cutoffs_checked(range.loop, range.a, range.b)
+end
+
+local function loop_seek_target(a_ms, rate_val)
+    local a = a_ms ~= nil and a_ms or range.a
+    local r = rate_val ~= nil and rate_val or range.rate
+    return a - math.floor(lead_ms * r + 0.5)
 end
 
 local function loop_in_place_enabled()
@@ -150,27 +231,79 @@ local function loop_in_place_enabled()
 end
 
 local function prepare_loop()
+    local used_plan, receipt = try_apply_playback_plan({
+        range = { a_ms = range.a, b_ms = range.b },
+        action = "prepare_segment",
+        preroll_real_ms = lead_ms,
+        suppress_until_start = true,
+        freeze_enwiden = true,
+    })
+    if used_plan and receipt then
+        if receipt.held_failure then held_failure_active = true end
+        if receipt.ok then
+            owns_controls = true
+            active_plan_id = receipt.plan_id or active_plan_id
+            return true
+        end
+        return false
+    end
     if ark.game.prepare_segment then
         return ark.game.prepare_segment(range.a, {
             lead_real_ms = lead_ms, freeze_enwiden = true, suppress_until_start = true,
             strict_end_ms = range.b,
-        })
+        }) == true
     end
-    return ark.game.seek_to and ark.game.seek_to(math.max(-lead_ms, loop_seek_target()), true)
+    return ark.game.seek_to and ark.game.seek_to(math.max(-lead_ms, loop_seek_target()), true) == true
+end
+
+local function compute_native_start(loop_enabled, a_ms, rate_val, anchor_ms)
+    local native_start = anchor_ms or -lead_ms
+    if loop_enabled then
+        -- A native mid-start skips the entire entry presentation, including its sound.
+        native_start = math.max(1 - lead_ms, loop_seek_target(a_ms, rate_val))
+        if native_start == 0 then native_start = 1 end
+    end
+    return native_start
 end
 
 local function rebuild_scene(anchor_ms)
+    if has_in_flight_plan() then return false end
+    local native_start = compute_native_start(range.loop, range.a, range.rate, anchor_ms)
+
+    local used_plan, receipt = try_apply_playback_plan({
+        rate = range.rate,
+        preserve_scroll = range.speed_hold,
+        pitch_preserve = is_pitch_preserve_enabled(),
+        allow_degrade = true,
+        range = range.loop and { a_ms = range.a, b_ms = range.b } or "clear",
+        action = "restart",
+        target_ms = native_start,
+    })
+    if used_plan and receipt then
+        if receipt.ok then
+            owns_controls = true
+            active_plan_id = receipt.plan_id or 0
+            restarting = true
+            pending_segment = range.loop
+            segment_wait_started = nil
+            return true
+        end
+        if receipt.held_failure then held_failure_active = true end
+        return false
+    end
+
     restarting = true
     pending_segment = range.loop
     segment_wait_started = nil
-    set_loop_cutoffs()
-    local native_start = anchor_ms or -lead_ms
-    if range.loop then
-        -- A native mid-start skips the entire entry presentation, including its sound.
-        native_start = math.max(1 - lead_ms, loop_seek_target())
-        if native_start == 0 then native_start = 1 end
+    if not set_loop_cutoffs() then
+        restarting = false
+        pending_segment = false
+        return false
     end
-    if ark.game.restart_at(native_start) then return true end
+    if ark.game.restart_at and ark.game.restart_at(native_start) == true then
+        owns_controls = true
+        return true
+    end
     restarting = false
     pending_segment = false
     return false
@@ -187,43 +320,137 @@ local function apply_values(a_ms, b_ms, rate, loop_enabled, speed_hold, allow_no
         return false
     end
     local hold = speed_hold == true
-    if restarting then return false end
+    if has_in_flight_plan() then return false end
+
+    local rebuild_scroll = hold ~= built_state.speed_hold
+        or ((hold or built_state.speed_hold) and math.abs(rate - built_state.rate) > 1e-4)
+    local rebuild_loop = loop_enabled ~= built_state.loop
+        or (loop_enabled and (a_ms ~= built_state.a or b_ms ~= built_state.b))
+
+    -- Prefer unified A11 atomic playback plan when supported by host.
+    if ark.game and type(ark.game.apply_playback) == "function" then
+        local want_restart = rebuild_loop or rebuild_scroll or (not allow_no_reload and not loop_enabled)
+        local want_prepare = (not want_restart) and loop_enabled and loop_in_place_enabled()
+        if (not want_restart) and loop_enabled and (not want_prepare) then
+            want_restart = true
+        end
+        local pos = allow_no_reload and math.max(0, anchor_ms or ark.game.get_chart_time_ms()) or nil
+        local native_start = compute_native_start(loop_enabled, a_ms, rate, pos)
+
+        local function build_spec(action_name)
+            local spec = {
+                rate = rate,
+                preserve_scroll = hold,
+                pitch_preserve = is_pitch_preserve_enabled(),
+                allow_degrade = true,
+                range = loop_enabled and { a_ms = a_ms, b_ms = b_ms } or "clear",
+                action = action_name,
+            }
+            if action_name == "restart" then
+                spec.target_ms = native_start
+            elseif action_name == "prepare_segment" then
+                spec.preroll_real_ms = lead_ms
+                spec.suppress_until_start = true
+                spec.freeze_enwiden = true
+            end
+            return spec
+        end
+
+        local chosen_action = want_restart and "restart" or (want_prepare and "prepare_segment" or "apply")
+        local used_plan, receipt = try_apply_playback_plan(build_spec(chosen_action))
+        if used_plan and receipt and not receipt.ok and chosen_action == "prepare_segment"
+            and not receipt.held_failure then
+            chosen_action = "restart"
+            used_plan, receipt = try_apply_playback_plan(build_spec("restart"))
+        end
+
+        if used_plan and receipt then
+            if receipt.ok then
+                local effective_rate = (receipt.applied_rate and receipt.applied_rate > 0)
+                    and receipt.applied_rate or rate
+                if receipt.degraded then
+                    ark.log("warn", "Practice playback degraded to "
+                        .. string.format("%.2fx", effective_rate)
+                        .. " (" .. tostring(receipt.diagnostic_code or receipt.error_code) .. ")")
+                end
+                range = { a = a_ms, b = b_ms, rate = effective_rate, loop = loop_enabled, speed_hold = hold }
+                owns_controls = true
+                held_failure_active = false
+                active_plan_id = receipt.plan_id or 0
+                if chosen_action == "restart" or receipt.state == "accepted" then
+                    restarting = true
+                    pending_segment = loop_enabled
+                    segment_wait_started = nil
+                else
+                    built_state = range
+                    pending_segment = false
+                    loop_relaunch_failed = false
+                end
+                return true
+            end
+            if receipt.held_failure then
+                held_failure_active = true
+                alert("播放控制因底层恢复失败进入安全保持状态（"
+                    .. tostring(receipt.error_code or "held_failure")
+                    .. "），请点击练习面板以恢复。")
+            else
+                alert("无法应用练习设置：" .. tostring(receipt.error_code or receipt.state or "apply_failed"))
+            end
+            return false
+        end
+    end
+
+    -- Checked legacy path for hosts/fixtures without unified `apply_playback`.
     local previous = range
+    local rollback_legacy = function()
+        range = previous
+        if ark.game.set_clock_rate then ark.game.set_clock_rate(range.rate) end
+        if ark.game.set_preserve_scroll_speed then ark.game.set_preserve_scroll_speed(range.speed_hold) end
+        set_loop_cutoffs()
+    end
+
     range = { a = a_ms, b = b_ms, rate = rate, loop = loop_enabled, speed_hold = hold }
-    ark.game.set_clock_rate(rate)
+    if ark.game.set_clock_rate and ark.game.set_clock_rate(rate) == false then
+        rollback_legacy()
+        alert("当前宿主拒绝修改谱面倍速（可能被其他 Mod 占用或权限不足）。")
+        return false
+    end
     if ark.audio and ark.audio.get_rate_status then
         local rst = ark.audio.get_rate_status()
-        if rst and rst.fallback_active and rst.applied_rate then
+        if rst and rst.fallback_active and rst.applied_rate and rst.applied_rate > 0 then
             range.rate = rst.applied_rate
             ark.log("warn", "Practice 2.01x-2.50x dual DSP fallback to " .. string.format("%.2fx", rst.applied_rate)
                 .. " (" .. tostring(rst.diagnostic_code) .. ")")
         end
     end
-    if ark.game.set_preserve_scroll_speed then
-        ark.game.set_preserve_scroll_speed(hold)
+    if ark.game.set_preserve_scroll_speed and ark.game.set_preserve_scroll_speed(hold) == false then
+        rollback_legacy()
+        alert("当前宿主无法修改流速保持设置。")
+        return false
     end
+    owns_controls = true
 
-    local rebuild_scroll = hold ~= built_state.speed_hold
-        or ((hold or built_state.speed_hold) and math.abs(range.rate - built_state.rate) > 1e-4)
-    local rebuild_loop = loop_enabled ~= built_state.loop
-        or (loop_enabled and (a_ms ~= built_state.a or b_ms ~= built_state.b))
     if rebuild_loop or rebuild_scroll or (not allow_no_reload and not loop_enabled) then
         local pos = allow_no_reload and math.max(0, anchor_ms or ark.game.get_chart_time_ms()) or nil
         if rebuild_scene(pos) then return true end
     elseif not loop_enabled then
+        if not set_loop_cutoffs() then
+            rollback_legacy()
+            alert("当前宿主无法清除循环区间。")
+            return false
+        end
+        built_state = range
         return true
     elseif loop_in_place_enabled() and prepare_loop() then
         pending_segment = false
         loop_relaunch_failed = false
+        built_state = range
         return true
     elseif rebuild_scene() then
         return true
     end
 
-    range = previous
-    ark.game.set_clock_rate(range.rate)
-    if ark.game.set_preserve_scroll_speed then ark.game.set_preserve_scroll_speed(range.speed_hold) end
-    set_loop_cutoffs()
+    rollback_legacy()
     alert("当前宿主无法重建谱面以应用练习设置。")
     return false
 end
@@ -614,6 +841,29 @@ local function open_native_panel()
     sync_ui()
 end
 
+local function release_owned_controls()
+    if not owns_controls and not held_failure_active then return end
+    owns_controls = false
+    held_failure_active = false
+    local old_plan = active_plan_id
+    active_plan_id = 0
+    if old_plan ~= 0 and ark.game and type(ark.game.cancel_playback) == "function" then
+        pcall(ark.game.cancel_playback, old_plan)
+    end
+    if ark.game and type(ark.game.recover_playback) == "function" then
+        local ok_rec = pcall(ark.game.recover_playback, true)
+        if ok_rec then return end
+    end
+    if ark.game then
+        if ark.game.set_clock_rate then ark.game.set_clock_rate(1) end
+        if ark.game.set_preserve_scroll_speed then
+            ark.game.set_preserve_scroll_speed(false)
+        end
+        if ark.game.set_note_hide_before_ms then ark.game.set_note_hide_before_ms(nil) end
+        if ark.game.set_note_hide_after_ms then ark.game.set_note_hide_after_ms(nil) end
+    end
+end
+
 local function configure()
     if root == 0 or ark.get_sandbox_mode() ~= "offline" then return end
     if ark.game.get_eligibility then
@@ -627,6 +877,15 @@ local function configure()
         alert("当前宿主的谱面时钟不可用。")
         return
     end
+    if held_failure_active and ark.game.recover_playback then
+        local ok_r, rec = pcall(ark.game.recover_playback, true)
+        if ok_r and type(rec) == "table" and rec.ok then
+            held_failure_active = false
+            owns_controls = false
+            range = { a = 0, b = 0, rate = 1.0, loop = false, speed_hold = false }
+            built_state = range
+        end
+    end
     if ark.ui and ark.ui.create_draw_node and ark.ui.create_button and ark.ui.create_label then
         open_native_panel()
     else
@@ -636,7 +895,9 @@ end
 
 local function teardown_practice_session()
     if prior_pitch_preserve ~= nil then
-        ark.audio.set_pitch_preserve(prior_pitch_preserve)
+        if owns_controls and ark.audio and ark.audio.set_pitch_preserve then
+            pcall(ark.audio.set_pitch_preserve, prior_pitch_preserve)
+        end
         prior_pitch_preserve = nil
     end
     close_panel(false)
@@ -646,12 +907,7 @@ local function teardown_practice_session()
         pause_button = 0
     end
     if ark.game.set_no_fail then ark.game.set_no_fail(false) end
-    ark.game.set_clock_rate(1)
-    if ark.game.set_preserve_scroll_speed then
-        ark.game.set_preserve_scroll_speed(false)
-    end
-    ark.game.set_note_hide_before_ms(nil)
-    if ark.game.set_note_hide_after_ms then ark.game.set_note_hide_after_ms(nil) end
+    release_owned_controls()
 end
 
 local function activate_game_scene(node, from_init)
@@ -681,6 +937,19 @@ local function activate_game_scene(node, from_init)
         ark.log("warn", "Practice requires native result isolation")
         return
     end
+    -- Prevent cross-song carryover when entering a different chart without an in-flight practice restart.
+    local new_song_key = current_song_key(node)
+    if new_song_key ~= nil and session_song_key ~= nil and new_song_key ~= session_song_key
+        and not restarting and not pending_segment then
+        range = { a = 0, b = 0, rate = 1.0, loop = false, speed_hold = false }
+        built_state = range
+        active_plan_id = 0
+        loop_relaunch_failed = false
+    end
+    if new_song_key ~= nil then
+        session_song_key = new_song_key
+    end
+
     root = node
     length_ms = 0
     if active_scene_gen == 0 and ark.game.get_scene_generation then
@@ -698,17 +967,41 @@ local function activate_game_scene(node, from_init)
     if ark.game.set_no_fail then ark.game.set_no_fail(true) end
     if ark.audio.is_pitch_preserve and ark.audio.set_pitch_preserve then
         prior_pitch_preserve = ark.audio.is_pitch_preserve()
-        ark.audio.set_pitch_preserve(is_pitch_preserve_enabled())
+        if owns_controls or is_pitch_preserve_enabled() ~= prior_pitch_preserve then
+            ark.audio.set_pitch_preserve(is_pitch_preserve_enabled())
+        end
     end
     if ark.game.timeline_ready() then
         if ark.game.set_timing_policy then
             ark.game.set_timing_policy({ scale_device_offset = true, smooth_audio_sync = true })
         end
-        ark.game.set_clock_rate(range.rate)
-        if ark.game.set_preserve_scroll_speed then
-            ark.game.set_preserve_scroll_speed(range.speed_hold)
+        local has_custom_state = (math.abs(range.rate - 1.0) > 1e-4) or range.speed_hold or range.loop
+        if has_custom_state then
+            local used_plan, receipt = try_apply_playback_plan({
+                rate = range.rate,
+                preserve_scroll = range.speed_hold,
+                pitch_preserve = is_pitch_preserve_enabled(),
+                allow_degrade = true,
+                range = range.loop and { a_ms = range.a, b_ms = range.b } or "clear",
+                action = "apply",
+            })
+            if used_plan and receipt then
+                if receipt.ok then
+                    owns_controls = true
+                    active_plan_id = receipt.plan_id or active_plan_id
+                elseif receipt.held_failure then
+                    held_failure_active = true
+                end
+            else
+                if ark.game.set_clock_rate and ark.game.set_clock_rate(range.rate) ~= false then
+                    owns_controls = true
+                end
+                if ark.game.set_preserve_scroll_speed then
+                    ark.game.set_preserve_scroll_speed(range.speed_hold)
+                end
+                set_loop_cutoffs()
+            end
         end
-        set_loop_cutoffs()
     end
     if pause_button == 0 then
         pause_button = ark.ui.add_pause_button("ark.practice.open", "练习", configure)
@@ -733,7 +1026,7 @@ ark.events.on_frame(function(dt, run)
     if panel_node ~= 0 and run and not run.paused then
         close_panel(true)
     end
-    if not run or run.active == false or run.paused or run.finished or restarting then return end
+    if not run or run.active == false or run.paused or run.finished or has_in_flight_plan() then return end
     local time = ark.game.get_chart_time_ms()
     if pending_segment then
         segment_wait_started = segment_wait_started or ui_clock_s
@@ -761,7 +1054,9 @@ end)
 ark.events.on_scene_exit(function(name, node)
     if name ~= "GameScene" or node ~= root then return end
     if prior_pitch_preserve ~= nil then
-        ark.audio.set_pitch_preserve(prior_pitch_preserve)
+        if owns_controls and ark.audio and ark.audio.set_pitch_preserve then
+            pcall(ark.audio.set_pitch_preserve, prior_pitch_preserve)
+        end
         prior_pitch_preserve = nil
     end
     close_panel(false)
@@ -779,12 +1074,7 @@ ark.events.on_scene_exit(function(name, node)
     else
         pending_segment = false
         segment_wait_started = nil
-        ark.game.set_clock_rate(1)
-        if ark.game.set_preserve_scroll_speed then
-            ark.game.set_preserve_scroll_speed(false)
-        end
-        ark.game.set_note_hide_before_ms(nil)
-        if ark.game.set_note_hide_after_ms then ark.game.set_note_hide_after_ms(nil) end
+        release_owned_controls()
     end
 end)
 
@@ -811,10 +1101,9 @@ ark.events.on_scene_enter(function(name)
         loop_relaunch_failed = false
         pending_segment = false
         segment_wait_started = nil
-        if ark.game and ark.game.set_clock_rate then ark.game.set_clock_rate(1) end
-        if ark.game and ark.game.set_preserve_scroll_speed then ark.game.set_preserve_scroll_speed(false) end
-        if ark.game and ark.game.set_note_hide_before_ms then ark.game.set_note_hide_before_ms(nil) end
-        if ark.game and ark.game.set_note_hide_after_ms then ark.game.set_note_hide_after_ms(nil) end
+        session_song_key = nil
+        -- Only release/reset controls actually owned by ark.practice; never clobber other mods.
+        release_owned_controls()
     end
 end)
 

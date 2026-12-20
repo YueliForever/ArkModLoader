@@ -46,6 +46,13 @@ public:
         return loader_.mod_bus();
     }
 
+    [[nodiscard]] OwnerToken authenticate_context(const ArkModContext* ctx) const noexcept override {
+        if (!ctx) return {};
+        const auto rec = loader_.contexts().resolve(ctx);
+        if (!rec || !rec->owner || !rec->owner->active()) return {};
+        return rec->owner;
+    }
+
     [[nodiscard]] bool has_binding_code_patch(const ArkModContext* ctx,
                                               std::string_view patch_key) const override {
         return loader_.has_binding_code_patch(ctx, patch_key);

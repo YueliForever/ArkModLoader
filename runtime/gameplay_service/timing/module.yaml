@@ -12,6 +12,8 @@ includes:
 sources:
   - runtime/gameplay_service/audio_clock_sync.cpp
   - runtime/gameplay_service/gameplay_timing_service.cpp
+  - runtime/gameplay_service/playback_plan_coordinator.cpp
+  - runtime/gameplay_service/timing_c_abi.cpp
   - runtime/gameplay_service/timing_module.cpp
 depends:
   - audio
@@ -38,3 +40,4 @@ optional_ports:
   - INotePipelinePort
 core_facets:
   - hook
+  - mod_bus

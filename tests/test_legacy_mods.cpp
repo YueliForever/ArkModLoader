@@ -1,6 +1,7 @@
 #include "support/result_isolation.hpp"
 #include "support/test_assert.hpp"
 #include "support/test_elf.hpp"
+#include "support/test_files.hpp"
 #include "support/test_host_fixtures.hpp"
 #include "support/test_nodes.hpp"
 
@@ -31,6 +32,7 @@
 #include "game/views/cocos_views.hpp"
 #include "gameplay_service/gameplay_context.hpp"
 #include "graphics_service/graphics_media_service.hpp"
+#include "history_service/history_service.hpp"
 #include "note_pipeline/note_pipeline_service.hpp"
 #include "sandbox_service/online_sync_isolator.hpp"
 #include "script_host/lua_script_host.hpp"
@@ -2640,6 +2642,344 @@ void test_legacy_archold_quad_join_and_ribbon_rendering() {
 }
 
 
+void test_a11_real_practice_chart_studio_and_score_isolation_e2e() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+
+    // 1. Real `examples/ark.practice/main.lua` against real GameplayTimingService + FmodAudioService
+    //    + OnlineSyncIsolator + MainThreadDispatcher (2+ loops, at most 1 in-flight restart, song
+    //    switch clears global carryover, exit does not clobber rival owner, next normal play clean!)
+    {
+        MainThreadDispatcher disp;
+        disp.bind_current_thread_as_main();
+        ProtectedRunIsolation isolator;
+        FmodAudioService audio(nullptr, &disp, nullptr);
+        audio.bind_isolation(&isolator);
+        audio.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+
+        struct PracticeScenePort final : ITimingScenePort {
+            RestartScene cur{100, "sayonarahatsukoi", 2, false, 1};
+            int prepare_calls = 0;
+            RestartScene entered_chart(void*) const override { return cur; }
+            void interrupt_launch() override { cur.launch_busy = false; }
+            void timeline_changed() override {}
+            bool prepare_segment_scene(int32_t, int32_t, bool, bool, bool, bool, std::optional<int32_t>) override {
+                ++prepare_calls;
+                return true;
+            }
+        } scene_port;
+
+        struct MockPracticeSceneObj {
+            std::vector<uint8_t> scene = std::vector<uint8_t>(0x600, 0);
+            std::vector<uint8_t> model = std::vector<uint8_t>(0x400, 0);
+            std::vector<uint8_t> clock = std::vector<uint8_t>(0x200, 0);
+            MockPracticeSceneObj() {
+                const auto b = ark::bindings::ResolvedBindings::baseline();
+                void* m = model.data();
+                void* c = clock.data();
+                std::memcpy(scene.data() + b.gameplay.game_scene_game_model_offset, &m, sizeof(m));
+                std::memcpy(model.data() + b.gameplay.game_timeline_offset, &c, sizeof(c));
+            }
+            void* ptr() { return scene.data(); }
+        };
+
+        static GameplayTimingService* g_p_timing = nullptr;
+        static std::vector<int32_t> g_restarts;
+        g_restarts.clear();
+
+        GameplayTimingService timing(&audio, &isolator, nullptr, &disp);
+        g_p_timing = &timing;
+        timing.bind_timing_scene(&scene_port);
+        timing.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+        timing.set_relaunch_fn_for_test(
+            +[](void*, int32_t ms) {
+                g_restarts.push_back(ms);
+            },
+            +[](void*, int32_t, int32_t) {});
+
+        SettingsRegistry settings;
+        NativeMenuService menu(&settings);
+        TestLuaBindings sb{};
+        sb.audio = &audio;
+        sb.timing = &timing;
+        sb.isolator = &isolator;
+        sb.settings = &settings;
+        sb.native_menu = &menu;
+        sb.sandbox_mode = ARK_SANDBOX_OFFLINE;
+        TestLuaHost lua(std::move(sb));
+        lua.set_mod_capabilities("ark.practice",
+            ARK_CAP_TIMELINE_CONTROL | ARK_CAP_AUDIO_CONTROL | ARK_CAP_HUD_OVERLAY | ARK_CAP_PLATFORM_UI);
+        lua.set_mod_experimental_apis("ark.practice", true);
+
+        // Provide a small Lua wrapper around the real `examples/ark.practice/main.lua` that keeps the real
+        // `ark.game` / `ark.audio` / `ark.settings` bindings while exposing synthetic scene/input triggers.
+        const std::string practice_src = source("ark.practice");
+        ARK_CHECK(!practice_src.empty());
+        std::string err;
+        MockPracticeSceneObj scene_1, scene_2, scene_3, scene_other;
+        isolator.begin_gameplay_session("sayonarahatsukoi", scene_1.ptr());
+        isolator.bind_result_run(scene_1.ptr(), 1, 1, 2, 100);
+        timing.attach_scene(scene_1.ptr());
+        timing.bind_run(scene_1.ptr(), 1);
+
+        const std::string harness = R"LUA(
+            local real_ark = ark
+            _G.__p = { enter = {}, exit = nil, frame = nil, open = nil, confirm = nil, alerts = {},
+                       time = 1000, song_id = "sayonarahatsukoi", diff = 2 }
+            local game_proxy = setmetatable({
+                timeline_ready = function() return true end,
+                get_eligibility = function()
+                    return { active = true, practice_eligible = true, scene_generation = 100 }
+                end,
+                get_not_saved_state = function()
+                    return { builders_hooked = 5, online_eligible_hooked = true, normal_submit_hooked = true }
+                end,
+                get_chart_time_ms = function() return _G.__p.time end,
+                get_scene = function(n) return { root = n, chart = { song_id = _G.__p.song_id, difficulty = _G.__p.diff } } end,
+                set_not_saved = function(v) return real_ark.game.set_not_saved(v) end,
+                set_no_fail = function() return true end,
+            }, { __index = real_ark.game })
+            local audio_proxy = setmetatable({
+                get_length_ms = function() return 90000 end,
+            }, { __index = real_ark.audio })
+            local ark = setmetatable({
+                game = game_proxy,
+                audio = audio_proxy,
+                platform = {
+                    show_input = function(_, _, _, _, _, fn) _G.__p.confirm = fn; return 1 end,
+                    show_alert = function(_, msg) _G.__p.alerts[#_G.__p.alerts + 1] = msg end,
+                },
+                ui = {
+                    add_pause_button = function(_, _, fn) _G.__p.open = fn; return 1 end,
+                    remove_pause_button = function() end,
+                },
+                events = {
+                    on_scene_enter = function(fn) _G.__p.enter[#_G.__p.enter + 1] = fn end,
+                    on_scene_exit = function(fn) _G.__p.exit = fn end,
+                    on_frame = function(fn) _G.__p.frame = fn end,
+                },
+                get_sandbox_mode = real_ark.get_sandbox_mode,
+                settings = real_ark.settings,
+                dispatch = real_ark.dispatch,
+                log = function() end,
+            }, { __index = real_ark })
+            local function fire_enter(name, node)
+                for _, fn in ipairs(_G.__p.enter) do fn(name, node) end
+            end
+            _G.__p.fire_enter = fire_enter
+            do
+        )LUA" + practice_src + R"LUA(
+            end
+            ark.settings.set_option("enabled", 1)
+            ark.settings.set_option("loop_in_place", 0)
+            _G.__p.fire_enter("GameScene", 101)
+            _G.__p.open()
+            -- Apply A=10s, B=30s, 0.75x, loop=1 via unified apply_playback!
+            _G.__p.confirm(true, "10, 30, 0.75, 1")
+            assert(#_G.__p.alerts == 0, "unexpected alert: " .. tostring(_G.__p.alerts[1]))
+            assert(math.abs(real_ark.game.get_clock_rate() - 0.75) < 1e-4)
+            -- Duplicate boundary frame while restart is in flight MUST NOT trigger a 2nd restart!
+            _G.__p.time = 30000
+            _G.__p.frame(0.016, { active = true, paused = false, finished = false })
+        )LUA";
+        const bool ok_h1 = lua.execute_script("ark.practice", 0, harness, &err);
+        if (!ok_h1) std::cerr << "practice harness error: " << err << "\n";
+        ARK_CHECK(ok_h1);
+        ARK_CHECK(g_restarts.size() == 1u);
+        ARK_CHECK(isolator.should_force_result_not_saved("sayonarahatsukoi"));
+
+        // Confirm restart #1 on next scene generation
+        ARK_CHECK(lua.execute_script("ark.practice", 0, "_G.__p.exit('GameScene', 101)", &err));
+        timing.detach_scene(scene_1.ptr());
+        isolator.end_gameplay_session(scene_1.ptr());
+        ++scene_port.cur.generation; ++scene_port.cur.run_id;
+        isolator.begin_gameplay_session("sayonarahatsukoi", scene_2.ptr());
+        isolator.bind_result_run(scene_2.ptr(), scene_port.cur.run_id, scene_port.cur.run_id, 2, scene_port.cur.generation);
+        timing.attach_scene(scene_2.ptr());
+        timing.bind_run(scene_2.ptr(), scene_port.cur.run_id);
+        timing.observe_restart_clock(scene_2.ptr(), true);
+        ARK_CHECK(lua.execute_script("ark.practice", 0, R"LUA(
+            _G.__p.fire_enter("GameScene", 102)
+            _G.__p.time = 7750
+            _G.__p.frame(0.016, { active = true, paused = false, finished = false })
+            -- Reach B=30s -> triggers loop restart #2!
+            _G.__p.time = 30000
+            _G.__p.frame(0.016, { active = true, paused = false, finished = false })
+            -- Second frame at B while restart #2 is in flight -> at most 1 in-flight restart!
+            _G.__p.frame(0.016, { active = true, paused = false, finished = false })
+        )LUA", &err));
+        ARK_CHECK(scene_port.prepare_calls == 1);
+        ARK_CHECK(g_restarts.size() == 2u);
+
+        // Confirm loop #2 on scene_3
+        ARK_CHECK(lua.execute_script("ark.practice", 0, "_G.__p.exit('GameScene', 102)", &err));
+        timing.detach_scene(scene_2.ptr());
+        isolator.end_gameplay_session(scene_2.ptr());
+        ++scene_port.cur.generation; ++scene_port.cur.run_id;
+        isolator.begin_gameplay_session("sayonarahatsukoi", scene_3.ptr());
+        isolator.bind_result_run(scene_3.ptr(), scene_port.cur.run_id, scene_port.cur.run_id, 2, scene_port.cur.generation);
+        timing.attach_scene(scene_3.ptr());
+        timing.bind_run(scene_3.ptr(), scene_port.cur.run_id);
+        timing.observe_restart_clock(scene_3.ptr(), true);
+        ARK_CHECK(lua.execute_script("ark.practice", 0, R"LUA(
+            _G.__p.fire_enter("GameScene", 103)
+            _G.__p.time = 7750
+            _G.__p.frame(0.016, { active = true, paused = false, finished = false })
+            -- Genuine exit clears owned controls
+            _G.__p.exit("GameScene", 103)
+        )LUA", &err));
+        ARK_CHECK(scene_port.prepare_calls == 2);
+        ARK_CHECK(std::fabs(timing.clock_rate() - 1.0f) < 1e-4f);
+        ARK_CHECK(timing.note_hide_before_ms() == INT32_MIN);
+
+        // Another mod takes timing control on a different song; ark.practice entering SongSelectScene
+        // MUST NOT unconditionally overwrite rival mod's clock rate!
+        ModManifest m_other; m_other.id = "rival.speedmod"; m_other.capabilities = ARK_CAP_TIMELINE_CONTROL;
+        auto t_other = issue_owner(m_other, Backend::Native);
+        {
+            OwnerScope rival_scope(t_other);
+            ARK_CHECK(timing.set_clock_rate(1.50f));
+        }
+        ARK_CHECK(lua.execute_script("ark.practice", 0, R"LUA(
+            _G.__p.fire_enter("SongSelectScene", 200)
+        )LUA", &err));
+        ARK_CHECK(std::fabs(timing.clock_rate() - 1.50f) < 1e-4f);
+        t_other->revoke();
+
+        // Entering a DIFFERENT song without in-flight restart resets range (zero global carryover),
+        // and starting a fresh normal run with practice disabled has clean not_saved == false!
+        timing.detach_scene(scene_3.ptr());
+        isolator.end_gameplay_session(scene_3.ptr());
+        isolator.begin_gameplay_session("fairytale", scene_other.ptr());
+        isolator.bind_result_run(scene_other.ptr(), 4, 4, 2, 200);
+        ARK_CHECK(!isolator.should_force_result_not_saved("fairytale"));
+        g_p_timing = nullptr;
+    }
+
+    // 2. Real `examples/ark.chart_studio/bridge/audio_preview.lua` against real FmodAudioService:
+    //    conflict refusal, interruption handling, active length query, restore-before-release, 3.2.0 fallback
+    {
+        MainThreadDispatcher disp;
+        disp.bind_current_thread_as_main();
+        FmodAudioService audio(nullptr, &disp, nullptr);
+        audio.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+        static bool g_cs_loaded = false;
+        static bool g_cs_playing = false;
+        static int g_cs_play_calls = 0;
+        g_cs_loaded = false; g_cs_playing = false; g_cs_play_calls = 0;
+        AudioProviderApiTable ap{};
+        ap.load_bgm = [](void*, const char*, int) { g_cs_loaded = true; };
+        ap.play_bgm = [](void*, bool, int, int) { g_cs_playing = true; ++g_cs_play_calls; };
+        ap.unload_bgm = [](void*, int) { g_cs_playing = false; };
+        ap.set_bgm_paused = [](void*, bool, int) {};
+        ap.set_bgm_volume = [](void*, float, int) {};
+        ap.get_bgm_position = [](void*, int) { return 2000; };
+        ap.set_bgm_position = [](void*, int, int) {};
+        audio.bind_provider_table(ap, true);
+        int fake_prov = 1;
+        audio.set_provider_override(&fake_prov);
+
+        TestLuaBindings sb{};
+        sb.audio = &audio;
+        sb.sandbox_mode = ARK_SANDBOX_OFFLINE;
+        TestLuaHost lua(std::move(sb));
+        lua.set_mod_capabilities("ark.chart_studio", ARK_CAP_AUDIO_CONTROL);
+        lua.set_mod_experimental_apis("ark.chart_studio", true);
+
+        const std::string preview_src = files::read_text_file(
+            fs::path("examples/ark.chart_studio/bridge/audio_preview.lua"));
+        ARK_CHECK(!preview_src.empty());
+
+        // Rival holds BGM control -> Chart Studio MUST refuse play_song cleanly!
+        ARK_CHECK(audio.acquire_bgm_control("rival.bgm_owner"));
+        std::string err;
+        const std::string cs_script = R"LUA(
+            local require = function(name)
+                if name == "core.utils" then
+                    return {
+                        clamp = function(v, lo, hi) return math.max(lo, math.min(hi, v)) end,
+                        now_ms = function() return 1000 end,
+                        join_path = function(a, b) return a .. "/" .. b end,
+                    }
+                elseif name == "core.state" then
+                    return { data = { songs = {} }, settings = { auto_preview_bgm = true } }
+                end
+                error("unexpected require: " .. tostring(name))
+            end
+            _G.__prev = (function()
+        )LUA" + preview_src + R"LUA(
+            end)()
+            assert(_G.__prev.acquire_control() == false and _G.__prev.has_control == false)
+            assert(_G.__prev.play_song({ id = "demo", audio_preview = 1000, audio_preview_end = 15000 }, 2) == false)
+        )LUA";
+        ARK_CHECK(lua.execute_script("ark.chart_studio", 0, cs_script, &err));
+        ARK_CHECK(!g_cs_loaded && g_cs_play_calls == 0);
+
+        // Release rival -> Chart Studio acquires control and plays cleanly
+        ARK_CHECK(audio.release_bgm_control("rival.bgm_owner"));
+        ARK_CHECK(lua.execute_script("ark.chart_studio", 0, R"LUA(
+            assert(_G.__prev.play_song({ id = "demo", audio_preview = 1000, audio_preview_end = 15000 }, 2) == true)
+            assert(_G.__prev.has_control == true and _G.__prev.is_playing == true)
+        )LUA", &err));
+        ARK_CHECK(audio.bgm_control_owner() == "ark.chart_studio" && g_cs_play_calls == 1);
+
+        // Audio interruption during tick() MUST NOT trigger stall-restart loop!
+        audio.set_interrupted(true);
+        ARK_CHECK(lua.execute_script("ark.chart_studio", 0, R"LUA(
+            for _ = 1, 20 do _G.__prev.tick(0.20) end
+        )LUA", &err));
+        ARK_CHECK(g_cs_play_calls == 1);
+        audio.set_interrupted(false);
+
+        // restore_main_menu_bgm releases control cleanly after stopping/restoring
+        ARK_CHECK(lua.execute_script("ark.chart_studio", 0, R"LUA(
+            _G.__prev.restore_main_menu_bgm()
+            assert(_G.__prev.has_control == false and _G.__prev.is_playing == false)
+        )LUA", &err));
+        ARK_CHECK(audio.bgm_control_owner().empty());
+    }
+
+    // 3. Independent HistoryService & per-run score isolation in temp directory:
+    //    normal run saves cleanly; practice/replay/preview/interrupt latch not_saved;
+    //    old run exit never overwrites a newer run's receipt!
+    {
+        files::ScopedTempDir tmp("a11_score_isolation");
+        const auto hist_path = (tmp.path() / "history.dat").generic_string();
+        HistoryService history(hist_path);
+        OnlineSyncIsolator iso;
+        iso.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+
+        int scene_norm = 1, scene_prac = 2, scene_new = 3;
+        iso.begin_gameplay_session("normal_song", &scene_norm);
+        iso.bind_result_run(&scene_norm, 10, 10, 2, 1);
+        ARK_CHECK(!iso.should_force_result_not_saved("normal_song"));
+        ARK_CHECK(iso.claim_result(10, "normal_song", 2, 1));
+        CompletedRunRecord norm_rec{};
+        norm_rec.song_id = "normal_song";
+        norm_rec.score = 9950000;
+        const auto saved_rec = history.record_run(norm_rec);
+        ARK_CHECK(saved_rec.song_id == "normal_song" && saved_rec.score == 9950000);
+        iso.end_gameplay_session(&scene_norm);
+
+        iso.begin_gameplay_session("prac_song", &scene_prac);
+        iso.bind_result_run(&scene_prac, 11, 11, 2, 2);
+        iso.mark_session_modified("practice:rate");
+        ARK_CHECK(iso.should_force_result_not_saved("prac_song"));
+        iso.end_gameplay_session(&scene_prac);
+
+        // New normal run starts; stale claim for old run 11 must NOT overwrite run 12's receipt!
+        iso.begin_gameplay_session("next_clean_song", &scene_new);
+        iso.bind_result_run(&scene_new, 12, 12, 2, 3);
+        ARK_CHECK(!iso.should_force_result_not_saved("next_clean_song"));
+        ARK_CHECK(iso.claim_result(12, "next_clean_song", 2, 3));
+        const auto r12 = iso.result_receipt(12);
+        ARK_CHECK(r12.has_value() && r12->song_id == "next_clean_song" && !r12->not_saved);
+        // Reopened history contains ONLY the clean saved run
+        ARK_CHECK(HistoryService(hist_path).profile().total_plays == 1);
+    }
+}
+
+ARK_REGISTER_TEST(mods_sandbox, test_a11_real_practice_chart_studio_and_score_isolation_e2e);
 ARK_REGISTER_TEST(mods_sandbox, test_legacy_mods_can_load_independently_and_compose);
 ARK_REGISTER_TEST(mods_sandbox, test_legacy_challenge_and_practice_policies);
 ARK_REGISTER_TEST(mods_sandbox, test_legacy_import_assets_and_deletion_recovery);

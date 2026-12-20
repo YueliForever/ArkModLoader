@@ -38,7 +38,10 @@
 #include "gameplay_service/gameplay_c_abi_bridge.hpp"
 #include "gameplay_service/gameplay_context.hpp"
 #include "gameplay_service/gameplay_telemetry.hpp"
+#include "gameplay_service/gameplay_timing_service.hpp"
+#include "gameplay_service/timing_c_abi.hpp"
 #include "gameplay_service/timing_port.hpp"
+#include "ark_timing_api.h"
 #include "host/capability_graph.hpp"
 #include "host/module_registry.hpp"
 #include "net_service/net_service.hpp"
@@ -1845,6 +1848,380 @@ void test_gameplay_availability_rechecks_caller_scene_and_provider() {
     bridge.unexport();
 }
 
+void test_a11_playback_plan_fault_injection_and_recovery() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+
+    MainThreadDispatcher disp;
+    disp.bind_current_thread_as_main();
+    OnlineSyncIsolator isolator;
+    isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    isolator.begin_gameplay_session("plan_song");
+
+    MockFmodChannel ch{};
+    MockFmodGroup grp{&ch};
+    FmodAudioService audio(nullptr, &disp, nullptr);
+    audio.bind_isolation(&isolator);
+    audio.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+
+    static int g_plan_fail_dsp = 0;
+    static int g_plan_dsp_calls = 0;
+    static void* g_plan_sys = reinterpret_cast<void*>(0x6600);
+    static void* g_plan_dsps[2] = {reinterpret_cast<void*>(0x6601), reinterpret_cast<void*>(0x6602)};
+    g_plan_fail_dsp = 0;
+    g_plan_dsp_calls = 0;
+    auto fmod_api = make_mock_fmod_api();
+    fmod_api.channel_get_system_object = [](void*, void** s) -> int { *s = g_plan_sys; return 0; };
+    fmod_api.system_create_dsp_by_type = [](void*, int, void** d) -> int {
+        const int n = ++g_plan_dsp_calls;
+        if (g_plan_fail_dsp > 0 && n >= g_plan_fail_dsp) { *d = nullptr; return 1; }
+        *d = g_plan_dsps[(n - 1) % 2];
+        return 0;
+    };
+    fmod_api.dsp_set_parameter_float = [](void*, int, float) -> int { return 0; };
+    fmod_api.channel_add_dsp = [](void*, int, void*) -> int { return 0; };
+    fmod_api.channel_remove_dsp = [](void*, void*) -> int { return 0; };
+    fmod_api.dsp_release = [](void*) -> int { return 0; };
+    audio.bind_api_table(fmod_api);
+
+    std::vector<uint8_t> provider_buf(0x400, 0);
+    const auto b = ark::bindings::ResolvedBindings::baseline();
+    std::vector<uint8_t> slot_vec(b.audio.fmod_channel_record_size, 0);
+    void* ch_p = &ch;
+    void* grp_p = &grp;
+    uint8_t* sb_p = slot_vec.data();
+    uint8_t* se_p = slot_vec.data() + slot_vec.size();
+    std::memcpy(slot_vec.data() + b.audio.fmod_channel_in_record_offset, &ch_p, sizeof(ch_p));
+    std::memcpy(provider_buf.data() + b.audio.fmod_channel_vector_offset, &sb_p, sizeof(sb_p));
+    std::memcpy(provider_buf.data() + b.audio.fmod_channel_vector_offset + sizeof(void*), &se_p, sizeof(se_p));
+    std::memcpy(provider_buf.data() + b.audio.audio_provider_channel_group_offset, &grp_p, sizeof(grp_p));
+    AudioProviderApiTable ap{};
+    ap.get_bgm_position = [](void*, int) { return 5000; };
+    ap.set_bgm_position = [](void*, int, int) {};
+    audio.bind_provider_table(ap, false);
+    audio.set_provider_override(provider_buf.data());
+    ARK_CHECK(audio.set_rate(&grp, 1.0f));
+
+    struct SyntheticScene final : ITimingScenePort {
+        RestartScene cur{10, "plan_song", 2, false, 100};
+        uint64_t rev = 3;
+        int32_t dur = 120000;
+        bool eligible = true;
+        std::string deny;
+        int pause_calls = 0;
+        int pause_rejected_stale = 0;
+        bool allow_seek = true;
+        bool allow_prepare = true;
+        RestartScene entered_chart(void*) const override { return cur; }
+        void interrupt_launch() override { cur.launch_busy = false; }
+        void timeline_changed() override {}
+        uint64_t active_chart_revision() const override { return rev; }
+        int32_t active_chart_duration_ms() const override { return dur; }
+        bool scene_supports_practice() const override { return eligible; }
+        std::string scene_deny_code() const override { return deny; }
+        bool seek_scene(int32_t, bool, bool) override { return allow_seek; }
+        bool prepare_segment_scene(int32_t, int32_t, bool, bool, bool, bool, std::optional<int32_t>) override {
+            return allow_prepare;
+        }
+        bool pause_safe_fallback(uint64_t expected_gen, uint64_t expected_run) override {
+            if ((expected_gen != 0 && expected_gen != cur.generation) ||
+                (expected_run != 0 && expected_run != cur.run_id)) {
+                ++pause_rejected_stale;
+                return false;
+            }
+            ++pause_calls;
+            return true;
+        }
+    } scene_port;
+
+    GameplayTimingService timing(&audio, &isolator, nullptr, &disp);
+    timing.bind_timing_scene(&scene_port);
+    timing.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    int fake_scene = 1;
+    timing.attach_scene(&fake_scene);
+
+    ModManifest m_owner; m_owner.id = "plan.owner"; m_owner.capabilities = ARK_CAP_TIMELINE_CONTROL;
+    ModManifest m_rival; m_rival.id = "plan.rival"; m_rival.capabilities = ARK_CAP_TIMELINE_CONTROL;
+    auto t_owner = issue_owner(m_owner, Backend::Native);
+    auto t_rival = issue_owner(m_rival, Backend::Native);
+
+    auto make_plan = [](float rate, bool scroll, int32_t a, int32_t b_ms, bool pitch = false, bool allow_deg = false) {
+        PlaybackPlanSpec p{};
+        p.rate_op = PlaybackFieldOp::Set;
+        p.rate_value = rate;
+        p.preserve_scroll_op = PlaybackFieldOp::Set;
+        p.preserve_scroll_value = scroll;
+        p.pitch_preserve_op = PlaybackFieldOp::Set;
+        p.pitch_preserve_value = pitch;
+        p.allow_degrade = allow_deg;
+        p.range_op = PlaybackFieldOp::Set;
+        p.range_a_ms = a;
+        p.range_b_ms = b_ms;
+        p.action = PlaybackAction::ApplyOnly;
+        return p;
+    };
+
+    OwnerScope owner_scope(t_owner);
+
+    // 1. Validation failures reject cleanly with zero side effects (not_saved NOT latched yet!)
+    {
+        auto bad = make_plan(9.0f, true, 1000, 5000);
+        const auto r = timing.apply_playback_plan(bad);
+        ARK_CHECK(!r.ok && r.state == PlaybackPlanState::Rejected && r.status_code == ARK_TIMING_ERR_INVALID_ARG);
+        ARK_CHECK(!isolator.is_session_modified());
+
+        auto bad_ab = make_plan(0.75f, true, 5000, 5000);
+        const auto r2 = timing.apply_playback_plan(bad_ab);
+        ARK_CHECK(!r2.ok && r2.status_code == ARK_TIMING_ERR_INVALID_ARG);
+
+        auto stale = make_plan(0.75f, true, 1000, 5000);
+        stale.expected_scene_generation = 999;
+        const auto r3 = timing.apply_playback_plan(stale);
+        ARK_CHECK(!r3.ok && r3.status_code == ARK_TIMING_ERR_STALE_GENERATION);
+    }
+
+    // 2. Establish baseline committed state (0.80x, scroll=true, A=1000, B=8000)
+    {
+        const auto ok_rec = timing.apply_playback_plan(make_plan(0.80f, true, 1000, 8000));
+        ARK_CHECK(ok_rec.ok && ok_rec.state == PlaybackPlanState::Active && ok_rec.terminal);
+        ARK_CHECK(std::fabs(timing.clock_rate() - 0.80f) < 1e-4f && timing.preserve_scroll_speed());
+        ARK_CHECK(timing.note_hide_before_ms() == 1000 && timing.note_hide_after_ms() == 8000);
+        ARK_CHECK(isolator.is_session_modified() && isolator.should_force_result_not_saved("plan_song"));
+    }
+
+    // 3. Fault injection: ControlAcquire, LogicWrite, AudioWrite (partial write -> rollback!), RenderConfirm
+    for (PlaybackFaultStage st : {PlaybackFaultStage::ControlAcquire,
+                                  PlaybackFaultStage::LogicWrite,
+                                  PlaybackFaultStage::AudioWrite,
+                                  PlaybackFaultStage::RenderConfirm}) {
+        timing.set_fault_hook_for_test([st](PlaybackFaultStage s) { return s == st; });
+        const auto r = timing.apply_playback_plan(make_plan(1.25f, false, 2000, 9000));
+        timing.set_fault_hook_for_test({});
+        ARK_CHECK(!r.ok && r.terminal && !r.held_failure);
+        if (st == PlaybackFaultStage::AudioWrite || st == PlaybackFaultStage::RenderConfirm) {
+            ARK_CHECK(r.rolled_back);
+        }
+        // State MUST be completely restored to 0.80x / scroll=true / [1000, 8000]
+        ARK_CHECK(std::fabs(timing.clock_rate() - 0.80f) < 1e-4f);
+        ARK_CHECK(timing.preserve_scroll_speed() == true);
+        ARK_CHECK(timing.note_hide_before_ms() == 1000 && timing.note_hide_after_ms() == 8000);
+        ARK_CHECK(std::fabs(audio.rate_status().requested_rate - 0.80f) < 1e-4f);
+        ARK_CHECK(isolator.should_force_result_not_saved("plan_song")); // Latch stays irreversible!
+    }
+
+    // 4. Pitch DSP fail with allow_degrade=false rolls back vs allow_degrade=true commits Degraded
+    {
+        g_plan_fail_dsp = 1;
+        g_plan_dsp_calls = 0;
+        const auto strict_r = timing.apply_playback_plan(make_plan(1.50f, false, 2000, 9000, true, false));
+        ARK_CHECK(!strict_r.ok && strict_r.rolled_back && !strict_r.held_failure);
+        ARK_CHECK(std::fabs(timing.clock_rate() - 0.80f) < 1e-4f);
+
+        g_plan_fail_dsp = 2;
+        g_plan_dsp_calls = 0;
+        const auto deg_r = timing.apply_playback_plan(make_plan(2.25f, false, 2000, 9000, true, true));
+        ARK_CHECK(deg_r.ok && deg_r.degraded && deg_r.state == PlaybackPlanState::Degraded);
+        ARK_CHECK(deg_r.status_code == ARK_TIMING_DEGRADED && std::fabs(deg_r.applied_rate - 2.00f) < 1e-3f);
+        ARK_CHECK(std::fabs(timing.clock_rate() - 2.00f) < 1e-3f);
+        g_plan_fail_dsp = 0;
+    }
+
+    // 5. Fault injection: CompensationRestore, ReadbackUnreadable, ExternalInterferenceSameValue,
+    //    ChannelRebuildMidWrite -> MUST enter HeldFailure + call targeted pause_safe_fallback!
+    for (PlaybackFaultStage fail_stage : {PlaybackFaultStage::CompensationRestore,
+                                          PlaybackFaultStage::ReadbackUnreadable,
+                                          PlaybackFaultStage::ExternalInterferenceSameValue,
+                                          PlaybackFaultStage::ChannelRebuildMidWrite}) {
+        const int pauses_before = scene_port.pause_calls;
+        timing.set_fault_hook_for_test([fail_stage](PlaybackFaultStage s) {
+            return s == PlaybackFaultStage::RenderConfirm || s == fail_stage;
+        });
+        const auto hf = timing.apply_playback_plan(make_plan(1.10f, true, 1500, 7500));
+        timing.set_fault_hook_for_test({});
+        ARK_CHECK(!hf.ok && hf.held_failure && hf.state == PlaybackPlanState::HeldFailure);
+        ARK_CHECK(hf.status_code == ARK_TIMING_ERR_HELD_FAILURE);
+        ARK_CHECK(scene_port.pause_calls == pauses_before + 1);
+        ARK_CHECK(timing.timeline_status().held_failure);
+
+        // Subsequent plans are rejected while HeldFailure is active
+        const auto blocked = timing.apply_playback_plan(make_plan(1.0f, false, 1000, 5000));
+        ARK_CHECK(!blocked.ok && blocked.state == PlaybackPlanState::HeldFailure);
+
+        // Rival mod MUST NOT clear owner's HeldFailure!
+        {
+            OwnerScope rival_scope(t_rival);
+            const auto rival_rec = timing.recover_playback(true);
+            ARK_CHECK(!rival_rec.ok && rival_rec.status_code == ARK_TIMING_ERR_CONFLICT);
+        }
+        ARK_CHECK(timing.timeline_status().held_failure);
+
+        // Targeted pause_safe_fallback MUST refuse pausing a newer generation/run!
+        ARK_CHECK(!scene_port.pause_safe_fallback(scene_port.cur.generation - 1, scene_port.cur.run_id));
+        ARK_CHECK(scene_port.pause_rejected_stale >= 1);
+
+        // Owner recovers cleanly; not_saved latch remains irreversible!
+        const auto rec = timing.recover_playback(true);
+        ARK_CHECK(rec.ok && !rec.held_failure && !timing.timeline_status().held_failure);
+        ARK_CHECK(isolator.should_force_result_not_saved("plan_song"));
+        ARK_CHECK(audio.set_rate(&grp, 1.0f));
+        ARK_CHECK(timing.apply_playback_plan(make_plan(0.80f, true, 1000, 8000)).ok);
+    }
+
+    timing.detach_scene(&fake_scene);
+    t_owner->revoke();
+    t_rival->revoke();
+}
+
+void test_a11_async_restart_confirmation_races_and_legacy_equivalence() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+
+    MainThreadDispatcher disp;
+    disp.bind_current_thread_as_main();
+    OnlineSyncIsolator isolator;
+    isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    isolator.begin_gameplay_session("restart_song");
+
+    MockFmodChannel ch{};
+    MockFmodGroup grp{&ch};
+    FmodAudioService audio(nullptr, &disp, nullptr);
+    audio.bind_isolation(&isolator);
+    audio.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    audio.bind_api_table(make_mock_fmod_api());
+
+    struct RestartScenePort final : ITimingScenePort {
+        RestartScene cur{20, "restart_song", 2, false, 200};
+        int pause_calls = 0;
+        int seek_calls = 0;
+        int prepare_calls = 0;
+        RestartScene entered_chart(void*) const override { return cur; }
+        void interrupt_launch() override { cur.launch_busy = false; }
+        void timeline_changed() override {}
+        bool seek_scene(int32_t, bool, bool) override { ++seek_calls; return true; }
+        bool prepare_segment_scene(int32_t, int32_t, bool, bool, bool, bool, std::optional<int32_t>) override {
+            ++prepare_calls;
+            return true;
+        }
+        bool pause_safe_fallback(uint64_t g, uint64_t r) override {
+            if ((g != 0 && g != cur.generation) || (r != 0 && r != cur.run_id)) return false;
+            ++pause_calls;
+            return true;
+        }
+    } scene_port;
+
+    struct MockSceneObj {
+        std::vector<uint8_t> scene = std::vector<uint8_t>(0x600, 0);
+        std::vector<uint8_t> model = std::vector<uint8_t>(0x400, 0);
+        std::vector<uint8_t> clock = std::vector<uint8_t>(0x200, 0);
+        MockSceneObj() {
+            const auto b = ark::bindings::ResolvedBindings::baseline();
+            void* m = model.data();
+            void* c = clock.data();
+            std::memcpy(scene.data() + b.gameplay.game_scene_game_model_offset, &m, sizeof(m));
+            std::memcpy(model.data() + b.gameplay.game_timeline_offset, &c, sizeof(c));
+        }
+        void* ptr() { return scene.data(); }
+    };
+
+    static GameplayTimingService* g_rt_timing = nullptr;
+    static int g_relaunch_calls = 0;
+    static int g_seek_calls = 0;
+    g_relaunch_calls = 0;
+    g_seek_calls = 0;
+
+    GameplayTimingService timing(&audio, &isolator, nullptr, &disp);
+    g_rt_timing = &timing;
+    timing.bind_timing_scene(&scene_port);
+    timing.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    timing.set_relaunch_fn_for_test(
+        +[](void*, int32_t) {
+            ++g_relaunch_calls;
+        },
+        +[](void*, int32_t, int32_t) { ++g_seek_calls; });
+
+    ModManifest m_owner; m_owner.id = "restart.owner"; m_owner.capabilities = ARK_CAP_TIMELINE_CONTROL;
+    auto t_owner = issue_owner(m_owner, Backend::Native);
+    OwnerScope scope(t_owner);
+
+    MockSceneObj scene_a, scene_b, scene_c;
+    timing.attach_scene(scene_a.ptr());
+
+    // 1. Restart confirmation waits for next generation + same song/diff + valid clock sample
+    const auto p1 = timing.request_restart(5000, scene_port.cur.generation, 4000);
+    ARK_CHECK(p1.ok && !p1.terminal && p1.state == PlaybackPlanState::Accepted && p1.plan_id != 0);
+    ARK_CHECK(g_relaunch_calls == 1 && g_seek_calls == 1);
+
+    // Duplicate restart while one is in-flight is rejected with CONFLICT
+    const auto dup = timing.request_restart(5000, scene_port.cur.generation, 4000);
+    ARK_CHECK(!dup.ok && dup.status_code == ARK_TIMING_ERR_CONFLICT);
+
+    // Old scene clock sample must NOT confirm restart
+    timing.observe_restart_clock(scene_a.ptr(), true);
+    ARK_CHECK(timing.playback_plan_status(p1.plan_id)->state == PlaybackPlanState::Accepted);
+
+    // Switch to new scene_b with next generation; invalid clock sample (false) must NOT confirm
+    timing.detach_scene(scene_a.ptr());
+    ++scene_port.cur.generation;
+    ++scene_port.cur.run_id;
+    timing.attach_scene(scene_b.ptr());
+    timing.observe_restart_clock(scene_b.ptr(), false);
+    ARK_CHECK(!timing.playback_plan_status(p1.plan_id)->terminal);
+
+    // Valid clock sample on new scene_b confirms restart -> single terminal Active state!
+    timing.observe_restart_clock(scene_b.ptr(), true);
+    const auto p1_done = timing.playback_plan_status(p1.plan_id);
+    ARK_CHECK(p1_done && p1_done->terminal && p1_done->ok && p1_done->state == PlaybackPlanState::Active);
+
+    // Late cancel on already-terminal plan MUST return existing Active receipt without flipping state!
+    const auto late_cancel = timing.cancel_playback_plan(p1.plan_id);
+    ARK_CHECK(late_cancel.terminal && late_cancel.ok && late_cancel.state == PlaybackPlanState::Active);
+
+    // 2. Cancel BEFORE confirmation yields single terminal Cancelled state; subsequent clock sample ignored
+    const auto p2 = timing.request_restart(8000, scene_port.cur.generation, 4000);
+    ARK_CHECK(p2.ok && !p2.terminal);
+    const auto c2 = timing.cancel_playback_plan(p2.plan_id);
+    ARK_CHECK(c2.terminal && !c2.ok && c2.state == PlaybackPlanState::Cancelled);
+    timing.detach_scene(scene_b.ptr());
+    ++scene_port.cur.generation;
+    ++scene_port.cur.run_id;
+    timing.attach_scene(scene_c.ptr());
+    timing.observe_restart_clock(scene_c.ptr(), true);
+    ARK_CHECK(timing.playback_plan_status(p2.plan_id)->state == PlaybackPlanState::Cancelled);
+
+    // 3. Timeout transitions cleanly to TimedOut and pauses ONLY the originating run
+    const int pauses_before = scene_port.pause_calls;
+    const auto p3 = timing.request_restart(9000, scene_port.cur.generation, 25);
+    ARK_CHECK(p3.ok && !p3.terminal);
+    std::this_thread::sleep_for(std::chrono::milliseconds(45));
+    const auto p3_to = timing.playback_plan_status(p3.plan_id);
+    ARK_CHECK(p3_to && p3_to->terminal && !p3_to->ok && p3_to->state == PlaybackPlanState::TimedOut);
+    ARK_CHECK(p3_to->status_code == ARK_TIMING_ERR_TIMED_OUT);
+    ARK_CHECK(scene_port.pause_calls == pauses_before + 1);
+
+    // 4. Structured seek & PrepareSegment action paths
+    TimingSeekRequest sreq{};
+    sreq.target_ms = 12000;
+    sreq.expected_scene_generation = scene_port.cur.generation;
+    sreq.reset_notes = true;
+    const auto srec = timing.seek_structured(sreq);
+    ARK_CHECK(srec.ok && scene_port.seek_calls == 1);
+
+    PlaybackPlanSpec prep{};
+    prep.range_op = PlaybackFieldOp::Set;
+    prep.range_a_ms = 4000;
+    prep.range_b_ms = 16000;
+    prep.preroll_real_ms = 3000;
+    prep.action = PlaybackAction::PrepareSegment;
+    const auto prep_rec = timing.apply_playback_plan(prep);
+    ARK_CHECK(prep_rec.ok && prep_rec.terminal && scene_port.prepare_calls == 1);
+
+    timing.detach_scene(scene_c.ptr());
+    g_rt_timing = nullptr;
+    t_owner->revoke();
+}
+
+ARK_REGISTER_TEST(gameplay_charts, test_a11_playback_plan_fault_injection_and_recovery);
+ARK_REGISTER_TEST(gameplay_charts, test_a11_async_restart_confirmation_races_and_legacy_equivalence);
 ARK_REGISTER_TEST(gameplay_charts, test_gameplay_availability_rechecks_caller_scene_and_provider);
 ARK_REGISTER_TEST(gameplay_charts, test_partial_kernel_ports_and_c_abi_withdrawal);
 ARK_REGISTER_TEST(gameplay_charts, test_selection_and_touch_without_ui_or_persistence);

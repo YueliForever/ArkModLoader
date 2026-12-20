@@ -307,6 +307,267 @@
 ---@field reasons? string[]
 ---@field receipt? ArkResultReceipt Absent for no matching run, eviction or unavailable isolation. Reading never settles or replays a result.
 
+---Independent toggles for judgement settlement, visual burst, and hit SFX suppression.
+---@class ArkJudgementSuppressOptions
+---@field suppress_judge? boolean
+---@field suppress_burst? boolean
+---@field suppress_hit_sfx? boolean
+
+---3D track-space point or vector.
+---@class ArkTrackVec3
+---@field x number
+---@field y number
+---@field z number
+
+---Track lane geometry specification registered on an active track node.
+---@class ArkTrackLaneSpec
+---@field origin ArkTrackVec3
+---@field width number
+---@field tilt_deg? number
+---@field min_z number
+---@field max_z number
+
+---2D track lane mesh triangle vertex (color channels default to 255).
+---@class ArkTrackMeshVertex
+---@field x number
+---@field z number
+---@field r? integer
+---@field g? integer
+---@field b? integer
+---@field a? integer
+
+---3D track mesh triangle vertex (color channels default to 255).
+---@class ArkTrackMesh3DVertex
+---@field x number
+---@field y number
+---@field z number
+---@field r? integer
+---@field g? integer
+---@field b? integer
+---@field a? integer
+
+---Track lane raycast hit.
+---@class ArkTrackHit
+---@field lane integer
+---@field world ArkTrackVec3
+---@field lane_x number
+---@field lane_z number
+---@field distance number
+
+---Track-space touch sample with optional lane intersection.
+---@class ArkTrackTouch
+---@field sequence integer
+---@field touch_id integer
+---@field phase integer
+---@field x number
+---@field y number
+---@field hit? ArkTrackHit
+
+---Active note collision volume.
+---@class ArkNoteHitbox
+---@field plane 'xz'|'xy'
+---@field min_x number
+---@field max_x number
+---@field min_v number
+---@field max_v number
+---@field depth number
+
+---Snapshot of a live note inside the active query window.
+---@class ArkActiveNote
+---@field note_id integer
+---@field handle? integer
+---@field kind string
+---@field timing_group integer
+---@field timing_group_index integer
+---@field start_time_ms integer
+---@field end_time_ms integer
+---@field lane number
+---@field sky_x number
+---@field sky_y number
+---@field end_sky_x number
+---@field end_sky_y number
+---@field world_x number
+---@field world_y number
+---@field world_z number
+---@field arc_color integer
+---@field is_skyline boolean
+---@field judged boolean
+---@field missed boolean
+---@field active boolean
+---@field held boolean
+---@field hitbox_visible boolean
+---@field hitbox? ArkNoteHitbox
+---@field track_lane? string
+---@field hitbox_screen ArkPoint[]
+---@field owner_mod_id? string
+---@field custom_type? string
+
+---@class ArkAffSourceRange
+---@field source_line? integer
+---@field source_start? integer
+---@field source_end? integer
+
+---@class ArkAffHeaderEntry
+---@field key string
+---@field value string
+---@field source_line? integer
+---@field source_start? integer
+---@field source_end? integer
+
+---@class ArkAffTimingGroup
+---@field id integer
+---@field attributes string
+---@field source_line? integer
+---@field source_start? integer
+---@field source_end? integer
+
+---@class ArkAffEvent
+---@field type 'timing'|'tap'|'hold'|'arc'|'camera'|'scenecontrol'|'custom'
+---@field timing_group? integer
+---@field time_ms integer
+---@field end_time_ms? integer
+---@field bpm? number
+---@field beats? number
+---@field lane? number
+---@field x1? number
+---@field x2? number
+---@field y1? number
+---@field y2? number
+---@field easing? string
+---@field color? integer
+---@field fx? string
+---@field arctype? string
+---@field source_arctype? string
+---@field is_skyline? boolean
+---@field arctaps? integer[]
+---@field tx? number
+---@field ty? number
+---@field tz? number
+---@field rx? number
+---@field ry? number
+---@field rz? number
+---@field duration_ms? integer
+---@field sc_type? string
+---@field params? string[]
+---@field keyword? string
+---@field raw? string
+---@field args? string[]
+---@field source_line? integer
+---@field source_start? integer
+---@field source_end? integer
+
+---Parsed live AFF chart document snapshot.
+---@class ArkAffDocument
+---@field audio_offset integer
+---@field density_factor? number
+---@field headers table<string, string>
+---@field source_headers ArkAffHeaderEntry[]
+---@field timing_groups ArkAffTimingGroup[]
+---@field events ArkAffEvent[]
+---@field revision? integer
+---@field source_audio_offset? ArkAffSourceRange
+---@field source_density_factor? ArkAffSourceRange
+
+---Optional revision and timestamp preservation guards for live chart edits.
+---@class ArkChartEditOptions
+---@field preserve_time_ms? integer
+---@field expected_revision? integer
+---@field root? ArkNode
+
+---Single atomic mutation entry for ark.game.edit_chart.
+---@class ArkChartMutationOp
+---@field op 'add'|'update'|'remove'|'set_header'|'replace_all'
+---@field index? integer
+---@field event? ArkAffEvent
+---@field key? string
+---@field value? string
+---@field aff? string
+
+---@alias ArkPlaybackPlanState 'none'|'rejected'|'accepted'|'applying'|'active'|'degraded'|'failed'|'cancelled'|'timed_out'|'unconfirmed'|'held_failure'
+
+---@alias ArkPlaybackAction 'apply'|'seek'|'prepare_segment'|'restart'
+
+---Paired A-B chart millisecond bounds (strictly a_ms < b_ms when both bounded).
+---@class ArkPlaybackRangeSpec
+---@field a_ms? integer
+---@field b_ms? integer
+
+---Unified single-commit recoverable playback plan specification (experimental, ADR-003).
+---@class ArkPlaybackPlanSpec
+---@field action? ArkPlaybackAction
+---@field rate? number|'clear'
+---@field preserve_scroll? boolean|'clear'
+---@field pitch_preserve? boolean|'clear'
+---@field range? ArkPlaybackRangeSpec|'clear'
+---@field target_ms? integer
+---@field preroll_real_ms? integer
+---@field timeout_ms? integer
+---@field expected_scene_generation? integer
+---@field expected_run_id? integer
+---@field expected_chart_revision? integer
+---@field expected_source_generation? integer
+---@field allow_degrade? boolean
+---@field pause_after? boolean
+---@field keep_combo? boolean
+---@field suppress_until_start? boolean
+---@field freeze_enwiden? boolean
+---@field with_audio? boolean
+
+---Terminal or pending receipt for a unified playback plan or restart request.
+---@class ArkPlaybackPlanReceipt
+---@field plan_id integer
+---@field request_id integer
+---@field state ArkPlaybackPlanState
+---@field status_code integer
+---@field settled_ms integer
+---@field scene_generation integer
+---@field run_id integer
+---@field chart_revision integer
+---@field source_generation integer
+---@field write_version integer
+---@field requested_rate number
+---@field applied_rate number
+---@field measured_rate? number
+---@field ok boolean
+---@field terminal boolean
+---@field degraded boolean
+---@field rolled_back boolean
+---@field held_failure boolean
+---@field not_saved_latched boolean
+---@field error_code string
+---@field diagnostic_code string
+
+---@class ArkRestartOptions
+---@field expected_scene_generation? integer
+---@field timeout_ms? integer
+
+---Read-only snapshot of timeline state, A/B bounds, generations, write version, control ownership, and held_failure status.
+---@class ArkTimelineStatus
+---@field active boolean
+---@field clock_hooked boolean
+---@field scroll_speed_hooked boolean
+---@field clock_rate number
+---@field preserve_scroll_speed boolean
+---@field chart_time_ms integer
+---@field has_range_a boolean
+---@field has_range_b boolean
+---@field range_a_ms? integer
+---@field range_b_ms? integer
+---@field relaunching boolean
+---@field restart_pending boolean
+---@field held_failure boolean
+---@field held_failure_reason string
+---@field control_busy boolean
+---@field control_owned_by_caller boolean
+---@field control_lease_id integer
+---@field scene_generation integer
+---@field run_id integer
+---@field chart_revision integer
+---@field source_generation integer
+---@field write_version integer
+---@field active_plan_id integer
+---@field active_plan_state ArkPlaybackPlanState
+
 ---Empty table when unavailable. Revision describes the list, independent of asset and parsed chart epochs.
 ---@class ArkLiveCatalog
 ---@field hooks_installed? boolean
@@ -404,16 +665,76 @@
 ---@field valid boolean
 ---@field root? ArkNode
 
----Requested and applied multipliers can differ. Check fallback_active and diagnostic_code.
+---Requested, applied, and measured multipliers stay distinct. Check has_applied_rate, fallback_active, interrupted, and diagnostic_code.
 ---@class ArkAudioRate
 ---@field requested_rate number
 ---@field applied_rate number
+---@field has_applied_rate boolean
+---@field measured_rate? number
 ---@field source_rate number
 ---@field source_override boolean
 ---@field pitch_dsp_stages integer
 ---@field pitch_preserve boolean
 ---@field fallback_active boolean
+---@field channel_resolved boolean
+---@field interrupted boolean
+---@field source_generation integer
+---@field write_version integer
 ---@field diagnostic_code string
+
+---Logical audio source scope.
+---@alias ArkAudioScope 'unknown'|'menu_bgm'|'gameplay_song'|'preview'|'ui_sfx'
+
+---Read-only snapshot of active audio backend readiness, source generation, scope, playback position/length, and control ownership.
+---@class ArkAudioStatus
+---@field scope ArkAudioScope
+---@field source_generation integer
+---@field monotonic_ms integer
+---@field position_ms integer
+---@field length_ms integer
+---@field active_bgm_channel integer
+---@field mixer_resume_swallowed integer
+---@field backend_ready boolean
+---@field provider_ready boolean
+---@field channel_resolved boolean
+---@field interrupted boolean
+---@field playing boolean
+---@field paused boolean
+---@field bgm_control_busy boolean
+---@field bgm_control_owned boolean
+---@field song_control_busy boolean
+---@field song_control_owned boolean
+
+---@alias ArkAudioStateEventKind 'none'|'source_changed'|'channel_rebuilt'|'interrupted'|'recovered'|'rate_changed'|'degraded'|'control_changed'
+
+---Main-thread deduplicated audio state notification delivered outside internal locks.
+---@class ArkAudioStateEvent
+---@field kind ArkAudioStateEventKind
+---@field sequence integer
+---@field source_generation integer
+---@field monotonic_ms integer
+---@field scope ArkAudioScope
+---@field applied_rate number
+---@field measured_rate? number
+---@field interrupted boolean
+---@field fallback_active boolean
+---@field channel_resolved boolean
+---@field diagnostic_code string
+
+---Main-thread audio state change listener. Safe to unsubscribe inside the callback.
+---@alias ArkAudioStateCallback fun(event: ArkAudioStateEvent)
+
+---@alias ArkWaveformState 'unknown'|'queued'|'decoding'|'succeeded'|'failed'|'cancelled'|'timed_out'
+
+---Current lifecycle status for a bounded async waveform extraction request.
+---@class ArkWaveformStatus
+---@field request_id integer
+---@field state ArkWaveformState
+---@field duration_ms integer
+---@field ok boolean
+---@field cache_hit boolean
+---@field terminal boolean
+---@field error string
 
 ---Supply a logical song ID or a resolvable path. Difficulty defaults to -1.
 ---@class ArkWaveSource
@@ -912,6 +1233,35 @@ function ark.audio.release_bgm_control() end
 ---[stability=stable, tier=standard, thread=main_gl, since=3.2]
 ---@return boolean
 function ark.audio.stop_all_bgm() end
+
+---Read-only audio backend, scope, source generation, position/length, interruption, and control ownership snapshot (experimental, ADR-003)
+---[stability=experimental, tier=standard, thread=main_gl, since=1.1]
+---@return ArkAudioStatus
+function ark.audio.get_status() end
+
+---Cancel an in-flight waveform extraction owned by this mod (experimental, ADR-003)
+---[stability=experimental, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_AUDIO_CONTROL]
+---@param request_id integer
+---@return boolean
+function ark.audio.cancel_waveform(request_id) end
+
+---Query the lifecycle status of a waveform extraction request owned by this mod (experimental, ADR-003)
+---[stability=experimental, tier=standard, thread=main_gl, since=1.1]
+---@param request_id integer
+---@return ArkWaveformStatus?
+function ark.audio.get_waveform_status(request_id) end
+
+---Subscribe to main-thread deduplicated audio state changes (source/channel/interrupt/recovery/rate/degrade). Returns non-zero token or 0 on failure (experimental, ADR-003)
+---[stability=experimental, tier=standard, thread=main_gl, since=1.1]
+---@param callback ArkAudioStateCallback
+---@return integer
+function ark.audio.on_state_changed(callback) end
+
+---Unsubscribe a previously registered audio state listener; safe inside the callback (experimental, ADR-003)
+---[stability=experimental, tier=standard, thread=main_gl, since=1.1]
+---@param token integer
+---@return boolean
+function ark.audio.off_state_changed(token) end
 
 ---Song/pack catalog lookup and hot registration (since 0.1)
 ---@class ark.catalog
@@ -1461,38 +1811,35 @@ function ark.fx.cancel_node(...) end
 ark.game = {}
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.is_active(...) end
+---@return boolean
+function ark.game.is_active() end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.get_time_ms(...) end
+---@return integer
+function ark.game.get_time_ms() end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.get_hp(...) end
+---@return number
+function ark.game.get_hp() end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
 ---@return ArkGameState
 function ark.game.get_state() end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.set_hp(...) end
+---@param hp number
+---@return boolean
+function ark.game.set_hp(hp) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.add_hp(...) end
+---@param delta number
+---@return boolean
+function ark.game.add_hp(delta) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.end_game(...) end
+---@param track_lost boolean
+---@return boolean
+function ark.game.end_game(track_lost) end
 
 ---Cannot release already latched run protection.
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
@@ -1512,74 +1859,85 @@ function ark.game.get_not_saved_state(run_id) end
 function ark.game.get_ui_layer() end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.get_hp_bar(...) end
+---@return integer
+function ark.game.get_hp_bar() end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.get_track_layer(...) end
+---@return integer
+function ark.game.get_track_layer() end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.get_track_camera_mask(...) end
+---@return integer
+function ark.game.get_track_camera_mask() end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.register_track_lane(...) end
+---@param track ArkNode
+---@param id string
+---@param spec ArkTrackLaneSpec
+---@return integer
+function ark.game.register_track_lane(track, id, spec) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.unregister_track_lane(...) end
+---@param lane integer
+---@return boolean
+function ark.game.unregister_track_lane(lane) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.set_track_lane_mesh(...) end
+---@param lane integer
+---@param vertices ArkTrackMeshVertex[]
+---@return boolean
+function ark.game.set_track_lane_mesh(lane, vertices) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.register_mesh_3d(...) end
+---@param track ArkNode
+---@param id string
+---@return integer
+function ark.game.register_mesh_3d(track, id) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.set_mesh_3d(...) end
+---@param mesh integer
+---@param vertices ArkTrackMesh3DVertex[]
+---@return boolean
+function ark.game.set_mesh_3d(mesh, vertices) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.unregister_mesh_3d(...) end
+---@param mesh integer
+---@return boolean
+function ark.game.unregister_mesh_3d(mesh) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.pick_track_lane(...) end
+---@param x number
+---@param y number
+---@return ArkTrackHit?
+function ark.game.pick_track_lane(x, y) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.get_track_lane_quad(...) end
+---@param lane integer
+---@return ArkTrackVec3[]?
+function ark.game.get_track_lane_quad(lane) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.read_track_touches(...) end
+---@param after? integer
+---@return ArkTrackTouch[]
+function ark.game.read_track_touches(after) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.project_world_to_screen(...) end
+---@param x number
+---@param y number
+---@param z number
+---@return number
+---@return number
+---@return boolean
+---@return number
+function ark.game.project_world_to_screen(x, y, z) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.get_active_notes(...) end
+---@param past_ms? integer
+---@param future_ms? integer
+---@param include_judged? boolean
+---@param include_screen_hitbox? boolean
+---@return ArkActiveNote[]
+function ark.game.get_active_notes(past_ms, future_ms, include_judged, include_screen_hitbox) end
 
 ---Nil for an absent scene or mismatched root.
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
@@ -1588,48 +1946,54 @@ function ark.game.get_active_notes(...) end
 function ark.game.get_scene(root) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.draw_hitboxes(...) end
+---@param draw_node ArkNode
+---@param past_ms? integer
+---@param future_ms? integer
+---@param line_width? number
+---@param include_sky? boolean
+---@return integer
+function ark.game.draw_hitboxes(draw_node, past_ms, future_ms, line_width, include_sky) end
+
+---Bidirectional GameScene seek in chart ms. reset_notes defaults to true; reset_score defaults to false.
+---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
+---@param target_ms integer
+---@param reset_notes? boolean
+---@param reset_score? boolean
+---@return boolean
+function ark.game.seek(target_ms, reset_notes, reset_score) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.seek(...) end
+---Defaults frozen_ms=-1.
+---@param frozen boolean
+---@param frozen_ms? integer
+---@return boolean
+function ark.game.set_time_frozen(frozen, frozen_ms) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.set_time_frozen(...) end
+---@return boolean
+function ark.game.is_time_frozen() end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.is_time_frozen(...) end
+---@param suppressed boolean
+---@return boolean
+function ark.game.set_finish_suppressed(suppressed) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.set_finish_suppressed(...) end
+---@return boolean
+function ark.game.is_finish_suppressed() end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.is_finish_suppressed(...) end
-
----[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.set_blank_sandbox(...) end
+---@param enabled boolean
+---@return boolean
+function ark.game.set_blank_sandbox(enabled) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
 ---@return boolean
 function ark.game.is_blank_sandbox() end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.exit_sandbox(...) end
+---@return boolean
+function ark.game.exit_sandbox() end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
 ---@param options? ArkSandboxOptions
@@ -1638,89 +2002,115 @@ function ark.game.exit_sandbox(...) end
 function ark.game.spawn_sandbox(options) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.has_pending_sandbox(...) end
+---@return boolean
+function ark.game.has_pending_sandbox() end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.set_side(...) end
+---@param side integer
+---@param track_texture? string
+---@param background_texture? string
+---@param root? ArkNode
+---@return boolean
+function ark.game.set_side(side, track_texture, background_texture, root) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.set_background(...) end
+---@param texture_path string
+---@param root? ArkNode
+---@return boolean
+function ark.game.set_background(texture_path, root) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.set_metadata(...) end
+---@param title? string
+---@param artist? string
+---@param difficulty_text? string
+---@param jacket_path? string
+---@param root? ArkNode
+---@return boolean
+function ark.game.set_metadata(title, artist, difficulty_text, jacket_path, root) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.get_chart_revision(...) end
+---@param root? ArkNode
+---@return integer
+function ark.game.get_chart_revision(root) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.get_chart_aff(...) end
+---@param root? ArkNode
+---@return string?
+function ark.game.get_chart_aff(root) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.get_chart_doc(...) end
+---@param root? ArkNode
+---@return ArkAffDocument?
+function ark.game.get_chart_doc(root) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.apply_chart_aff(...) end
+---@param aff_text string
+---@param opts? ArkChartEditOptions
+---@return boolean
+---@return integer|string
+function ark.game.apply_chart_aff(aff_text, opts) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.edit_chart(...) end
+---@param ops ArkChartMutationOp[]
+---@param opts? ArkChartEditOptions
+---@return boolean
+---@return integer|string
+function ark.game.edit_chart(ops, opts) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.add_note(...) end
+---@param event ArkAffEvent
+---@param opts? ArkChartEditOptions
+---@return boolean
+---@return integer|string
+function ark.game.add_note(event, opts) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.update_note(...) end
+---@param index integer
+---@param event ArkAffEvent
+---@param opts? ArkChartEditOptions
+---@return boolean
+---@return integer|string
+function ark.game.update_note(index, event, opts) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.remove_note(...) end
+---@param index integer
+---@param opts? ArkChartEditOptions
+---@return boolean
+---@return integer|string
+function ark.game.remove_note(index, opts) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.get_scroll_speed(...) end
+---@param root? ArkNode
+---@return number?
+---@return number?
+---@return number?
+---@return number?
+function ark.game.get_scroll_speed(root) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.get_track_depth_at(...) end
+---@param time_ms integer
+---@param timing_group integer
+---@param reference_ms integer
+---@return number?
+function ark.game.get_track_depth_at(time_ms, timing_group, reference_ms) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.set_scroll_speed(...) end
+---@param speed number
+---@param opts? ArkChartEditOptions
+---@return boolean
+---@return integer|string
+function ark.game.set_scroll_speed(speed, opts) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.set_bpm_base(...) end
+---@param bpm? number
+---@param opts? ArkChartEditOptions
+---@return boolean
+---@return integer|string
+function ark.game.set_bpm_base(bpm, opts) end
 
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
----@param ... any
----@return any
-function ark.game.has_hot_rebuild(...) end
+---@return boolean
+function ark.game.has_hot_rebuild() end
 
 ---Timing availability only. Does not acquire control.
 ---[stability=stable, tier=offline, thread=main_gl, since=0.1, cap=ARK_CAP_TIMELINE_CONTROL]
@@ -1814,7 +2204,7 @@ function ark.game.quit_to_song_select() end
 ---Independently suppress judgement settlement, visual feedback, and hit sounds in an offline session
 ---[stability=stable, tier=offline, thread=main_gl, since=2.2, cap=ARK_CAP_TIMELINE_CONTROL]
 ---@param enabled boolean
----@param opts? table
+---@param opts? ArkJudgementSuppressOptions
 ---@return boolean
 function ark.game.set_judgement_suppressed(enabled, opts) end
 
@@ -1862,6 +2252,42 @@ function ark.game.preview_seek(req, preview_id) end
 ---@param restore_ms? integer
 ---@return ArkPreviewResult
 function ark.game.cancel_preview(restore_ms) end
+
+---Submit a unified single-commit recoverable playback plan with pre-write protection and reverse compensation on partial failure (experimental, ADR-003)
+---[stability=experimental, tier=offline, thread=main_gl, since=1.1, cap=ARK_CAP_TIMELINE_CONTROL]
+---@param plan ArkPlaybackPlanSpec
+---@return ArkPlaybackPlanReceipt
+function ark.game.apply_playback(plan) end
+
+---Query the current or named playback plan receipt without mutating state (experimental, ADR-003)
+---[stability=experimental, tier=standard, thread=main_gl, since=1.1]
+---@param plan_id? integer
+---@return ArkPlaybackPlanReceipt?
+function ark.game.get_playback_status(plan_id) end
+
+---Cancel an in-flight asynchronous playback plan; returns existing terminal receipt if already settled (experimental, ADR-003)
+---[stability=experimental, tier=offline, thread=main_gl, since=1.1, cap=ARK_CAP_TIMELINE_CONTROL]
+---@param plan_id? integer
+---@return ArkPlaybackPlanReceipt
+function ark.game.cancel_playback(plan_id) end
+
+---Explicitly recover from held_failure and optionally clear active timeline controls owned by this mod (experimental, ADR-003)
+---[stability=experimental, tier=offline, thread=main_gl, since=1.1, cap=ARK_CAP_TIMELINE_CONTROL]
+---@param force_clear? boolean
+---@return ArkPlaybackPlanReceipt
+function ark.game.recover_playback(force_clear) end
+
+---Request an asynchronously confirmed GameScene restart awaiting next generation plus valid clock and audio evidence (experimental, ADR-003)
+---[stability=experimental, tier=offline, thread=main_gl, since=1.1, cap=ARK_CAP_TIMELINE_CONTROL]
+---@param start_ms integer
+---@param opts? ArkRestartOptions
+---@return ArkPlaybackPlanReceipt
+function ark.game.request_restart(start_ms, opts) end
+
+---Read-only timeline status snapshot including A/B bounds, generations, write version, control lease, and held_failure state (experimental, ADR-003)
+---[stability=experimental, tier=standard, thread=main_gl, since=1.1]
+---@return ArkTimelineStatus
+function ark.game.get_timeline_status() end
 
 ---Dynamic GLSL shaders, screen FX, 3D quads, video, and presentation masks (since 0.5)
 ---@class ark.gfx

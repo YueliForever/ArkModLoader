@@ -4,6 +4,8 @@
 #include <vector>
 
 #include "ark/core/native_hook_registry.hpp"
+#include "ark/core/vfs.hpp"
+#include "audio_service/audio_c_abi.hpp"
 #include "audio_service/fmod_audio_service.hpp"
 #include "generated/audio_deps.generated.hpp"
 #include "host/scene_events.hpp"
@@ -26,6 +28,32 @@ public:
         if (ctx.summary) ctx.summary->set_health("fmod", fmod_ok_);
         ctx.publish->provide_service(fmod_audio_.get());
         ctx.publish->provide_port<IAudioPort>(fmod_audio_.get());
+        if (deps().mod_bus_facet) {
+            AudioCAbiBridgeConfig c_cfg{};
+            c_cfg.audio = fmod_audio_.get();
+            c_cfg.isolation = deps().sandbox_isolation;
+            auto* mod_bus_facet = deps().mod_bus_facet;
+            c_cfg.authenticate_context = [mod_bus_facet](const ArkModContext* mod_ctx) {
+                return mod_bus_facet ? mod_bus_facet->authenticate_context(mod_ctx) : core::OwnerToken{};
+            };
+            if (vfs) {
+                c_cfg.vfs_resolver = [vfs](std::string_view p) -> std::optional<std::string> {
+                    if (auto r = vfs->resolve(p); r && !r->is_virtual_alias) return r->host_path;
+                    return std::nullopt;
+                };
+            }
+            if (auto* mt = ctx.main_thread) {
+                c_cfg.is_main_thread = [mt]() { return !mt->has_main_thread() || mt->is_main_thread(); };
+            }
+            c_abi_ = std::make_unique<AudioCAbiBridge>(std::move(c_cfg));
+            if (!c_abi_->export_to_mod_bus(deps().mod_bus_facet->mod_bus())) {
+                if (ctx.logger) {
+                    ctx.logger->log(ARK_LOG_WARN, "AudioModule",
+                                    "Failed to export ArkAudioAPI v1.0 to ModBus; rolling back audio C-ABI bridge");
+                }
+                c_abi_.reset();
+            }
+        }
         if (ctx.events) {
             subs_.subscribe<InputFocusEvent>(*ctx.events, [this](const InputFocusEvent& ev) {
                 if (ev.window >= 0) fmod_audio_->set_interrupted(ev.window == 0);
@@ -87,6 +115,10 @@ public:
     }
 
     void shutdown() override {
+        if (c_abi_) {
+            c_abi_->unexport();
+            c_abi_.reset();
+        }
         if (auto* rs = deps().runtime_services_registry) rs->withdraw(fmod_audio_.get());
         subs_.clear();
         if (fmod_audio_) fmod_audio_->uninstall_provider_hooks();
@@ -107,6 +139,7 @@ public:
 private:
     EventSubscriptionScope subs_;
     std::unique_ptr<FmodAudioService> fmod_audio_;
+    std::unique_ptr<AudioCAbiBridge> c_abi_;
     bool fmod_ok_ = false;
 };
 

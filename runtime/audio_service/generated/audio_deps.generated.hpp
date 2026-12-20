@@ -17,6 +17,7 @@ struct AudioDeps {
     ISandboxIsolationPort* sandbox_isolation = nullptr;
     core::IHookFacet* hook_facet = nullptr;
     core::IVfsFacet* vfs_facet = nullptr;
+    core::IModBusFacet* mod_bus_facet = nullptr;
 };
 
 class AudioModuleBase : public ManifestRuntimeModule {
@@ -31,6 +32,7 @@ public:
         deps_.sandbox_isolation = services.get<ISandboxIsolationPort>();
         deps_.hook_facet = facets.hook;
         deps_.vfs_facet = facets.vfs;
+        deps_.mod_bus_facet = facets.mod_bus;
     }
 
 protected:

@@ -222,7 +222,10 @@ bool GameplayTimingService::install(const core::IBinaryImage& image, core::Nativ
 
 void GameplayTimingService::uninstall() {
     if (controller_) reset_controls();
-    if (restart_pending()) restart_.finish(RequestPhase::Unconfirmed, "shutdown");
+    if (restart_pending()) {
+        restart_.finish(RequestPhase::Unconfirmed, "shutdown");
+        on_restart_request_terminal(RequestPhase::Unconfirmed, "shutdown");
+    }
     restart_ = {};
     timing_scene_ = nullptr;
     if (registry_) {
@@ -244,7 +247,10 @@ void GameplayTimingService::uninstall() {
 void GameplayTimingService::set_sandbox_mode(ArkSandboxMode mode) {
     sandbox_mode_.store(mode, std::memory_order_release);
     if (mode != ARK_SANDBOX_OFFLINE) {
-        if (restart_pending()) restart_.finish(RequestPhase::Unconfirmed, "offline_revoked");
+        if (restart_pending()) {
+            restart_.finish(RequestPhase::Unconfirmed, "offline_revoked");
+            on_restart_request_terminal(RequestPhase::Unconfirmed, "offline_revoked");
+        }
         reset_controls();
     }
 }
@@ -253,7 +259,13 @@ void GameplayTimingService::bind_run(void* scene, uint64_t run) {
     if (!scene || !run) return;
     if (active_scene_.load() != scene) attach_scene(scene);
     const auto prior = run_id_.exchange(run);
-    if (prior && prior != run) reset_controls();
+    if (prior && prior != run) {
+        reset_controls();
+    }
+    {
+        std::lock_guard lock(mutex_);
+        clear_held_failure_if_stale_locked(current_scene_generation(), run);
+    }
     if (prior != run) sync_.reset();
 }
 
@@ -262,6 +274,13 @@ void GameplayTimingService::attach_scene(void* scene) {
     if (previous == scene) return;
     if (previous && controller_) reset_controls();
     run_id_ = 0;
+    {
+        std::lock_guard lock(mutex_);
+        held_failure_ = false;
+        held_failure_reason_.clear();
+        held_failure_scene_gen_ = 0;
+        held_failure_run_id_ = 0;
+    }
     set_previewing_notes(false);
     if (scene && scene != relaunching_scene_.load(std::memory_order_acquire)) {
         relaunching_scene_.store(nullptr, std::memory_order_release);
@@ -270,19 +289,53 @@ void GameplayTimingService::attach_scene(void* scene) {
     if (scene && (clock_rate() != 1.0f || note_hide_before_ms() != INT32_MIN ||
                   note_hide_after_ms() != INT32_MAX || preserve_scroll_speed()) &&
         !require_offline_and_latch("timeline_control")) reset_controls();
-    if (audio_ && clock_rate() != 1.0f) audio_->set_desired_song_rate(clock_rate());
+    if (audio_ && clock_rate() != 1.0f) {
+        bool allow_sync = false;
+        {
+            std::lock_guard lock(mutex_);
+            allow_sync = !audio_->song_busy(controller_) &&
+                         (owns_song_ || (!controller_ && timing_wrote_audio_rate_));
+        }
+        if (allow_sync) {
+            audio_->set_desired_song_rate(clock_rate());
+            std::lock_guard lock(mutex_);
+            last_timing_audio_source_gen_ = audio_->source_generation();
+            last_timing_audio_write_version_ = audio_->rate_write_version();
+        }
+    }
 }
 
 void GameplayTimingService::detach_scene(void* scene) {
     if (!scene || !active_scene_.compare_exchange_strong(scene, nullptr)) return;
-    const bool owned = static_cast<bool>(controller_);
-    if (owned) reset_controls();
+    const bool relaunching_now = is_relaunching();
+    bool owned = false;
+    bool restore_unowned_audio = false;
+    uint64_t expected_src_gen = 0;
+    uint64_t expected_audio_ver = 0;
+    {
+        std::lock_guard lock(mutex_);
+        owned = static_cast<bool>(controller_);
+        if (!owned && !relaunching_now && timing_wrote_audio_rate_) {
+            restore_unowned_audio = true;
+            expected_src_gen = last_timing_audio_source_gen_;
+            expected_audio_ver = last_timing_audio_write_version_;
+            timing_wrote_audio_rate_ = false;
+        }
+        if (!relaunching_now) {
+            held_failure_ = false;
+            held_failure_reason_.clear();
+            held_failure_scene_gen_ = 0;
+            held_failure_run_id_ = 0;
+        }
+    }
+    if (owned && !relaunching_now) reset_controls();
     run_id_ = 0;
     set_previewing_notes(false);
     reset_clock_history(true);
     chart_time_ms_.store(-3000, std::memory_order_release);
-    if (audio_ && !owned && !is_relaunching()) {
-        audio_->set_desired_song_rate(1.0f);
+    if (restore_unowned_audio && audio_ && !audio_->song_busy(nullptr)) {
+        (void)audio_->restore_song_rate_if_matching(
+            nullptr, expected_src_gen, expected_audio_ver, 1.0f, audio_->is_pitch_preserve(), false);
     }
 }
 
@@ -309,7 +362,10 @@ void GameplayTimingService::handle_relaunch_pre(void* scene, int32_t /*restart*/
     // always forward it, even when no request capacity remains.
     auto origin = timing_scene_ ? timing_scene_->entered_chart(scene) : RestartScene{};
     const bool ambiguous = restart_pending() || origin.launch_busy;
-    if (restart_pending()) restart_.finish(RequestPhase::Unconfirmed, "native_restart");
+    if (restart_pending()) {
+        restart_.finish(RequestPhase::Unconfirmed, "native_restart");
+        on_restart_request_terminal(RequestPhase::Unconfirmed, "native_restart");
+    }
     if (timing_scene_) timing_scene_->interrupt_launch();
     core::OwnerScope host({});
     origin_ = std::move(origin);
@@ -317,7 +373,9 @@ void GameplayTimingService::handle_relaunch_pre(void* scene, int32_t /*restart*/
     if (restart_ && restart_.commit()) {
         restart_.await_confirmation();
         if (ambiguous || !origin_.generation || origin_.song_id.empty() || origin_.difficulty < 0) {
-            restart_.finish(RequestPhase::Unconfirmed, ambiguous ? "ambiguous_source" : "missing_origin");
+            const char* why = ambiguous ? "ambiguous_source" : "missing_origin";
+            restart_.finish(RequestPhase::Unconfirmed, why);
+            on_restart_request_terminal(RequestPhase::Unconfirmed, why);
         }
     }
     begin_relaunch_guard(scene);
@@ -330,11 +388,15 @@ void GameplayTimingService::observe_restart_clock(void* scene, bool valid) {
     if (current.generation <= origin_.generation || (origin_.run_id && (!current.run_id || current.run_id == origin_.run_id))) return;
     if (current.generation != origin_.generation + 1 || current.launch_busy) {
         restart_.finish(RequestPhase::Unconfirmed, "generation_mismatch");
+        on_restart_request_terminal(RequestPhase::Unconfirmed, "generation_mismatch");
     } else if (!current.song_id.empty() && current.difficulty >= 0) {
         if (current.song_id == origin_.song_id && current.difficulty == origin_.difficulty) {
+            const RestartScene confirmed = current;
             restart_.finish(RequestPhase::Succeeded, {}, std::move(current));
+            on_restart_request_terminal(RequestPhase::Succeeded, {}, &confirmed);
         } else {
             restart_.finish(RequestPhase::Unconfirmed, "chart_mismatch");
+            on_restart_request_terminal(RequestPhase::Unconfirmed, "chart_mismatch");
         }
     }
 }
@@ -425,6 +487,14 @@ void GameplayTimingService::reset_controls() {
         std::lock_guard lock(mutex_);
         if (owns_song_) release = controller_;
         owns_song_ = false;
+        active_lease_id_ = 0;
+        timing_wrote_audio_rate_ = false;
+        last_timing_audio_source_gen_ = 0;
+        last_timing_audio_write_version_ = 0;
+        held_failure_ = false;
+        held_failure_reason_.clear();
+        held_failure_scene_gen_ = 0;
+        held_failure_run_id_ = 0;
         sync_.reset(TimingPolicy{});
         last_real_ms_.store(0, std::memory_order_relaxed);
         seek_remainder_ = 0.0;
@@ -432,6 +502,7 @@ void GameplayTimingService::reset_controls() {
         preserve_scroll_speed_.store(false, std::memory_order_release);
         note_hide_before_ms_.store(INT32_MIN, std::memory_order_release);
         note_hide_after_ms_.store(INT32_MAX, std::memory_order_release);
+        write_version_.fetch_add(1, std::memory_order_acq_rel);
         set_previewing_notes(false);
         relaunching_scene_.store(nullptr, std::memory_order_release);
         controller_.reset();
@@ -463,7 +534,7 @@ int64_t GameplayTimingService::monotonic_ms() {
 }
 
 void* GameplayTimingService::active_game_model() const {
-    if (!registry_) return nullptr;
+    if (!registry_ && !native_seek_) return nullptr;
     void* scene = active_scene_.load(std::memory_order_acquire);
     if (!scene) return nullptr;
     return bindings::GameSceneView(scene, bindings_.get()).game_model().raw();
@@ -509,7 +580,7 @@ int32_t GameplayTimingService::compute_seek_delta(int32_t current_time_ms,
 }
 
 bool GameplayTimingService::seek_to(int32_t target_ms, bool with_audio) {
-    if (!dispatcher_->is_main_thread() || !registry_) return false;
+    if (!dispatcher_->is_main_thread() || (!registry_ && !native_seek_)) return false;
     void* gm = active_game_model();
     void* clk = active_chart_clock();
     if (!gm || !clk || !native_seek_ || !reserve_control("timeline_seek", with_audio)) return false;
@@ -558,7 +629,7 @@ bool GameplayTimingService::initialize_music_origin() {
 }
 
 bool GameplayTimingService::restart_at(int32_t start_ms) {
-    if (!dispatcher_->is_main_thread() || !registry_ || restart_pending()) return false;
+    if (!dispatcher_->is_main_thread() || (!registry_ && !relaunch_) || restart_pending()) return false;
     void* scene = active_scene_.load(std::memory_order_acquire);
     if (!scene || !relaunch_ || is_relaunching() || sandbox_mode_.load() != ARK_SANDBOX_OFFLINE) return false;
     auto origin = timing_scene_ ? timing_scene_->entered_chart(scene) : RestartScene{};
@@ -721,11 +792,25 @@ void GameplayTimingService::handle_clock_update_post(void* clock_obj) {
         reset_clock_history(false);
     }
 
-    if (audio_ && !owns_song_ && rate != 1.0f) audio_->set_desired_song_rate(rate);
+    if (audio_ && rate != 1.0f) {
+        bool allow_sync = false;
+        {
+            std::lock_guard lock(mutex_);
+            allow_sync = !audio_->song_busy(controller_) &&
+                         (owns_song_ || (!controller_ && timing_wrote_audio_rate_));
+        }
+        if (allow_sync) {
+            audio_->set_desired_song_rate(rate);
+            std::lock_guard lock(mutex_);
+            last_timing_audio_source_gen_ = audio_->source_generation();
+            last_timing_audio_write_version_ = audio_->rate_write_version();
+        }
+    }
 
     if (scene != active_scene_ || run != run_id_) return;
     const int32_t chart_time = read_chart_time_ms(chart_clk);
     chart_time_ms_.store(chart_time, std::memory_order_release);
+    tick_active_plan_timeout();
     if (restart_pending() && arrived && run && !frozen) {
         // A fresh chart tick is valid during pre-roll, even before BGM starts.
         const bool audio_required = chart_time >= 0 && audio_ && audio_->provider_ready();
@@ -860,12 +945,20 @@ bool GameplayTimingService::set_clock_rate(float rate) {
     if (clamped != 1.0f && isolator_ && isolator_->is_playfield_controlled()) return false;
     if (!reserve_control(clamped != 1.0f ? "timeline_rate" : "", true)) return false;
     if (clock_rate_.exchange(clamped, std::memory_order_acq_rel) != clamped) reset_clock_history(false);
+    write_version_.fetch_add(1, std::memory_order_acq_rel);
     if (audio_) {
         audio_->set_desired_song_rate(clamped);
+        {
+            std::lock_guard lock(mutex_);
+            timing_wrote_audio_rate_ = true;
+            last_timing_audio_source_gen_ = audio_->source_generation();
+            last_timing_audio_write_version_ = audio_->rate_write_version();
+        }
         const auto st = audio_->rate_status();
         if (st.fallback_active && st.applied_rate > 0.0f && st.applied_rate < clamped - 1e-4f) {
             // Keep chart clock locked to audio's rolled-back rate (e.g. 2.00x on Stage-2 DSP failure).
             clock_rate_.store(st.applied_rate, std::memory_order_release);
+            write_version_.fetch_add(1, std::memory_order_acq_rel);
         }
     }
     return true;
@@ -875,20 +968,61 @@ bool GameplayTimingService::set_preserve_scroll_speed(bool enabled) {
     if (enabled && isolator_ && isolator_->is_playfield_controlled()) return false;
     if (!reserve_control(enabled ? "timeline_scroll_speed_hold" : "")) return false;
     preserve_scroll_speed_.store(enabled, std::memory_order_release);
+    write_version_.fetch_add(1, std::memory_order_acq_rel);
     return true;
 }
 
 bool GameplayTimingService::set_note_hide_before_ms(int32_t cutoff_ms) {
+    const int32_t cur_b = note_hide_after_ms_.load(std::memory_order_acquire);
+    if (cutoff_ms != INT32_MIN && cur_b != INT32_MAX && cutoff_ms >= cur_b) {
+        return false;
+    }
     if (cutoff_ms != INT32_MIN && isolator_ && isolator_->is_playfield_controlled()) return false;
     if (!reserve_control(cutoff_ms != INT32_MIN ? "timeline_note_visibility" : "")) return false;
-    note_hide_before_ms_.store(cutoff_ms, std::memory_order_release);
+    {
+        std::lock_guard lock(mutex_);
+        const int32_t locked_b = note_hide_after_ms_.load(std::memory_order_acquire);
+        if (cutoff_ms != INT32_MIN && locked_b != INT32_MAX && cutoff_ms >= locked_b) {
+            return false;
+        }
+        note_hide_before_ms_.store(cutoff_ms, std::memory_order_release);
+        write_version_.fetch_add(1, std::memory_order_acq_rel);
+    }
     return true;
 }
 
 bool GameplayTimingService::set_note_hide_after_ms(int32_t cutoff_ms) {
+    const int32_t cur_a = note_hide_before_ms_.load(std::memory_order_acquire);
+    if (cutoff_ms != INT32_MAX && cur_a != INT32_MIN && cur_a >= cutoff_ms) {
+        return false;
+    }
     if (cutoff_ms != INT32_MAX && isolator_ && isolator_->is_playfield_controlled()) return false;
     if (!reserve_control(cutoff_ms != INT32_MAX ? "timeline_note_visibility_end" : "")) return false;
-    note_hide_after_ms_.store(cutoff_ms, std::memory_order_release);
+    {
+        std::lock_guard lock(mutex_);
+        const int32_t locked_a = note_hide_before_ms_.load(std::memory_order_acquire);
+        if (cutoff_ms != INT32_MAX && locked_a != INT32_MIN && locked_a >= cutoff_ms) {
+            return false;
+        }
+        note_hide_after_ms_.store(cutoff_ms, std::memory_order_release);
+        write_version_.fetch_add(1, std::memory_order_acq_rel);
+    }
+    return true;
+}
+
+bool GameplayTimingService::set_ab_range(int32_t a_ms, int32_t b_ms) {
+    if (a_ms != INT32_MIN && b_ms != INT32_MAX && a_ms >= b_ms) {
+        return false;
+    }
+    const bool bounded = (a_ms != INT32_MIN || b_ms != INT32_MAX);
+    if (bounded && isolator_ && isolator_->is_playfield_controlled()) return false;
+    if (!reserve_control(bounded ? "timeline_ab_range" : "")) return false;
+    {
+        std::lock_guard lock(mutex_);
+        note_hide_before_ms_.store(a_ms, std::memory_order_release);
+        note_hide_after_ms_.store(b_ms, std::memory_order_release);
+        write_version_.fetch_add(1, std::memory_order_acq_rel);
+    }
     return true;
 }
 

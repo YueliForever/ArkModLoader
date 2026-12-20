@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "gameplay_service/gameplay_timing_service.hpp"
+#include "gameplay_service/timing_c_abi.hpp"
 #include "generated/timing_deps.generated.hpp"
 
 namespace ark::runtime {
@@ -18,6 +19,25 @@ public:
         timing_->set_bindings(ctx.bindings);
         ctx.publish->provide_service(timing_.get());
         ctx.publish->provide_port<IGameplayTimingPort>(timing_.get());
+        if (deps().mod_bus_facet) {
+            TimingCAbiBridgeConfig c_cfg{};
+            c_cfg.timing = timing_.get();
+            auto* mod_bus_facet = deps().mod_bus_facet;
+            c_cfg.authenticate_context = [mod_bus_facet](const ArkModContext* mod_ctx) {
+                return mod_bus_facet ? mod_bus_facet->authenticate_context(mod_ctx) : core::OwnerToken{};
+            };
+            if (auto* mt = ctx.main_thread) {
+                c_cfg.is_main_thread = [mt]() { return !mt->has_main_thread() || mt->is_main_thread(); };
+            }
+            c_abi_ = std::make_unique<TimingCAbiBridge>(std::move(c_cfg));
+            if (!c_abi_->export_to_mod_bus(deps().mod_bus_facet->mod_bus())) {
+                if (ctx.logger) {
+                    ctx.logger->log(ARK_LOG_WARN, "TimingModule",
+                                    "Failed to export ArkTimingAPI v1.0 to ModBus; rolling back timing C-ABI bridge");
+                }
+                c_abi_.reset();
+            }
+        }
         if (ctx.events) {
             subs_.subscribe<SceneInitEvent>(*ctx.events, [this](const SceneInitEvent& ev) {
                 if (ev.scene.active_game && ev.scene.scene && timing_ && !timing_->has_scene()) {
@@ -67,6 +87,10 @@ public:
     }
 
     void shutdown() override {
+        if (c_abi_) {
+            c_abi_->unexport();
+            c_abi_.reset();
+        }
         subs_.clear();
         if (post_render_owner_) {
             post_render_owner_->set_post_render_note_hook({});
@@ -94,6 +118,7 @@ private:
     IChartPipelinePort* post_build_owner_ = nullptr;
     INotePipelinePort* post_render_owner_ = nullptr;
     std::unique_ptr<GameplayTimingService> timing_;
+    std::unique_ptr<TimingCAbiBridge> c_abi_;
 };
 
 } // namespace

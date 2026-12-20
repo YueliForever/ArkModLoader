@@ -15,7 +15,36 @@ lua:
       doc: "Primary scene snapshot or a live custom proxy. A retired proxy loses its root. No launch confirmation."
     - name: ArkAudioRate
       encoder: encode_audio_rate_status
-      doc: "Requested and applied multipliers can differ. Check fallback_active and diagnostic_code."
+      types:
+        measured_rate: number
+      doc: "Requested, applied, and measured multipliers stay distinct. Check has_applied_rate, fallback_active, interrupted, and diagnostic_code."
+    - name: ArkAudioScope
+      alias: "'unknown'|'menu_bgm'|'gameplay_song'|'preview'|'ui_sfx'"
+      doc: "Logical audio source scope."
+    - name: ArkAudioStatus
+      encoder: encode_audio_status
+      types:
+        scope: ArkAudioScope
+      doc: "Read-only snapshot of active audio backend readiness, source generation, scope, playback position/length, and control ownership."
+    - name: ArkAudioStateEventKind
+      alias: "'none'|'source_changed'|'channel_rebuilt'|'interrupted'|'recovered'|'rate_changed'|'degraded'|'control_changed'"
+    - name: ArkAudioStateEvent
+      encoder: encode_audio_state_event
+      types:
+        kind: ArkAudioStateEventKind
+        scope: ArkAudioScope
+        measured_rate: number
+      doc: "Main-thread deduplicated audio state notification delivered outside internal locks."
+    - name: ArkAudioStateCallback
+      alias: "fun(event: ArkAudioStateEvent)"
+      doc: "Main-thread audio state change listener. Safe to unsubscribe inside the callback."
+    - name: ArkWaveformState
+      alias: "'unknown'|'queued'|'decoding'|'succeeded'|'failed'|'cancelled'|'timed_out'"
+    - name: ArkWaveformStatus
+      encoder: encode_waveform_status
+      types:
+        state: ArkWaveformState
+      doc: "Current lifecycle status for a bounded async waveform extraction request."
     - name: ArkWaveSource
       fields:
         - ["song_id?", string]
@@ -220,12 +249,65 @@ lua:
         fields:
           - [number, requested_rate, requested_rate]
           - [number, applied_rate, applied_rate]
+          - [bool, has_applied_rate, has_applied_rate]
+          - [opt_encoder, measured_rate, push_float_value, measured_rate]
           - [number, source_rate, source_rate]
           - [bool, source_override, source_override]
           - [integer, pitch_dsp_stages, pitch_dsp_stages]
           - [bool, pitch_preserve, pitch_preserve]
           - [bool, fallback_active, fallback_active]
+          - [bool, channel_resolved, channel_resolved]
+          - [bool, interrupted, interrupted]
+          - [integer, source_generation, source_generation]
+          - [integer, write_version, write_version]
           - [string, diagnostic_code, diagnostic_code]
+      - name: encode_audio_status
+        source: runtime/lua_projection/audio_lua_bind.cpp
+        cpp_type: AudioStatusSnapshot
+        fields:
+          - [convert, scope, audio_scope_name, scope, cstr]
+          - [integer, source_generation, source_generation]
+          - [integer, monotonic_ms, monotonic_ms]
+          - [integer, position_ms, position_ms]
+          - [integer, length_ms, length_ms]
+          - [integer, active_bgm_channel, active_bgm_channel]
+          - [integer, mixer_resume_swallowed, mixer_resume_swallowed]
+          - [bool, backend_ready, backend_ready]
+          - [bool, provider_ready, provider_ready]
+          - [bool, channel_resolved, channel_resolved]
+          - [bool, interrupted, interrupted]
+          - [bool, playing, playing]
+          - [bool, paused, paused]
+          - [bool, bgm_control_busy, bgm_control_busy]
+          - [bool, bgm_control_owned, bgm_control_owned]
+          - [bool, song_control_busy, song_control_busy]
+          - [bool, song_control_owned, song_control_owned]
+      - name: encode_audio_state_event
+        source: runtime/lua_projection/audio_lua_bind.cpp
+        cpp_type: AudioStateEvent
+        fields:
+          - [convert, kind, audio_event_kind_name, kind, cstr]
+          - [integer, sequence, sequence]
+          - [integer, source_generation, source_generation]
+          - [integer, monotonic_ms, monotonic_ms]
+          - [convert, scope, audio_scope_name, scope, cstr]
+          - [number, applied_rate, applied_rate]
+          - [opt_encoder, measured_rate, push_float_value, measured_rate]
+          - [bool, interrupted, interrupted]
+          - [bool, fallback_active, fallback_active]
+          - [bool, channel_resolved, channel_resolved]
+          - [string, diagnostic_code, diagnostic_code]
+      - name: encode_waveform_status
+        source: runtime/lua_projection/audio_lua_bind.cpp
+        cpp_type: AudioWaveformStatus
+        fields:
+          - [integer, request_id, request_id]
+          - [convert, state, waveform_state_name, state, cstr]
+          - [integer, duration_ms, duration_ms]
+          - [bool, ok, ok]
+          - [bool, cache_hit, cache_hit]
+          - [bool, terminal, terminal]
+          - [string, error, error]
     decoders: []
   namespaces:
     - path: audio
@@ -233,7 +315,7 @@ lua:
       doc: "FMOD BGM/SFX playback, rate control, and SFX resolvers"
       source_files:
         - runtime/lua_projection/audio_lua_bind.cpp
-      c_abi_status: lua_only
+      c_abi_table: ArkAudioAPI
       registrations:
         - id: audio
           source: runtime/lua_projection/audio_lua_bind.cpp
@@ -719,6 +801,89 @@ lua:
           auto_gate: false
           signature: "() -> boolean"
           doc: "Pause and mute all native FMOD BGM slots cleanly without invalidating AudioManager handles"
+        - name: get_status
+          bind:
+            service: IAudioPort
+            method: audio_status
+            result: encoder
+            encoder: encode_audio_status
+            missing: default
+          c_fn: lua_audio_get_status
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          signature: "() -> ArkAudioStatus"
+          doc: "Read-only audio backend, scope, source generation, position/length, interruption, and control ownership snapshot (experimental, ADR-003)"
+          c_equiv: ArkAudioAPI.get_status
+        - name: cancel_waveform
+          bind:
+            service: IAudioPort
+            method: cancel_waveform
+            args:
+              - [pos_u64, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_audio_cancel_waveform
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(request_id: integer) -> boolean"
+          doc: "Cancel an in-flight waveform extraction owned by this mod (experimental, ADR-003)"
+          c_equiv: ArkAudioAPI.cancel_waveform
+        - name: get_waveform_status
+          bind:
+            service: IAudioPort
+            method: waveform_status
+            args:
+              - [pos_u64, 1]
+            before_service: 1
+            result: optional_encoder
+            encoder: encode_waveform_status
+          c_fn: lua_audio_get_waveform_status
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(request_id: integer) -> ArkWaveformStatus?"
+          doc: "Query the lifecycle status of a waveform extraction request owned by this mod (experimental, ADR-003)"
+          c_equiv: ArkAudioAPI.get_waveform_status
+        - name: on_state_changed
+          c_fn: lua_audio_on_state_changed
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(callback: ArkAudioStateCallback) -> integer"
+          doc: "Subscribe to main-thread deduplicated audio state changes (source/channel/interrupt/recovery/rate/degrade). Returns non-zero token or 0 on failure (experimental, ADR-003)"
+          c_equiv: ArkAudioAPI.subscribe_audio_state
+        - name: off_state_changed
+          bind:
+            service: IAudioPort
+            method: unsubscribe_audio_state
+            args:
+              - [pos_u64, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_audio_off_state_changed
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(token: integer) -> boolean"
+          doc: "Unsubscribe a previously registered audio state listener; safe inside the callback (experimental, ADR-003)"
+          c_equiv: ArkAudioAPI.unsubscribe_audio_state
     - path: ipc
       since: "0.2"
       doc: "Capability-gated 127.0.0.1 loopback TCP/WebSocket IPC bridge"

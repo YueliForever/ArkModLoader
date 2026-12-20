@@ -1,0 +1,542 @@
+# ArkModLoader SDK Contract IDL — Domain: audio
+# Authoritative source for C-ABI header (ArkAudioAPI), API docs & parity checks.
+
+domain: audio
+summary: "Unified Audio Source Ownership, Rate/Pitch Control, Waveform Decoding & State Subscriptions (ark:audio)"
+stability: stable
+c_api:
+  header: ark_audio_api.h
+  guard: ARK_AUDIO_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  local_includes:
+    - ark_api.h
+  mod_id: ark
+  api_name: audio
+  version: "1.0"
+  doc: |-
+    Independent Audio domain ModBus service (`"ark"`, `"audio"`), exported directly
+    by the `audio` kernel module.
+    Discovered via `host->import_mod_api("ark", "audio", ARK_AUDIO_API_VERSION, &exp)`.
+    Provides read-only source/rate/scope introspection, authorized BGM/song playback
+    control, SFX commands & resolvers, bounded async waveform extraction with cancel/status,
+    and main-thread audio state change subscriptions. Never exposes FMOD handles or C++ types.
+  declarations:
+    - kind: macro
+      name: ARK_AUDIO_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_AUDIO_API_NAME
+      value: "\"audio\""
+    - kind: macro
+      name: ARK_AUDIO_API_VERSION
+      value: "0x00010000u"
+    - kind: macro
+      name: ARK_AUDIO_BGM_FLAG_LOOP
+      value: "0x0001u"
+    - kind: macro
+      name: ARK_AUDIO_RATE_FLAG_PITCH_PRESERVE
+      value: "0x0001u"
+    - kind: macro
+      name: ARK_AUDIO_RATE_FLAG_ALLOW_DEGRADE
+      value: "0x0002u"
+    - kind: macro
+      name: ARK_AUDIO_RATE_FLAG_SYNC_NOW
+      value: "0x0004u"
+    - kind: macro
+      name: ARK_AUDIO_WAVEFORM_FLAG_RMS
+      value: "0x0001u"
+    - kind: enum
+      name: ArkAudioStatusCode
+      values:
+        - name: ARK_AUDIO_OK
+          value: 0
+        - name: ARK_AUDIO_DEGRADED
+          value: 1
+        - name: ARK_AUDIO_PENDING
+          value: 2
+        - name: ARK_AUDIO_ERR_INVALID_ARG
+          value: -1
+        - name: ARK_AUDIO_ERR_UNAUTHORIZED
+          value: -2
+        - name: ARK_AUDIO_ERR_PERMISSION_DENIED
+          value: -3
+        - name: ARK_AUDIO_ERR_UNAVAILABLE
+          value: -4
+        - name: ARK_AUDIO_ERR_NOT_OFFLINE
+          value: -5
+        - name: ARK_AUDIO_ERR_CONFLICT
+          value: -6
+        - name: ARK_AUDIO_ERR_STALE_GENERATION
+          value: -7
+        - name: ARK_AUDIO_ERR_NOT_FOUND
+          value: -8
+        - name: ARK_AUDIO_ERR_FAILED
+          value: -9
+        - name: ARK_AUDIO_ERR_CANCELLED
+          value: -10
+        - name: ARK_AUDIO_ERR_TIMED_OUT
+          value: -11
+        - name: ARK_AUDIO_ERR_BUFFER_TOO_SMALL
+          value: -12
+        - name: ARK_AUDIO_ERR_WRONG_THREAD
+          value: -13
+        - name: ARK_AUDIO_ERR_QUEUE_FULL
+          value: -14
+        - name: ARK_AUDIO_ERR_INTERRUPTED
+          value: -15
+    - kind: enum
+      name: ArkAudioScope
+      values:
+        - name: ARK_AUDIO_SCOPE_UNKNOWN
+          value: 0
+        - name: ARK_AUDIO_SCOPE_MENU_BGM
+          value: 1
+        - name: ARK_AUDIO_SCOPE_GAMEPLAY_SONG
+          value: 2
+        - name: ARK_AUDIO_SCOPE_PREVIEW
+          value: 3
+        - name: ARK_AUDIO_SCOPE_UI_SFX
+          value: 4
+    - kind: enum
+      name: ArkAudioStateEventKind
+      values:
+        - name: ARK_AUDIO_EVENT_NONE
+          value: 0
+        - name: ARK_AUDIO_EVENT_SOURCE_CHANGED
+          value: 1
+        - name: ARK_AUDIO_EVENT_CHANNEL_REBUILT
+          value: 2
+        - name: ARK_AUDIO_EVENT_INTERRUPTED
+          value: 3
+        - name: ARK_AUDIO_EVENT_RECOVERED
+          value: 4
+        - name: ARK_AUDIO_EVENT_RATE_CHANGED
+          value: 5
+        - name: ARK_AUDIO_EVENT_DEGRADED
+          value: 6
+        - name: ARK_AUDIO_EVENT_CONTROL_CHANGED
+          value: 7
+    - kind: enum
+      name: ArkAudioBgmOp
+      values:
+        - name: ARK_AUDIO_BGM_LOAD
+          value: 0
+        - name: ARK_AUDIO_BGM_PLAY
+          value: 1
+        - name: ARK_AUDIO_BGM_PAUSE
+          value: 2
+        - name: ARK_AUDIO_BGM_RESUME
+          value: 3
+        - name: ARK_AUDIO_BGM_UNLOAD
+          value: 4
+        - name: ARK_AUDIO_BGM_SEEK
+          value: 5
+        - name: ARK_AUDIO_BGM_SET_VOLUME
+          value: 6
+        - name: ARK_AUDIO_BGM_GET_POSITION
+          value: 7
+    - kind: enum
+      name: ArkAudioSfxOp
+      values:
+        - name: ARK_AUDIO_SFX_UI_ID
+          value: 0
+        - name: ARK_AUDIO_SFX_PRELOAD_FILE
+          value: 1
+        - name: ARK_AUDIO_SFX_PLAY_FILE
+          value: 2
+        - name: ARK_AUDIO_SFX_STOP_FILE
+          value: 3
+        - name: ARK_AUDIO_SFX_SET_FILE_VOLUME
+          value: 4
+    - kind: enum
+      name: ArkAudioWaveformState
+      values:
+        - name: ARK_AUDIO_WAVEFORM_UNKNOWN
+          value: 0
+        - name: ARK_AUDIO_WAVEFORM_QUEUED
+          value: 1
+        - name: ARK_AUDIO_WAVEFORM_DECODING
+          value: 2
+        - name: ARK_AUDIO_WAVEFORM_SUCCEEDED
+          value: 3
+        - name: ARK_AUDIO_WAVEFORM_FAILED
+          value: 4
+        - name: ARK_AUDIO_WAVEFORM_CANCELLED
+          value: 5
+        - name: ARK_AUDIO_WAVEFORM_TIMED_OUT
+          value: 6
+    - kind: struct
+      name: ArkAudioStatus
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: scope
+          type: uint32_t
+        - name: source_generation
+          type: uint64_t
+        - name: monotonic_ms
+          type: int64_t
+        - name: position_ms
+          type: int32_t
+        - name: length_ms
+          type: int32_t
+        - name: active_bgm_channel
+          type: int32_t
+        - name: mixer_resume_swallowed
+          type: uint32_t
+        - name: backend_ready
+          type: uint8_t
+        - name: provider_ready
+          type: uint8_t
+        - name: channel_resolved
+          type: uint8_t
+        - name: interrupted
+          type: uint8_t
+        - name: playing
+          type: uint8_t
+        - name: paused
+          type: uint8_t
+        - name: bgm_control_busy
+          type: uint8_t
+        - name: bgm_control_owned
+          type: uint8_t
+        - name: song_control_busy
+          type: uint8_t
+        - name: song_control_owned
+          type: uint8_t
+        - name: _pad0
+          type: uint8_t
+          array: "6"
+    - kind: struct
+      name: ArkAudioRateStatus
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: pitch_dsp_stages
+          type: uint32_t
+        - name: source_generation
+          type: uint64_t
+        - name: write_version
+          type: uint64_t
+        - name: requested_rate
+          type: float
+        - name: applied_rate
+          type: float
+        - name: measured_rate
+          type: float
+        - name: source_rate
+          type: float
+        - name: has_applied_rate
+          type: uint8_t
+        - name: has_measured_rate
+          type: uint8_t
+        - name: source_override
+          type: uint8_t
+        - name: pitch_preserve
+          type: uint8_t
+        - name: fallback_active
+          type: uint8_t
+        - name: interrupted
+          type: uint8_t
+        - name: channel_resolved
+          type: uint8_t
+        - name: _pad0
+          type: uint8_t
+        - name: diagnostic_code
+          type: char
+          array: "64"
+    - kind: struct
+      name: ArkAudioBgmCommand
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: op
+          type: uint32_t
+        - name: channel
+          type: int32_t
+        - name: position_ms
+          type: int32_t
+        - name: volume
+          type: float
+        - name: flags
+          type: uint32_t
+        - name: path
+          type: "const char*"
+        - name: path_len
+          type: size_t
+    - kind: struct
+      name: ArkAudioBgmReceipt
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: status_code
+          type: int32_t
+        - name: source_generation
+          type: uint64_t
+        - name: position_ms
+          type: int32_t
+        - name: length_ms
+          type: int32_t
+        - name: paused
+          type: uint8_t
+        - name: playing
+          type: uint8_t
+        - name: _pad0
+          type: uint8_t
+          array: "6"
+    - kind: struct
+      name: ArkAudioRateRequest
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: flags
+          type: uint32_t
+        - name: rate
+          type: float
+        - name: _pad0
+          type: uint32_t
+        - name: expected_source_generation
+          type: uint64_t
+    - kind: struct
+      name: ArkAudioSfxCommand
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: op
+          type: uint32_t
+        - name: sfx_id
+          type: int32_t
+        - name: volume
+          type: float
+        - name: loop
+          type: uint8_t
+        - name: _pad0
+          type: uint8_t
+          array: "7"
+        - name: path
+          type: "const char*"
+        - name: path_len
+          type: size_t
+    - kind: struct
+      name: ArkAudioSourceOverrideSpec
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: difficulty
+          type: int32_t
+        - name: rate
+          type: float
+        - name: _pad0
+          type: uint32_t
+        - name: song_id
+          type: "const char*"
+        - name: song_id_len
+          type: size_t
+        - name: host_audio_path
+          type: "const char*"
+        - name: host_audio_path_len
+          type: size_t
+    - kind: struct
+      name: ArkAudioWaveformRequest
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: flags
+          type: uint32_t
+        - name: difficulty
+          type: int32_t
+        - name: bins
+          type: int32_t
+        - name: start_ms
+          type: int32_t
+        - name: end_ms
+          type: int32_t
+        - name: timeout_ms
+          type: uint32_t
+        - name: _pad0
+          type: uint32_t
+        - name: song_id
+          type: "const char*"
+        - name: song_id_len
+          type: size_t
+        - name: explicit_path
+          type: "const char*"
+        - name: explicit_path_len
+          type: size_t
+        - name: cache_key_hint
+          type: "const char*"
+        - name: cache_key_hint_len
+          type: size_t
+    - kind: struct
+      name: ArkAudioWaveformResult
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: state
+          type: uint32_t
+        - name: request_id
+          type: uint64_t
+        - name: status_code
+          type: int32_t
+        - name: duration_ms
+          type: int32_t
+        - name: sample_rate
+          type: int32_t
+        - name: channels
+          type: int32_t
+        - name: ok
+          type: uint8_t
+        - name: cache_hit
+          type: uint8_t
+        - name: _pad0
+          type: uint8_t
+          array: "6"
+        - name: bins
+          type: "const float*"
+        - name: bin_count
+          type: size_t
+        - name: error
+          type: char
+          array: "128"
+    - kind: struct
+      name: ArkAudioWaveformStatus
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: state
+          type: uint32_t
+        - name: request_id
+          type: uint64_t
+        - name: status_code
+          type: int32_t
+        - name: duration_ms
+          type: int32_t
+        - name: ok
+          type: uint8_t
+        - name: cache_hit
+          type: uint8_t
+        - name: terminal
+          type: uint8_t
+        - name: _pad0
+          type: uint8_t
+          array: "5"
+        - name: error
+          type: char
+          array: "128"
+    - kind: struct
+      name: ArkAudioStateEvent
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: event_kind
+          type: uint32_t
+        - name: sequence
+          type: uint64_t
+        - name: source_generation
+          type: uint64_t
+        - name: monotonic_ms
+          type: int64_t
+        - name: scope
+          type: uint32_t
+        - name: _pad0
+          type: uint32_t
+        - name: applied_rate
+          type: float
+        - name: measured_rate
+          type: float
+        - name: has_measured_rate
+          type: uint8_t
+        - name: interrupted
+          type: uint8_t
+        - name: fallback_active
+          type: uint8_t
+        - name: channel_resolved
+          type: uint8_t
+        - name: _pad1
+          type: uint8_t
+          array: "4"
+        - name: diagnostic_code
+          type: char
+          array: "64"
+    - kind: callback
+      name: ArkAudioSfxResolverFn
+      return_type: bool
+      params: "const char* raw_path, size_t raw_path_len, char* out_path, size_t out_cap, size_t* out_len, void* user_data"
+    - kind: callback
+      name: ArkAudioWaveformCallback
+      return_type: void
+      params: "const ArkAudioWaveformResult* result, void* user_data"
+    - kind: callback
+      name: ArkAudioStateCallback
+      return_type: void
+      params: "const ArkAudioStateEvent* event, void* user_data"
+    - kind: api_table
+      name: ArkAudioAPI
+      runtime_export: ARK_AUDIO_API
+      methods:
+        - name: get_status
+          return_type: int32_t
+          params: "const ArkModContext* ctx, ArkAudioStatus* out_status"
+          lua_equiv: ark.audio.get_status
+        - name: get_rate_status
+          return_type: int32_t
+          params: "const ArkModContext* ctx, ArkAudioRateStatus* out_status"
+          lua_equiv: ark.audio.get_rate_status
+        - name: acquire_bgm_control
+          return_type: int32_t
+          params: "const ArkModContext* ctx, uint32_t flags"
+          lua_equiv: ark.audio.acquire_bgm_control
+        - name: release_bgm_control
+          return_type: int32_t
+          params: "const ArkModContext* ctx"
+          lua_equiv: ark.audio.release_bgm_control
+        - name: control_bgm
+          return_type: int32_t
+          params: "const ArkModContext* ctx, const ArkAudioBgmCommand* cmd, ArkAudioBgmReceipt* out_receipt"
+          lua_equiv: ark.audio.play_bgm
+        - name: set_song_rate_policy
+          return_type: int32_t
+          params: "const ArkModContext* ctx, const ArkAudioRateRequest* req, ArkAudioRateStatus* out_status"
+          lua_equiv: ark.audio.set_pitch_preserve
+        - name: play_sfx
+          return_type: int32_t
+          params: "const ArkModContext* ctx, const ArkAudioSfxCommand* cmd"
+          lua_equiv: ark.audio.play_sfx_file
+        - name: register_bgm_source_override
+          return_type: int32_t
+          params: "const ArkModContext* ctx, const ArkAudioSourceOverrideSpec* spec"
+          lua_equiv: ark.audio.set_bgm_source_override
+        - name: clear_bgm_source_override
+          return_type: int32_t
+          params: "const ArkModContext* ctx, const char* song_id, size_t song_id_len, int32_t difficulty"
+        - name: register_sfx_resolver
+          return_type: int32_t
+          params: "const ArkModContext* ctx, ArkAudioSfxResolverFn cb, void* user_data, int32_t priority, uint64_t* out_handle"
+          lua_equiv: ark.audio.add_sfx_resolver
+        - name: unregister_sfx_resolver
+          return_type: int32_t
+          params: "const ArkModContext* ctx, uint64_t handle"
+          lua_equiv: ark.audio.remove_sfx_resolver
+        - name: request_waveform
+          return_type: int32_t
+          params: "const ArkModContext* ctx, const ArkAudioWaveformRequest* req, ArkAudioWaveformCallback cb, void* user_data, uint64_t* out_request_id"
+          lua_equiv: ark.audio.extract_waveform
+        - name: cancel_waveform
+          return_type: int32_t
+          params: "const ArkModContext* ctx, uint64_t request_id"
+          lua_equiv: ark.audio.cancel_waveform
+        - name: get_waveform_status
+          return_type: int32_t
+          params: "const ArkModContext* ctx, uint64_t request_id, ArkAudioWaveformStatus* out_status"
+          lua_equiv: ark.audio.get_waveform_status
+        - name: subscribe_audio_state
+          return_type: int32_t
+          params: "const ArkModContext* ctx, ArkAudioStateCallback cb, void* user_data, uint64_t* out_handle"
+          lua_equiv: ark.audio.on_state_changed
+        - name: unsubscribe_audio_state
+          return_type: int32_t
+          params: "const ArkModContext* ctx, uint64_t handle"
+          lua_equiv: ark.audio.off_state_changed

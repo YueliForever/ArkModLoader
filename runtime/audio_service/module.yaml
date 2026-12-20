@@ -11,6 +11,10 @@ includes:
   - runtime/audio_service/include
 sources:
   - runtime/audio_service/fmod_audio_service.cpp
+  - runtime/audio_service/audio_playback_control.cpp
+  - runtime/audio_service/audio_waveform.cpp
+  - runtime/audio_service/audio_overrides.cpp
+  - runtime/audio_service/audio_c_abi.cpp
   - runtime/audio_service/audio_module.cpp
 depends:
   - isolation
@@ -36,5 +40,6 @@ optional_ports:
 core_facets:
   - hook
   - vfs
+  - mod_bus
 lua_registrars:
   - audio

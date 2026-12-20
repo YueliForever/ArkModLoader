@@ -14,6 +14,7 @@
 #include <stdint.h>
 
 #include "ark_api.h"
+#include "ark_audio_api.h"
 #include "ark_capabilities_api.h"
 #include "ark_chart_pipeline_api.h"
 #include "ark_diagnostics_api.h"
@@ -38,6 +39,7 @@
 #include "ark_replay_api.h"
 #include "ark_runtime_services_api.h"
 #include "ark_story_vn_api.h"
+#include "ark_timing_api.h"
 #include "ark_ui_tree_api.h"
 #include "ark_updater_api.h"
 #include "ark_webview_api.h"
@@ -95,6 +97,17 @@ ARK_STATIC_ASSERT(sizeof(ArkModifierCategory) == 4, "ArkModifierCategory size lo
 ARK_STATIC_ASSERT(sizeof(ArkCourseGaugeMode) == 4, "ArkCourseGaugeMode size lock");
 ARK_STATIC_ASSERT(sizeof(ArkJsonKind) == 4, "ArkJsonKind size lock");
 ARK_STATIC_ASSERT(sizeof(ArkWebViewMode) == 4, "ArkWebViewMode size lock");
+ARK_STATIC_ASSERT(sizeof(ArkAudioStatusCode) == 4, "ArkAudioStatusCode size lock");
+ARK_STATIC_ASSERT(sizeof(ArkAudioScope) == 4, "ArkAudioScope size lock");
+ARK_STATIC_ASSERT(sizeof(ArkAudioStateEventKind) == 4, "ArkAudioStateEventKind size lock");
+ARK_STATIC_ASSERT(sizeof(ArkAudioBgmOp) == 4, "ArkAudioBgmOp size lock");
+ARK_STATIC_ASSERT(sizeof(ArkAudioSfxOp) == 4, "ArkAudioSfxOp size lock");
+ARK_STATIC_ASSERT(sizeof(ArkAudioWaveformState) == 4, "ArkAudioWaveformState size lock");
+ARK_STATIC_ASSERT(sizeof(ArkTimingStatusCode) == 4, "ArkTimingStatusCode size lock");
+ARK_STATIC_ASSERT(sizeof(ArkTimingClockStatus) == 4, "ArkTimingClockStatus size lock");
+ARK_STATIC_ASSERT(sizeof(ArkTimingFieldOp) == 4, "ArkTimingFieldOp size lock");
+ARK_STATIC_ASSERT(sizeof(ArkPlaybackAction) == 4, "ArkPlaybackAction size lock");
+ARK_STATIC_ASSERT(sizeof(ArkPlaybackPlanState) == 4, "ArkPlaybackPlanState size lock");
 
 /* --- 3. Fixed-width architecture-independent POD struct locks --- */
 ARK_STATIC_ASSERT(sizeof(ArkGameplaySnapshot) == 36, "ArkGameplaySnapshot size lock");
@@ -161,6 +174,29 @@ ARK_STATIC_ASSERT(sizeof(ArkHostAppInfo) == 1576, "ArkHostAppInfo size lock");
 ARK_STATIC_ASSERT(sizeof(ArkCrashStatusSnapshot) == 472, "ArkCrashStatusSnapshot size lock");
 ARK_STATIC_ASSERT(sizeof(ArkDiagnosticsStatus) == 1116, "ArkDiagnosticsStatus size lock");
 ARK_STATIC_ASSERT(sizeof(ArkUpdaterStatus) == 1812, "ArkUpdaterStatus size lock");
+ARK_STATIC_ASSERT(sizeof(ArkAudioStatus) == 56, "ArkAudioStatus size lock");
+ARK_STATIC_ASSERT(offsetof(ArkAudioStatus, source_generation) == 8, "ArkAudioStatus::source_generation offset lock");
+ARK_STATIC_ASSERT(sizeof(ArkAudioRateStatus) == 112, "ArkAudioRateStatus size lock");
+ARK_STATIC_ASSERT(offsetof(ArkAudioRateStatus, diagnostic_code) == 48, "ArkAudioRateStatus::diagnostic_code offset lock");
+ARK_STATIC_ASSERT(sizeof(ArkAudioBgmReceipt) == 32, "ArkAudioBgmReceipt size lock");
+ARK_STATIC_ASSERT(sizeof(ArkAudioRateRequest) == 24, "ArkAudioRateRequest size lock");
+ARK_STATIC_ASSERT(sizeof(ArkAudioWaveformStatus) == 160, "ArkAudioWaveformStatus size lock");
+ARK_STATIC_ASSERT(sizeof(ArkAudioStateEvent) == 120, "ArkAudioStateEvent size lock");
+ARK_STATIC_ASSERT(offsetof(ArkAudioStateEvent, diagnostic_code) == 56, "ArkAudioStateEvent::diagnostic_code offset lock");
+ARK_STATIC_ASSERT(sizeof(ArkTimingClockSample) == 72, "ArkTimingClockSample size lock");
+ARK_STATIC_ASSERT(offsetof(ArkTimingClockSample, chart_ms) == 48, "ArkTimingClockSample::chart_ms offset lock");
+ARK_STATIC_ASSERT(sizeof(ArkTimelineStatus) == 160, "ArkTimelineStatus size lock");
+ARK_STATIC_ASSERT(offsetof(ArkTimelineStatus, held_failure_reason) == 96, "ArkTimelineStatus::held_failure_reason offset lock");
+ARK_STATIC_ASSERT(sizeof(ArkTimingPolicy) == 32, "ArkTimingPolicy size lock");
+ARK_STATIC_ASSERT(sizeof(ArkTimingPolicyPatch) == 32, "ArkTimingPolicyPatch size lock");
+ARK_STATIC_ASSERT(sizeof(ArkTimingControlReceipt) == 40, "ArkTimingControlReceipt size lock");
+ARK_STATIC_ASSERT(sizeof(ArkPlaybackPlanSpec) == 80, "ArkPlaybackPlanSpec size lock");
+ARK_STATIC_ASSERT(offsetof(ArkPlaybackPlanSpec, rate_value) == 56, "ArkPlaybackPlanSpec::rate_value offset lock");
+ARK_STATIC_ASSERT(sizeof(ArkPlaybackPlanReceipt) == 224, "ArkPlaybackPlanReceipt size lock");
+ARK_STATIC_ASSERT(offsetof(ArkPlaybackPlanReceipt, error_code) == 96, "ArkPlaybackPlanReceipt::error_code offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkPlaybackPlanReceipt, diagnostic_code) == 160, "ArkPlaybackPlanReceipt::diagnostic_code offset lock");
+ARK_STATIC_ASSERT(sizeof(ArkTimingSeekRequest) == 32, "ArkTimingSeekRequest size lock");
+ARK_STATIC_ASSERT(sizeof(ArkTimingSeekReceipt) == 104, "ArkTimingSeekReceipt size lock");
 
 /* --- 4. Uniform API table header contract (api_version @ 0, struct_size @ 4) --- */
 #define ARK_ASSERT_API_TABLE_HEADER(TableType)                                         \
@@ -195,6 +231,8 @@ ARK_ASSERT_API_TABLE_HEADER(ArkRuntimeServicesAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkStoryVnAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkDiagnosticsAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkUpdaterAPI);
+ARK_ASSERT_API_TABLE_HEADER(ArkAudioAPI);
+ARK_ASSERT_API_TABLE_HEADER(ArkTimingAPI);
 
 /* --- 5. 64-bit ABI layout locks (Android arm64-v8a, iOS arm64, Win64, Linux x86_64) --- */
 #if UINTPTR_MAX == UINT64_MAX
@@ -455,6 +493,18 @@ ARK_STATIC_ASSERT(sizeof(ArkWebViewOpenSpec) == 72, "ArkWebViewOpenSpec 64-bit s
 ARK_STATIC_ASSERT(sizeof(ArkWebViewCallbacks) == 48, "ArkWebViewCallbacks 64-bit size lock");
 ARK_STATIC_ASSERT(sizeof(ArkWebViewAPI) == 96, "ArkWebViewAPI v1.0 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkWebViewAPI, unregister_mod) == 88, "ArkWebViewAPI v1.0 tail offset lock");
+
+ARK_STATIC_ASSERT(sizeof(ArkAudioBgmCommand) == 40, "ArkAudioBgmCommand 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkAudioSfxCommand) == 40, "ArkAudioSfxCommand 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkAudioSourceOverrideSpec) == 48, "ArkAudioSourceOverrideSpec 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkAudioWaveformRequest) == 80, "ArkAudioWaveformRequest 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkAudioWaveformResult) == 184, "ArkAudioWaveformResult 64-bit size lock");
+ARK_STATIC_ASSERT(offsetof(ArkAudioWaveformResult, bins) == 40, "ArkAudioWaveformResult::bins offset lock");
+ARK_STATIC_ASSERT(sizeof(ArkAudioAPI) == 136, "ArkAudioAPI v1.0 size lock");
+ARK_STATIC_ASSERT(offsetof(ArkAudioAPI, unsubscribe_audio_state) == 128, "ArkAudioAPI v1.0 tail offset lock");
+
+ARK_STATIC_ASSERT(sizeof(ArkTimingAPI) == 104, "ArkTimingAPI v1.0 size lock");
+ARK_STATIC_ASSERT(offsetof(ArkTimingAPI, seek) == 96, "ArkTimingAPI v1.0 tail offset lock");
 #endif /* UINTPTR_MAX == UINT64_MAX */
 
 #undef ARK_ASSERT_API_TABLE_HEADER

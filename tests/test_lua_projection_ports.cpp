@@ -251,7 +251,32 @@ void test_manifest_lua_registrar_table_and_narrow_gameplay_port() {
             assert(select("#", ark.events.on_frame(function() end)) == 0)
             local sentinel = {}
             assert(ark.storage.get_num("absent", sentinel) == sentinel)
+            -- ADR-003 gate: experimental A11 APIs must reject mods without experimental_apis=true
+            for _, call in ipairs({
+                function() return g.get_timeline_status() end,
+                function() return g.apply_playback({ action = "apply" }) end,
+                function() return g.get_playback_status(0) end,
+                function() return g.cancel_playback(0) end,
+                function() return g.recover_playback(false) end,
+                function() return g.request_restart(0) end,
+                function() return ark.audio.get_status() end,
+                function() return ark.audio.cancel_waveform(1) end,
+                function() return ark.audio.get_waveform_status(1) end,
+                function() return ark.audio.on_state_changed(function() end) end,
+                function() return ark.audio.off_state_changed(1) end,
+            }) do
+                local v, msg = call()
+                assert(v == nil and type(msg) == "string" and msg:find("experimental_apis", 1, true),
+                       "expected ADR-003 experimental gate error, got: " .. tostring(v) .. " / " .. tostring(msg))
+            end
         )LUA", &err));
+        const auto sample_a11 = files::read_text_file(std::filesystem::path(__FILE__).parent_path() /
+                                                      "fixtures/luals/valid_a11.lua");
+        ARK_CHECK(!sample_a11.empty());
+        full_lua.set_mod_experimental_apis("contract.a11_exp", true);
+        const bool valid_a11 = full_lua.execute_script("contract.a11_exp", 0, sample_a11, &err);
+        if (!valid_a11) std::cerr << err << '\n';
+        ARK_CHECK(valid_a11);
     }
 
     // 2. Narrow IGameplayPort bridge convergence: Lua camera, 3D track mesh, track lanes,

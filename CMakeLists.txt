@@ -753,9 +753,20 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
         tests/test_backup_restore.cpp
         tests/test_ux_layout_settings.cpp
     )
-    # This standalone C11 consumer supplies helpers to the registered SDK cases.
+    # Standalone public-header-only C11 and C++20 consumers supplying helpers to the registered SDK cases.
+    add_library(ark_test_sdk_cpp_consumer STATIC tests/support/sdk_cpp_consumer.cpp)
+    target_include_directories(ark_test_sdk_cpp_consumer PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/sdk/c_api
+        ${CMAKE_CURRENT_SOURCE_DIR}/sdk/cpp
+    )
+    if (MSVC)
+        target_compile_options(ark_test_sdk_cpp_consumer PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(ark_test_sdk_cpp_consumer PRIVATE -Wall -Wextra)
+    endif()
+    ark_apply_sanitizers(ark_test_sdk_cpp_consumer)
     target_sources(ark_test_sdk_audit PRIVATE tests/support/sdk_c_consumer.c)
-    target_link_libraries(ark_test_sdk_audit PRIVATE ark_miniz)
+    target_link_libraries(ark_test_sdk_audit PRIVATE ark_miniz ark_test_sdk_cpp_consumer)
 
     # Frame-hot host microbenchmark executable (TypedEventBus FastChannel, ModBus binary, Lua frame dispatch)
     add_executable(ark_bench_frame_hot tests/bench_frame_hot.cpp)

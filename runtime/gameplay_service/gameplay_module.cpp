@@ -119,6 +119,58 @@ class GameplayModule final : public GameplayModuleBase, private ITimingScenePort
         if (auto* launches = gameplay_ctx_->launch_binding().source()) launches->interrupt_for_restart();
     }
 
+    uint64_t active_chart_revision() const override {
+        return gameplay_ctx_ ? gameplay_ctx_->chart_revision() : 0;
+    }
+
+    int32_t active_chart_duration_ms() const override {
+        if (!gameplay_ctx_ || !gameplay_ctx_->is_active()) return 0;
+        return deps().audio ? deps().audio->active_bgm_length_ms() : 0;
+    }
+
+    bool scene_supports_practice() const override {
+        if (!gameplay_ctx_ || !gameplay_ctx_->is_active()) return true;
+        return gameplay_ctx_->get_eligibility().practice.allows();
+    }
+
+    std::string scene_deny_code() const override {
+        if (!gameplay_ctx_ || !gameplay_ctx_->is_active()) return {};
+        const auto el = gameplay_ctx_->get_eligibility();
+        return !el.practice.reason.empty() ? el.practice.reason : el.deny_code;
+    }
+
+    bool seek_scene(int32_t target_ms, bool reset_notes, bool reset_score) override {
+        return gameplay_ctx_ && gameplay_ctx_->seek_to_ms(target_ms, reset_notes, reset_score);
+    }
+
+    bool prepare_segment_scene(int32_t start_ms,
+                               int32_t lead_real_ms,
+                               bool freeze_enwiden,
+                               bool suppress_until_start,
+                               bool pause_after,
+                               bool keep_combo,
+                               std::optional<int32_t> strict_end_ms) override {
+        if (!gameplay_ctx_) return false;
+        PrepareSegmentOptions opts{};
+        opts.lead_real_ms = lead_real_ms;
+        opts.freeze_enwiden = freeze_enwiden;
+        opts.suppress_until_start = suppress_until_start;
+        opts.pause_after = pause_after;
+        opts.keep_combo = keep_combo;
+        opts.strict_end_ms = strict_end_ms;
+        return gameplay_ctx_->prepare_segment(start_ms, opts);
+    }
+
+    bool pause_safe_fallback(uint64_t expected_scene_generation, uint64_t expected_run_id) override {
+        if (!gameplay_ctx_ || !gameplay_ctx_->is_gameplay_thread() || !gameplay_ctx_->is_active()) return false;
+        const auto snap = gameplay_ctx_->run_snapshot();
+        if (expected_scene_generation != 0 && snap.game_generation != expected_scene_generation) return false;
+        if (expected_run_id != 0 && snap.run_id != expected_run_id) return false;
+        if (gameplay_ctx_->set_time_frozen(true, -1)) return true;
+        if (deps().audio) (void)deps().audio->set_bgm_paused(true, 0);
+        return false;
+    }
+
 public:
     bool on_init(RuntimeContext& ctx) override {
         events_ = ctx.events;
