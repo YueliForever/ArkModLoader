@@ -364,8 +364,14 @@ ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, clear_gauge_override) == 224, "ArkGam
 ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, get_eligibility) == 232, "ArkGameplayAPI v1.6 get_eligibility offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, prepare_segment_strict) == 256, "ArkGameplayAPI v1.6 tail offset lock");
 
-ARK_STATIC_ASSERT(sizeof(ArkGeometryAPI) == 136, "ArkGeometryAPI v1.0 size lock");
-ARK_STATIC_ASSERT(offsetof(ArkGeometryAPI, unregister_track_mesh_3d) == 128, "ArkGeometryAPI::unregister_track_mesh_3d offset lock");
+ARK_STATIC_ASSERT(sizeof(ArkViewportRect) == 16, "ArkViewportRect size lock");
+ARK_STATIC_ASSERT(sizeof(ArkGeometrySafeArea) == 16, "ArkGeometrySafeArea size lock");
+ARK_STATIC_ASSERT(sizeof(ArkScreenPoint) == 8, "ArkScreenPoint size lock");
+ARK_STATIC_ASSERT(sizeof(ArkFrameGeometry) == 304, "ArkFrameGeometry 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkGeometryAPI) == 176, "ArkGeometryAPI v1.1 size lock");
+ARK_STATIC_ASSERT(offsetof(ArkGeometryAPI, unregister_track_mesh_3d) == 128, "ArkGeometryAPI v1.0 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkGeometryAPI, get_frame_geometry) == 136, "ArkGeometryAPI v1.1 get_frame_geometry offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkGeometryAPI, unsubscribe_viewport_changed) == 168, "ArkGeometryAPI v1.1 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkChartTimeRange) == 8, "ArkChartTimeRange 64-bit size lock");
 ARK_STATIC_ASSERT(sizeof(ArkChartPipelineAPI) == 200, "ArkChartPipelineAPI v1.1 size lock");
@@ -445,7 +451,8 @@ ARK_STATIC_ASSERT(sizeof(ArkFormFieldSpec) == 40, "ArkFormFieldSpec 64-bit size 
 ARK_STATIC_ASSERT(sizeof(ArkImageProcessSpec) == 64, "ArkImageProcessSpec 64-bit size lock");
 ARK_STATIC_ASSERT(sizeof(ArkPlaceholderCoverSpec) == 72, "ArkPlaceholderCoverSpec 64-bit size lock");
 ARK_STATIC_ASSERT(sizeof(ArkSafeAreaInsets) == 16, "ArkSafeAreaInsets size lock");
-ARK_STATIC_ASSERT(sizeof(ArkPlatformBridgeAPI) == 216, "ArkPlatformBridgeAPI v1.5 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkPlatformCapabilities) == 56, "ArkPlatformCapabilities size lock");
+ARK_STATIC_ASSERT(sizeof(ArkPlatformBridgeAPI) == 224, "ArkPlatformBridgeAPI v1.6 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, unregister_mod) == 104, "ArkPlatformBridgeAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, show_form) == 112, "ArkPlatformBridgeAPI v1.1 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, show_toast) == 120, "ArkPlatformBridgeAPI v1.2 show_toast offset lock");
@@ -454,6 +461,7 @@ ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, ed25519_verify_hex) == 144, "Ar
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, repackage_and_install_update) == 192, "ArkPlatformBridgeAPI v1.3 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, get_safe_area_insets) == 200, "ArkPlatformBridgeAPI v1.4 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, export_file_to_directory) == 208, "ArkPlatformBridgeAPI v1.5 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, get_capabilities) == 216, "ArkPlatformBridgeAPI v1.6 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkI18nThemeAPI) == 96, "ArkI18nThemeAPI v1.0 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkI18nThemeAPI, unregister_mod) == 88, "ArkI18nThemeAPI tail offset lock");

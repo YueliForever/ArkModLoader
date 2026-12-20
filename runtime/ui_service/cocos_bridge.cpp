@@ -73,12 +73,41 @@ CocosBridge::CocosBridge(std::unique_ptr<INodeOps> ops, core::ILogger* logger)
 CocosBridge::~CocosBridge() {
     for (auto& slot : slots_) {
         if (slot.alive) {
+            release_slot_budgets_locked(slot);
             if (slot.native_click_id != 0) {
                 NativeClickRegistry::instance().remove(slot.native_click_id);
                 slot.native_click_id = 0;
             }
             if (slot.retained && ops_) ops_->release_ref(slot.native_ptr);
         }
+    }
+    while (!tracked_textures_.empty()) {
+        erase_tracked_texture_locked(tracked_textures_.begin());
+    }
+}
+
+void CocosBridge::release_slot_budgets_locked(Slot& s) noexcept {
+    if (s.budget_node_reserved) {
+        if (s.owner) {
+            if (auto* ledger = s.owner->budget_if_allocated()) {
+                ledger->release(core::BudgetBucket::UiNodes, 1);
+            }
+        } else if (!s.owner_mod_id.empty()) {
+            if (auto it = standalone_mod_node_counts_.find(s.owner_mod_id);
+                it != standalone_mod_node_counts_.end()) {
+                if (it->second > 1) --it->second;
+                else standalone_mod_node_counts_.erase(it);
+            }
+        }
+        s.budget_node_reserved = false;
+    }
+    if (s.budget_overlay_reserved) {
+        if (s.owner) {
+            if (auto* ledger = s.owner->budget_if_allocated()) {
+                ledger->release(core::BudgetBucket::UiOverlays, 1);
+            }
+        }
+        s.budget_overlay_reserved = false;
     }
 }
 
@@ -94,8 +123,28 @@ ArkNodeHandle CocosBridge::alloc_handle_locked(void* native_ptr,
     static std::atomic<uint64_t> next_generation{1};
     const auto generation = next_generation.fetch_add(1, std::memory_order_relaxed);
     if (generation > UINT32_MAX) return kInvalidNodeHandle;
-    if (owned_by_mod && core::current_owner() && !core::current_owner()->active()) return kInvalidNodeHandle;
+    const auto& caller = core::current_owner();
+    if (owned_by_mod && caller && !caller->active()) return kInvalidNodeHandle;
     if (owned_by_mod && parent_handle && !resolve_slot_locked(parent_handle)) return kInvalidNodeHandle;
+    bool budget_node_reserved = false;
+    if (owned_by_mod) {
+        if (caller) {
+            if (caller->budget().try_reserve(core::BudgetBucket::UiNodes, 1) != core::BudgetRejectCode::Ok) {
+                return kInvalidNodeHandle;
+            }
+            budget_node_reserved = true;
+        } else if (!mod_id.empty()) {
+            const size_t cap = (mod_id == "ark.mod_manager")
+                                   ? kDefaultStandaloneManagerUiNodeCap
+                                   : kDefaultStandalonePerModUiNodeCap;
+            auto& count = standalone_mod_node_counts_[std::string(mod_id)];
+            if (count >= cap) {
+                return kInvalidNodeHandle;
+            }
+            ++count;
+            budget_node_reserved = true;
+        }
+    }
     if (!persistent && parent_handle != kInvalidNodeHandle) {
         if (const auto* ps = resolve_slot_locked(parent_handle); ps && ps->persistent) {
             persistent = true;
@@ -117,12 +166,14 @@ ArkNodeHandle CocosBridge::alloc_handle_locked(void* native_ptr,
             slots_[i].native_ptr = native_ptr;
             slots_[i].owner_scene = owner_scene;
             slots_[i].parent_handle = parent_handle;
-            slots_[i].owner = owned_by_mod ? core::current_owner() : nullptr;
+            slots_[i].owner = owned_by_mod ? caller : nullptr;
             slots_[i].owner_mod_id = std::string(mod_id);
             slots_[i].click_owner_mod_id.clear();
             slots_[i].texture_key.clear();
             slots_[i].native_click_id = 0;
             slots_[i].is_draw_node = false;
+            slots_[i].budget_node_reserved = budget_node_reserved;
+            slots_[i].budget_overlay_reserved = false;
             if (on_node_wrapped_) on_node_wrapped_(native_ptr);
             return make_handle(slots_[i].generation, i);
         }
@@ -136,10 +187,12 @@ ArkNodeHandle CocosBridge::alloc_handle_locked(void* native_ptr,
     s.native_ptr = native_ptr;
     s.owner_scene = owner_scene;
     s.parent_handle = parent_handle;
-    s.owner = owned_by_mod ? core::current_owner() : nullptr;
+    s.owner = owned_by_mod ? caller : nullptr;
     s.owner_mod_id = std::string(mod_id);
     s.native_click_id = 0;
     s.is_draw_node = false;
+    s.budget_node_reserved = budget_node_reserved;
+    s.budget_overlay_reserved = false;
     const uint32_t idx = static_cast<uint32_t>(slots_.size());
     slots_.push_back(std::move(s));
     if (on_node_wrapped_) on_node_wrapped_(native_ptr);
@@ -374,15 +427,21 @@ ArkNodeHandle CocosBridge::create_sprite(std::string_view mod_id,
 
     ArkNodeHandle h = kInvalidNodeHandle;
     bool need_purge = false;
+    bool texture_rejected = false;
     std::function<bool()> purge_cb;
     {
         std::lock_guard lock(mutex_);
         h = alloc_handle_locked(sp, scene_ptr, true, mod_id, parent);
         if (auto* s = resolve_slot_locked(h); s && !tracked_path.empty()) {
             s->texture_key = acquire_texture_ref_locked(mod_id, tracked_path, est_bytes, is_atlas_tex,
-                                                        /*add_ref=*/true, need_purge);
+                                                        /*add_ref=*/true, need_purge, &texture_rejected);
         }
         if (need_purge) purge_cb = texture_purge_cb_;
+    }
+    if (texture_rejected && h != kInvalidNodeHandle) {
+        (void)retire_node_tree(h, /*detach_native=*/true);
+        if (need_purge && purge_cb) (void)purge_cb();
+        return kInvalidNodeHandle;
     }
     if (!h) {
         ops_->remove_from_parent(sp);
@@ -610,6 +669,7 @@ bool CocosBridge::retire_node_tree(ArkNodeHandle h, bool detach_native, bool chi
                     s.texture_key.clear();
                 }
                 invalidated_pairs.emplace_back(sh, s.native_ptr);
+                release_slot_budgets_locked(s);
                 s.alive = false;
                 s.persistent = false;
                 s.native_ptr = nullptr;
@@ -684,6 +744,7 @@ void CocosBridge::on_native_node_destroyed(void* raw_node) {
             sliders_.erase(handle);
             std::erase_if(persistent_overlays_, [handle](const auto& entry) { return entry.handle == handle; });
             if (!slot.texture_key.empty()) release_texture_ref_locked(slot.texture_key);
+            release_slot_budgets_locked(slot);
             const auto next_generation = slot.generation + 1;
             slot = {};
             slot.generation = next_generation;
@@ -811,6 +872,7 @@ size_t CocosBridge::cleanup_scene(void* scene_ptr, bool detach_from_parent) {
                     released_any_tex = true;
                 }
                 invalidated.emplace_back(h, s.native_ptr);
+                release_slot_budgets_locked(s);
                 s.alive = false;
                 s.persistent = false;
                 s.native_ptr = nullptr;
@@ -948,6 +1010,7 @@ size_t CocosBridge::remove_nodes_for_mod(std::string_view mod_id) {
                     released_any_tex = true;
                 }
                 invalidated_pairs.emplace_back(h, s.native_ptr);
+                release_slot_budgets_locked(s);
                 s.alive = false;
                 s.persistent = false;
                 s.native_ptr = nullptr;
@@ -971,7 +1034,8 @@ size_t CocosBridge::remove_nodes_for_mod(std::string_view mod_id) {
         // Reclaim all unreferenced textures belonging to the unloaded mod.
         for (auto it = tracked_textures_.begin(); it != tracked_textures_.end();) {
             if (it->second.mod_id == mod_id && it->second.owner == core::current_owner() && it->second.active_refs == 0) {
-                it = tracked_textures_.erase(it);
+                auto victim = it++;
+                erase_tracked_texture_locked(victim);
                 ++texture_evictions_;
                 released_any_tex = true;
             } else {

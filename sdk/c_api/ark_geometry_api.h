@@ -8,13 +8,21 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "ark_api.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 #define ARK_GEOMETRY_API_MOD_ID "ark"
 #define ARK_GEOMETRY_API_NAME "geometry"
-#define ARK_GEOMETRY_API_VERSION 0x00010000u
+#define ARK_GEOMETRY_API_VERSION 0x00010001u
+#define ARK_FRAME_GEOMETRY_FLAG_CAMERA_VALID 0x01u
+#define ARK_FRAME_GEOMETRY_FLAG_INV_VP_VALID 0x02u
+#define ARK_FRAME_GEOMETRY_FLAG_MIRRORED 0x04u
+#define ARK_FRAME_GEOMETRY_FLAG_CUSTOM_MIRROR 0x08u
+#define ARK_FRAME_GEOMETRY_FLAG_FLIPPED_SKY_PLANE 0x10u
+#define ARK_GEOMETRY_BATCH_MAX_POINTS 16384u
 
 typedef struct ArkVec3 {
     float x;
@@ -197,6 +205,106 @@ typedef struct ArkCustomNoteTypeDesc {
     void* user_data;
 } ArkCustomNoteTypeDesc;
 
+typedef enum ArkGeometryStatus {
+    ARK_GEOMETRY_OK = 0,
+    ARK_GEOMETRY_INVALID_ARGUMENT = 1,
+    ARK_GEOMETRY_UNAVAILABLE = 2,
+    ARK_GEOMETRY_WRONG_THREAD = 3,
+    ARK_GEOMETRY_UNAUTHORIZED = 4,
+    ARK_GEOMETRY_NOT_INVERTIBLE = 5,
+    ARK_GEOMETRY_STALE_GENERATION = 6,
+    ARK_GEOMETRY_NOT_FOUND = 7,
+    ARK_GEOMETRY_BUSY = 8,
+    ARK_GEOMETRY_BUDGET_EXCEEDED = 9
+} ArkGeometryStatus;
+
+typedef enum ArkCoordOrigin {
+    ARK_COORD_ORIGIN_BOTTOM_LEFT = 0,
+    ARK_COORD_ORIGIN_TOP_LEFT = 1
+} ArkCoordOrigin;
+
+typedef enum ArkCoordUnits {
+    ARK_COORD_UNITS_DESIGN_POINTS = 0,
+    ARK_COORD_UNITS_SURFACE_PIXELS = 1,
+    ARK_COORD_UNITS_NORMALIZED = 2
+} ArkCoordUnits;
+
+typedef enum ArkHandedness {
+    ARK_HANDEDNESS_RIGHT = 0,
+    ARK_HANDEDNESS_LEFT = 1
+} ArkHandedness;
+
+typedef enum ArkMatrixOrder {
+    ARK_MATRIX_COLUMN_MAJOR = 0,
+    ARK_MATRIX_ROW_MAJOR = 1
+} ArkMatrixOrder;
+
+typedef enum ArkClipSpace {
+    ARK_CLIP_SPACE_OPENGL_NEG1_TO_1 = 0,
+    ARK_CLIP_SPACE_ZERO_TO_ONE_Z = 1
+} ArkClipSpace;
+
+typedef enum ArkTransformDirection {
+    ARK_TRANSFORM_WORLD_TO_CLIP = 0
+} ArkTransformDirection;
+
+typedef struct ArkViewportRect {
+    float x;
+    float y;
+    float width;
+    float height;
+} ArkViewportRect;
+
+typedef struct ArkGeometrySafeArea {
+    float top;
+    float bottom;
+    float left;
+    float right;
+} ArkGeometrySafeArea;
+
+typedef struct ArkScreenPoint {
+    float x;
+    float y;
+} ArkScreenPoint;
+
+typedef struct ArkFrameGeometry {
+    uint32_t struct_size;
+    uint32_t flags;
+    uint64_t frame_id;
+    uint64_t run_id;
+    uint64_t scene_generation;
+    uint64_t viewport_generation;
+    uint64_t geometry_revision;
+    uint64_t timing_group_transform_version;
+    float design_width;
+    float design_height;
+    float surface_width;
+    float surface_height;
+    ArkViewportRect viewport;
+    ArkViewportRect visible_rect;
+    ArkGeometrySafeArea safe_area_insets;
+    ArkGeometrySafeArea safe_area_norm;
+    float glview_scale_x;
+    float glview_scale_y;
+    float pixel_ratio;
+    int32_t resolution_policy;
+    uint8_t coord_origin;
+    uint8_t coord_units;
+    uint8_t handedness;
+    uint8_t matrix_order;
+    uint8_t clip_space;
+    uint8_t transform_direction;
+    uint16_t track_camera_mask;
+    float cam_z;
+    float cam_scale;
+    float z_reference;
+    uint32_t reserved;
+    float view_proj[16];
+    float inv_view_proj[16];
+} ArkFrameGeometry;
+
+typedef void (*ArkViewportChangedFn)(const ArkFrameGeometry* snapshot, uint64_t previous_viewport_generation, void* user_data);
+
 typedef struct ArkGeometryAPI {
     uint32_t api_version;
     uint32_t struct_size;
@@ -217,6 +325,11 @@ typedef struct ArkGeometryAPI {
     uint64_t (*register_track_mesh_3d)(uint64_t track, const char* mod_id, const char* mesh_id);
     bool (*set_track_mesh_3d)(const char* mod_id, uint64_t mesh, const ArkTrackMesh3DVertex* vertices, size_t count);
     bool (*unregister_track_mesh_3d)(const char* mod_id, uint64_t mesh);
+    int32_t (*get_frame_geometry)(const ArkModContext* ctx, ArkFrameGeometry* out_geometry);
+    int32_t (*project_batch)(const ArkModContext* ctx, uint64_t expected_scene_generation, const ArkVec3* world_points, size_t count, ArkProjectedPoint* out_points, size_t* out_written);
+    int32_t (*unproject_batch)(const ArkModContext* ctx, uint64_t expected_scene_generation, const ArkScreenPoint* screen_points, size_t count, ArkWorldRay* out_rays, size_t* out_written);
+    int32_t (*subscribe_viewport_changed)(const ArkModContext* ctx, ArkViewportChangedFn callback, void* user_data, uint64_t* out_token);
+    int32_t (*unsubscribe_viewport_changed)(const ArkModContext* ctx, uint64_t token);
 } ArkGeometryAPI;
 
 #ifdef __cplusplus

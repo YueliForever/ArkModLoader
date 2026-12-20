@@ -404,62 +404,55 @@ public:
         return (sv && !sv->empty()) ? std::string(*sv) : std::string{};
     }
 
-    Vec2f get_win_size() override {
+    GlViewRawMetrics get_glview_metrics() override {
+        GlViewRawMetrics m{};
         if (director_get_instance_) {
             if (void* dir = director_get_instance_()) {
                 const auto gv = bindings::DirectorView(dir, *bindings_).open_gl_view();
                 if (gv) {
-                    const float dw = gv.design_width();
-                    const float dh = gv.design_height();
-                    if (dw > 100.0f && dw < 10000.0f && dh > 100.0f && dh < 10000.0f) {
-                        return Vec2f{dw, dh};
-                    }
-                }
-            }
-        }
-        return get_visible_size();
-    }
-
-    VisibleRect get_visible_rect() override {
-        // Exact binary-verified Cocos2d-x GLView::getVisibleSize (0x10D1234) + getVisibleOrigin (0xB5D8CC).
-        // Avoids X8 sret ABI calls and works across EVERY resolution & ResolutionPolicy!
-        if (director_get_instance_) {
-            if (void* dir = director_get_instance_()) {
-                const auto gv = bindings::DirectorView(dir, *bindings_).open_gl_view();
-                if (gv) {
-                    const float screen_w = gv.surface_width();
-                    const float screen_h = gv.surface_height();
                     float design_w = gv.design_width();
                     float design_h = gv.design_height();
-                    const float scale_x = gv.scale_x();
-                    const float scale_y = gv.scale_y();
-                    const int32_t policy = gv.resolution_policy();
-
                     if (!(design_w > 100.0f && design_w < 10000.0f && design_h > 100.0f && design_h < 10000.0f)) {
                         if (const auto* sz = gv.get_design_resolution_size()) {
                             design_w = sz->x;
                             design_h = sz->y;
                         }
                     }
-
                     if (design_w > 100.0f && design_w < 10000.0f && design_h > 100.0f && design_h < 10000.0f) {
-                        // Policy 1 == ResolutionPolicy::NO_BORDER (verified 0x10D1234 & 0xB5D8CC)
-                        if (policy == 1 && screen_w > 100.0f && screen_h > 100.0f &&
-                            scale_x > 0.01f && scale_y > 0.01f) {
-                            const float vw = screen_w / scale_x;
-                            const float vh = screen_h / scale_y;
-                            const float ox = (design_w - vw) * 0.5f;
-                            const float oy = (design_h - vh) * 0.5f;
-                            if (vw > 100.0f && vh > 100.0f) {
-                                return VisibleRect{ox, oy, vw, vh};
-                            }
-                        }
-                        return VisibleRect{0.0f, 0.0f, design_w, design_h};
+                        m.valid = true;
+                        m.design_width = design_w;
+                        m.design_height = design_h;
+                        m.surface_width = gv.surface_width();
+                        m.surface_height = gv.surface_height();
+                        m.viewport_x = gv.viewport_x();
+                        m.viewport_y = gv.viewport_y();
+                        m.viewport_width = gv.viewport_width();
+                        m.viewport_height = gv.viewport_height();
+                        m.scale_x = gv.scale_x();
+                        m.scale_y = gv.scale_y();
+                        m.resolution_policy = gv.resolution_policy();
+                        return m;
                     }
                 }
             }
         }
-        return VisibleRect{0.0f, 0.0f, 1280.0f, 720.0f};
+        return m;
+    }
+
+    Vec2f get_win_size() override {
+        const GlViewRawMetrics m = get_glview_metrics();
+        if (m.valid) return Vec2f{m.design_width, m.design_height};
+        return Vec2f{1280.0f, 720.0f};
+    }
+
+    VisibleRect get_visible_rect() override {
+        // Exact binary-verified Cocos2d-x GLView::getVisibleSize (0x10D1234) + getVisibleOrigin (0xB5D8CC),
+        // unified with FrameGeometrySnapshot normalization.
+        const GlViewRawMetrics m = get_glview_metrics();
+        if (!m.valid) return VisibleRect{0.0f, 0.0f, 1280.0f, 720.0f};
+        FrameGeometrySnapshot snap{};
+        populate_viewport_from_glview_metrics(m, snap);
+        return VisibleRect{snap.visible_origin_x, snap.visible_origin_y, snap.visible_width, snap.visible_height};
     }
 
     Vec2f get_visible_size() override {
@@ -706,34 +699,21 @@ private:
                     }
                 }
             }
-            // The game ships subsetted CJK fonts under Fonts/. Resolve the manager's own
-            // bundled SemiBold CJK font first so external game assets cannot shadow it.
-            static constexpr std::string_view kManagerFonts[] = {
-                "ark.mod_manager/Fonts/L2-Semibold.ttf",
-                "ark.mod_manager/Fonts/NotoSansCJKtc-Regular.otf",
-            };
-            for (const auto vpath : kManagerFonts) {
-                const auto font = vfs_->resolve(vpath);
-                if (font && font->owner_mod_id == "ark.mod_manager" && !font->is_virtual_alias) {
-                    if (force || widget.text_font_name_view() != font->host_path) {
-                        auto gs = make_borrowed_game_string(font->host_path);
-                        text_set_font_name_(label, &gs);
-                    }
-                    return;
+            // Unified manager-font / system-CJK resolution shared with NativeMenuService.
+            const ResolvedUiFont resolved =
+                resolve_manager_or_fallback_font(vfs_, /*has_non_ascii=*/true, /*allow_vfs_game_fonts=*/false);
+            if (resolved.kind == ResolvedUiFontKind::ManagerBundledTtf) {
+                if (force || widget.text_font_name_view() != resolved.font_name) {
+                    auto gs = make_borrowed_game_string(resolved.font_name);
+                    text_set_font_name_(label, &gs);
                 }
+                return;
             }
         }
 
-#if defined(__APPLE__) && defined(__MACH__)
-        static constexpr std::string_view kSystemFontView = "PingFangSC-Regular";
-        static constexpr const char* kSystemFontLogLabel = "iOS PingFangSC-Regular";
-#else
-        static constexpr std::string_view kSystemFontView = "sans-serif";
-        static constexpr const char* kSystemFontLogLabel = "Android sans-serif";
-#endif
         if (!force && widget.text_type_field() == 0) {
             if (const auto current = widget.text_font_name_view();
-                current && *current == kSystemFontView) {
+                current && *current == kPlatformSystemCjkFontName) {
                 return;
             }
         }
@@ -745,7 +725,7 @@ private:
         if (!logged_system_font_fallback_ && logger_) {
             logged_system_font_fallback_ = true;
             logger_->log(ARK_LOG_INFO, "CocosBridge",
-                         std::string("System CJK font fallback active: ") + kSystemFontLogLabel +
+                         std::string("System CJK font fallback active: ") + kPlatformSystemCjkFontLogLabel +
                              " (preserved font size " +
                              std::to_string(static_cast<int>(orig_font_size)) + ")");
         }

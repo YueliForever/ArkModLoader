@@ -1,7 +1,9 @@
 /* Independent C11 consumer. Only public SDK headers may be included here. */
 #include "ark_audio_api.h"
+#include "ark_geometry_api.h"
 #include "ark_host_json_api.h"
 #include "ark_live_catalog_api.h"
+#include "ark_platform_bridge_api.h"
 #include "ark_replay_api.h"
 #include "ark_timing_api.h"
 #include "ark_scene_api.h"
@@ -461,5 +463,87 @@ int ark_test_c_scene_selection(const ArkHostAPI* host, const ArkModContext* ctx,
         songs->request_launch(rival, &input, &other) != ARK_SONG_SELECT_BUSY ||
         !songs->cancel_launch(rival, id) || songs->cancel_launch(ctx, id) ||
         songs->get_launch_status(ctx, id, &status) || status.phase != ARK_SONG_SELECT_CANCELLED) return 14;
+    return 0;
+}
+
+_Static_assert(sizeof(void*) != 8 || sizeof(ArkFrameGeometry) == 304, "frame geometry ABI");
+_Static_assert(sizeof(void*) != 8 || sizeof(ArkGeometryAPI) == 176, "geometry v1.1 ABI");
+_Static_assert(sizeof(void*) != 8 || sizeof(ArkPlatformCapabilities) == 56, "platform caps ABI");
+_Static_assert(sizeof(void*) != 8 || sizeof(ArkPlatformBridgeAPI) == 224, "platform bridge v1.6 ABI");
+
+static void observe_viewport(const ArkFrameGeometry* snap, uint64_t prev_gen, void* user) {
+    if (snap && user) {
+        int* hits = (int*)user;
+        (*hits) += (snap->viewport_generation > prev_gen || prev_gen == 0) ? 1 : 0;
+    }
+}
+
+int ark_test_c_a14_geometry_and_platform(const ArkHostAPI* host,
+                                         const ArkModContext* ctx,
+                                         const ArkModContext* rival) {
+    ArkModApiExport g_exp = {0};
+    if (!host->import_mod_api(ARK_GEOMETRY_API_MOD_ID, ARK_GEOMETRY_API_NAME,
+                              ARK_GEOMETRY_API_VERSION, &g_exp) ||
+        !g_exp.api_table || g_exp.struct_size < sizeof(ArkGeometryAPI)) return 1;
+    const ArkGeometryAPI* geom = (const ArkGeometryAPI*)g_exp.api_table;
+    if (geom->api_version != g_exp.api_version ||
+        !ARK_API_HAS_FIELD(geom, ArkGeometryAPI, unsubscribe_viewport_changed) ||
+        !geom->get_frame_geometry || !geom->project_batch || !geom->unproject_batch ||
+        !geom->subscribe_viewport_changed || !geom->unsubscribe_viewport_changed) return 2;
+
+    ArkFrameGeometry fg = {0};
+    if (geom->get_frame_geometry(ctx, &fg) != ARK_GEOMETRY_INVALID_ARGUMENT) return 3;
+    fg.struct_size = (uint32_t)sizeof(fg);
+    if (geom->get_frame_geometry(ctx, &fg) != ARK_GEOMETRY_OK) return 4;
+    if (fg.handedness != ARK_HANDEDNESS_RIGHT ||
+        fg.matrix_order != ARK_MATRIX_COLUMN_MAJOR ||
+        fg.clip_space != ARK_CLIP_SPACE_OPENGL_NEG1_TO_1 ||
+        fg.transform_direction != ARK_TRANSFORM_WORLD_TO_CLIP ||
+        fg.viewport.width <= 0.0f || fg.viewport.height <= 0.0f || fg.pixel_ratio <= 0.0f) return 5;
+
+    const ArkVec3 world_pts[2] = { { 0.0f, 0.0f, 0.0f }, { 2.0f, 1.0f, -2.0f } };
+    ArkProjectedPoint proj[2] = {0};
+    size_t written = 0;
+    if (geom->project_batch(ctx, fg.scene_generation + 999u, world_pts, 2u, proj, &written) !=
+        ARK_GEOMETRY_STALE_GENERATION) return 6;
+    if (geom->project_batch(ctx, fg.scene_generation, world_pts, 2u, proj, &written) != ARK_GEOMETRY_OK ||
+        written != 2u || proj[0].visible == 0u || proj[1].visible == 0u) return 7;
+
+    ArkScreenPoint scr[2] = { { proj[0].x, proj[0].y }, { proj[1].x, proj[1].y } };
+    ArkWorldRay rays[2] = {0};
+    written = 0;
+    if (geom->unproject_batch(ctx, fg.scene_generation, scr, 2u, rays, &written) != ARK_GEOMETRY_OK ||
+        written != 2u) return 8;
+    for (size_t i = 0; i < 2u; ++i) {
+        if (fabsf(rays[i].direction.z) < 1e-5f) return 9;
+        const float t = (world_pts[i].z - rays[i].origin.z) / rays[i].direction.z;
+        const float rx = rays[i].origin.x + rays[i].direction.x * t;
+        const float ry = rays[i].origin.y + rays[i].direction.y * t;
+        if (fabsf(rx - world_pts[i].x) > 1e-3f || fabsf(ry - world_pts[i].y) > 1e-3f) return 10;
+    }
+
+    int vp_hits = 0;
+    uint64_t tok = 0;
+    if (geom->subscribe_viewport_changed(ctx, observe_viewport, &vp_hits, &tok) != ARK_GEOMETRY_OK || tok == 0u) return 11;
+    if (geom->unsubscribe_viewport_changed(rival, tok) != ARK_GEOMETRY_NOT_FOUND) return 12;
+    if (geom->unsubscribe_viewport_changed(ctx, tok) != ARK_GEOMETRY_OK) return 13;
+    if (geom->unsubscribe_viewport_changed(ctx, tok) != ARK_GEOMETRY_NOT_FOUND) return 14;
+
+    ArkModApiExport p_exp = {0};
+    if (!host->import_mod_api(ARK_PLATFORM_BRIDGE_API_MOD_ID, ARK_PLATFORM_BRIDGE_API_NAME,
+                              ARK_PLATFORM_BRIDGE_API_VERSION, &p_exp) ||
+        !p_exp.api_table || p_exp.struct_size < sizeof(ArkPlatformBridgeAPI)) return 15;
+    const ArkPlatformBridgeAPI* plat = (const ArkPlatformBridgeAPI*)p_exp.api_table;
+    if (!ARK_API_HAS_FIELD(plat, ArkPlatformBridgeAPI, get_capabilities) || !plat->get_capabilities) return 16;
+
+    ArkPlatformCapabilities caps = {0};
+    if (plat->get_capabilities(&caps) != 0) return 17;
+    caps.struct_size = (uint32_t)sizeof(caps);
+    if (plat->get_capabilities(&caps) == 0 || caps.platform[0] == '\0') return 18;
+    const uint32_t combined = caps.file_storage_mask | caps.system_ui_mask |
+                              caps.lifecycle_input_mask | caps.background_task_mask;
+    if (caps.supported_mask != combined) return 19;
+    if ((caps.supported_mask & ARK_PLATFORM_CAP_TOAST) == 0u && plat->show_toast("a14", 0) != 0) return 20;
+
     return 0;
 }

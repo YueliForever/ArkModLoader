@@ -13,7 +13,29 @@ extern "C" {
 
 #define ARK_PLATFORM_BRIDGE_API_MOD_ID "ark"
 #define ARK_PLATFORM_BRIDGE_API_NAME "platform_bridge"
-#define ARK_PLATFORM_BRIDGE_API_VERSION 0x00010005u
+#define ARK_PLATFORM_BRIDGE_API_VERSION 0x00010006u
+#define ARK_PLATFORM_CAP_FILE_PICKER (1u << 0)
+#define ARK_PLATFORM_CAP_DIRECTORY_PICKER (1u << 1)
+#define ARK_PLATFORM_CAP_FILE_EXPORT (1u << 2)
+#define ARK_PLATFORM_CAP_ASSET_STORE (1u << 3)
+#define ARK_PLATFORM_CAP_SECURE_ZIP (1u << 4)
+#define ARK_PLATFORM_CAP_ZLIB_DEFLATE (1u << 5)
+#define ARK_PLATFORM_CAP_ALERT_DIALOG (1u << 6)
+#define ARK_PLATFORM_CAP_CONFIRM_DIALOG (1u << 7)
+#define ARK_PLATFORM_CAP_TEXT_INPUT_DIALOG (1u << 8)
+#define ARK_PLATFORM_CAP_FORM_DIALOG (1u << 9)
+#define ARK_PLATFORM_CAP_TOAST (1u << 10)
+#define ARK_PLATFORM_CAP_CLIPBOARD (1u << 11)
+#define ARK_PLATFORM_CAP_SHARE_FILE (1u << 12)
+#define ARK_PLATFORM_CAP_OPEN_URL (1u << 13)
+#define ARK_PLATFORM_CAP_SAFE_AREA (1u << 14)
+#define ARK_PLATFORM_CAP_WINDOW_INPUT_BLOCK (1u << 15)
+#define ARK_PLATFORM_CAP_KEY_FORWARDING (1u << 16)
+#define ARK_PLATFORM_CAP_HOST_APP_INFO (1u << 17)
+#define ARK_PLATFORM_CAP_DIAGNOSTICS (1u << 18)
+#define ARK_PLATFORM_CAP_IMAGE_PROCESS (1u << 19)
+#define ARK_PLATFORM_CAP_PLACEHOLDER_COVER (1u << 20)
+#define ARK_PLATFORM_CAP_PACKAGE_UPDATER (1u << 21)
 
 typedef struct ArkFormFieldSpec {
     const char* key;
@@ -102,6 +124,16 @@ typedef struct ArkSafeAreaInsets {
     float right;
 } ArkSafeAreaInsets;
 
+typedef struct ArkPlatformCapabilities {
+    uint32_t struct_size;
+    uint32_t supported_mask;
+    uint32_t file_storage_mask;
+    uint32_t system_ui_mask;
+    uint32_t lifecycle_input_mask;
+    uint32_t background_task_mask;
+    char platform[32];
+} ArkPlatformCapabilities;
+
 typedef struct ArkPlatformBridgeAPI {
     uint32_t api_version;
     uint32_t struct_size;
@@ -132,6 +164,7 @@ typedef struct ArkPlatformBridgeAPI {
     uint64_t (*repackage_and_install_update)(const char* owner_mod_id, const char* spec_json, ArkPackageUpdateProgressFn on_progress, ArkPackageUpdateResultFn on_complete, void* user_data);
     int32_t (*get_safe_area_insets)(ArkSafeAreaInsets* out_insets);
     uint64_t (*export_file_to_directory)(const char* owner_mod_id, const char* src_path, const char* suggested_name, const char* mime_type, ArkPickerResultFn cb, void* user_data);
+    int32_t (*get_capabilities)(ArkPlatformCapabilities* out_caps);
 } ArkPlatformBridgeAPI;
 
 #ifdef __cplusplus

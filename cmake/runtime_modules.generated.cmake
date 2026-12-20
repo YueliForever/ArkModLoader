@@ -199,6 +199,10 @@ function(ark_define_kernel_modules)
         INCLUDES runtime/platform_bridge/include
         SOURCES
             runtime/platform_bridge/platform_bridge_service.cpp
+            runtime/platform_bridge/platform_asset_store.cpp
+            runtime/platform_bridge/platform_system_ui.cpp
+            runtime/platform_bridge/platform_lifecycle_adapter.cpp
+            runtime/platform_bridge/platform_background_tasks.cpp
             runtime/platform_bridge/platform_store_watcher.cpp
             runtime/platform_bridge/platform_bridge_module.cpp
         EXTRA_LINKS ark_data

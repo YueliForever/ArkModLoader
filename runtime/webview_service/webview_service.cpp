@@ -17,6 +17,7 @@
 #include "ark/core/core_facets.hpp"
 #include "ark/core/fs_utf8.hpp"
 #include "ark/core/json.hpp"
+#include "ark/core/resource_budget.hpp"
 #include "ark/core/vfs.hpp"
 #include "host/generated/ark_webview_api.generated.hpp"
 
@@ -215,6 +216,8 @@ uint64_t capi_open(const ArkWebViewOpenSpec* raw_spec,
 
     WebViewOpenSpec spec;
     spec.owner_mod_id = raw_spec->owner_mod_id ? raw_spec->owner_mod_id : "";
+    core::OwnerScope executor(core::current_owner() ? core::OwnerToken{} : core::native_resource_owner(spec.owner_mod_id));
+    const auto active_owner = core::current_owner();
     spec.mod_root_dir = raw_spec->mod_root_dir ? raw_spec->mod_root_dir : "";
     spec.entry_path = raw_spec->entry_path ? raw_spec->entry_path : "";
     spec.inline_html = raw_spec->inline_html ? raw_spec->inline_html : "";
@@ -230,7 +233,8 @@ uint64_t capi_open(const ArkWebViewOpenSpec* raw_spec,
     spec.close_on_back = raw_spec->close_on_back != 0;
     spec.close_on_gameplay = raw_spec->close_on_gameplay != 0;
     spec.allow_vfs_assets = raw_spec->allow_vfs_assets != 0;
-    spec.caller_has_vfs_cap = raw_spec->allow_vfs_assets != 0;
+    // Fail-closed: C-ABI never grants VFS media access without an authenticated owner holding ARK_CAP_VFS_OVERLAY.
+    spec.caller_has_vfs_cap = core::is_manager() || (active_owner && active_owner->permits(ARK_CAP_VFS_OVERLAY));
     spec.push_scene = raw_spec->push_scene != 0;
 
     WebViewCallbacks cbs;
@@ -330,6 +334,7 @@ bool capi_is_open(uint64_t handle) {
 uint32_t capi_close_all_for_mod(const char* owner_mod_id, const char* reason) {
     auto* svc = CAbiSlot::get();
     if (!svc || !owner_mod_id) return 0u;
+    core::OwnerScope executor(core::current_owner() ? core::OwnerToken{} : core::native_resource_owner(owner_mod_id));
     return static_cast<uint32_t>(
         svc->close_all_for_mod(owner_mod_id, reason ? std::string_view(reason) : std::string_view("mod_closed")));
 }
@@ -351,7 +356,9 @@ bool capi_mount_virtual_file(uint64_t handle,
 
 void capi_unregister_mod(const char* owner_mod_id) {
     auto* svc = CAbiSlot::get();
-    if (svc && owner_mod_id) svc->unregister_mod(owner_mod_id);
+    if (!svc || !owner_mod_id) return;
+    core::OwnerScope executor(core::current_owner() ? core::OwnerToken{} : core::native_resource_owner(owner_mod_id));
+    svc->unregister_mod(owner_mod_id);
 }
 
 } // namespace
@@ -389,9 +396,11 @@ void WebViewService::shutdown() {
 
     std::vector<std::shared_ptr<ViewInstance>> closing;
     WebViewBackend backend_copy;
+    MainThreadDispatcher* mt_copy = nullptr;
     {
         std::unique_lock lock(mutex_);
         backend_copy = std::move(backend_);
+        mt_copy = main_thread_;
         closing.reserve(views_.size());
         for (auto& [_, inst] : views_) {
             closing.push_back(std::move(inst));
@@ -402,6 +411,22 @@ void WebViewService::shutdown() {
     }
 
     for (auto& inst : closing) {
+        if (mt_copy && !inst->dispatch_owner_key.empty()) {
+            mt_copy->cancel_for_owner(inst->dispatch_owner_key);
+        }
+        if (inst->budget_reserved) {
+            const auto& budget_owner = inst->requester ? inst->requester : inst->token;
+            if (budget_owner) {
+                if (auto* ledger = budget_owner->budget_if_allocated()) {
+                    ledger->release(core::BudgetBucket::WebViewSessions, 1);
+                    if (inst->virtual_bytes > 0) {
+                        ledger->release(core::BudgetBucket::WebViewVirtualBytes, inst->virtual_bytes);
+                    }
+                }
+            }
+            inst->budget_reserved = false;
+            inst->virtual_bytes = 0;
+        }
         invalidate(std::move(inst->invocations));
         if (backend_copy.close) {
             backend_copy.close(inst->handle);
@@ -415,9 +440,29 @@ void WebViewService::shutdown() {
 }
 
 void WebViewService::bind_main_thread(MainThreadDispatcher* main_thread) {
-    std::lock_guard lock(mutex_);
-    if (!main_thread && !owned_dispatcher_) owned_dispatcher_ = std::make_unique<MainThreadDispatcher>();
-    main_thread_ = main_thread ? main_thread : owned_dispatcher_.get();
+    MainThreadDispatcher* prev = nullptr;
+    std::vector<std::string> cancel_keys;
+    std::vector<Invocations> retired_lists;
+    {
+        std::lock_guard lock(mutex_);
+        prev = main_thread_;
+        if (prev && prev != main_thread) {
+            for (auto& [_, inst] : views_) {
+                if (!inst->dispatch_owner_key.empty()) cancel_keys.push_back(inst->dispatch_owner_key);
+                if (!inst->invocations.empty()) {
+                    Invocations tmp;
+                    tmp.swap(inst->invocations);
+                    retired_lists.push_back(std::move(tmp));
+                }
+            }
+        }
+        if (!main_thread && !owned_dispatcher_) owned_dispatcher_ = std::make_unique<MainThreadDispatcher>();
+        main_thread_ = main_thread ? main_thread : owned_dispatcher_.get();
+    }
+    if (prev && prev != main_thread) {
+        for (const auto& k : cancel_keys) prev->cancel_for_owner(k);
+        for (auto& inv : retired_lists) invalidate(std::move(inv));
+    }
 }
 
 void WebViewService::bind_backend(WebViewBackend backend) {
@@ -775,7 +820,11 @@ std::string WebViewService::build_bootstrap_js(uint64_t handle,
        << "    return;\n"
        << "  }\n"
        << "  if(msg.type==='event'){\n"
+       << "    if(msg.document && msg.document!==_document) return;\n"
        << "    if(msg.event==='ark:revealed') _revealed=true;\n"
+       << "    if(msg.event==='ark:viewport_changed' && msg.payload && msg.payload.safe_area){\n"
+       << "      _safeArea=msg.payload.safe_area; _applySafeArea(_safeArea);\n"
+       << "    }\n"
        << "    var arr=_listeners[msg.event];\n"
        << "    if(arr){ arr.slice().forEach(function(fn){ try{ fn(msg.payload); }catch(e){} }); }\n"
        << "    var any=_listeners['*'];\n"
@@ -885,15 +934,44 @@ WebViewOpenResult WebViewService::open(WebViewOpenSpec spec, WebViewCallbacks ca
                 return result;
             }
         }
+        // Confine third-party mod_root_dir inside mods_root_dir_ when configured.
+        std::string resolved_mod_root = !spec.mod_root_dir.empty()
+                                            ? spec.mod_root_dir
+                                            : (!mods_root_dir_.empty() ? (mods_root_dir_ + "/" + spec.owner_mod_id) : std::string{});
+        if (!privileged && token && !mods_root_dir_.empty() && !spec.mod_root_dir.empty()) {
+            std::error_code ec;
+            const fs::path base_canon = fs::weakly_canonical(core::path_from_utf8(mods_root_dir_), ec);
+            const fs::path cand_canon = fs::weakly_canonical(core::path_from_utf8(spec.mod_root_dir), ec);
+            if (ec || base_canon.empty() || !path_is_within_canonical(cand_canon, base_canon)) {
+                result.error = "WebView mod_root_dir escapes mods root";
+                return result;
+            }
+        }
+
+        const auto budget_owner = spec.requester ? spec.requester : token;
+        bool budget_reserved = false;
+        const size_t initial_vbytes = spec.inline_html.size();
+        if (budget_owner) {
+            if (budget_owner->budget().try_reserve(core::BudgetBucket::WebViewSessions, 1) != core::BudgetRejectCode::Ok) {
+                result.error = "WebView session resource budget exceeded";
+                return result;
+            }
+            if (initial_vbytes > 0 &&
+                budget_owner->budget().try_reserve(core::BudgetBucket::WebViewVirtualBytes, initial_vbytes) != core::BudgetRejectCode::Ok) {
+                budget_owner->budget().release(core::BudgetBucket::WebViewSessions, 1);
+                result.error = "WebView virtual file resource budget exceeded";
+                return result;
+            }
+            budget_reserved = true;
+        }
+
         handle = next_webview_handle_seq();
         inst = std::make_shared<ViewInstance>();
         inst->handle = handle;
         inst->close_slot = std::move(close_slot);
         inst->requester = std::move(spec.requester);
         inst->owner_mod_id = spec.owner_mod_id;
-        inst->mod_root_dir = !spec.mod_root_dir.empty()
-                                 ? spec.mod_root_dir
-                                 : (!mods_root_dir_.empty() ? (mods_root_dir_ + "/" + spec.owner_mod_id) : std::string{});
+        inst->mod_root_dir = std::move(resolved_mod_root);
         inst->mod_files_root = spec.mod_files_root;
         inst->entry_path = clean_entry;
         inst->bootstrap_js = build_bootstrap_js(handle, spec.initial_data_json, safe_area);
@@ -907,6 +985,18 @@ WebViewOpenResult WebViewService::open(WebViewOpenSpec spec, WebViewCallbacks ca
         inst->caller_has_vfs_cap = privileged || (spec.caller_has_vfs_cap && (!token || token->permits(ARK_CAP_VFS_OVERLAY)));
         inst->push_scene = spec.push_scene;
         inst->host_scene_root = spec.host_scene_root;
+        inst->bound_scene_root = spec.host_scene_root != kInvalidNodeHandle ? spec.host_scene_root : current_scene_root_;
+        inst->bound_scene_generation = spec.scene_generation != 0 ? spec.scene_generation : current_scene_generation_;
+        inst->persist_across_scenes = spec.persist_across_scenes;
+        for (const auto& ev : spec.allowed_events) {
+            if (!ev.empty() && ev.size() <= 128) inst->allowed_events.insert(ev);
+        }
+        for (const auto& m : spec.allowed_methods) {
+            if (!m.empty() && m.size() <= 128) inst->allowed_methods.insert(m);
+        }
+        inst->virtual_bytes = initial_vbytes;
+        inst->budget_reserved = budget_reserved;
+        inst->dispatch_owner_key = "ark:webview#" + std::to_string(handle);
         inst->dismiss_host_scene = std::move(spec.dismiss_host_scene);
         inst->virtual_file_reader = std::move(spec.virtual_file_reader);
         inst->callbacks = std::move(callbacks);
@@ -932,8 +1022,23 @@ WebViewOpenResult WebViewService::open(WebViewOpenSpec spec, WebViewCallbacks ca
 
     std::string backend_err;
     if (!backend_copy.open(req, backend_err)) {
-        std::lock_guard lock(mutex_);
-        views_.erase(handle);
+        {
+            std::lock_guard lock(mutex_);
+            views_.erase(handle);
+        }
+        if (inst->budget_reserved) {
+            const auto& budget_owner = inst->requester ? inst->requester : inst->token;
+            if (budget_owner) {
+                if (auto* ledger = budget_owner->budget_if_allocated()) {
+                    ledger->release(core::BudgetBucket::WebViewSessions, 1);
+                    if (inst->virtual_bytes > 0) {
+                        ledger->release(core::BudgetBucket::WebViewVirtualBytes, inst->virtual_bytes);
+                    }
+                }
+            }
+            inst->budget_reserved = false;
+            inst->virtual_bytes = 0;
+        }
         result.error = backend_err.empty() ? "Failed to open OS WebView" : std::move(backend_err);
         return result;
     }
@@ -965,6 +1070,9 @@ bool WebViewService::close_internal(uint64_t handle,
                                     bool dismiss_host_scene) {
     std::shared_ptr<ViewInstance> inst;
     WebViewBackend backend_copy;
+    MainThreadDispatcher* mt_copy = nullptr;
+    WebViewCallbacks retired_cbs;
+    Invocations retired_invocations;
     {
         std::lock_guard lock(mutex_);
         const auto it = views_.find(handle);
@@ -972,9 +1080,28 @@ bool WebViewService::close_internal(uint64_t handle,
         inst = std::move(it->second);
         views_.erase(it);
         backend_copy = backend_;
+        mt_copy = main_thread_;
+        retired_invocations.swap(inst->invocations);
+        retired_cbs = std::exchange(inst->callbacks, {});
     }
 
-    invalidate(std::move(inst->invocations));
+    if (mt_copy && !inst->dispatch_owner_key.empty()) {
+        mt_copy->cancel_for_owner(inst->dispatch_owner_key);
+    }
+    if (inst->budget_reserved) {
+        const auto& budget_owner = inst->requester ? inst->requester : inst->token;
+        if (budget_owner) {
+            if (auto* ledger = budget_owner->budget_if_allocated()) {
+                ledger->release(core::BudgetBucket::WebViewSessions, 1);
+                if (inst->virtual_bytes > 0) {
+                    ledger->release(core::BudgetBucket::WebViewVirtualBytes, inst->virtual_bytes);
+                }
+            }
+        }
+        inst->budget_reserved = false;
+        inst->virtual_bytes = 0;
+    }
+    invalidate(std::move(retired_invocations));
     if (notify_backend && backend_copy.close) {
         backend_copy.close(handle);
     }
@@ -983,10 +1110,9 @@ bool WebViewService::close_internal(uint64_t handle,
         inst->host_scene_root = kInvalidNodeHandle;
         inst->dismiss_host_scene(root, inst->push_scene);
     }
-    if (inst->callbacks.on_close && (!inst->token || inst->token->active())) {
+    if (retired_cbs.on_close && (!inst->token || inst->token->active())) {
         core::OwnerScope scope(inst->token);
-        auto cb = std::move(inst->callbacks.on_close);
-        if (scope.entered()) cb(handle, std::string(reason));
+        if (scope.entered()) retired_cbs.on_close(handle, std::string(reason));
     }
     return true;
 }
@@ -1025,12 +1151,14 @@ bool WebViewService::post_message(uint64_t handle,
     }
 
     WebViewBackend backend_copy;
+    std::string document;
     {
         std::lock_guard lock(mutex_);
         if (!accessible_locked(handle)) {
             if (out_error) *out_error = "WebView handle is not open";
             return false;
         }
+        document = views_.at(handle)->document;
         backend_copy = backend_;
     }
     if (!backend_copy.eval_js) {
@@ -1039,11 +1167,15 @@ bool WebViewService::post_message(uint64_t handle,
     }
 
     std::string js;
-    js.reserve(effective_payload.size() + event_name.size() + 96);
+    js.reserve(effective_payload.size() + event_name.size() + document.size() + 128);
     js += "window.__arkWebReceive && window.__arkWebReceive({type:'event',event:";
     js += json_quote(event_name);
     js += ",payload:";
     js.append(effective_payload);
+    if (!document.empty()) {
+        js += ",document:";
+        js += json_quote(document);
+    }
     js += "});";
     backend_copy.eval_js(handle, js);
     return true;
@@ -1187,14 +1319,58 @@ bool WebViewService::mount_virtual_file(uint64_t handle,
     std::lock_guard lock(mutex_);
     const auto it = views_.find(handle);
     if (!accessible_locked(handle)) return false;
+    auto& view = *it->second;
+    const size_t new_size = content.size();
+    size_t old_size = 0;
+    if (const auto prev = view.virtual_files.find(clean); prev != view.virtual_files.end()) {
+        old_size = prev->second.content.size();
+    }
+    if (view.budget_reserved) {
+        const auto& budget_owner = view.requester ? view.requester : view.token;
+        if (budget_owner) {
+            if (new_size > old_size) {
+                if (budget_owner->budget().try_reserve(core::BudgetBucket::WebViewVirtualBytes,
+                                                       new_size - old_size) != core::BudgetRejectCode::Ok) {
+                    return false;
+                }
+            } else if (old_size > new_size) {
+                if (auto* ledger = budget_owner->budget_if_allocated()) {
+                    ledger->release(core::BudgetBucket::WebViewVirtualBytes, old_size - new_size);
+                }
+            }
+        }
+    }
+    view.virtual_bytes = view.virtual_bytes - old_size + new_size;
     std::string mime = mime_type.empty() ? mime_type_for_path(clean) : std::string(mime_type);
-    it->second->virtual_files.insert_or_assign(clean, VirtualFile{std::move(content), std::move(mime)});
+    view.virtual_files.insert_or_assign(clean, VirtualFile{std::move(content), std::move(mime)});
     return true;
 }
 
 void WebViewService::on_scene_enter(std::string_view, bool active_game, ArkNodeHandle root,
                                     bool chart_ready, uint64_t generation) {
-    if (!active_game) return;
+    if (!active_game) {
+        std::vector<uint64_t> stale_scene_views;
+        {
+            std::lock_guard lock(mutex_);
+            current_scene_root_ = root;
+            if (generation != 0) current_scene_generation_ = generation;
+            for (auto& [h, inst] : views_) {
+                if (inst->host_scene_root != kInvalidNodeHandle && inst->host_scene_root == root) {
+                    if (generation != 0) inst->bound_scene_generation = generation;
+                    continue;
+                }
+                if (inst->persist_across_scenes) continue;
+                if (generation != 0 && inst->bound_scene_generation != 0 &&
+                    inst->bound_scene_generation != generation) {
+                    stale_scene_views.push_back(h);
+                }
+            }
+        }
+        for (uint64_t h : stale_scene_views) {
+            (void)close_internal(h, "scene_changed", true, true);
+        }
+        return;
+    }
     in_gameplay_.store(true, std::memory_order_release);
     std::vector<uint64_t> to_close;
     std::vector<std::pair<uint64_t, uint32_t>> to_grace;
@@ -1204,6 +1380,8 @@ void WebViewService::on_scene_enter(std::string_view, bool active_game, ArkNodeH
     {
         std::lock_guard lock(mutex_);
         const bool changed = gameplay_root_ != root || gameplay_generation_ != generation;
+        current_scene_root_ = root;
+        if (generation != 0) current_scene_generation_ = generation;
         gameplay_root_ = root;
         gameplay_generation_ = generation;
         backend_copy = backend_;
@@ -1274,7 +1452,8 @@ uint32_t WebViewService::on_frame() {
     return visible;
 }
 
-void WebViewService::on_scene_exit(std::string_view /*scene_name*/, bool active_game, ArkNodeHandle root) {
+void WebViewService::on_scene_exit(std::string_view /*scene_name*/, bool active_game,
+                                   ArkNodeHandle root, uint64_t generation) {
     if (active_game) {
         std::vector<std::pair<uint64_t, bool>> to_resume;
         WebViewBackend backend_copy;
@@ -1299,19 +1478,63 @@ void WebViewService::on_scene_exit(std::string_view /*scene_name*/, bool active_
         }
     }
 
-    if (root != kInvalidNodeHandle) {
-        std::vector<uint64_t> bound_views;
+    if (root != kInvalidNodeHandle || generation != 0) {
+        std::vector<std::pair<uint64_t, bool>> bound_views;
         {
             std::lock_guard lock(mutex_);
+            if (root != kInvalidNodeHandle && current_scene_root_ == root) {
+                current_scene_root_ = kInvalidNodeHandle;
+            }
+            if (generation != 0 && current_scene_generation_ == generation) {
+                current_scene_generation_ = 0;
+            }
             for (const auto& [h, inst] : views_) {
-                if (inst->host_scene_root == root) {
-                    bound_views.push_back(h);
+                const bool host_match = (root != kInvalidNodeHandle && inst->host_scene_root == root);
+                const bool gen_match = (!inst->persist_across_scenes && generation != 0 &&
+                                        inst->bound_scene_generation != 0 && inst->bound_scene_generation == generation);
+                const bool root_match = (!inst->persist_across_scenes && root != kInvalidNodeHandle &&
+                                         inst->bound_scene_root == root && inst->bound_scene_generation != 0);
+                if (host_match || gen_match || root_match) {
+                    bound_views.emplace_back(h, !host_match);
                 }
             }
         }
-        for (uint64_t h : bound_views) {
-            (void)close_internal(h, "scene_exited", true, false);
+        for (const auto& [h, dismiss_host] : bound_views) {
+            (void)close_internal(h, "scene_exited", true, dismiss_host);
         }
+    }
+}
+
+void WebViewService::on_viewport_changed(const FrameGeometrySnapshot& snap) {
+    if (!alive_->load(std::memory_order_acquire)) return;
+    std::vector<uint64_t> active_handles;
+    {
+        std::lock_guard lock(mutex_);
+        active_handles.reserve(views_.size());
+        for (const auto& [h, _] : views_) active_handles.push_back(h);
+    }
+    if (active_handles.empty()) return;
+    const float vw = snap.visible_width > 1.0f ? snap.visible_width : 1280.0f;
+    const float vh = snap.visible_height > 1.0f ? snap.visible_height : 720.0f;
+    char buf[512]{};
+    std::snprintf(
+        buf, sizeof(buf),
+        "{\"frame_id\":%llu,\"scene_generation\":%llu,\"viewport_generation\":%llu,\"geometry_revision\":%llu,"
+        "\"surface_width\":%.2f,\"surface_height\":%.2f,\"design_width\":%.2f,\"design_height\":%.2f,"
+        "\"pixel_ratio\":%.4f,\"safe_area\":{\"top\":%.5f,\"bottom\":%.5f,\"left\":%.5f,\"right\":%.5f}}",
+        static_cast<unsigned long long>(snap.frame_id),
+        static_cast<unsigned long long>(snap.scene_generation),
+        static_cast<unsigned long long>(snap.viewport_generation),
+        static_cast<unsigned long long>(snap.geometry_revision),
+        static_cast<double>(snap.surface_width), static_cast<double>(snap.surface_height),
+        static_cast<double>(snap.design_width), static_cast<double>(snap.design_height),
+        static_cast<double>(snap.pixel_ratio),
+        static_cast<double>(std::clamp(snap.safe_top / vh, 0.0f, 0.45f)),
+        static_cast<double>(std::clamp(snap.safe_bottom / vh, 0.0f, 0.45f)),
+        static_cast<double>(std::clamp(snap.safe_left / vw, 0.0f, 0.45f)),
+        static_cast<double>(std::clamp(snap.safe_right / vw, 0.0f, 0.45f)));
+    for (uint64_t h : active_handles) {
+        (void)post_message(h, "ark:viewport_changed", buf);
     }
 }
 
@@ -1489,7 +1712,9 @@ bool WebViewService::run_on_main(uint64_t handle, std::function<void()> fn, bool
         if (!accessible_locked(handle)) return false;
         auto& view = *views_.at(handle);
         lifetime = view.requester ? view.requester : view.token;
-        owner = lifetime ? lifetime->mod_id : view.owner_mod_id;
+        owner = !view.dispatch_owner_key.empty()
+                    ? view.dispatch_owner_key
+                    : (lifetime ? lifetime->mod_id : view.owner_mod_id);
         revision = view.revision;
         if (closing) {
             if (!view.close_slot) return false;
@@ -1606,16 +1831,16 @@ void WebViewService::dispatch_js_message_on_main(uint64_t handle, const std::str
     if (!retired.empty()) invalidate(std::move(retired));
     if (type == "document") return;
     if (type == "ready") {
-        bool should_fire = false;
+        std::function<void(uint64_t)> on_ready_cb;
         {
             std::lock_guard lock(mutex_);
             if (!inst->ready_fired) {
                 inst->ready_fired = true;
-                should_fire = true;
+                on_ready_cb = inst->callbacks.on_ready;
             }
         }
-        if (should_fire && inst->callbacks.on_ready) {
-            inst->callbacks.on_ready(handle);
+        if (on_ready_cb) {
+            on_ready_cb(handle);
         }
         return;
     }
@@ -1629,16 +1854,32 @@ void WebViewService::dispatch_js_message_on_main(uint64_t handle, const std::str
         return;
     }
 
+    auto valid_channel_name = [](std::string_view s) noexcept {
+        if (s.empty() || s.size() > 128) return false;
+        for (unsigned char c : s) {
+            if (c < 0x20 || c == 0x7F) return false;
+        }
+        return true;
+    };
+
     if (type == "emit") {
         const auto* ev_val = parsed->find("event");
         if (!ev_val || !ev_val->is_str()) return;
         const std::string ev_name = ev_val->as_str();
+        if (!valid_channel_name(ev_name)) return;
+        std::function<void(uint64_t, const std::string&, const std::string&)> on_msg_cb;
+        {
+            std::lock_guard lock(mutex_);
+            if (!accessible_locked(handle)) return;
+            if (!inst->allowed_events.empty() && !inst->allowed_events.contains(ev_name)) return;
+            on_msg_cb = inst->callbacks.on_message;
+        }
         std::string payload_json = "null";
         if (const auto* pv = parsed->find("payload")) {
             payload_json = core::json::serialize(*pv);
         }
-        if (inst->callbacks.on_message) {
-            inst->callbacks.on_message(handle, ev_name, payload_json);
+        if (on_msg_cb) {
+            on_msg_cb(handle, ev_name, payload_json);
         }
         return;
     }
@@ -1647,42 +1888,62 @@ void WebViewService::dispatch_js_message_on_main(uint64_t handle, const std::str
         const auto page_id = page_invocation_id(parsed->find("id"));
         const auto* method_val = parsed->find("method");
         if (!page_id || !method_val || !method_val->is_str()) return;
+        const std::string method = method_val->as_str();
+        if (!valid_channel_name(method)) return;
         AsyncRequest request;
         WebViewBackend backend;
         std::string document;
+        bool disallowed_method = false;
+        std::function<void(uint64_t, uint64_t, const std::string&, const std::string&)> on_invoke_cb;
         {
             std::lock_guard lock(mutex_);
             if (!accessible_locked(handle) || !inst->remember(page_id)) return;
-            const auto& lifetime = inst->requester ? inst->requester : inst->token;
-            core::OwnerScope caller(lifetime);
-            // Time in the GL queue consumes the same deadline as the page's
-            // Promise. Never run an abandoned command after a long pause.
-            const auto remaining_ms = deadline_ms - steady_now_ms();
-            if (remaining_ms <= 0) return;
-            request = main_thread_->accept_request(lifetime ? lifetime->mod_id : inst->owner_mod_id,
-                                                   "webview.invoke", std::chrono::milliseconds(remaining_ms));
-            if (request && request.commit()) {
-                request.await_confirmation();
-                inst->invocations.emplace(request.id(), Invocation{request, page_id});
-            } else {
+            if (!inst->allowed_methods.empty() && !inst->allowed_methods.contains(method)) {
                 backend = backend_;
                 document = inst->document;
-                request = {};
+                disallowed_method = true;
+            } else {
+                const auto& lifetime = inst->requester ? inst->requester : inst->token;
+                core::OwnerScope caller(lifetime);
+                // Time in the GL queue consumes the same deadline as the page's
+                // Promise. Never run an abandoned command after a long pause.
+                const auto remaining_ms = deadline_ms - steady_now_ms();
+                if (remaining_ms <= 0) return;
+                request = main_thread_->accept_request(lifetime ? lifetime->mod_id : inst->owner_mod_id,
+                                                       "webview.invoke", std::chrono::milliseconds(remaining_ms));
+                if (request && request.commit()) {
+                    request.await_confirmation();
+                    inst->invocations.emplace(request.id(), Invocation{request, page_id});
+                    on_invoke_cb = inst->callbacks.on_invoke;
+                } else {
+                    backend = backend_;
+                    document = inst->document;
+                    request = {};
+                }
             }
+        }
+        if (disallowed_method) {
+            if (backend.eval_js) {
+                std::string js = "window.__arkWebReceive && window.__arkWebReceive({type:'reply',id:" +
+                                 std::to_string(page_id) + ",ok:false,error:'Method not permitted'";
+                if (!document.empty()) js += ",document:" + json_quote(document);
+                js += "});";
+                backend.eval_js(handle, js);
+            }
+            return;
         }
         if (!request) {
             reject_invoke(backend, handle, page_id, document);
             return;
         }
         const uint64_t req_id = request.id();
-        const std::string method = method_val->as_str();
         std::string payload_json = "null";
         if (const auto* pv = parsed->find("payload")) {
             payload_json = core::json::serialize(*pv);
         }
-        if (inst->callbacks.on_invoke) {
+        if (on_invoke_cb) {
             try {
-                inst->callbacks.on_invoke(handle, req_id, method, payload_json);
+                on_invoke_cb(handle, req_id, method, payload_json);
             } catch (...) {
                 (void)reply(handle, req_id, false, "WebView invoke handler failed");
                 throw;

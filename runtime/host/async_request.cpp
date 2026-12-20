@@ -47,6 +47,20 @@ struct RequestRecord {
     Receipt candidate;
     Receipt outcome;
     Clock::time_point expires;
+    bool budget_request_reserved = false;
+
+    ~RequestRecord() { release_request_budget(); }
+
+    void release_request_budget() noexcept {
+        if (budget_request_reserved) {
+            budget_request_reserved = false;
+            if (owner) {
+                if (auto* ledger = owner->budget_if_allocated()) {
+                    ledger->release(core::BudgetBucket::AsyncRequests, 1);
+                }
+            }
+        }
+    }
 
     bool valid() const noexcept {
         return (!owner || owner->active()) && (!epoch || epoch->load() == captured_epoch);
@@ -68,6 +82,7 @@ struct RequestRecord {
         outcome = std::move(value);
         phase.store(outcome->phase);
         slot = {};
+        release_request_budget();
     }
 
     // The caller keeps any discarded payload until after releasing the lock.
@@ -253,6 +268,12 @@ AsyncRequest MainThreadDispatcher::accept_request(std::string_view mod, std::str
                          : !other.owner && other.mod == mod) ++active;
     }
     if ((owner || !mod.empty()) && active >= kRequestsPerInstance) return {};
+    if (owner) {
+        if (owner->budget().try_reserve(core::BudgetBucket::AsyncRequests, 1) != core::BudgetRejectCode::Ok) {
+            return {};
+        }
+        r->budget_request_reserved = true;
+    }
     if (entries.size() >= kMaxRequestRecords) {
         if (oldest == entries.end()) return {};
         expired = std::move(oldest->second);

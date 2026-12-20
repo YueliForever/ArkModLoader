@@ -3,6 +3,7 @@
 #include <string_view>
 #include <string>
 
+#include "host/frame_geometry.hpp"
 #include "host/node_handle.hpp"
 
 namespace ark::runtime {
@@ -56,6 +57,11 @@ struct InputFocusEvent {
     bool picker = false, modal = false;
 };
 struct WebFocusEvent { uint32_t visible; };
+
+struct ViewportChangedEvent {
+    FrameGeometrySnapshot snapshot;
+    uint64_t previous_viewport_generation = 0;
+};
 
 struct RunChangedEvent {
     uint64_t run_id;

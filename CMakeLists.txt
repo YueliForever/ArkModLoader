@@ -167,6 +167,7 @@ add_library(ark_fabric STATIC
     core/src/shadow_vtable_manager.cpp
     core/src/vcall_dispatcher.cpp
     core/src/activation.cpp
+    core/src/resource_budget.cpp
     core/src/manifest.cpp
     core/src/mod_bus.cpp
     core/src/native_hook_registry.cpp
@@ -719,6 +720,7 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
     ark_add_test_suite(ark_test_ui_ipc
         tests/test_ui.cpp
         tests/test_ipc.cpp
+        tests/test_a14_unified_ui_budget.cpp
     )
     ark_add_test_suite(ark_test_mods_sandbox
         tests/test_mods.cpp

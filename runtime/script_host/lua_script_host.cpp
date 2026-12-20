@@ -134,6 +134,7 @@ std::shared_ptr<LuaVmCore> LuaScriptHost::find_vm_locked(std::string_view mod_id
     if (mod_id == kManagerId) {
         if (activation && system_vm_->token() && !system_vm_->token()->owner) {
             system_vm_->token()->owner = activation->owner;
+            system_vm_->bind_budget_ledger(activation->owner->budget_shared());
         }
         return system_vm_;
     }
@@ -143,6 +144,7 @@ std::shared_ptr<LuaVmCore> LuaScriptHost::find_vm_locked(std::string_view mod_id
     auto vm = std::make_shared<LuaVmCore>(activation->memory_mib * kMib, user_budget_);
     if (!init_vm_locked(*vm)) return {};
     vm->token()->owner = activation->owner;
+    vm->bind_budget_ledger(activation->owner->budget_shared());
     user_vms_.emplace(key, vm);
     return vm;
 }

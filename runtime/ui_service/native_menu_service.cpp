@@ -718,24 +718,10 @@ void NativeMenuService::sync_pause_overlay_buttons_locked(void* overlay) {
     const std::string kNormalPath = "layouts/1080/pause/button.png";
     const std::string kPressedPath = "layouts/1080/pause/button_pressed.png";
     const std::string kEmptyPath;
-    std::string manager_bundled_font;
-    if (vfs_) {
-        static constexpr std::string_view kManagerFonts[] = {
-            "ark.mod_manager/Fonts/L2-Semibold.ttf",
-            "ark.mod_manager/Fonts/NotoSansCJKtc-Regular.otf",
-        };
-        for (const auto vpath : kManagerFonts) {
-            const auto res = vfs_->resolve(vpath);
-            if (res && res->owner_mod_id == "ark.mod_manager" && !res->is_virtual_alias) {
-                manager_bundled_font = res->host_path;
-                break;
-            }
-        }
-    }
-    const bool vfs_has_semibold_font =
-        manager_bundled_font.empty() && vfs_ && vfs_->resolve("Fonts/L2-Semibold.ttf").has_value();
-    const bool vfs_has_regular_font =
-        manager_bundled_font.empty() && !vfs_has_semibold_font && vfs_ && vfs_->resolve("Fonts/L2-Regular.ttf").has_value();
+    const ResolvedUiFont resolved_cjk_font =
+        resolve_manager_or_fallback_font(vfs_, /*has_non_ascii=*/true, /*allow_vfs_game_fonts=*/true);
+    const ResolvedUiFont resolved_ascii_font =
+        resolve_manager_or_fallback_font(vfs_, /*has_non_ascii=*/false, /*allow_vfs_game_fonts=*/true);
 
     auto btn_create = reinterpret_cast<ButtonCreateFn>(button_create_);
     auto set_title = reinterpret_cast<SetTitleTextFn>(button_set_title_text_);
@@ -768,36 +754,28 @@ void NativeMenuService::sync_pause_overlay_buttons_locked(void* overlay) {
 
         RawHostString rlbl(spec.label_utf8);
         set_title(btn, &rlbl);
-        // Prefer the built-in Mod Manager's bundled SemiBold CJK font via its scoped
-        // host path so external 7.3.1 subsetted Fonts/* overlays cannot shadow it, and Cocos's
-        // CCLabelCustomRenderSize (0.5x supersampled TTF scale) draws at exact 39pt matching
-        // Arcaea's localized stock PauseOverlay buttons.
+        // Unified font selection shared with CocosNodeOps: prefer manager's scoped CJK font,
+        // then explicit mod VFS font, and fall back to platform system CJK font when manager
+        // resources are absent (never guessing game's subsetted Fonts/L2-Semibold.ttf for CJK).
         const bool has_non_ascii = contains_non_ascii_utf8(spec.label_utf8);
-        const std::string primary_font =
-            !manager_bundled_font.empty()
-                ? manager_bundled_font
-                : (vfs_has_semibold_font
-                       ? std::string("Fonts/L2-Semibold.ttf")
-                       : (vfs_has_regular_font
-                              ? std::string("Fonts/L2-Regular.ttf")
-                              : (has_non_ascii ? std::string("Fonts/L2-Semibold.ttf")
-                                               : std::string("Fonts/L2-Regular.ttf"))));
+        const ResolvedUiFont& chosen = has_non_ascii ? resolved_cjk_font : resolved_ascii_font;
         {
-            RawHostString rfnt(primary_font);
+            RawHostString rfnt(chosen.font_name);
             set_font(btn, &rfnt);
             set_fsize(btn, 39.0f);
         }
         const bindings::CocosWidgetView btn_w(btn, b);
         if (void* title_lbl = btn_w.button_title_renderer()) {
             const bindings::CocosLabelView lbl(title_lbl, b);
-            if (lbl.current_label_type_field() != bindings::CocosLabelView::kLabelTypeTtf) {
-#if defined(__APPLE__) && defined(__MACH__)
-                RawHostString rsys("PingFangSC-Regular");
-#else
-                RawHostString rsys("sans-serif");
-#endif
-                set_font(btn, &rsys);
-                set_fsize(btn, 39.0f);
+            const bool need_sys_refresh =
+                (chosen.kind == ResolvedUiFontKind::SystemFont) ||
+                (lbl.current_label_type_field() != bindings::CocosLabelView::kLabelTypeTtf);
+            if (need_sys_refresh) {
+                if (chosen.kind != ResolvedUiFontKind::SystemFont) {
+                    RawHostString rsys{std::string(kPlatformSystemCjkFontName)};
+                    set_font(btn, &rsys);
+                    set_fsize(btn, 39.0f);
+                }
                 const float lbl_scale = lbl.scale_x();
                 const float sys_font_size =
                     (lbl_scale > 0.05f && lbl_scale < 0.99f) ? (39.0f / lbl_scale) : 39.0f;
@@ -844,8 +822,9 @@ void NativeMenuService::sync_pause_overlay_buttons_locked(void* overlay) {
         if (inj.node) all_btns.push_back(inj.node);
     }
 
-    const float vis_w = ui_ ? ui_->get_visible_size().x : 1280.0f;
-    const float max_row_w = std::max(360.0f, vis_w - 96.0f);
+    const FrameGeometrySnapshot geom = ui_ ? ui_->frame_geometry_snapshot() : FrameGeometrySnapshot{};
+    const float safe_vis_w = std::max(360.0f, geom.visible_width - geom.safe_left - geom.safe_right);
+    const float max_row_w = std::max(360.0f, safe_vis_w - 96.0f);
     const float base_btn_w =
         (retry_custom_w > 10.0f && retry_scale > 0.05f) ? (retry_custom_w * retry_scale) : pause_base_button_width_;
     const float base_scale = (retry_scale > 0.05f && retry_scale < 4.0f) ? retry_scale : pause_base_scale_;

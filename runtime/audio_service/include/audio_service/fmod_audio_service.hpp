@@ -270,6 +270,7 @@ public:
     static constexpr size_t kWaveformMaxCacheBytes = 2u * 1024u * 1024u;
     static constexpr size_t kWaveformMaxInFlight = 16u;
     static constexpr size_t kWaveformRetainedStatuses = 128u;
+    static constexpr size_t kMaxPreloadedSfxGlobal = 256u;
     using HostPathResolverFn = std::function<std::optional<std::string>(std::string_view)>;
     [[nodiscard]] static std::string resolve_waveform_source_path(std::string_view song_id,
                                                                   int32_t difficulty,
@@ -401,6 +402,8 @@ private:
         std::string song_id;
         std::string asset_revision;
         WaveformResult result;
+        core::OwnerToken owner;
+        size_t reserved_bytes = 0;
     };
 
     [[nodiscard]] float source_rate(int slot = 0) const noexcept;
@@ -428,7 +431,9 @@ private:
     void store_waveform_cache(const std::string& key,
                               const WaveformResult& res,
                               std::string_view song_id = {},
-                              std::string_view asset_revision = {});
+                              std::string_view asset_revision = {},
+                              core::OwnerToken owner = {});
+    void release_waveform_entry_budget_locked(WaveformCacheEntry& entry) noexcept;
     void record_waveform_state_locked(uint64_t id, AudioWaveformState state,
                                       const WaveformResult* res = nullptr,
                                       std::string_view error = {});
@@ -532,6 +537,7 @@ private:
     void* scheduled_sfx_bgm_ = nullptr;
     std::vector<ScheduledSfx> scheduled_sfx_;
     std::unordered_set<std::string> preloaded_sfx_;
+    std::unordered_map<std::string, core::OwnerToken> preloaded_sfx_owners_;
     uint64_t next_sfx_resolver_id_ = 1;
 
     mutable std::mutex state_sub_mutex_;
@@ -548,6 +554,7 @@ private:
     std::deque<PendingWaveformJob> waveform_queue_;
     size_t waveform_in_flight_ = 0;
     size_t waveform_cache_bytes_ = 0;
+    size_t waveform_cache_peak_bytes_ = 0;
     std::list<WaveformCacheEntry> waveform_lru_;
     std::unordered_map<std::string, std::list<WaveformCacheEntry>::iterator> waveform_cache_idx_;
     std::unordered_map<uint64_t, WaveformRecord> waveform_records_;

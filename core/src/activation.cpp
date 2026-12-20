@@ -89,6 +89,51 @@ ActivationOwner::ActivationOwner(const ModManifest& m, Backend kind, uint64_t ep
       experimental_apis(m.allows_experimental_apis()),
       package_(std::move(package)), lua_budget_(m.lua_memory_limit_mib), wasm_budget_(m.wasm_memory_limit_mib) {}
 
+std::shared_ptr<ResourceBudgetLedger> ActivationOwner::budget_shared() const {
+    if (package_) return package_->budget_shared();
+    std::lock_guard lock(mutex_);
+    if (!budget_ledger_) {
+        budget_ledger_ = std::make_shared<ResourceBudgetLedger>(authority == Authority::Manager);
+        if (lua_budget_ > 0) {
+            budget_ledger_->set_limit(BudgetBucket::LuaVmBytes, static_cast<uint64_t>(lua_budget_) * 1024ull * 1024ull);
+        }
+        if (wasm_budget_ > 0) {
+            budget_ledger_->set_limit(BudgetBucket::WasmVmBytes, static_cast<uint64_t>(wasm_budget_) * 1024ull * 1024ull);
+        }
+        budget_fast_.store(budget_ledger_.get(), std::memory_order_release);
+    }
+    return budget_ledger_;
+}
+
+ResourceBudgetLedger& ActivationOwner::budget() const {
+    if (package_) return package_->budget();
+    if (auto* fast = budget_fast_.load(std::memory_order_acquire)) return *fast;
+    return *budget_shared();
+}
+
+ResourceBudgetLedger* ActivationOwner::budget_if_allocated() const noexcept {
+    if (package_) return package_->budget_if_allocated();
+    return budget_fast_.load(std::memory_order_acquire);
+}
+
+bool ActivationOwner::should_run_frame_callback() const noexcept {
+    if (auto* ledger = budget_if_allocated()) {
+        return ledger->should_run_frame_callback();
+    }
+    return true;
+}
+
+ExecutionPosture ActivationOwner::execution_posture() const noexcept {
+    if (auto* ledger = budget_if_allocated()) {
+        return ledger->posture();
+    }
+    return ExecutionPosture::Active;
+}
+
+InstanceBudgetSnapshot ActivationOwner::budget_snapshot() const {
+    return budget().snapshot(mod_id, instance_id);
+}
+
 bool ActivationOwner::track(const void* domain, int order, ResourceThread thread,
                             std::function<void()> cleanup) noexcept {
     if (!domain || !cleanup) return false;

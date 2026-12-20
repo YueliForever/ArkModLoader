@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ark/core/manifest.hpp"
+#include "ark/core/resource_budget.hpp"
 
 #include <atomic>
 #include <functional>
@@ -96,6 +97,14 @@ public:
     void revoke() noexcept;
     size_t cleanup_failures() const noexcept { return failures_.load(); }
 
+    // Lazy per-instance tiered resource budget ledger (shared across package & child backends).
+    [[nodiscard]] ResourceBudgetLedger& budget() const;
+    [[nodiscard]] std::shared_ptr<ResourceBudgetLedger> budget_shared() const;
+    [[nodiscard]] ResourceBudgetLedger* budget_if_allocated() const noexcept;
+    [[nodiscard]] bool should_run_frame_callback() const noexcept;
+    [[nodiscard]] ExecutionPosture execution_posture() const noexcept;
+    [[nodiscard]] InstanceBudgetSnapshot budget_snapshot() const;
+
 private:
     friend OwnerToken issue_owner(const ModManifest&, Backend, uint64_t, const OwnerToken&, Authority);
     ActivationOwner(const ModManifest&, Backend, uint64_t, uint64_t, uint64_t, Authority, OwnerToken);
@@ -118,6 +127,8 @@ private:
     static constexpr uint32_t closed = 1u << 31;
     std::atomic<uint32_t> calls_{0};
     std::atomic<size_t> failures_{0};
+    mutable std::atomic<ResourceBudgetLedger*> budget_fast_{nullptr};
+    mutable std::shared_ptr<ResourceBudgetLedger> budget_ledger_;
     mutable std::mutex mutex_;
     bool cleaning_ = false;
     std::vector<Registration> registrations_;

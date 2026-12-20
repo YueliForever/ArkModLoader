@@ -48,10 +48,18 @@ public:
                 *ctx.events,
                 [this](const SceneExitEvent& ev) {
                     if (service_) {
-                        service_->on_scene_exit(ev.scene.name, ev.scene.active_game, ev.scene.root);
+                        service_->on_scene_exit(ev.scene.name, ev.scene.active_game, ev.scene.root, ev.scene.generation);
                     }
                 },
                 event_priority::kSceneExitModule);
+
+            subs_.subscribe<ViewportChangedEvent>(
+                *ctx.events,
+                [this](const ViewportChangedEvent& ev) {
+                    if (service_) {
+                        service_->on_viewport_changed(ev.snapshot);
+                    }
+                });
 
             subs_.subscribe<FrameTickEvent>(
                 *ctx.events,

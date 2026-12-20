@@ -83,6 +83,24 @@ public:
         const Vec2f sz = get_visible_size();
         return VisibleRect{0.0f, 0.0f, sz.x, sz.y};
     }
+    virtual GlViewRawMetrics get_glview_metrics() {
+        const Vec2f win = get_win_size();
+        const VisibleRect vr = get_visible_rect();
+        GlViewRawMetrics m{};
+        m.valid = true;
+        m.design_width = win.x > 1.0f ? win.x : 1280.0f;
+        m.design_height = win.y > 1.0f ? win.y : 720.0f;
+        m.surface_width = vr.width > 1.0f ? vr.width : m.design_width;
+        m.surface_height = vr.height > 1.0f ? vr.height : m.design_height;
+        m.viewport_x = 0.0f;
+        m.viewport_y = 0.0f;
+        m.viewport_width = m.surface_width;
+        m.viewport_height = m.surface_height;
+        m.scale_x = m.design_width > 1.0f ? (m.surface_width / m.design_width) : 1.0f;
+        m.scale_y = m.design_height > 1.0f ? (m.surface_height / m.design_height) : 1.0f;
+        m.resolution_policy = (std::fabs(vr.origin_x) > 0.5f || std::fabs(vr.origin_y) > 0.5f) ? 1 : 0;
+        return m;
+    }
     virtual bool play_sfx(int sfx_id) { (void)sfx_id; return false; }
     virtual void add_child(void* parent, void* child, int z_order) = 0;
     virtual void remove_from_parent(void* node) = 0;
@@ -208,6 +226,14 @@ public:
     [[nodiscard]] Vec2f get_visible_size() const override;
     [[nodiscard]] Vec2f get_win_size() const override;
     [[nodiscard]] VisibleRect get_visible_rect() const override;
+    [[nodiscard]] FrameGeometrySnapshot frame_geometry_snapshot() const override;
+    bool refresh_frame_geometry(uint64_t frame_id,
+                                uint64_t scene_generation,
+                                FrameGeometrySnapshot* out_changed = nullptr,
+                                uint64_t* out_prev_viewport_generation = nullptr) override;
+    void set_safe_area_design_provider(SafeAreaDesignProvider provider) override;
+    void set_viewport_metrics_for_test(std::optional<GlViewRawMetrics> metrics,
+                                       std::optional<std::array<float, 4>> safe_insets_design = std::nullopt) override;
 
     bool play_ui_sfx(int sfx_id = 13) const override;
 
@@ -431,6 +457,8 @@ private:
         std::string texture_key;
         uint64_t native_click_id = 0;
         bool is_draw_node = false;
+        bool budget_node_reserved = false;
+        bool budget_overlay_reserved = false;
     };
 
     struct TrackedTextureEntry {
@@ -438,6 +466,7 @@ private:
         std::string mod_id;
         std::string path;
         uint64_t estimated_bytes = 0;
+        uint64_t budget_reserved_bytes = 0;
         uint32_t active_refs = 0;
         uint64_t last_use_seq = 0;
         bool is_atlas = false;
@@ -489,9 +518,29 @@ private:
     std::unordered_map<std::string, SpriteAtlasFrame> sprite_frames_;
     std::unordered_map<std::string, TrackedTextureEntry> tracked_textures_;
     uint64_t texture_budget_bytes_ = TextureMemorySummary::kDefaultSoftBudgetBytes;
+    uint64_t texture_peak_bytes_ = 0;
     uint64_t texture_use_seq_ = 0;
     uint32_t texture_evictions_ = 0;
     uint32_t texture_gc_runs_ = 0;
+    uint32_t texture_rejections_ = 0;
+    static constexpr size_t kDefaultStandalonePerModUiNodeCap = 512;
+    static constexpr size_t kDefaultStandaloneManagerUiNodeCap = 1024;
+    static constexpr size_t kDefaultStandalonePerModOverlayCap = 16;
+    static constexpr size_t kDefaultStandaloneManagerOverlayCap = 32;
+
+    std::unordered_map<std::string, size_t> standalone_mod_node_counts_;
+    std::unordered_map<std::string, uint64_t> mod_texture_peaks_;
+    std::unordered_map<std::string, uint32_t> mod_texture_rejections_;
+    mutable std::mutex geom_mutex_;
+    FrameGeometrySnapshot frame_geometry_{};
+    uint64_t sampled_geom_frame_ = 0;
+    uint64_t viewport_generation_ = 1;
+    uint64_t geometry_revision_ = 1;
+    bool has_sampled_geom_ = false;
+    SafeAreaDesignProvider safe_area_design_provider_;
+    std::optional<GlViewRawMetrics> test_viewport_override_;
+    std::optional<std::array<float, 4>> test_safe_area_override_;
+    FrameGeometrySnapshot sample_viewport_snapshot_locked(uint64_t frame_id, uint64_t scene_generation) const;
     std::function<bool()> texture_purge_cb_;
     ChildrenChangedCallback on_children_changed_;
     NodeInvalidatedCallback on_node_invalidated_;
@@ -500,11 +549,13 @@ private:
 
     static std::string make_texture_key(std::string_view mod_id, std::string_view path);
     static uint64_t estimate_texture_bytes(float width, float height, std::string_view path) noexcept;
+    void release_slot_budgets_locked(Slot& s) noexcept;
+    void erase_tracked_texture_locked(std::unordered_map<std::string, TrackedTextureEntry>::iterator it);
     std::string acquire_texture_ref_locked(std::string_view mod_id, std::string_view path,
                                            uint64_t estimated_bytes, bool is_atlas, bool add_ref,
-                                           bool& out_need_purge);
+                                           bool& out_need_purge, bool* out_rejected = nullptr);
     void release_texture_ref_locked(const std::string& texture_key);
-    uint32_t enforce_texture_budget_locked();
+    uint32_t enforce_texture_budget_locked(uint64_t extra_bytes = 0);
     uint32_t reclaim_unused_textures_locked(bool include_atlases);
 };
 

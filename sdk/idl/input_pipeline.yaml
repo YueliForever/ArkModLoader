@@ -241,6 +241,56 @@ c_api:
           return_type: bool
           params: "const char* owner_mod_id, const char* const* participants, size_t count"
 lua:
+  types:
+    - name: ArkInputPipelineStatus
+      result: ark.input_pipeline.status
+      doc: "Read-only advanced gameplay input hook and override counts."
+    - name: ArkActiveFinger
+      encoder: encode_active_finger
+      doc: "Live projected touch contact in screen, sky, and ground spaces."
+    - name: ArkGestureRuleSpec
+      fields:
+        - ["timing_ms?", integer]
+        - ["early_ms?", integer]
+        - ["late_ms?", integer]
+        - ["min_x?", number]
+        - ["max_x?", number]
+        - ["min_y?", number]
+        - ["max_y?", number]
+        - ["dir_x?", number]
+        - ["dir_y?", number]
+        - ["max_angle_deg?", number]
+        - ["min_displacement?", number]
+        - ["note_handle?", integer]
+        - ["judge_type?", integer]
+    - name: ArkGestureTriggerCallback
+      alias: "fun(touch_id: integer, clock_ms: integer, delta_ms: integer)"
+    - name: ArkDynamicAreaBounds
+      fields:
+        - ["active?", boolean]
+        - ["plane?", '"xy"|"xz"']
+        - [min_x, number]
+        - [max_x, number]
+        - [min_v, number]
+        - [max_v, number]
+    - name: ArkDynamicAreaEvaluator
+      alias: "fun(clock_ms: integer): ArkDynamicAreaBounds?"
+    - name: ArkTouchMoveCallback
+      alias: "fun(clock_ms: integer, fingers: ArkActiveFinger[])"
+    - name: ArkContinuousTickCallback
+      alias: "fun(clock_ms: integer)"
+    - name: ArkTimingWindowOverride
+      fields:
+        - ["max_pure_ms?", integer]
+        - ["pure_ms?", integer]
+        - ["far_ms?", integer]
+        - ["lost_ms?", integer]
+    - name: ArkGameInputBlockOptions
+      fields:
+        - ["block_touch?", boolean]
+        - ["block_back_key?", boolean]
+        - ["block_keyboard?", boolean]
+        - ["allow_ui_overlays?", boolean]
   codecs:
     encoders:
       - name: encode_active_finger
@@ -295,6 +345,8 @@ lua:
           since: "0.5"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean"
+          doc: "Return true when the advanced gameplay input pipeline hooks are installed."
           c_equiv: ArkInputPipelineAPI.is_ready
         - name: status
           bind:
@@ -322,6 +374,8 @@ lua:
           since: "0.5"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkInputPipelineStatus"
+          doc: "Query installed input hook flags, active modes, and registered callback counts."
         - name: register_gesture_rule
           c_fn: lua_input_pipeline_register_gesture_rule
           capability: ARK_CAP_CUSTOM_CHART
@@ -330,6 +384,8 @@ lua:
           since: "0.5"
           stability: experimental
           auto_gate: false
+          signature: "(spec: ArkGestureRuleSpec, on_trigger?: ArkGestureTriggerCallback) -> integer"
+          doc: "Register a directional gesture recognizer rule; returns non-zero handle or 0 on failure."
           c_equiv: ArkInputPipelineAPI.register_gesture_rule
         - name: register_dynamic_area
           c_fn: lua_input_pipeline_register_dynamic_area
@@ -339,6 +395,8 @@ lua:
           since: "0.5"
           stability: experimental
           auto_gate: false
+          signature: "(note_handle: integer, evaluator: ArkDynamicAreaEvaluator) -> integer"
+          doc: "Bind a dynamic hitbox evaluator to a live note handle; returns non-zero handle or 0."
           c_equiv: ArkInputPipelineAPI.register_dynamic_area
         - name: set_arctap_horizontal_span
           bind:
@@ -360,6 +418,8 @@ lua:
           since: "0.5"
           stability: experimental
           auto_gate: false
+          signature: "(note_handle: integer, center_x: number, half_width_px: number) -> boolean"
+          doc: "Override the horizontal hit span of a live ArcTap note in offline sandbox mode."
           c_equiv: ArkInputPipelineAPI.set_arctap_horizontal_span
         - name: on_touch_move
           bind:
@@ -382,6 +442,8 @@ lua:
           since: "0.5"
           stability: experimental
           auto_gate: false
+          signature: "(callback: ArkTouchMoveCallback) -> integer"
+          doc: "Subscribe to active finger samples on touch move updates; returns non-zero token."
         - name: get_active_fingers
           bind:
             service: AdvancedInputService
@@ -395,6 +457,8 @@ lua:
           since: "0.5"
           stability: experimental
           auto_gate: false
+          signature: "() -> ArkActiveFinger[]"
+          doc: "Return a snapshot of currently tracked active fingers in screen, sky, and ground coordinates."
         - name: on_continuous_tick
           bind:
             service: AdvancedInputService
@@ -415,6 +479,8 @@ lua:
           since: "0.5"
           stability: experimental
           auto_gate: false
+          signature: "(callback: ArkContinuousTickCallback) -> integer"
+          doc: "Subscribe to continuous per-tick gameplay input updates; returns non-zero token."
         - name: set_autoplay
           bind:
             service: "AdvancedInputService"
@@ -433,6 +499,9 @@ lua:
           since: "0.5"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(enabled: boolean, target_delta_ms?: integer) -> boolean"
+          doc: "Enable or disable offline sandbox autoplay with optional timing offset in milliseconds."
           c_equiv: ArkInputPipelineAPI.set_autoplay
         - name: set_timing_windows
           bind:
@@ -457,6 +526,8 @@ lua:
           since: "0.5"
           stability: stable
           auto_gate: false
+          signature: "(windows: ArkTimingWindowOverride) -> boolean"
+          doc: "Override judgement timing windows (max_pure_ms, pure_ms, far_ms, lost_ms) in offline mode."
         - name: clear_timing_windows
           bind:
             service: AdvancedInputService
@@ -471,6 +542,8 @@ lua:
           since: "0.5"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean"
+          doc: "Clear this mod's judgement timing window override."
         - name: unregister
           bind:
             service: "AdvancedInputService"
@@ -488,6 +561,8 @@ lua:
           since: "0.5"
           stability: stable
           auto_gate: false
+          signature: "(handle: integer) -> boolean"
+          doc: "Unregister a gesture rule, dynamic area, touch-move, or continuous-tick handle owned by this mod."
         - name: set_game_input_blocked
           bind:
             service: AdvancedInputService
@@ -512,7 +587,7 @@ lua:
           since: "1.1"
           stability: stable
           auto_gate: false
-          signature: "(blocked: boolean, opts?: table) -> boolean"
+          signature: "(blocked: boolean, opts?: ArkGameInputBlockOptions) -> boolean"
           doc: "Block or unblock underlying game touch, back key, and keyboard input (scoped per mod_id)"
           c_equiv: ArkInputPipelineAPI.set_game_input_blocked
         - name: is_game_input_blocked

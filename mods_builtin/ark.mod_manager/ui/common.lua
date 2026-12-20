@@ -231,6 +231,13 @@ function M.clamp(v, lo, hi)
 end
 
 function M.get_safe_area()
+    if ark.game and ark.game.frame_geometry then
+        local ok_fg, fg = pcall(ark.game.frame_geometry)
+        if ok_fg and type(fg) == "table" and type(fg.safe_area) == "table" then
+            local sa = fg.safe_area
+            return sa.top or 0.0, sa.bottom or 0.0, sa.left or 0.0, sa.right or 0.0
+        end
+    end
     if ark.platform and ark.platform.get_safe_area_insets then
         local ok, ins = pcall(ark.platform.get_safe_area_insets)
         if ok and type(ins) == "table" then

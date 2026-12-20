@@ -70,26 +70,33 @@ uint64_t MainThreadDispatcher::post_task(CompletionSlot slot, std::function<void
         }
     }
     const bool full = queue_.size() >= max_queue_size_;
-    if (!slot && owner) {
-        size_t count = 0;
-        for (const auto* tasks : {&queue_, &ready_}) {
-            for (const auto& task : *tasks) {
-                if (task.owner && task.owner->instance_id == owner->instance_id && !task.completion_slot &&
-                    ++count >= kTasksPerInstance) {
-                    ++dropped_total_;
-                    return 0;
-                }
-            }
-        }
-    }
     if (full && !slot) {
         ++dropped_total_;
+        if (owner) {
+            (void)owner->budget().record_violation(core::BudgetRejectCode::QueueLimit, 1);
+        }
         return 0;
+    }
+    bool budget_reserved = false;
+    if (!slot && owner) {
+        const auto cur_it = queued_by_instance_.find(owner->instance_id);
+        const size_t cur_count = (cur_it != queued_by_instance_.end()) ? cur_it->second : 0;
+        if (cur_count >= kTasksPerInstance) {
+            ++dropped_total_;
+            (void)owner->budget().record_violation(core::BudgetRejectCode::QueueLimit, 1);
+            return 0;
+        }
+        if (owner->budget().try_reserve(core::BudgetBucket::MainQueueTasks, 1) != core::BudgetRejectCode::Ok) {
+            ++dropped_total_;
+            return 0;
+        }
+        ++queued_by_instance_[owner->instance_id];
+        budget_reserved = true;
     }
     const uint64_t id = next_id_++;
     auto& target = full ? deferred_completions_ : queue_;
     target.emplace_back(id, owner_mod_id, std::move(fn), std::move(slot),
-                        std::move(generation), generation_id);
+                        std::move(generation), generation_id, budget_reserved);
     ++posted_total_;
     return id;
 }
@@ -278,6 +285,12 @@ bool MainThreadDispatcher::cancel_task(uint64_t task_id, bool managed) {
         if (it != tasks->end()) {
             if (!managed && it->completion_slot.managed_) return false;
             if (core::current_owner() && it->owner != core::current_owner()) return false;
+            if (it->budget_task_reserved && it->owner) {
+                if (auto qit = queued_by_instance_.find(it->owner->instance_id); qit != queued_by_instance_.end()) {
+                    if (qit->second > 1) --qit->second;
+                    else queued_by_instance_.erase(qit);
+                }
+            }
             dropped.splice(dropped.end(), *tasks, it);
             ++cancelled_total_;
             refill_completions_locked();
@@ -320,6 +333,13 @@ size_t MainThreadDispatcher::cancel_owner_locked(std::string_view owner_mod_id, 
         for (auto it = tasks->begin(); it != tasks->end();) {
             const auto candidate = it++;
             if (matches(*candidate)) {
+                if (candidate->budget_task_reserved && candidate->owner) {
+                    if (auto qit = queued_by_instance_.find(candidate->owner->instance_id);
+                        qit != queued_by_instance_.end()) {
+                        if (qit->second > 1) --qit->second;
+                        else queued_by_instance_.erase(qit);
+                    }
+                }
                 dropped.splice(dropped.end(), *tasks, candidate);
             }
         }
@@ -372,8 +392,16 @@ size_t MainThreadDispatcher::drain(size_t max_tasks) {
             if (ready_.empty()) break;
             running.splice(running.end(), ready_, ready_.begin());
             current_task_ = &running.front();
+            if (current_task_->budget_task_reserved && current_task_->owner) {
+                if (auto qit = queued_by_instance_.find(current_task_->owner->instance_id);
+                    qit != queued_by_instance_.end()) {
+                    if (qit->second > 1) --qit->second;
+                    else queued_by_instance_.erase(qit);
+                }
+            }
         }
         auto& task = running.front();
+        task.release_budget();
         auto pending = TaskState::Pending;
         core::OwnerScope scope(task.owner);
         if (activity.accepting() && scope.entered() &&
@@ -426,6 +454,7 @@ void MainThreadDispatcher::clear() {
         dropped.splice(dropped.end(), queue_);
         dropped.splice(dropped.end(), ready_);
         dropped.splice(dropped.end(), deferred_completions_);
+        queued_by_instance_.clear();
         cancelled_total_ += dropped.size();
         if (current_task_) {
             auto pending = TaskState::Pending;

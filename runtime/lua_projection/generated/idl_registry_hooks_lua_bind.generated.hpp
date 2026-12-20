@@ -3,6 +3,7 @@
 
 int lua_registry_host_profile(lua_State* L);
 int lua_registry_api_metadata(lua_State* L);
+int lua_registry_resource_budget(lua_State* L);
 int lua_hooks_observe(lua_State* L);
 int lua_hooks_modify(lua_State* L);
 int lua_hooks_claim_replace(lua_State* L);
@@ -431,6 +432,7 @@ static void idl_register_registry(ILuaBindingRegistrar& reg) {
         {"kinds", lua_registry_kinds, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
         {"host_profile", lua_registry_host_profile, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> table", "0.2", "Return host diagnostics, binding_profile_id/source, binding_coverage_ratio, active capabilities, degraded_capabilities, degraded_modules, and per-module module_capabilities", false, LuaApiStability::Stable},
         {"api_metadata", lua_registry_api_metadata, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::Any, "(namespace?: string, stability?: string) -> table[]", "0.7", "List declarative Lua API binding metadata entries (filterable by namespace and stability tier)", false, LuaApiStability::Stable},
+        {"resource_budget", lua_registry_resource_budget, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::Any, "() -> ArkResourceBudgetSnapshot", "2.3", "Read-only snapshot of tiered per-instance and global resource budgets, peak usage, rejections, throttling posture, and native heap boundary disclosure (ADR-003 experimental).", false, LuaApiStability::Experimental},
     };
     reg.register_namespace({"registry", k_registry_functions, std::size(k_registry_functions), "0.2", "Typed descriptor registry, HostProfile, and API metadata introspection", LuaApiStability::Stable});
 }

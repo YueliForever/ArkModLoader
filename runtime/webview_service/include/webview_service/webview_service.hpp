@@ -11,11 +11,13 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "ark/core/hal.hpp"
 #include "ark/core/mod_bus.hpp"
 #include "ark/core/trampoline_slot_pool.hpp"
 #include "ark_webview_api.h"
+#include "host/frame_geometry.hpp"
 #include "host/main_thread_dispatcher.hpp"
 #include "host/node_handle.hpp"
 #include "webview_service/webview_port.hpp"
@@ -103,7 +105,8 @@ public:
                         ArkNodeHandle root,
                         bool chart_ready = false, uint64_t generation = 0);
     void on_gameplay_ready(ArkNodeHandle root, uint64_t generation = 0);
-    void on_scene_exit(std::string_view scene_name, bool active_game, ArkNodeHandle root);
+    void on_scene_exit(std::string_view scene_name, bool active_game, ArkNodeHandle root, uint64_t generation = 0);
+    void on_viewport_changed(const FrameGeometrySnapshot& snapshot);
     uint32_t on_frame();
     void unregister_mod(std::string_view owner_mod_id);
 
@@ -168,6 +171,14 @@ private:
         bool remember(uint64_t page_id);
         bool push_scene = true;
         ArkNodeHandle host_scene_root = kInvalidNodeHandle;
+        ArkNodeHandle bound_scene_root = kInvalidNodeHandle;
+        uint64_t bound_scene_generation = 0;
+        bool persist_across_scenes = false;
+        std::unordered_set<std::string> allowed_events;
+        std::unordered_set<std::string> allowed_methods;
+        size_t virtual_bytes = 0;
+        bool budget_reserved = false;
+        std::string dispatch_owner_key;
         std::function<void(ArkNodeHandle root, bool was_pushed)> dismiss_host_scene;
         std::function<bool(std::string_view, std::string&)> virtual_file_reader;
         std::unordered_map<std::string, VirtualFile> virtual_files;
@@ -202,6 +213,8 @@ private:
     core::IVfsFacet* vfs_ = nullptr;
 
     std::atomic<bool> safe_mode_{false};
+    ArkNodeHandle current_scene_root_ = kInvalidNodeHandle;
+    uint64_t current_scene_generation_ = 0;
     ArkNodeHandle gameplay_root_ = 0;
     uint64_t gameplay_generation_ = 0;
     std::atomic<bool> in_gameplay_{false};

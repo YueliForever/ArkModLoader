@@ -343,6 +343,51 @@ static uint32_t poll_store_watches_lua(PlatformBridgeService& b, const std::stri
     return b.poll_store_watches(m, watch_id);
 }
 
+int lua_platform_capabilities(lua_State* L) {
+    auto* host = get_host(L);
+    auto* bridge = platform_ports(host).platform_bridge_service;
+    const PlatformCapabilities caps = bridge ? bridge->capabilities() : PlatformCapabilities{};
+    lua_createtable(L, 0, 28);
+    lua_pushlstring(L, caps.platform.data(), caps.platform.size());
+    lua_setfield(L, -2, "platform");
+    auto set_u32 = [&](const char* k, uint32_t v) {
+        lua_pushinteger(L, static_cast<lua_Integer>(v));
+        lua_setfield(L, -2, k);
+    };
+    auto set_b = [&](const char* k, bool v) {
+        lua_pushboolean(L, v ? 1 : 0);
+        lua_setfield(L, -2, k);
+    };
+    set_u32("supported_mask", caps.supported_mask);
+    set_u32("file_storage_mask", caps.file_storage_mask);
+    set_u32("system_ui_mask", caps.system_ui_mask);
+    set_u32("lifecycle_input_mask", caps.lifecycle_input_mask);
+    set_u32("background_task_mask", caps.background_task_mask);
+    set_b("file_picker", caps.file_picker);
+    set_b("directory_picker", caps.directory_picker);
+    set_b("file_export", caps.file_export);
+    set_b("asset_store", caps.asset_store);
+    set_b("secure_zip", caps.secure_zip);
+    set_b("zlib_deflate", caps.zlib_deflate);
+    set_b("alert_dialog", caps.alert_dialog);
+    set_b("confirm_dialog", caps.confirm_dialog);
+    set_b("text_input_dialog", caps.text_input_dialog);
+    set_b("form_dialog", caps.form_dialog);
+    set_b("toast", caps.toast);
+    set_b("clipboard", caps.clipboard);
+    set_b("share_file", caps.share_file);
+    set_b("open_url", caps.open_url);
+    set_b("safe_area", caps.safe_area);
+    set_b("window_input_block", caps.window_input_block);
+    set_b("key_forwarding", caps.key_forwarding);
+    set_b("host_app_info", caps.host_app_info);
+    set_b("diagnostics", caps.diagnostics);
+    set_b("image_process", caps.image_process);
+    set_b("placeholder_cover", caps.placeholder_cover);
+    set_b("package_updater", caps.package_updater);
+    return 1;
+}
+
 #include "generated/idl_platform_lua_bind.generated.hpp"
 
 namespace lua_bind {

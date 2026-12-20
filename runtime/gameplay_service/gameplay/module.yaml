@@ -213,6 +213,7 @@ optional_ports:
   - IGameplayTimingPort
   - ILiveCatalogPort
   - INotePipelinePort
+  - ISceneLifecyclePort
   - ITelemetryPort
   - ITouchRouterPort
   - IVfsPort

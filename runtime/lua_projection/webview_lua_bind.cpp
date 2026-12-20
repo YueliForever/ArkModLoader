@@ -193,6 +193,27 @@ int open_webview_common(lua_State* L, bool force_scene_mode) {
     spec.allow_vfs_assets = bool_field_opt(L, 1, "allow_vfs_assets", false);
     spec.caller_has_vfs_cap = host->has_capability(spec.owner_mod_id, ARK_CAP_VFS_OVERLAY);
     spec.push_scene = bool_field_opt(L, 1, "push", true);
+    spec.persist_across_scenes = bool_field_opt(L, 1, "persist_across_scenes", false);
+
+    auto read_string_list = [&](const char* field, std::vector<std::string>& out) {
+        lua_getfield(L, 1, field);
+        if (lua_istable(L, -1)) {
+            const lua_Integer n = std::min<lua_Integer>(static_cast<lua_Integer>(lua_rawlen(L, -1)), 256);
+            out.reserve(static_cast<size_t>(n));
+            for (lua_Integer i = 1; i <= n; ++i) {
+                lua_rawgeti(L, -1, i);
+                if (lua_type(L, -1) == LUA_TSTRING) {
+                    size_t len = 0;
+                    const char* s = lua_tolstring(L, -1, &len);
+                    if (s && len > 0 && len <= 128) out.emplace_back(s, len);
+                }
+                lua_pop(L, 1);
+            }
+        }
+        lua_pop(L, 1);
+    };
+    read_string_list("allowed_events", spec.allowed_events);
+    read_string_list("allowed_methods", spec.allowed_methods);
 
     lua_getfield(L, 1, "initial_data");
     if (!lua_isnil(L, -1)) {

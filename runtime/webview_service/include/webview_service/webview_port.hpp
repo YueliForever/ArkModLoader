@@ -6,6 +6,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "ark/core/hal.hpp"
 #include "host/node_handle.hpp"
@@ -77,6 +78,12 @@ struct WebViewOpenSpec {
     // Host-rendered settings pages stay private to the renderer but close with the requester.
     core::OwnerToken requester;
     bool host_rendered = false;
+
+    // A14 session ownership convergence: scene-generation binding & JS message allowlists.
+    uint64_t scene_generation = 0;       /* Optional explicit scene generation (0 = adopt current active scene) */
+    bool persist_across_scenes = false;  /* False by default: sessions cannot survive past their bound scene generation */
+    std::vector<std::string> allowed_events;  /* When non-empty, only listed emit event names are delivered to host */
+    std::vector<std::string> allowed_methods; /* When non-empty, only listed invoke method names are delivered to host */
 };
 
 struct WebViewCallbacks {

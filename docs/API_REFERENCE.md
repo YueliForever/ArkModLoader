@@ -4,8 +4,8 @@
 > Runtime reflection is also available directly inside Lua via `ark.registry.api_metadata([namespace], [stability])`.
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
-- **C-ABI Version**: `v2.2` (frozen) — `35` versioned tables, `596` C functions
-- **Lua SDK**: `49` namespaces (including root `ark`), `892` functions (`767` stable / `125` experimental / `0` deprecated), `17` root constants
+- **C-ABI Version**: `v2.2` (frozen) — `35` versioned tables, `602` C functions
+- **Lua SDK**: `49` namespaces (including root `ark`), `899` functions (`767` stable / `132` experimental / `0` deprecated), `17` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
 
@@ -28,13 +28,13 @@
 | `ArkGameplayAPI` | [`ark_gameplay_api.h`](../sdk/c_api/ark_gameplay_api.h) | `ark:gameplay` | `1.6` | 32 |
 | `ArkSceneAPI` | [`ark_scene_api.h`](../sdk/c_api/ark_scene_api.h) | `ark:scene` | `1.0` | 12 |
 | `ArkSongSelectAPI` | [`ark_song_select_api.h`](../sdk/c_api/ark_song_select_api.h) | `ark:song_select` | `1.0` | 18 |
-| `ArkGeometryAPI` | [`ark_geometry_api.h`](../sdk/c_api/ark_geometry_api.h) | `ark:geometry` | `1.0` | 16 |
+| `ArkGeometryAPI` | [`ark_geometry_api.h`](../sdk/c_api/ark_geometry_api.h) | `ark:geometry` | `1.1` | 21 |
 | `ArkChartPipelineAPI` | [`ark_chart_pipeline_api.h`](../sdk/c_api/ark_chart_pipeline_api.h) | `ark:chart_pipeline` | `1.1` | 24 |
 | `ArkLiveCatalogAPI` | [`ark_live_catalog_api.h`](../sdk/c_api/ark_live_catalog_api.h) | `ark:live_catalog` | `1.3` | 28 |
 | `ArkInputPipelineAPI` | [`ark_input_pipeline_api.h`](../sdk/c_api/ark_input_pipeline_api.h) | `ark:input_pipeline` | `1.3` | 20 |
 | `ArkUiTreeAPI` | [`ark_ui_tree_api.h`](../sdk/c_api/ark_ui_tree_api.h) | `ark:ui_tree` | `1.5` | 70 |
 | `ArkGraphicsMediaAPI` | [`ark_graphics_media_api.h`](../sdk/c_api/ark_graphics_media_api.h) | `ark:graphics_media` | `1.1` | 25 |
-| `ArkPlatformBridgeAPI` | [`ark_platform_bridge_api.h`](../sdk/c_api/ark_platform_bridge_api.h) | `ark:platform_bridge` | `1.5` | 26 |
+| `ArkPlatformBridgeAPI` | [`ark_platform_bridge_api.h`](../sdk/c_api/ark_platform_bridge_api.h) | `ark:platform_bridge` | `1.6` | 27 |
 | `ArkWebViewAPI` | [`ark_webview_api.h`](../sdk/c_api/ark_webview_api.h) | `ark:webview` | `1.0` | 11 |
 | `ArkI18nThemeAPI` | [`ark_i18n_theme_api.h`](../sdk/c_api/ark_i18n_theme_api.h) | `ark:i18n_theme` | `1.0` | 11 |
 | `ArkRuntimeServicesAPI` | [`ark_runtime_services_api.h`](../sdk/c_api/ark_runtime_services_api.h) | `ark:runtime_services` | `1.9` | 61 |
@@ -90,7 +90,7 @@
 | [`ark.dispatch`](#arkdispatch) | 2 | `2.1` | Synchronous JSON request and response between Mods |
 | [`ark.events`](#arkevents) | 6 | `0.1` | Lifecycle, scene, note judgement, and per-frame event hooks |
 | [`ark.fx`](#arkfx) | 11 | `0.1` | Frame-driven tween and visual effect presets |
-| [`ark.game`](#arkgame) | 83 | `0.1` | Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks |
+| [`ark.game`](#arkgame) | 88 | `0.1` | Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks |
 | [`ark.gfx`](#arkgfx) | 21 | `0.5` | Dynamic GLSL shaders, screen FX, 3D quads, video, and presentation masks |
 | [`ark.history`](#arkhistory) | 10 | `0.2` | Offline play history, best scores, and clear lamps |
 | [`ark.hooks`](#arkhooks) | 10 | `0.2` | Observer, modifier, and exclusive replacement hook arbitration |
@@ -106,11 +106,11 @@
 | [`ark.object`](#arkobject) | 8 | `1.3` | Controlled managed/native object handle lifecycle (create, get/set field, construct, validate, atomic publish, release, inspect) |
 | [`ark.parser`](#arkparser) | 24 | `1.3` | Universal parser takeover (observe/transform/extend/replace), Unified IR, extension fields, validators & diagnostics |
 | [`ark.partners`](#arkpartners) | 19 | `0.6` | Custom partners, stat overrides, and polymorphic CharacterAbility hooks |
-| [`ark.platform`](#arkplatform) | 33 | `0.5` | Capability-gated native dialogs, SAF file pickers, ZIP, and asset store |
+| [`ark.platform`](#arkplatform) | 34 | `0.5` | Capability-gated native dialogs, SAF file pickers, ZIP, and asset store |
 | [`ark.play`](#arkplay) | 10 | `0.1` | Programmatic play launch, intro cutscene hooks, and result listeners |
 | [`ark.profile`](#arkprofile) | 4 | `0.2` | Offline player profile display state |
 | [`ark.reflect`](#arkreflect) | 5 | `2.2` | Whitelist-driven controlled engine reflection (ark.reflect). Read-only inspection requires engine_reflect; field writes, mutating calls, and virtual method hooks strictly require ARK_SANDBOX_OFFLINE + NOT SAVED + OnlineSyncIsolator isolation. |
-| [`ark.registry`](#arkregistry) | 9 | `0.2` | Typed descriptor registry, HostProfile, and API metadata introspection |
+| [`ark.registry`](#arkregistry) | 10 | `0.2` | Typed descriptor registry, HostProfile, and API metadata introspection |
 | [`ark.replay`](#arkreplay) | 30 | `0.6` | Replay recording, playback, rewind, and ghost pace comparison |
 | [`ark.results`](#arkresults) | 5 | `0.2` | Independent Results scene snapshot and return routing |
 | [`ark.scenes`](#arkscenes) | 22 | `0.2` | Active scene stack inspection, custom scene types, and scene/cache lifecycle controls |
@@ -204,6 +204,44 @@ Delta in seconds and a copied snapshot. Registration lasts until instance teardo
 Unsigned 32-bit hash. Absent or zero disables signature matching.
 
 - `signature_hash?` (`integer`)
+
+### `ArkBudgetCounter`
+
+
+
+- `current` (`integer`)
+- `peak` (`integer`)
+- `limit` (`integer`)
+- `rejections` (`integer`)
+
+### `ArkInstanceResourceBudget`
+
+
+
+- `mod_id` (`string`)
+- `instance_id` (`integer`)
+- `posture` (`"active"|"throttled"|"paused"`)
+- `strikes` (`integer`)
+- `throttle_divisor` (`integer`)
+- `last_reject` (`string`)
+- `buckets` (`table<string, ArkBudgetCounter>`)
+
+### `ArkGlobalResourceBudget`
+
+
+
+- `total_throttled_events` (`integer`)
+- `total_paused_events` (`integer`)
+- `native_heap_unbounded_caveat` (`boolean`)
+- `native_heap_boundary` (`string`)
+- `buckets` (`table<string, ArkBudgetCounter>`)
+
+### `ArkResourceBudgetSnapshot`
+
+
+
+- `instance` (`ArkInstanceResourceBudget`)
+- `global` (`ArkGlobalResourceBudget`)
 
 ### `ArkVfsRewriteOptions`
 
@@ -914,6 +952,79 @@ Read-only snapshot of timeline state, A/B bounds, generations, write version, co
 - `active_plan_id` (`integer`)
 - `active_plan_state` (`ArkPlaybackPlanState`)
 
+### `ArkFrameGeometrySafeArea`
+
+Safe-area insets in Cocos2d-x design units matching the frame snapshot.
+
+- `top` (`number`)
+- `bottom` (`number`)
+- `left` (`number`)
+- `right` (`number`)
+
+### `ArkFrameGeometrySnapshot`
+
+Per-frame read-only unified geometry snapshot shared by layout, hit-test, drag, overlay draw, gameplay, input pipeline, and WebView (experimental, ADR-003).
+
+- `frame_id` (`integer`)
+- `run_id` (`integer`)
+- `scene_generation` (`integer`)
+- `viewport_generation` (`integer`)
+- `geometry_revision` (`integer`)
+- `timing_group_transform_version` (`integer`)
+- `surface_width` (`number`)
+- `surface_height` (`number`)
+- `viewport_x` (`number`)
+- `viewport_y` (`number`)
+- `viewport_width` (`number`)
+- `viewport_height` (`number`)
+- `design_width` (`number`)
+- `design_height` (`number`)
+- `visible_origin_x` (`number`)
+- `visible_origin_y` (`number`)
+- `visible_width` (`number`)
+- `visible_height` (`number`)
+- `pixel_ratio` (`number`)
+- `scale_x` (`number`)
+- `scale_y` (`number`)
+- `safe_area` (`ArkFrameGeometrySafeArea`)
+- `mirrored` (`boolean`)
+- `custom_mirror` (`boolean`)
+- `flipped_sky_plane` (`boolean`)
+- `camera_valid` (`boolean`)
+- `inv_vp_valid` (`boolean`)
+- `cam_z` (`number`)
+- `z_reference` (`number`)
+- `cam_scale` (`number`)
+- `track_camera_mask` (`integer`)
+- `matrix_convention` (`string`)
+- `design_coord_origin` (`string`)
+- `surface_coord_origin` (`string`)
+- `view_proj` (`number[]`)
+- `inv_view_proj` (`number[]`)
+
+### `ArkProjectedPoint`
+
+Projected design-space screen coordinate from world 3D space.
+
+- `x` (`number`)
+- `y` (`number`)
+- `ndc_z` (`number`)
+- `clip_w` (`number`)
+- `visible` (`boolean`)
+
+### `ArkWorldRay`
+
+Unprojected 3D world ray from design-space screen coordinate.
+
+- `origin` (`ArkTrackVec3`)
+- `direction` (`ArkTrackVec3`)
+
+### `ArkViewportChangedCallback`
+
+Main/GL callback invoked when viewport size, pixel ratio, orientation, or safe-area insets change.
+
+`fun(snapshot: ArkFrameGeometrySnapshot, prev_viewport_generation: integer)`
+
 ### `ArkLiveCatalog`
 
 Empty table when unavailable. Revision describes the list, independent of asset and parsed chart epochs.
@@ -1399,6 +1510,107 @@ Per-difficulty unlock query result. Integer keys 0..4 hold unlock booleans for d
 - `delete_assets?` (`boolean`)
 - `confined_root?` (`string`)
 
+### `ArkInputPipelineStatus`
+
+Read-only advanced gameplay input hook and override counts.
+
+- `installed` (`boolean`)
+- `touch_move_hooked` (`boolean`)
+- `continuous_hooked` (`boolean`)
+- `arctap_hit_hooked` (`boolean`)
+- `autoplay_active` (`boolean`)
+- `replay_playback_active` (`boolean`)
+- `timing_override_active` (`boolean`)
+- `gesture_rule_count` (`integer`)
+- `dynamic_area_count` (`integer`)
+- `touch_move_hook_count` (`integer`)
+- `continuous_hook_count` (`integer`)
+
+### `ArkActiveFinger`
+
+Live projected touch contact in screen, sky, and ground spaces.
+
+- `touch_id` (`integer`)
+- `screen_x` (`number`)
+- `screen_y` (`number`)
+- `has_sky` (`boolean`)
+- `sky_x?` (`number`)
+- `sky_y?` (`number`)
+- `has_ground` (`boolean`)
+- `ground_x?` (`number`)
+- `ground_z?` (`number`)
+
+### `ArkGestureRuleSpec`
+
+
+
+- `timing_ms?` (`integer`)
+- `early_ms?` (`integer`)
+- `late_ms?` (`integer`)
+- `min_x?` (`number`)
+- `max_x?` (`number`)
+- `min_y?` (`number`)
+- `max_y?` (`number`)
+- `dir_x?` (`number`)
+- `dir_y?` (`number`)
+- `max_angle_deg?` (`number`)
+- `min_displacement?` (`number`)
+- `note_handle?` (`integer`)
+- `judge_type?` (`integer`)
+
+### `ArkGestureTriggerCallback`
+
+
+
+`fun(touch_id: integer, clock_ms: integer, delta_ms: integer)`
+
+### `ArkDynamicAreaBounds`
+
+
+
+- `active?` (`boolean`)
+- `plane?` (`"xy"|"xz"`)
+- `min_x` (`number`)
+- `max_x` (`number`)
+- `min_v` (`number`)
+- `max_v` (`number`)
+
+### `ArkDynamicAreaEvaluator`
+
+
+
+`fun(clock_ms: integer): ArkDynamicAreaBounds?`
+
+### `ArkTouchMoveCallback`
+
+
+
+`fun(clock_ms: integer, fingers: ArkActiveFinger[])`
+
+### `ArkContinuousTickCallback`
+
+
+
+`fun(clock_ms: integer)`
+
+### `ArkTimingWindowOverride`
+
+
+
+- `max_pure_ms?` (`integer`)
+- `pure_ms?` (`integer`)
+- `far_ms?` (`integer`)
+- `lost_ms?` (`integer`)
+
+### `ArkGameInputBlockOptions`
+
+
+
+- `block_touch?` (`boolean`)
+- `block_back_key?` (`boolean`)
+- `block_keyboard?` (`boolean`)
+- `allow_ui_overlays?` (`boolean`)
+
 ### `ArkDragCallback`
 
 Design coordinates and deltas. Only false explicitly declines.
@@ -1467,6 +1679,325 @@ Main/GL notification, retained until off_change or removal of its owner.
 - `enabled?` (`boolean`)
 - `extra_tabs?` (`integer`)
 
+### `ArkColorRgb`
+
+
+
+- `r?` (`integer`)
+- `g?` (`integer`)
+- `b?` (`integer`)
+
+### `ArkPlatformKeyEvent`
+
+Keyboard/back-key event dispatched to global key listeners.
+
+- `key_code` (`integer`)
+- `key_name` (`string`)
+- `action` (`string`)
+- `ctrl` (`boolean`)
+- `shift` (`boolean`)
+- `alt` (`boolean`)
+
+### `ArkKeyEventOptions`
+
+
+
+- `priority?` (`integer`)
+- `scene_filter?` (`string|string[]`)
+- `scenes?` (`string|string[]`)
+
+### `ArkToastOptions`
+
+
+
+- `duration?` (`number`)
+- `position?` (`"top"|"bottom"`)
+- `parent?` (`ArkNode`)
+
+### `ArkPersistentOverlayOptions`
+
+
+
+- `z_order?` (`integer`)
+- `visible?` (`boolean`)
+- `scenes?` (`string|string[]`)
+
+### `ArkModTextureStats`
+
+
+
+- `mod_id` (`string`)
+- `estimated_bytes` (`integer`)
+- `peak_bytes` (`integer`)
+- `texture_count` (`integer`)
+- `atlas_count` (`integer`)
+- `active_ref_textures` (`integer`)
+- `rejections` (`integer`)
+
+### `ArkTextureMemoryStats`
+
+
+
+- `total_bytes` (`integer`)
+- `peak_bytes` (`integer`)
+- `budget_bytes` (`integer`)
+- `texture_count` (`integer`)
+- `atlas_count` (`integer`)
+- `active_ref_textures` (`integer`)
+- `evictions` (`integer`)
+- `gc_runs` (`integer`)
+- `rejections` (`integer`)
+- `per_mod` (`ArkModTextureStats[]`)
+
+### `ArkSliderSpec`
+
+
+
+- `x?` (`number`)
+- `y?` (`number`)
+- `width?` (`number`)
+- `height?` (`number`)
+- `min?` (`number`)
+- `max?` (`number`)
+- `value?` (`number`)
+- `step?` (`number`)
+- `z_order?` (`integer`)
+- `track_color?` (`integer[]`)
+- `fill_color?` (`integer[]`)
+- `thumb_color?` (`integer[]`)
+- `modal_only?` (`boolean`)
+
+### `ArkNodeIdEntry`
+
+
+
+- `handle` (`ArkNode`)
+- `node_id` (`string`)
+- `name` (`string`)
+- `rtti` (`string`)
+
+### `ArkNodeHitResult`
+
+
+
+- `handle` (`ArkNode`)
+- `node_id` (`string`)
+- `name` (`string`)
+- `rtti` (`string`)
+- `z_order` (`integer`)
+- `depth` (`integer`)
+- `cx` (`number`)
+- `cy` (`number`)
+- `width` (`number`)
+- `height` (`number`)
+- `visible` (`boolean`)
+
+### `ArkAxisLayoutOptions`
+
+
+
+- `axis?` (`"row"|"column"|"horizontal"|"vertical"`)
+- `direction?` (`"row"|"column"|"horizontal"|"vertical"`)
+- `align?` (`"start"|"center"|"end"|"even"|"between"`)
+- `main_align?` (`"start"|"center"|"end"|"even"|"between"`)
+- `cross_align?` (`"start"|"center"|"end"|"even"|"between"`)
+- `gap?` (`number`)
+- `padding?` (`number`)
+- `padding_left?` (`number`)
+- `padding_right?` (`number`)
+- `padding_top?` (`number`)
+- `padding_bottom?` (`number`)
+- `auto_scale?` (`boolean`)
+- `auto_grow?` (`boolean`)
+- `wrap?` (`boolean`)
+- `reverse?` (`boolean`)
+- `ignore_invisible?` (`boolean`)
+- `respect_safe_area?` (`boolean`)
+- `max_extent?` (`number`)
+- `default_child_w?` (`number`)
+- `default_child_h?` (`number`)
+
+### `ArkAnchorLayoutOptions`
+
+
+
+- `anchor?` (`string`)
+- `default_anchor?` (`string`)
+- `margin?` (`number`)
+- `margin_top?` (`number`)
+- `margin_bottom?` (`number`)
+- `margin_left?` (`number`)
+- `margin_right?` (`number`)
+- `respect_safe_area?` (`boolean`)
+- `ignore_invisible?` (`boolean`)
+
+### `ArkUiTreeStatus`
+
+
+
+- `bound` (`boolean`)
+- `csb_hook_installed` (`boolean`)
+- `factories_ready` (`boolean`)
+- `indexed_rtti_vtables` (`integer`)
+- `active_csb_patches` (`integer`)
+- `total_csb_loads` (`integer`)
+
+### `ArkUiNodeInspect`
+
+
+
+- `handle` (`ArkNode`)
+- `rtti` (`string`)
+- `name` (`string`)
+- `node_id` (`string`)
+- `tag` (`integer`)
+- `local_z` (`integer`)
+- `child_count` (`integer`)
+- `x` (`number`)
+- `y` (`number`)
+- `z` (`number`)
+- `scale_x` (`number`)
+- `scale_y` (`number`)
+- `scale_z` (`number`)
+- `rotation` (`number`)
+- `skew_x` (`number`)
+- `skew_y` (`number`)
+- `anchor_x` (`number`)
+- `anchor_y` (`number`)
+- `width` (`number`)
+- `height` (`number`)
+- `opacity` (`integer`)
+- `r` (`integer`)
+- `g` (`integer`)
+- `b` (`integer`)
+- `visible` (`boolean`)
+- `is_widget` (`boolean`)
+- `is_layout` (`boolean`)
+- `touch_enabled` (`boolean`)
+- `text?` (`string`)
+
+### `ArkUiTreeDumpEntry`
+
+
+
+- `handle` (`ArkNode`)
+- `depth` (`integer`)
+- `path` (`string`)
+- `name` (`string`)
+- `node_id` (`string`)
+- `rtti` (`string`)
+- `tag` (`integer`)
+- `visible` (`boolean`)
+- `x` (`number`)
+- `y` (`number`)
+- `width` (`number`)
+- `height` (`number`)
+
+### `ArkUiTreeQuery`
+
+
+
+- `name?` (`string`)
+- `name_contains?` (`string`)
+- `rtti?` (`string`)
+- `rtti_contains?` (`string`)
+- `tag?` (`integer`)
+- `max_depth?` (`integer`)
+- `limit?` (`integer`)
+
+### `ArkCsbPatchOp`
+
+
+
+- `path` (`string`)
+- `visible?` (`boolean`)
+- `x?` (`number`)
+- `y?` (`number`)
+- `offset_x?` (`number`)
+- `offset_y?` (`number`)
+- `scale_x?` (`number`)
+- `scale_y?` (`number`)
+- `rotation?` (`number`)
+- `skew_x?` (`number`)
+- `skew_y?` (`number`)
+- `anchor_x?` (`number`)
+- `anchor_y?` (`number`)
+- `width?` (`number`)
+- `height?` (`number`)
+- `opacity?` (`integer`)
+- `color?` (`ArkColorRgb|integer[]`)
+- `z_order?` (`integer`)
+- `tag?` (`integer`)
+- `rename?` (`string`)
+- `text?` (`string`)
+- `texture?` (`string`)
+- `widget_enabled?` (`boolean`)
+- `touch_enabled?` (`boolean`)
+- `clipping?` (`boolean`)
+- `remove?` (`boolean`)
+
+### `ArkSettingItemUpdate`
+
+
+
+- `id` (`string`)
+- `category?` (`string`)
+- `title?` (`string`)
+- `description?` (`string`)
+- `text?` (`string`)
+- `hint?` (`string`)
+- `submenu_id?` (`string`)
+- `target_submenu_id?` (`string`)
+- `options?` (`string[]`)
+- `button_label?` (`string`)
+- `on_action?` (`fun()`)
+
+### `ArkGfxStatus`
+
+Read-only shader, screen FX, video, and presentation capability status.
+
+- `bound` (`boolean`)
+- `shader_ready` (`boolean`)
+- `screen_fx_ready` (`boolean`)
+- `video_ready` (`boolean`)
+- `presentation_ready` (`boolean`)
+- `compiled_shader_count` (`integer`)
+- `render_pass_count` (`integer`)
+
+### `ArkQuadVertex3D`
+
+Single vertex of a Cocos2d-x Sprite 3D quad (position, RGBA8 color, UV).
+
+- `x` (`number`)
+- `y` (`number`)
+- `z` (`number`)
+- `r` (`integer`)
+- `g` (`integer`)
+- `b` (`integer`)
+- `a` (`integer`)
+- `u` (`number`)
+- `v` (`number`)
+
+### `ArkQuadVertex3DInput`
+
+Partial vertex patch applied over an existing Sprite quad vertex.
+
+- `x?` (`number`)
+- `y?` (`number`)
+- `z?` (`number`)
+- `r?` (`integer`)
+- `g?` (`integer`)
+- `b?` (`integer`)
+- `a?` (`integer`)
+- `u?` (`number`)
+- `v?` (`number`)
+
+### `ArkShaderTarget`
+
+Either a sprite/node handle or the literal string "screen" for the active post-process pass.
+
+`ArkNode|"screen"`
+
 ### `ArkDialogCallback`
 
 Main/GL completion for this instance. A request ID alone does not indicate user confirmation.
@@ -1512,11 +2043,217 @@ Relative path and size in bytes.
 
 `fun(record: ArkAssetStoreRecord?, err: string?, request_id: integer)`
 
+### `ArkPlatformCapabilities`
+
+Explicit per-platform capability support matrix across the four PlatformBridgeService domains (experimental, ADR-003).
+
+- `platform` (`string`)
+- `supported_mask` (`integer`)
+- `file_storage_mask` (`integer`)
+- `system_ui_mask` (`integer`)
+- `lifecycle_input_mask` (`integer`)
+- `background_task_mask` (`integer`)
+- `file_picker` (`boolean`)
+- `directory_picker` (`boolean`)
+- `file_export` (`boolean`)
+- `asset_store` (`boolean`)
+- `secure_zip` (`boolean`)
+- `zlib_deflate` (`boolean`)
+- `alert_dialog` (`boolean`)
+- `confirm_dialog` (`boolean`)
+- `text_input_dialog` (`boolean`)
+- `form_dialog` (`boolean`)
+- `toast` (`boolean`)
+- `clipboard` (`boolean`)
+- `share_file` (`boolean`)
+- `open_url` (`boolean`)
+- `safe_area` (`boolean`)
+- `window_input_block` (`boolean`)
+- `key_forwarding` (`boolean`)
+- `host_app_info` (`boolean`)
+- `diagnostics` (`boolean`)
+- `image_process` (`boolean`)
+- `placeholder_cover` (`boolean`)
+- `package_updater` (`boolean`)
+
 ### `ArkImportCountCallback`
 
 
 
 `fun(file_count: integer?, err: string?, request_id: integer)`
+
+### `ArkWebViewMode`
+
+
+
+`"modal"|"fullscreen"|"panel"|"scene"|"hybrid_scene"|"hybrid"`
+
+### `ArkWebViewJsonValue`
+
+JSON-serializable Lua scalar, array, or object value exchanged across the WebView bridge.
+
+`boolean|number|string|table<string, unknown>|unknown[]`
+
+### `ArkWebViewStatus`
+
+
+
+- `backend_available` (`boolean`)
+- `in_gameplay` (`boolean`)
+- `safe_mode` (`boolean`)
+- `active_count` (`integer`)
+- `max_concurrent` (`integer`)
+
+### `ArkWebViewReplyFn`
+
+
+
+`fun(ok: boolean, payload?: ArkWebViewJsonValue): boolean`
+
+### `ArkWebViewMessageCallback`
+
+
+
+`fun(event_name: string, payload: ArkWebViewJsonValue?, handle: integer)`
+
+### `ArkWebViewInvokeCallback`
+
+
+
+`fun(method: string, payload: ArkWebViewJsonValue?, reply: ArkWebViewReplyFn, handle: integer, req_id: integer): ArkWebViewJsonValue?, string?`
+
+### `ArkWebViewCloseCallback`
+
+
+
+`fun(reason: string, handle: integer)`
+
+### `ArkWebViewReadyCallback`
+
+
+
+`fun(handle: integer)`
+
+### `ArkWebViewOpenOptions`
+
+
+
+- `entry?` (`string`)
+- `entry_path?` (`string`)
+- `html?` (`string`)
+- `inline_html?` (`string`)
+- `title?` (`string`)
+- `scene_id?` (`string`)
+- `mode?` (`ArkWebViewMode`)
+- `hybrid?` (`boolean`)
+- `width_ratio?` (`number`)
+- `height_ratio?` (`number`)
+- `transparent?` (`boolean`)
+- `backdrop_dismiss?` (`boolean`)
+- `close_on_back?` (`boolean`)
+- `close_on_gameplay?` (`boolean`)
+- `gameplay_exit_grace_ms?` (`integer`)
+- `allow_vfs_assets?` (`boolean`)
+- `push?` (`boolean`)
+- `persist_across_scenes?` (`boolean`)
+- `allowed_events?` (`string[]`)
+- `allowed_methods?` (`string[]`)
+- `initial_data?` (`ArkWebViewJsonValue`)
+- `on_message?` (`ArkWebViewMessageCallback`)
+- `on_invoke?` (`ArkWebViewInvokeCallback`)
+- `on_close?` (`ArkWebViewCloseCallback`)
+- `on_ready?` (`ArkWebViewReadyCallback`)
+
+### `ArkWebViewSettingsOptions`
+
+
+
+- `category?` (`string`)
+- `theme?` (`string`)
+- `on_close?` (`fun()`)
+
+### `ArkI18nStatus`
+
+Read-only localization, active theme, and font override diagnostics.
+
+- `mo_hooked` (`boolean`)
+- `bin_loc_hooked` (`boolean`)
+- `locale` (`string`)
+- `translation_entries` (`integer`)
+- `registered_themes` (`integer`)
+- `active_theme` (`string`)
+- `scoped_theme` (`string`)
+- `font_overrides` (`integer`)
+- `lookup_hits` (`integer`)
+
+### `ArkThemeRewriteRule`
+
+
+
+- `pattern` (`string`)
+- `target` (`string`)
+- `priority?` (`integer`)
+- `match_mode?` (`"glob"|"exact"|"prefix"`)
+- `exclude?` (`string|string[]`)
+- `excludes?` (`string|string[]`)
+- `scenes?` (`string|string[]`)
+
+### `ArkThemeSpec`
+
+
+
+- `name?` (`string`)
+- `author?` (`string`)
+- `menu_bgm?` (`string`)
+- `song_select_bgm?` (`string`)
+- `priority?` (`integer`)
+- `assets?` (`table<string, string>`)
+- `sfx?` (`table<string, string>`)
+- `i18n?` (`table<string, string>`)
+- `rewrite_rules?` (`ArkThemeRewriteRule[]`)
+
+### `ArkThemeSummary`
+
+
+
+- `id` (`string`)
+- `name` (`string`)
+- `author` (`string`)
+- `priority` (`integer`)
+- `asset_count` (`integer`)
+
+### `ArkThemeRestoreOptions`
+
+
+
+- `clear_base?` (`boolean`)
+- `clear_scoped?` (`boolean`)
+- `purge_textures?` (`boolean`)
+- `scope?` (`string|string[]`)
+- `scopes?` (`string|string[]`)
+- `verify_paths?` (`string|string[]`)
+
+### `ArkThemeSyncedAsset`
+
+
+
+- `path` (`string`)
+- `overridden` (`boolean`)
+- `owner_mod_id` (`string`)
+- `source` (`string`)
+
+### `ArkThemeRestoreReport`
+
+
+
+- `restored` (`boolean`)
+- `had_base_theme` (`boolean`)
+- `had_scoped_theme` (`boolean`)
+- `path_cache_purged` (`boolean`)
+- `texture_cache_purged` (`boolean`)
+- `cleared_vfs_entries` (`integer`)
+- `vfs_mount_generation` (`integer`)
+- `synced_assets` (`ArkThemeSyncedAsset[]`)
 
 ### `ArkActiveScene`
 
@@ -2323,17 +3060,17 @@ Frame-driven tween and visual effect presets *(since `0.1`)*
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.fx.fade` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.fx.move` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.fx.scale` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.fx.rotate` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.fx.shake` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.fx.flash` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.fx.pulse` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.fx.bar_to` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.fx.shader_float` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.fx.cancel` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.fx.cancel_node` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.fx.fade` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, from_alpha: integer, to_alpha: integer, duration_sec: number, ease?: string, delay_sec?: number) -> integer` |
+| `ark.fx.move` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, to_x: number, to_y: number, duration_sec: number, ease?: string, delay_sec?: number) -> integer` |
+| `ark.fx.scale` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, to_sx: number, to_sy: number, duration_sec: number, ease?: string, delay_sec?: number) -> integer` |
+| `ark.fx.rotate` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, from_deg: number, to_deg: number, duration_sec: number, ease?: string, delay_sec?: number) -> integer` |
+| `ark.fx.shake` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, intensity_px: number, duration_sec: number) -> integer` |
+| `ark.fx.flash` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, peak_opacity: integer, duration_sec: number) -> integer` |
+| `ark.fx.pulse` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, min_scale: number, max_scale: number, half_period_sec: number) -> integer` |
+| `ark.fx.bar_to` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(bar: ArkNode, to_progress: number, duration_sec: number, ease?: string) -> integer` |
+| `ark.fx.shader_float` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, uniform: string, from_val: number, to_val: number, duration_sec: number, ease?: string) -> integer` |
+| `ark.fx.cancel` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(tween_id: integer) -> boolean` |
+| `ark.fx.cancel_node` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode) -> integer` |
 
 ## `ark.game`
 
@@ -2424,6 +3161,11 @@ Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks *(since `0.
 | `ark.game.recover_playback` | `experimental` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `1.1` | `ArkTimingAPI.recover_playback` | `(force_clear?: boolean) -> ArkPlaybackPlanReceipt` — Explicitly recover from held_failure and optionally clear active timeline controls owned by this mod (experimental, ADR-003) |
 | `ark.game.request_restart` | `experimental` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `1.1` | `ArkTimingAPI.request_restart` | `(start_ms: integer, opts?: ArkRestartOptions) -> ArkPlaybackPlanReceipt` — Request an asynchronously confirmed GameScene restart awaiting next generation plus valid clock and audio evidence (experimental, ADR-003) |
 | `ark.game.get_timeline_status` | `experimental` | `standard` | - | `main_gl` | `1.1` | `ArkTimingAPI.get_timeline_status` | `() -> ArkTimelineStatus` — Read-only timeline status snapshot including A/B bounds, generations, write version, control lease, and held_failure state (experimental, ADR-003) |
+| `ark.game.frame_geometry` | `experimental` | `standard` | - | `main_gl` | `1.1` | `ArkGeometryAPI.get_frame_geometry` | `() -> ArkFrameGeometrySnapshot` — Read-only per-frame unified geometry snapshot shared by layout, hit-test, drag, overlay draw, gameplay, and WebView (experimental, ADR-003) |
+| `ark.game.project_points` | `experimental` | `standard` | - | `main_gl` | `1.1` | `ArkGeometryAPI.project_batch` | `(points: ArkTrackVec3[], expected_scene_generation?: integer) -> ArkProjectedPoint[]?, string?` — Batch-project 3D world points to design-space screen coordinates using the current frame geometry snapshot (experimental, ADR-003) |
+| `ark.game.unproject_points` | `experimental` | `standard` | - | `main_gl` | `1.1` | `ArkGeometryAPI.unproject_batch` | `(points: ArkPoint[], expected_scene_generation?: integer) -> ArkWorldRay[]?, string?` — Batch-unproject design-space screen points to 3D world rays using the cached inverse view-projection matrix (experimental, ADR-003) |
+| `ark.game.on_viewport_changed` | `experimental` | `standard` | - | `main_gl` | `1.1` | `ArkGeometryAPI.subscribe_viewport_changed` | `(cb: ArkViewportChangedCallback) -> integer` — Subscribe to viewport, rotation, pixel-ratio, or safe-area changes; auto-released on mod unload (experimental, ADR-003) |
+| `ark.game.off_viewport_changed` | `experimental` | `standard` | - | `main_gl` | `1.1` | `ArkGeometryAPI.unsubscribe_viewport_changed` | `(token: integer) -> boolean` — Unsubscribe a viewport-changed listener by token (experimental, ADR-003) |
 
 ## `ark.gfx`
 
@@ -2431,27 +3173,27 @@ Dynamic GLSL shaders, screen FX, 3D quads, video, and presentation masks *(since
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.gfx.is_ready` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | `ArkGraphicsMediaAPI.is_ready` |  |
-| `ark.gfx.status` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - |  |
-| `ark.gfx.compile_shader` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - |  |
-| `ark.gfx.compile_shader_file` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - |  |
-| `ark.gfx.apply_node_shader` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - |  |
-| `ark.gfx.apply_screen_shader` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | `ArkGraphicsMediaAPI.apply_screen_shader` |  |
-| `ark.gfx.clear_screen_shader` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | `ArkGraphicsMediaAPI.clear_screen_shader` |  |
-| `ark.gfx.set_shader_float` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - |  |
-| `ark.gfx.set_shader_vec2` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - |  |
-| `ark.gfx.set_shader_vec4` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - |  |
-| `ark.gfx.set_shader_texture` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - |  |
-| `ark.gfx.set_sprite_quad_3d` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - |  |
-| `ark.gfx.get_sprite_quad_3d` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - |  |
-| `ark.gfx.play_video` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | `ArkGraphicsMediaAPI.play_video` |  |
-| `ark.gfx.set_hud_visible` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - |  |
-| `ark.gfx.set_health_visible` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - |  |
-| `ark.gfx.set_track_visible` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - |  |
-| `ark.gfx.set_track_display` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | `ArkGraphicsMediaAPI.set_track_display` |  |
-| `ark.gfx.set_jacket_visible` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - |  |
-| `ark.gfx.mask_song_info` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | `ArkGraphicsMediaAPI.mask_song_info` |  |
-| `ark.gfx.set_ui_group_opacity` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | `ArkGraphicsMediaAPI.set_ui_group_opacity` |  |
+| `ark.gfx.is_ready` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | `ArkGraphicsMediaAPI.is_ready` | `() -> boolean` — Return true when the graphics/media subsystem is bound and ready. |
+| `ark.gfx.status` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - | `() -> ArkGfxStatus` — Query shader, screen FX, video, presentation readiness, and active shader/pass counts. |
+| `ark.gfx.compile_shader` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - | `(key: string, fragment_source: string) -> boolean` — Compile and cache a fragment GLSL shader under key. |
+| `ark.gfx.compile_shader_file` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - | `(key: string, vfs_path: string) -> boolean` — Load and compile a fragment GLSL shader from VFS under key. |
+| `ark.gfx.apply_node_shader` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - | `(node: ArkNode, key: string) -> boolean` — Attach a compiled shader program to a managed UI/sprite node handle. |
+| `ark.gfx.apply_screen_shader` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | `ArkGraphicsMediaAPI.apply_screen_shader` | `(key: string) -> boolean` — Activate a compiled full-screen post-processing shader pass. |
+| `ark.gfx.clear_screen_shader` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | `ArkGraphicsMediaAPI.clear_screen_shader` | `() -> boolean` — Remove any active full-screen post-processing shader pass. |
+| `ark.gfx.set_shader_float` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - | `(target: ArkShaderTarget, uniform: string, value: number) -> boolean` — Set a float GLSL uniform on a node handle or the active screen pass. |
+| `ark.gfx.set_shader_vec2` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - | `(target: ArkShaderTarget, uniform: string, x: number, y: number) -> boolean` — Set a vec2 GLSL uniform on a node handle or the active screen pass. |
+| `ark.gfx.set_shader_vec4` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - | `(target: ArkShaderTarget, uniform: string, x: number, y: number, z: number, w: number) -> boolean` — Set a vec4 GLSL uniform on a node handle or the active screen pass. |
+| `ark.gfx.set_shader_texture` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - | `(target: ArkShaderTarget, uniform: string, vfs_path: string) -> boolean` — Bind a VFS texture path to a sampler2D uniform on a node handle or the active screen pass. |
+| `ark.gfx.set_sprite_quad_3d` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - | `(sprite: ArkNode, verts: ArkQuadVertex3DInput[]) -> boolean` — Update the four 3D quad vertices (1..4) of a Cocos Sprite node. |
+| `ark.gfx.get_sprite_quad_3d` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - | `(sprite: ArkNode) -> ArkQuadVertex3D[]?` — Read the four 3D quad vertices of a Cocos Sprite node, or nil if unavailable. |
+| `ark.gfx.play_video` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | `ArkGraphicsMediaAPI.play_video` | `(resource_id: string, offset_ms?: integer) -> boolean` — Start background video playback, or attach a video node under parent when parent is provided (returns ArkNode handle). — Overload fun(resource_id: string, offset_ms: integer\|nil, parent: ArkNode, z_order?: integer): ArkNode |
+| `ark.gfx.set_hud_visible` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - | `(visible: boolean) -> boolean` — Toggle gameplay HUD visibility. |
+| `ark.gfx.set_health_visible` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - | `(visible: boolean) -> boolean` — Toggle gameplay recall gauge visibility. |
+| `ark.gfx.set_track_visible` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - | `(visible: boolean) -> boolean` — Toggle gameplay track visibility. |
+| `ark.gfx.set_track_display` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | `ArkGraphicsMediaAPI.set_track_display` | `(visible: boolean) -> boolean` — Toggle native gameplay track display state. |
+| `ark.gfx.set_jacket_visible` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | - | `(visible: boolean) -> boolean` — Toggle gameplay song jacket visibility. |
+| `ark.gfx.mask_song_info` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | `ArkGraphicsMediaAPI.mask_song_info` | `(masked: boolean) -> boolean` — Mask or unmask song title/artist display during gameplay presentation. |
+| `ark.gfx.set_ui_group_opacity` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.5` | `ArkGraphicsMediaAPI.set_ui_group_opacity` | `(node: ArkNode, opacity: integer) -> boolean` — Set cascading opacity (0..255) for a managed UI subtree. |
 
 ## `ark.history`
 
@@ -2493,17 +3235,17 @@ Gettext .mo localization and string lookup overrides *(since `0.6`)*
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.i18n.is_ready` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkI18nThemeAPI.is_ready` |  |
-| `ark.i18n.status` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.i18n.set_locale` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkI18nThemeAPI.set_locale` |  |
-| `ark.i18n.get_locale` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.i18n.set` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkI18nThemeAPI.set_translation` |  |
-| `ark.i18n.load_table` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.i18n.load_mo` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkI18nThemeAPI.load_mo_bytes` |  |
-| `ark.i18n.remove` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.i18n.clear` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.i18n.lookup` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.i18n.recent_keys` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
+| `ark.i18n.is_ready` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkI18nThemeAPI.is_ready` | `() -> boolean` — Return true when the localization/theme service is available. |
+| `ark.i18n.status` | `stable` | `standard` | - | `main_gl` | `0.6` | - | `() -> ArkI18nStatus` — Return active locale, hook state, theme status, font override count, and lookup hits. |
+| `ark.i18n.set_locale` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkI18nThemeAPI.set_locale` | `(locale: string) -> nil` — Set the active locale code (e.g. "zh-Hans", "en", "ja", or "*"). |
+| `ark.i18n.get_locale` | `stable` | `standard` | - | `main_gl` | `0.6` | - | `() -> string` — Return the active locale code (defaults to "*"). |
+| `ark.i18n.set` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkI18nThemeAPI.set_translation` | `(key: string, value: string, locale?: string, priority?: integer) -> boolean` — Register or update a single translation override owned by this mod. — Defaults locale="*", priority=0. |
+| `ark.i18n.load_table` | `stable` | `standard` | - | `main_gl` | `0.6` | - | `(entries: table<string, string>, locale?: string, priority?: integer) -> integer` — Bulk-load string key-value translation overrides; returns number of entries applied. |
+| `ark.i18n.load_mo` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkI18nThemeAPI.load_mo_bytes` | `(vfs_path: string, locale?: string, priority?: integer) -> integer` — Load a gettext .mo binary catalog from VFS; returns number of entries loaded. — Defaults locale="*", priority=0. |
+| `ark.i18n.remove` | `stable` | `standard` | - | `main_gl` | `0.6` | - | `(key: string, locale?: string) -> boolean` — Remove a translation override previously registered by this mod. — Defaults locale="". |
+| `ark.i18n.clear` | `stable` | `standard` | - | `main_gl` | `0.6` | - | `() -> integer` — Clear all translation overrides owned by this mod and return the count removed. |
+| `ark.i18n.lookup` | `stable` | `standard` | - | `main_gl` | `0.6` | - | `(key: string, fallback?: string) -> string?` — Resolve a localized string for key, returning fallback (or nil) when absent. |
+| `ark.i18n.recent_keys` | `stable` | `standard` | - | `main_gl` | `0.6` | - | `() -> string[]` — Return recently looked-up localization keys for diagnostics. |
 
 ## `ark.input_pipeline`
 
@@ -2511,19 +3253,19 @@ Multi-touch gesture recognizers and dynamic hitboxes *(since `0.5`)*
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.input_pipeline.is_ready` | `stable` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | `ArkInputPipelineAPI.is_ready` |  |
-| `ark.input_pipeline.status` | `stable` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | - |  |
-| `ark.input_pipeline.register_gesture_rule` | `experimental` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | `ArkInputPipelineAPI.register_gesture_rule` |  |
-| `ark.input_pipeline.register_dynamic_area` | `experimental` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | `ArkInputPipelineAPI.register_dynamic_area` |  |
-| `ark.input_pipeline.set_arctap_horizontal_span` | `experimental` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | `ArkInputPipelineAPI.set_arctap_horizontal_span` |  |
-| `ark.input_pipeline.on_touch_move` | `experimental` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | - |  |
-| `ark.input_pipeline.get_active_fingers` | `experimental` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | - |  |
-| `ark.input_pipeline.on_continuous_tick` | `experimental` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | - |  |
-| `ark.input_pipeline.set_autoplay` | `stable` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | `ArkInputPipelineAPI.set_autoplay` |  |
-| `ark.input_pipeline.set_timing_windows` | `stable` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | - |  |
-| `ark.input_pipeline.clear_timing_windows` | `stable` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | - |  |
-| `ark.input_pipeline.unregister` | `stable` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | - |  |
-| `ark.input_pipeline.set_game_input_blocked` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | `ArkInputPipelineAPI.set_game_input_blocked` | `(blocked: boolean, opts?: table) -> boolean` — Block or unblock underlying game touch, back key, and keyboard input (scoped per mod_id) |
+| `ark.input_pipeline.is_ready` | `stable` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | `ArkInputPipelineAPI.is_ready` | `() -> boolean` — Return true when the advanced gameplay input pipeline hooks are installed. |
+| `ark.input_pipeline.status` | `stable` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | - | `() -> ArkInputPipelineStatus` — Query installed input hook flags, active modes, and registered callback counts. |
+| `ark.input_pipeline.register_gesture_rule` | `experimental` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | `ArkInputPipelineAPI.register_gesture_rule` | `(spec: ArkGestureRuleSpec, on_trigger?: ArkGestureTriggerCallback) -> integer` — Register a directional gesture recognizer rule; returns non-zero handle or 0 on failure. |
+| `ark.input_pipeline.register_dynamic_area` | `experimental` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | `ArkInputPipelineAPI.register_dynamic_area` | `(note_handle: integer, evaluator: ArkDynamicAreaEvaluator) -> integer` — Bind a dynamic hitbox evaluator to a live note handle; returns non-zero handle or 0. |
+| `ark.input_pipeline.set_arctap_horizontal_span` | `experimental` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | `ArkInputPipelineAPI.set_arctap_horizontal_span` | `(note_handle: integer, center_x: number, half_width_px: number) -> boolean` — Override the horizontal hit span of a live ArcTap note in offline sandbox mode. |
+| `ark.input_pipeline.on_touch_move` | `experimental` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | - | `(callback: ArkTouchMoveCallback) -> integer` — Subscribe to active finger samples on touch move updates; returns non-zero token. |
+| `ark.input_pipeline.get_active_fingers` | `experimental` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | - | `() -> ArkActiveFinger[]` — Return a snapshot of currently tracked active fingers in screen, sky, and ground coordinates. |
+| `ark.input_pipeline.on_continuous_tick` | `experimental` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | - | `(callback: ArkContinuousTickCallback) -> integer` — Subscribe to continuous per-tick gameplay input updates; returns non-zero token. |
+| `ark.input_pipeline.set_autoplay` | `stable` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | `ArkInputPipelineAPI.set_autoplay` | `(enabled: boolean, target_delta_ms?: integer) -> boolean` — Enable or disable offline sandbox autoplay with optional timing offset in milliseconds. — Defaults target_delta_ms=0. |
+| `ark.input_pipeline.set_timing_windows` | `stable` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | - | `(windows: ArkTimingWindowOverride) -> boolean` — Override judgement timing windows (max_pure_ms, pure_ms, far_ms, lost_ms) in offline mode. |
+| `ark.input_pipeline.clear_timing_windows` | `stable` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | - | `() -> boolean` — Clear this mod's judgement timing window override. |
+| `ark.input_pipeline.unregister` | `stable` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | - | `(handle: integer) -> boolean` — Unregister a gesture rule, dynamic area, touch-move, or continuous-tick handle owned by this mod. |
+| `ark.input_pipeline.set_game_input_blocked` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | `ArkInputPipelineAPI.set_game_input_blocked` | `(blocked: boolean, opts?: ArkGameInputBlockOptions) -> boolean` — Block or unblock underlying game touch, back key, and keyboard input (scoped per mod_id) |
 | `ark.input_pipeline.is_game_input_blocked` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `() -> boolean` — Return whether any mod is currently blocking underlying game input |
 
 ## `ark.ipc`
@@ -2824,6 +3566,7 @@ Capability-gated native dialogs, SAF file pickers, ZIP, and asset store *(since 
 | `ark.platform.watch_store` | `stable` | `standard` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `1.3` | - | `(opts_or_cb: table\|function, callback?: function) -> integer?, string?` — Observe coalesced external file additions, modifications, and removals within the caller mod's authorized store, staging, or data scope; automatically unregisters on mod unload and deduplicates on hot reload |
 | `ark.platform.unwatch_store` | `stable` | `standard` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `1.3` | - | `(watch_id: integer) -> boolean` — Cancel an active store watch registered by the caller mod |
 | `ark.platform.poll_store_watches` | `stable` | `standard` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `1.3` | - | `(watch_id?: integer) -> integer` — Force an immediate coalesced scan of active store watches owned by the caller mod and return how many watches detected changes |
+| `ark.platform.capabilities` | `experimental` | `standard` | - | `main_gl` | `1.6` | `ArkPlatformBridgeAPI.get_capabilities` | `() -> ArkPlatformCapabilities` — Query explicit per-feature platform capability support across file storage, system UI, lifecycle/focus, and background tasks (experimental, ADR-003) |
 
 ## `ark.play`
 
@@ -2880,6 +3623,7 @@ Typed descriptor registry, HostProfile, and API metadata introspection *(since `
 | `ark.registry.kinds` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
 | `ark.registry.host_profile` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `() -> table` — Return host diagnostics, binding_profile_id/source, binding_coverage_ratio, active capabilities, degraded_capabilities, degraded_modules, and per-module module_capabilities |
 | `ark.registry.api_metadata` | `stable` | `standard` | - | `any` | `0.7` | - | `(namespace?: string, stability?: string) -> table[]` — List declarative Lua API binding metadata entries (filterable by namespace and stability tier) |
+| `ark.registry.resource_budget` | `experimental` | `standard` | - | `any` | `2.3` | - | `() -> ArkResourceBudgetSnapshot` — Read-only snapshot of tiered per-instance and global resource budgets, peak usage, rejections, throttling posture, and native heap boundary disclosure (ADR-003 experimental). |
 
 ## `ark.replay`
 
@@ -2975,7 +3719,7 @@ Unified per-mod declarative & imperative configuration API (replaces legacy dual
 | `ark.settings.add_text_input` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(id: string, category: string, title: string, description?: string, text?: string, callback?: fun(value: string), hint?: string, submenu?: string) -> boolean` |
 | `ark.settings.add_submenu` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(id: string, category: string, title: string, description: string\|nil, target: string, callback?: fun(), label?: string, submenu?: string) -> boolean` |
 | `ark.settings.remove_item` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(id: string, owner?: string) -> boolean` |
-| `ark.settings.update_item` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
+| `ark.settings.update_item` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(spec: ArkSettingItemUpdate, owner?: string) -> boolean` — Update title, description, options, text, hint, or action callback of an existing mod setting item. |
 | `ark.settings.clear_items` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(category?: string, submenu?: string, owner?: string) -> integer` |
 | `ark.settings.refresh` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `() -> void` |
 | `ark.settings.open_submenu` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(id: string, submenu?: string) -> boolean` |
@@ -3110,16 +3854,16 @@ Multi-mod UI theme tokens and asset overrides *(since `0.6`)*
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.theme.register_font` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.theme.register` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.theme.unregister` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.theme.activate` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkI18nThemeAPI.activate_theme` |  |
-| `ark.theme.deactivate` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkI18nThemeAPI.deactivate_theme` |  |
-| `ark.theme.get_active` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.theme.list` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.theme.bind_song` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.theme.unbind_song` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.theme.restore` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.3` | - | `(opts?: table\|string) -> table?, string?` — Restore base/scoped theme mounts and rewrite rules, purge VFS and TextureCache, clear optional caller VFS scopes, and report synchronized 4K/6K extra lane and judgement line asset states |
+| `ark.theme.register_font` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `(target_vfs_path: string, host_file_path: string, priority?: integer) -> boolean` — Register a scoped font file override for target_vfs_path. — Defaults priority=250. |
+| `ark.theme.register` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `(id: string, spec: ArkThemeSpec) -> boolean` — Register a named UI/audio/asset theme owned by this mod. |
+| `ark.theme.unregister` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `(id: string) -> boolean` — Unregister a theme previously registered by this mod. |
+| `ark.theme.activate` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkI18nThemeAPI.activate_theme` | `(id: string) -> boolean` — Activate a registered theme as the active base theme. |
+| `ark.theme.deactivate` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkI18nThemeAPI.deactivate_theme` | `() -> boolean` — Deactivate the currently active base theme. |
+| `ark.theme.get_active` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `() -> string` — Return the active base theme ID (empty string if none). |
+| `ark.theme.list` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `() -> ArkThemeSummary[]` — List all registered themes. |
+| `ark.theme.bind_song` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `(song_id: string, theme_id: string) -> boolean` — Bind a scoped theme to a specific song_id. |
+| `ark.theme.unbind_song` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `(song_id: string) -> boolean` — Remove a song-scoped theme binding owned by this mod. |
+| `ark.theme.restore` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.3` | - | `(opts?: ArkThemeRestoreOptions\|string) -> ArkThemeRestoreReport?, string?` — Restore base/scoped theme mounts and rewrite rules, purge VFS and TextureCache, clear optional caller VFS scopes, and report synchronized 4K/6K extra lane and judgement line asset states |
 
 ## `ark.ui`
 
@@ -3134,85 +3878,85 @@ Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing *(since `
 | `ark.ui.find_child` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(parent: ArkNode, name: string) -> ArkNode` |
 | `ark.ui.find_child_recursive` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(parent: ArkNode, name: string, max_depth?: integer) -> ArkNode` |
 | `ark.ui.get_parent` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode) -> ArkNode` |
-| `ark.ui.get_customize_button` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.get_dialog_content_container` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.ui.get_customize_button` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(main_menu_root: ArkNode) -> ArkNode` |
+| `ark.ui.get_dialog_content_container` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(dialog_root: ArkNode) -> ArkNode` |
 | `ark.ui.get_visible_size` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `() -> number, number` — Design width and height, fallback 1280 and 720. |
 | `ark.ui.get_visible_rect` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.get_visible_rect` | `() -> number, number, number, number` — Origin x and y, width and height in design coordinates. |
-| `ark.ui.play_sfx` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.get_content_size` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.get_scale` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.get_anchor` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.get_design_bounds` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.ui.play_sfx` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(sfx_id?: integer) -> boolean` — Defaults sfx_id=13. |
+| `ark.ui.get_content_size` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode) -> number?, number?` |
+| `ark.ui.get_scale` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode) -> number?, number?` |
+| `ark.ui.get_anchor` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode) -> number?, number?` |
+| `ark.ui.get_design_bounds` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode) -> number?, number?, number?, number?` |
 | `ark.ui.size_sprite` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, width: number, height: number) -> boolean` |
-| `ark.ui.register_button` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.unregister_button` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.register_scroll_area` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.register_scroll_rect` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.ui.register_button` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, modal_only: boolean, on_click: fun(), on_press?: fun(pressed: boolean)) -> integer` |
+| `ark.ui.unregister_button` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(token: integer) -> boolean` |
+| `ark.ui.register_scroll_area` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, modal_only: boolean, on_scroll: fun(dy: number)) -> integer` |
+| `ark.ui.register_scroll_rect` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(owner_node: ArkNode, x: number, y: number, width: number, height: number, modal_only: boolean, on_scroll: fun(dy: number)) -> integer` |
 | `ark.ui.register_drag_rect` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, x: number, y: number, width: number, height: number, modal_only: boolean, callback: ArkDragCallback) -> integer` |
 | `ark.ui.unregister_scroll_area` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(token: integer) -> boolean` |
 | `ark.ui.unregister_drag_area` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(token: integer) -> boolean` |
 | `ark.ui.create_sprite` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(parent: ArkNode, path: string, z?: integer) -> ArkNode` |
-| `ark.ui.load_csb` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.ui.load_csb` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(parent: ArkNode, csb_path: string, z?: integer) -> ArkNode` |
 | `ark.ui.create_label` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.create_label` | `(parent: ArkNode, text: string, scale?: number, z?: integer) -> ArkNode` — Scale defaults to 1 and z to 10. Returns zero on failure. |
 | `ark.ui.set_text` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.set_handle_text` | `(node: ArkNode, text: string) -> boolean` |
 | `ark.ui.set_font` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `3.1` | - | `(node: integer, font_path: string) -> boolean` — Set TTF/OTF font asset path (game Fonts/* or VFS mod font) on a label node |
-| `ark.ui.set_sprite_texture` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.create_dialog_panel` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.ui.set_sprite_texture` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(sprite: ArkNode, texture_path: string) -> boolean` |
+| `ark.ui.create_dialog_panel` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(parent: ArkNode, title: string, z?: integer) -> ArkNode` |
 | `ark.ui.create_button` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(parent: ArkNode, texture: string, label: string, x: number, y: number, width: number, height: number, z: integer\|nil, callback: fun(), modal_only?: boolean) -> ArkNode` — Nil z selects 20. Zero on failure. |
-| `ark.ui.create_native_button` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.ui.create_native_button` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(parent: ArkNode, normal_tex: string, pressed_tex?: string, z?: integer, on_click?: fun()) -> ArkNode` |
 | `ark.ui.push_modal` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(id: string, owner_or_options?: ArkNode\|ArkModalOptions) -> boolean` |
 | `ark.ui.pop_modal` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(id: string) -> void` |
-| `ark.ui.create_bar` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.set_bar_progress` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.get_bar_progress` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.ui.create_bar` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(parent: ArkNode, bg_texture: string, fill_texture: string, width: number, height: number, horizontal?: boolean, z?: integer) -> ArkNode` |
+| `ark.ui.set_bar_progress` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(bar: ArkNode, progress: number) -> boolean` |
+| `ark.ui.get_bar_progress` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(bar: ArkNode) -> number?` |
 | `ark.ui.remove` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.remove_handle_node` | `(node: ArkNode) -> boolean` |
 | `ark.ui.is_valid` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.is_handle_valid` | `(node: ArkNode) -> boolean` |
 | `ark.ui.fields` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `2.1` | - | `(node: integer) -> table\|nil` — Get the calling Mod's state table for a live node handle. The host releases its reference when the node is invalidated or the Mod unloads. — Caller-defined fields are associated with the node lifetime. |
 | `ark.ui.set_pos` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, x: number, y: number) -> boolean` |
-| `ark.ui.get_pos` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.set_scale` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.set_rotation` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.set_position_3d` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.set_rotation_3d` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.set_scale_3d` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.ui.get_pos` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode) -> number?, number?` |
+| `ark.ui.set_scale` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, sx: number, sy?: number) -> boolean` |
+| `ark.ui.set_rotation` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, degrees: number) -> boolean` |
+| `ark.ui.set_position_3d` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, x: number, y: number, z: number) -> boolean` |
+| `ark.ui.set_rotation_3d` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, x: number, y: number, z: number) -> boolean` |
+| `ark.ui.set_scale_3d` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, x: number, y: number, z: number) -> boolean` |
 | `ark.ui.set_anchor` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, x: number, y: number) -> boolean` |
 | `ark.ui.set_size` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, width: number, height: number) -> boolean` |
 | `ark.ui.set_visible` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, visible: boolean) -> boolean` |
 | `ark.ui.set_opacity` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, alpha: integer) -> boolean` — Integer alpha clamps to 0..255 before byte conversion. |
-| `ark.ui.set_cascade_opacity` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.ui.set_cascade_opacity` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, enabled: boolean) -> boolean` |
 | `ark.ui.set_color` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, red: integer, green: integer, blue: integer) -> boolean` — RGB bytes in 0..255. |
-| `ark.ui.set_z` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.get_z` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.set_camera_mask` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.get_camera_mask` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.set_shader_float` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.ui.set_z` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, z_order: integer) -> boolean` |
+| `ark.ui.get_z` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode) -> integer?` |
+| `ark.ui.set_camera_mask` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, mask: integer, apply_children?: boolean) -> boolean` |
+| `ark.ui.get_camera_mask` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode) -> integer?` |
+| `ark.ui.set_shader_float` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, uniform: string, value: number) -> boolean` |
 | `ark.ui.create_draw_node` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.create_draw_node` | `(parent: ArkNode, z?: integer) -> ArkNode` |
 | `ark.ui.draw_clear` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode) -> boolean` |
 | `ark.ui.draw_solid_rect` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.draw_solid_rect` | `(node: ArkNode, x1: number, y1: number, x2: number, y2: number, r: integer, g: integer, b: integer, a?: integer) -> boolean` |
 | `ark.ui.draw_rect` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.draw_rect` | `(node: ArkNode, x1: number, y1: number, x2: number, y2: number, width: number, r: integer, g: integer, b: integer, a?: integer) -> boolean` |
 | `ark.ui.draw_line` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, x1: number, y1: number, x2: number, y2: number, width: number, r: integer, g: integer, b: integer, a?: integer) -> boolean` |
-| `ark.ui.draw_circle` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.ui.draw_circle` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, cx: number, cy: number, radius: number, r: integer, g: integer, b: integer, a?: integer, segments?: integer) -> boolean` |
 | `ark.ui.draw_poly` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, points: ArkPoint[]\|number[][], r: integer, g: integer, b: integer, a?: integer) -> boolean` |
-| `ark.ui.draw_poly_outline` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
-| `ark.ui.on_key_event` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(handler: fun(ev: table): boolean?, opts?: table\|integer) -> integer` — Register a global back-key/keyboard listener (hardware volume and power keys always pass through) |
+| `ark.ui.draw_poly_outline` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - | `(node: ArkNode, points: ArkPoint[]\|number[][], thickness: number, r: integer, g: integer, b: integer, a?: integer, closed?: boolean) -> boolean` |
+| `ark.ui.on_key_event` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(handler: fun(ev: ArkPlatformKeyEvent): boolean?, opts?: ArkKeyEventOptions\|integer) -> integer` — Register a global back-key/keyboard listener (hardware volume and power keys always pass through) |
 | `ark.ui.unregister_key_event` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(handle: integer) -> boolean` — Unregister a previously registered key event listener |
-| `ark.ui.show_toast` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(message: string, duration_sec?: number\|table) -> boolean` — Show a non-blocking in-game overlay toast banner on the active scene |
-| `ark.ui.create_persistent_overlay` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(overlay_id: string, opts?: table) -> integer?, string?` — Create or update a cross-scene persistent overlay root retained across scene transitions |
+| `ark.ui.show_toast` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(message: string, duration_or_opts?: number\|ArkToastOptions) -> boolean` — Show a non-blocking in-game overlay toast banner on the active scene |
+| `ark.ui.create_persistent_overlay` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(overlay_id: string, opts?: ArkPersistentOverlayOptions) -> ArkNode?, string?` — Create or update a cross-scene persistent overlay root retained across scene transitions |
 | `ark.ui.set_persistent_overlay_scenes` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(overlay_id: string, scenes: string[]\|'all') -> boolean` — Update the scene visibility filter for a persistent overlay |
 | `ark.ui.destroy_persistent_overlay` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(overlay_id: string) -> boolean` — Destroy a mod-owned persistent overlay container and all of its children |
-| `ark.ui.get_texture_stats` | `stable` | `standard` | - | `main_gl` | `2.3` | `ArkUiTreeAPI.get_texture_memory_stats` | `(mod_id?: string) -> table` — Query estimated GPU VRAM bytes, atlas counts, active texture references, and per-mod texture breakdown |
+| `ark.ui.get_texture_stats` | `stable` | `standard` | - | `main_gl` | `2.3` | `ArkUiTreeAPI.get_texture_memory_stats` | `(mod_id?: string) -> ArkTextureMemoryStats` — Query estimated GPU VRAM bytes, peak usage, rejections, atlas counts, active texture references, and per-mod texture breakdown |
 | `ark.ui.set_texture_memory_budget` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `2.3` | `ArkUiTreeAPI.set_texture_memory_budget` | `(budget_bytes: integer) -> boolean` — Set the mobile soft texture VRAM budget in bytes (256 KiB to 1 GiB) and trigger LRU eviction if over budget |
 | `ark.ui.purge_unused_textures` | `stable` | `standard` | - | `main_gl` | `2.3` | `ArkUiTreeAPI.purge_unused_textures` | `() -> integer` — Actively reclaim unreferenced mod textures and trigger Cocos TextureCache::removeUnusedTextures |
-| `ark.ui.create_slider` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(parent: integer, spec: table, on_change?: fun(value: number, phase: string)) -> integer?` — Create an interactive DrawNode + TouchRouter slider widget |
+| `ark.ui.create_slider` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(parent: ArkNode, spec: ArkSliderSpec, on_change?: fun(value: number, phase: string)) -> ArkNode?` — Create an interactive DrawNode + TouchRouter slider widget |
 | `ark.ui.set_slider_value` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(slider_handle: integer, value: number) -> boolean` — Set the current value of a slider widget and redraw its thumb/fill |
 | `ark.ui.get_slider_value` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(slider_handle: integer) -> number?` — Query the current value of a slider widget |
 | `ark.ui.get_by_id` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | `ArkUiTreeAPI.get_by_id` | `(node_id: string, root?: integer) -> integer` — Find a Cocos2d-x node by its semantic ark.node-ids identifier (e.g. 'ark:main-menu/bottom-actions') |
 | `ark.ui.set_node_id` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | `ArkUiTreeAPI.set_node_id` | `(node: integer, node_id: string) -> boolean` — Assign a semantic node ID to a managed or borrowed Cocos2d-x node |
 | `ark.ui.get_node_id` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | `ArkUiTreeAPI.get_node_id` | `(node: integer) -> string` — Query the semantic node ID assigned to a Cocos2d-x node |
-| `ark.ui.list_node_ids` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | - | `(root?: integer) -> table[]` — List all semantic node IDs registered in the active scene or under an optional root handle |
-| `ark.ui.hit_test_node` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | - | `(design_x: number, design_y: number, root?: integer) -> table?` — Hit-test the live scene graph at Cocos design coordinates for the interactive Node Tree Inspector |
-| `ark.ui.set_axis_layout` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | `ArkUiTreeAPI.set_axis_layout` | `(container: integer, opts?: table) -> boolean` — Attach a horizontal/vertical AxisLayout with alignment, gap, padding, wrap, auto_grow, and idempotent auto_scale |
-| `ark.ui.set_anchor_layout` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | `ArkUiTreeAPI.set_anchor_layout` | `(container: integer, opts?: table) -> boolean` — Attach a 9-point Safe-Area-aware AnchorLayout to a container node |
+| `ark.ui.list_node_ids` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | - | `(root?: ArkNode) -> ArkNodeIdEntry[]` — List all semantic node IDs registered in the active scene or under an optional root handle |
+| `ark.ui.hit_test_node` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | - | `(design_x: number, design_y: number, root?: ArkNode) -> ArkNodeHitResult?` — Hit-test the live scene graph at Cocos design coordinates for the interactive Node Tree Inspector |
+| `ark.ui.set_axis_layout` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | `ArkUiTreeAPI.set_axis_layout` | `(container: ArkNode, opts?: ArkAxisLayoutOptions) -> boolean` — Attach a horizontal/vertical AxisLayout with alignment, gap, padding, wrap, auto_grow, and idempotent auto_scale |
+| `ark.ui.set_anchor_layout` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | `ArkUiTreeAPI.set_anchor_layout` | `(container: ArkNode, opts?: ArkAnchorLayoutOptions) -> boolean` — Attach a 9-point Safe-Area-aware AnchorLayout to a container node |
 | `ark.ui.set_anchor_layout_child` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | `ArkUiTreeAPI.set_anchor_layout_child` | `(container: integer, child: integer, anchor: string, offset_x?: number, offset_y?: number) -> boolean` — Set a per-child 9-point anchor and offset constraint within an AnchorLayout container |
 | `ark.ui.clear_layout` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | `ArkUiTreeAPI.clear_layout` | `(container: integer) -> boolean` — Detach any AxisLayout or AnchorLayout managed on a container node |
 | `ark.ui.update_layout` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | `ArkUiTreeAPI.update_layout` | `(container: integer) -> boolean` — Recompute child layout positions and scales for a layout-managed container |
@@ -3226,10 +3970,10 @@ CSB load interception and declarative node patching *(since `0.6`)*
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.ui.csb.on_load` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.register_csb_callback` |  |
-| `ark.ui.csb.add_patch` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.ui.csb.remove_patch` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.ui.csb.recent_loads` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
+| `ark.ui.csb.on_load` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.register_csb_callback` | `(csb_pattern: string, callback: fun(csb_path: string, root: ArkNode), priority?: integer) -> integer` |
+| `ark.ui.csb.add_patch` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `(csb_pattern: string, ops: ArkCsbPatchOp[], priority?: integer) -> integer` |
+| `ark.ui.csb.remove_patch` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `(patch_id: integer) -> boolean` |
+| `ark.ui.csb.recent_loads` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `() -> string[]` |
 
 ## `ark.ui.tree`
 
@@ -3237,32 +3981,32 @@ Universal Cocos2d-x scene graph inspection and widget surgery *(since `0.6`)*
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.ui.tree.is_ready` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.is_ready` |  |
-| `ark.ui.tree.status` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
+| `ark.ui.tree.is_ready` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.is_ready` | `() -> boolean` |
+| `ark.ui.tree.status` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `() -> ArkUiTreeStatus` |
 | `ark.ui.tree.running_scene` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `() -> ArkNode` |
-| `ark.ui.tree.inspect` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.ui.tree.children` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.ui.tree.dump` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.ui.tree.find_path` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.ui.tree.find_all` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.ui.tree.reparent` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.ui.tree.clone_widget` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.clone_widget` |  |
-| `ark.ui.tree.on_widget_click` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.ui.tree.create_container` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.ui.tree.create_layout` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.create_layout` |  |
-| `ark.ui.tree.create_clipping_node` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.create_clipping_node` |  |
-| `ark.ui.tree.create_scale9_sprite` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.create_scale9_sprite` |  |
-| `ark.ui.tree.set_name` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.set_name` |  |
-| `ark.ui.tree.set_tag` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.set_tag` |  |
-| `ark.ui.tree.set_skew` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.set_skew` |  |
-| `ark.ui.tree.set_cascade_color` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.ui.tree.remove_all_children` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.ui.tree.set_widget_enabled` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.set_widget_enabled` |  |
-| `ark.ui.tree.set_widget_touch_enabled` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.set_widget_touch_enabled` |  |
-| `ark.ui.tree.set_widget_swallow_touches` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.ui.tree.set_layout_clipping` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.set_layout_clipping` |  |
-| `ark.ui.tree.set_layout_type` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.ui.tree.force_do_layout` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
+| `ark.ui.tree.inspect` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `(node: ArkNode) -> ArkUiNodeInspect?` |
+| `ark.ui.tree.children` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `(parent: ArkNode) -> ArkNode[]` |
+| `ark.ui.tree.dump` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `(root: ArkNode, max_depth?: integer) -> ArkUiTreeDumpEntry[]` |
+| `ark.ui.tree.find_path` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `(root: ArkNode, path: string) -> ArkNode` |
+| `ark.ui.tree.find_all` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `(root: ArkNode, query: ArkUiTreeQuery) -> ArkNode[]` |
+| `ark.ui.tree.reparent` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `(node: ArkNode, new_parent: ArkNode, z_order?: integer) -> boolean` |
+| `ark.ui.tree.clone_widget` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.clone_widget` | `(source_widget: ArkNode, target_parent: ArkNode, z_order?: integer) -> ArkNode` |
+| `ark.ui.tree.on_widget_click` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `(widget: ArkNode, on_click: fun(widget: ArkNode)) -> boolean` |
+| `ark.ui.tree.create_container` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `(parent: ArkNode, z_order?: integer) -> ArkNode` |
+| `ark.ui.tree.create_layout` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.create_layout` | `(parent: ArkNode, width?: number, height?: number, clipping?: boolean, z_order?: integer) -> ArkNode` |
+| `ark.ui.tree.create_clipping_node` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.create_clipping_node` | `(parent: ArkNode, stencil?: ArkNode, z_order?: integer) -> ArkNode` |
+| `ark.ui.tree.create_scale9_sprite` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.create_scale9_sprite` | `(parent: ArkNode, z_order?: integer) -> ArkNode` |
+| `ark.ui.tree.set_name` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.set_name` | `(node: ArkNode, name: string) -> boolean` |
+| `ark.ui.tree.set_tag` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.set_tag` | `(node: ArkNode, tag: integer) -> boolean` |
+| `ark.ui.tree.set_skew` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.set_skew` | `(node: ArkNode, skew_x: number, skew_y: number) -> boolean` |
+| `ark.ui.tree.set_cascade_color` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `(node: ArkNode, enabled: boolean) -> boolean` |
+| `ark.ui.tree.remove_all_children` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `(node: ArkNode, cleanup?: boolean) -> boolean` |
+| `ark.ui.tree.set_widget_enabled` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.set_widget_enabled` | `(widget: ArkNode, enabled: boolean) -> boolean` |
+| `ark.ui.tree.set_widget_touch_enabled` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.set_widget_touch_enabled` | `(widget: ArkNode, enabled: boolean) -> boolean` |
+| `ark.ui.tree.set_widget_swallow_touches` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `(widget: ArkNode, swallow: boolean) -> boolean` |
+| `ark.ui.tree.set_layout_clipping` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkUiTreeAPI.set_layout_clipping` | `(layout: ArkNode, clipping: boolean) -> boolean` |
+| `ark.ui.tree.set_layout_type` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `(layout: ArkNode, layout_type: integer) -> boolean` |
+| `ark.ui.tree.force_do_layout` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - | `(layout: ArkNode) -> boolean` |
 
 ## `ark.unlocks`
 
@@ -3331,10 +4075,10 @@ Sandboxed offline OS WebView surfaces for Mod popups, config UIs, and custom sce
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
 | `ark.webview.is_available` | `stable` | `standard` | - | `any` | `1.2` | - | `() -> boolean` — Returns true when the OS WebView platform backend is available on this device. |
-| `ark.webview.status` | `stable` | `standard` | - | `any` | `1.2` | `ArkWebViewAPI.get_status` | `() -> table` — Returns current WebView subsystem status (backend_available, active_count, max_concurrent, in_gameplay, safe_mode). |
-| `ark.webview.open` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `1.2` | `ArkWebViewAPI.open` | `(opts: table) -> integer?, string?` — Opens a sandboxed offline WebView modal, panel, or fullscreen overlay owned by the calling Mod. |
-| `ark.webview.open_scene` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `1.2` | - | `(opts: table) -> integer?, integer\|string?` — Opens a WebView bound to a pushed/replaced custom Cocos host scene (pure or transparent hybrid_scene). Returns handle and Cocos scene root on success. |
-| `ark.webview.open_settings` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `1.2` | - | `(mod_id?: string, title?: string, opts?: table) -> integer?, string?` — Opens the built-in offline WebView settings renderer for a Mod's registered ark.settings / mod.json settings (or global native settings when mod_id is omitted). |
+| `ark.webview.status` | `stable` | `standard` | - | `any` | `1.2` | `ArkWebViewAPI.get_status` | `() -> ArkWebViewStatus` — Returns current WebView subsystem status (backend_available, active_count, max_concurrent, in_gameplay, safe_mode). |
+| `ark.webview.open` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `1.2` | `ArkWebViewAPI.open` | `(opts: ArkWebViewOpenOptions) -> integer?, string?` — Opens a sandboxed offline WebView modal, panel, or fullscreen overlay owned by the calling Mod. |
+| `ark.webview.open_scene` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `1.2` | - | `(opts: ArkWebViewOpenOptions) -> integer?, ArkNode\|string?` — Opens a WebView bound to a pushed/replaced custom Cocos host scene (pure or transparent hybrid_scene). Returns handle and Cocos scene root on success. |
+| `ark.webview.open_settings` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `1.2` | - | `(mod_id?: string, title?: string, opts?: ArkWebViewSettingsOptions) -> integer?, string?` — Opens the built-in offline WebView settings renderer for a Mod's registered ark.settings / mod.json settings (or global native settings when mod_id is omitted). |
 | `ark.webview.close` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `1.2` | `ArkWebViewAPI.close` | `(handle: integer, reason?: string) -> boolean` — Closes an open WebView owned by the calling Mod. |
 | `ark.webview.post_message` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `1.2` | `ArkWebViewAPI.post_message` | `(handle: integer, event_name: string, payload?: any) -> boolean, string?` — Sends a JSON-encoded event message to a WebView owned by the calling Mod. — The page and mod agree on the JSON message shape. |
 | `ark.webview.reply` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `1.2` | `ArkWebViewAPI.reply` | `(handle: integer, req_id: integer, ok: boolean, payload?: any) -> boolean, string?` — Resolves or rejects an in-flight window.arkWeb.invoke() Promise on a WebView owned by the calling Mod. — The page and mod agree on the JSON message shape. |

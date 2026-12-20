@@ -2,6 +2,8 @@
 #include "script_host/bindings/lua_bindings.hpp"
 #include "script_host/lua_json_codec.hpp"
 
+#include "ark/core/activation.hpp"
+#include "ark/core/resource_budget.hpp"
 #include "hook_service/hook_arbitration_port.hpp"
 #include "host/net_transport.hpp"
 #include "host/registry_port.hpp"
@@ -385,6 +387,96 @@ int lua_registry_api_metadata(lua_State* L) {
         set_string_field(L, "doc", e.doc);
         lua_rawseti(L, -2, out_idx++);
     }
+    return 1;
+}
+
+int lua_registry_resource_budget(lua_State* L) {
+    using ark::core::BudgetBucket;
+    using ark::core::BudgetCounterSnapshot;
+    using ark::core::ExecutionPosture;
+
+    static constexpr std::array<std::pair<BudgetBucket, const char*>, ark::core::kBudgetBucketCount> kBucketNames = {{
+        {BudgetBucket::LuaVmBytes, "lua_vm_bytes"},
+        {BudgetBucket::WasmVmBytes, "wasm_vm_bytes"},
+        {BudgetBucket::UiNodes, "ui_nodes"},
+        {BudgetBucket::UiOverlays, "ui_overlays"},
+        {BudgetBucket::MountsAndSubscriptions, "mounts_and_subscriptions"},
+        {BudgetBucket::TextureBytes, "texture_bytes"},
+        {BudgetBucket::AudioWaveformBytes, "audio_waveform_bytes"},
+        {BudgetBucket::AudioWaveformItems, "audio_waveform_items"},
+        {BudgetBucket::AudioPreloadSfx, "audio_preload_sfx"},
+        {BudgetBucket::MainQueueTasks, "main_queue_tasks"},
+        {BudgetBucket::AsyncRequests, "async_requests"},
+        {BudgetBucket::WebViewSessions, "webview_sessions"},
+        {BudgetBucket::WebViewVirtualBytes, "webview_virtual_bytes"},
+        {BudgetBucket::StorageBytes, "storage_bytes"},
+        {BudgetBucket::StorageFiles, "storage_files"},
+        {BudgetBucket::CallbackRefs, "callback_refs"},
+        {BudgetBucket::PlatformWorkerTasks, "platform_worker_tasks"},
+        {BudgetBucket::StoreWatches, "store_watches"},
+    }};
+
+    auto push_buckets = [&](const std::array<BudgetCounterSnapshot, ark::core::kBudgetBucketCount>& buckets) {
+        lua_createtable(L, 0, static_cast<int>(kBucketNames.size()));
+        for (const auto& [b, name] : kBucketNames) {
+            const auto& c = buckets[static_cast<size_t>(b)];
+            lua_createtable(L, 0, 4);
+            lua_pushinteger(L, static_cast<lua_Integer>(c.current));
+            lua_setfield(L, -2, "current");
+            lua_pushinteger(L, static_cast<lua_Integer>(c.peak));
+            lua_setfield(L, -2, "peak");
+            lua_pushinteger(L, static_cast<lua_Integer>(c.limit));
+            lua_setfield(L, -2, "limit");
+            lua_pushinteger(L, static_cast<lua_Integer>(c.rejections));
+            lua_setfield(L, -2, "rejections");
+            lua_setfield(L, -2, name);
+        }
+    };
+
+    auto posture_str = [](ExecutionPosture p) noexcept -> const char* {
+        switch (p) {
+            case ExecutionPosture::Active: return "active";
+            case ExecutionPosture::Throttled: return "throttled";
+            case ExecutionPosture::Paused: return "paused";
+        }
+        return "active";
+    };
+
+    lua_createtable(L, 0, 2);
+
+    const auto& owner = ark::core::current_owner();
+    const auto inst = owner ? owner->budget_snapshot() : ark::core::InstanceBudgetSnapshot{};
+    lua_createtable(L, 0, 7);
+    set_string_field(L, "mod_id", inst.mod_id);
+    lua_pushinteger(L, static_cast<lua_Integer>(inst.instance_id));
+    lua_setfield(L, -2, "instance_id");
+    lua_pushstring(L, posture_str(inst.posture));
+    lua_setfield(L, -2, "posture");
+    lua_pushinteger(L, static_cast<lua_Integer>(inst.strikes));
+    lua_setfield(L, -2, "strikes");
+    lua_pushinteger(L, static_cast<lua_Integer>(inst.throttle_divisor));
+    lua_setfield(L, -2, "throttle_divisor");
+    set_string_field(L, "last_reject", ark::core::budget_reject_code_name(inst.last_reject));
+    push_buckets(inst.buckets);
+    lua_setfield(L, -2, "buckets");
+    lua_setfield(L, -2, "instance");
+
+    const auto glob = ark::core::GlobalResourceBudget::instance().snapshot();
+    lua_createtable(L, 0, 5);
+    lua_pushinteger(L, static_cast<lua_Integer>(glob.total_throttled_events));
+    lua_setfield(L, -2, "total_throttled_events");
+    lua_pushinteger(L, static_cast<lua_Integer>(glob.total_paused_events));
+    lua_setfield(L, -2, "total_paused_events");
+    lua_pushboolean(L, glob.native_heap_unbounded_caveat ? 1 : 0);
+    lua_setfield(L, -2, "native_heap_unbounded_caveat");
+    lua_pushliteral(L,
+                    "Tiered budgets govern Script VM allocators, host-proxied mod resources, texture/audio caches, "
+                    "and queues/files/callbacks. Arbitrary in-process native heap allocations (malloc/new/mmap) "
+                    "by native C/C++ plugins are outside host budget enforcement.");
+    lua_setfield(L, -2, "native_heap_boundary");
+    push_buckets(glob.buckets);
+    lua_setfield(L, -2, "buckets");
+    lua_setfield(L, -2, "global");
     return 1;
 }
 

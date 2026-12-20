@@ -192,10 +192,25 @@ private:
         PendingTask(uint64_t task_id, std::string_view owner, std::function<void()> callback,
                     CompletionSlot completion,
                     std::shared_ptr<std::atomic<ModGenerationId>> current_generation,
-                    ModGenerationId generation_id)
+                    ModGenerationId generation_id,
+                    bool budget_reserved = false)
             : id(task_id), owner_mod_id(owner), fn(std::move(callback)),
               completion_slot(std::move(completion)),
-              generation(std::move(current_generation)), generation_id(generation_id) {}
+              generation(std::move(current_generation)), generation_id(generation_id),
+              budget_task_reserved(budget_reserved) {}
+
+        ~PendingTask() { release_budget(); }
+
+        void release_budget() noexcept {
+            if (budget_task_reserved) {
+                budget_task_reserved = false;
+                if (owner) {
+                    if (auto* ledger = owner->budget_if_allocated()) {
+                        ledger->release(core::BudgetBucket::MainQueueTasks, 1);
+                    }
+                }
+            }
+        }
 
         uint64_t id;
         std::string owner_mod_id;
@@ -204,6 +219,7 @@ private:
         std::shared_ptr<std::atomic<ModGenerationId>> generation;
         ModGenerationId generation_id;
         core::OwnerToken owner = core::current_owner();
+        bool budget_task_reserved = false;
         std::atomic<TaskState> state{TaskState::Pending};
     };
 
@@ -228,6 +244,7 @@ private:
     TaskList deferred_completions_;
     PendingTask* current_task_ = nullptr;
     bool draining_ = false;
+    std::unordered_map<uint64_t, size_t> queued_by_instance_;
     std::unordered_map<std::string, std::shared_ptr<std::atomic<ModGenerationId>>> mod_generations_;
     ModGenerationId next_generation_ = 1;
     std::shared_ptr<std::atomic<size_t>> reserved_completions_;

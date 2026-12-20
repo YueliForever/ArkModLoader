@@ -41,6 +41,11 @@ public:
                     input_pipeline_->reset_session_state();
                 }
             });
+            subs_.subscribe<ViewportChangedEvent>(*ctx.events, [this](const ViewportChangedEvent&) {
+                if (input_pipeline_) {
+                    input_pipeline_->cancel_active_gestures();
+                }
+            });
             subs_.subscribe<SandboxChangedEvent>(*ctx.events, [this](const SandboxChangedEvent& ev) {
                 if (input_pipeline_) input_pipeline_->set_sandbox_mode(ev.mode);
             }, event_priority::kSandboxModule);

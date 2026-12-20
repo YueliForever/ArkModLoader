@@ -1019,14 +1019,34 @@ bool FmodAudioService::play_sfx_file(std::string_view path, bool loop, float vol
     try {
         if (provider_api_.preload_sfx) {
             bool already_preloaded = false;
+            bool budget_ok = true;
+            const auto caller = core::current_owner();
             {
                 std::lock_guard lock(sfx_resolver_mutex_);
                 already_preloaded = preloaded_sfx_.contains(owned);
+                if (!already_preloaded && preloaded_sfx_.size() >= kMaxPreloadedSfxGlobal) {
+                    budget_ok = false;
+                }
             }
             if (!already_preloaded) {
-                provider_api_.preload_sfx(prov, owned.c_str());
+                if (!budget_ok) return false;
+                if (caller && caller->budget().try_reserve(core::BudgetBucket::AudioPreloadSfx, 1) !=
+                                  core::BudgetRejectCode::Ok) {
+                    return false;
+                }
+                if (caller && !ownership_.track(caller->mod_id, [this](std::string_view id) { unregister_mod(id); }, 400)) {
+                    caller->budget().release(core::BudgetBucket::AudioPreloadSfx, 1);
+                    return false;
+                }
+                try {
+                    provider_api_.preload_sfx(prov, owned.c_str());
+                } catch (...) {
+                    if (caller) caller->budget().release(core::BudgetBucket::AudioPreloadSfx, 1);
+                    throw;
+                }
                 std::lock_guard lock(sfx_resolver_mutex_);
                 preloaded_sfx_.insert(owned);
+                if (caller) preloaded_sfx_owners_.emplace(owned, caller);
             }
         }
         provider_api_.play_sfx(prov, owned.c_str(), loop, false, v, 0, 0);
@@ -1064,14 +1084,39 @@ bool FmodAudioService::preload_sfx_file(std::string_view path) {
     void* prov = resolve_audio_provider();
     if (!prov || !provider_api_.preload_sfx || path.empty()) return false;
     std::string owned(path);
+    bool already_preloaded = false;
+    {
+        std::lock_guard lock(sfx_resolver_mutex_);
+        already_preloaded = preloaded_sfx_.contains(owned);
+        if (!already_preloaded && preloaded_sfx_.size() >= kMaxPreloadedSfxGlobal) {
+            if (const auto& caller = core::current_owner()) {
+                (void)caller->budget().record_violation(core::BudgetRejectCode::AudioLimit, 1);
+            }
+            return false;
+        }
+    }
+    const auto caller = core::current_owner();
+    bool reserved = false;
+    if (!already_preloaded && caller) {
+        if (caller->budget().try_reserve(core::BudgetBucket::AudioPreloadSfx, 1) != core::BudgetRejectCode::Ok) {
+            return false;
+        }
+        if (!ownership_.track(caller->mod_id, [this](std::string_view id) { unregister_mod(id); }, 400)) {
+            caller->budget().release(core::BudgetBucket::AudioPreloadSfx, 1);
+            return false;
+        }
+        reserved = true;
+    }
     try {
         provider_api_.preload_sfx(prov, owned.c_str());
         {
             std::lock_guard lock(sfx_resolver_mutex_);
             preloaded_sfx_.insert(owned);
+            if (reserved && caller) preloaded_sfx_owners_.emplace(owned, caller);
         }
         return true;
     } catch (...) {
+        if (reserved && caller) caller->budget().release(core::BudgetBucket::AudioPreloadSfx, 1);
         return false;
     }
 }

@@ -1013,6 +1013,12 @@ void AdvancedInputService::reset_session_state() {
     has_arctap_spans_.store(false, std::memory_order_release);
 }
 
+void AdvancedInputService::cancel_active_gestures() {
+    std::lock_guard lock(mutex_);
+    last_fingers_.clear();
+    for (auto& g : gesture_rules_) g.state.reset();
+}
+
 bool AdvancedInputService::unregister_callback(std::string_view mod_id, uint64_t handle) {
     if (const auto& token = core::current_owner(); token && (!token->active() || token->mod_id != mod_id)) return false;
     if (handle == 0) return false;
@@ -1076,7 +1082,8 @@ void AdvancedInputService::collect_active_fingers(void* game_model,
     const size_t bytes = static_cast<size_t>(end - begin);
     if ((bytes % stride) != 0 || bytes > stride * 64u) return;
 
-    const float win_h = gameplay_ ? gameplay_->win_size().y : 720.0f;
+    const FrameGeometrySnapshot geom = gameplay_ ? gameplay_->frame_geometry_snapshot() : FrameGeometrySnapshot{};
+    const float win_h = geom.design_height > 1.0f ? geom.design_height : 720.0f;
     const size_t count = bytes / stride;
     for (size_t i = 0; i < count; ++i) {
         const auto touch = gm.active_touch_at(i).touch();
@@ -1088,20 +1095,27 @@ void AdvancedInputService::collect_active_fingers(void* game_model,
         // design points; Camera::unproject (0x1333F60) flips Y via (win.height - y) to GL space.
         s.screen_x = touch.point_x();
         s.screen_y = touch.point_y();
-        if (gameplay_ && std::isfinite(s.screen_x) && std::isfinite(s.screen_y)) {
+        if (gameplay_ && geom.camera_valid && geom.inv_vp_valid &&
+            std::isfinite(s.screen_x) && std::isfinite(s.screen_y)) {
             const float gl_y = win_h - s.screen_y;
-            if (auto ray = gameplay_->unproject_screen_ray(s.screen_x, gl_y)) {
-                if (std::fabs(ray->direction.z) > 1e-6f) {
-                    const float tz = -ray->origin.z / ray->direction.z;
-                    s.sky_x = ray->origin.x + tz * ray->direction.x;
-                    s.sky_y = ray->origin.y + tz * ray->direction.y;
-                    s.has_sky = (std::isfinite(s.sky_x) && std::isfinite(s.sky_y)) ? 1 : 0;
-                }
-                if (std::fabs(ray->direction.y) > 1e-6f) {
-                    const float ty = -ray->origin.y / ray->direction.y;
-                    s.ground_x = ray->origin.x + ty * ray->direction.x;
-                    s.ground_z = ray->origin.z + ty * ray->direction.z;
+            float org[3]{};
+            float dir[3]{};
+            if (unproject_screen_with_snapshot(geom, s.screen_x, gl_y, org, dir)) {
+                if (std::fabs(dir[1]) > 1e-6f) {
+                    const float ty = -org[1] / dir[1];
+                    s.ground_x = org[0] + ty * dir[0];
+                    s.ground_z = org[2] + ty * dir[2];
                     s.has_ground = (std::isfinite(s.ground_x) && std::isfinite(s.ground_z)) ? 1 : 0;
+                }
+                if (geom.flipped_sky_plane) {
+                    s.sky_x = s.ground_x;
+                    s.sky_y = s.ground_z;
+                    s.has_sky = s.has_ground;
+                } else if (std::fabs(dir[2]) > 1e-6f) {
+                    const float tz = -org[2] / dir[2];
+                    s.sky_x = org[0] + tz * dir[0];
+                    s.sky_y = org[1] + tz * dir[1];
+                    s.has_sky = (std::isfinite(s.sky_x) && std::isfinite(s.sky_y)) ? 1 : 0;
                 }
             }
         }
@@ -1130,12 +1144,24 @@ void AdvancedInputService::on_touch_begin(void* game_model, int32_t touch_id, fl
 
     float sky_x = 0.0f, sky_y = 0.0f;
     bool has_sky = false;
-    if (auto ray = gameplay_->unproject_screen_ray(design_x, design_y)) {
-        if (std::fabs(ray->direction.z) > 1e-6f) {
-            const float tz = -ray->origin.z / ray->direction.z;
-            sky_x = ray->origin.x + tz * ray->direction.x;
-            sky_y = ray->origin.y + tz * ray->direction.y;
-            has_sky = std::isfinite(sky_x) && std::isfinite(sky_y);
+    const FrameGeometrySnapshot geom = gameplay_->frame_geometry_snapshot();
+    if (geom.camera_valid && geom.inv_vp_valid) {
+        float org[3]{};
+        float dir[3]{};
+        if (unproject_screen_with_snapshot(geom, design_x, design_y, org, dir)) {
+            if (geom.flipped_sky_plane) {
+                if (std::fabs(dir[1]) > 1e-6f) {
+                    const float ty = -org[1] / dir[1];
+                    sky_x = org[0] + ty * dir[0];
+                    sky_y = org[2] + ty * dir[2];
+                    has_sky = std::isfinite(sky_x) && std::isfinite(sky_y);
+                }
+            } else if (std::fabs(dir[2]) > 1e-6f) {
+                const float tz = -org[2] / dir[2];
+                sky_x = org[0] + tz * dir[0];
+                sky_y = org[1] + tz * dir[1];
+                has_sky = std::isfinite(sky_x) && std::isfinite(sky_y);
+            }
         }
     }
 

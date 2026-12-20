@@ -140,6 +140,12 @@ extern "C" bool ark_test_cpp_sdk_live_catalog_raii(const ArkHostAPI*,
                                                    const char*,
                                                    int*);
 extern "C" bool ark_test_cpp_sdk_absent_live_catalog(const ArkHostAPI*, const ArkModContext*);
+extern "C" int ark_test_c_a14_geometry_and_platform(const ArkHostAPI*,
+                                                    const ArkModContext*,
+                                                    const ArkModContext*);
+extern "C" int ark_test_cpp_a14_geometry_and_platform(const ArkHostAPI*,
+                                                      const ArkModContext*,
+                                                      bool);
 
 namespace ark::tests {
 
@@ -2636,6 +2642,100 @@ void test_a12_standalone_c11_and_cpp20_live_catalog_consumers() {
     host.shutdown();
 }
 
+void test_a14_standalone_c11_cpp20_geometry_and_platform() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+
+    files::ScopedTempDir tmp("a14_c11_cpp20_geom_plat");
+    RuntimeHost host;
+    const auto sum = host.start(make_test_runtime_config(tmp.path()));
+    ARK_CHECK(sum.error.empty() && host.is_started());
+    host.main_thread()->bind_current_thread_as_main();
+
+    auto* loader = host.loader();
+    auto* gctx = host.service<GameplayContext>();
+    auto* gbridge = host.gameplay_c_abi_bridge();
+    auto* cocos = host.service<CocosBridge>();
+    ARK_CHECK(loader != nullptr && gctx != nullptr && gbridge != nullptr && cocos != nullptr);
+
+    // Publish an active frame geometry snapshot & perspective camera VP matrix
+    GlViewRawMetrics vp{};
+    vp.valid = true;
+    vp.design_width = 1280.0f;
+    vp.design_height = 720.0f;
+    vp.surface_width = 2560.0f;
+    vp.surface_height = 1440.0f;
+    vp.viewport_width = 2560.0f;
+    vp.viewport_height = 1440.0f;
+    vp.scale_x = 2.0f;
+    vp.scale_y = 2.0f;
+    cocos->set_viewport_metrics_for_test(vp, std::array<float, 4>{24.0f, 12.0f, 44.0f, 44.0f});
+    cocos->refresh_frame_geometry(42, 7);
+
+    // Simple invertible right-handed perspective-like projection (column-major)
+    // x' = 0.5*x, y' = 0.5*y, z' = -0.2*z, w' = 1 - 0.1*z
+    std::array<float, 16> persp{
+        0.5f, 0.0f,  0.0f,  0.0f,
+        0.0f, 0.5f,  0.0f,  0.0f,
+        0.0f, 0.0f, -0.2f, -0.1f,
+        0.0f, 0.0f,  0.0f,  1.0f,
+    };
+    gctx->set_mock_camera_vp_for_test(persp, false, false, 7, 10.0f);
+    ARK_CHECK(gbridge->export_geometry(true));
+
+    const ArkHostAPI& raw_api = loader->host_api();
+    const auto* owner_ctx = loader->issue_test_mod_context("demo.a14.owner", ARK_CAP_NONE);
+    const auto* rival_ctx = loader->issue_test_mod_context("demo.a14.rival", ARK_CAP_NONE);
+    ARK_CHECK(owner_ctx != nullptr && rival_ctx != nullptr);
+
+    // 1. Standalone C11 public-header-only consumer (ArkGeometryAPI v1.1 + ArkPlatformBridgeAPI v1.6)
+    const int c_rc = ark_test_c_a14_geometry_and_platform(&raw_api, owner_ctx, rival_ctx);
+    if (c_rc != 0) std::cerr << "ark_test_c_a14_geometry_and_platform failed at stage " << c_rc << '\n';
+    ARK_CHECK(c_rc == 0);
+
+    // 2. Standalone C++20 public-header-only consumer (HostClient + ScopedViewportSub RAII)
+    const int cpp_rc = ark_test_cpp_a14_geometry_and_platform(&raw_api, owner_ctx, true);
+    if (cpp_rc != 0) std::cerr << "ark_test_cpp_a14_geometry_and_platform failed at stage " << cpp_rc << '\n';
+    ARK_CHECK(cpp_rc == 0);
+
+    // 3. Singular matrix -> ARK_GEOMETRY_NOT_INVERTIBLE
+    ArkModApiExport g_exp{};
+    ARK_CHECK(loader->mod_bus().import_native_api(
+        ARK_GEOMETRY_API_MOD_ID, ARK_GEOMETRY_API_NAME, ARK_GEOMETRY_API_VERSION, &g_exp));
+    const auto* geom_api = static_cast<const ArkGeometryAPI*>(g_exp.api_table);
+    std::array<float, 16> singular{};
+    gctx->set_mock_camera_vp_for_test(singular, false, false, 7, 10.0f);
+    const ArkScreenPoint sp{640.0f, 360.0f};
+    ArkWorldRay ray{};
+    size_t written = 0;
+    ARK_CHECK(geom_api->unproject_batch(owner_ctx, 7, &sp, 1, &ray, &written) == ARK_GEOMETRY_NOT_INVERTIBLE);
+    gctx->set_mock_camera_vp_for_test(persp, false, false, 7, 10.0f);
+
+    // 4. Budget rejection on viewport subscriptions -> ARK_GEOMETRY_BUDGET_EXCEEDED
+    auto owner_rec = loader->contexts().resolve(owner_ctx);
+    ARK_CHECK(owner_rec != nullptr && owner_rec->owner != nullptr);
+    auto owner_tok = owner_rec->owner;
+    owner_tok->budget().set_limit(BudgetBucket::MountsAndSubscriptions, 1);
+    uint64_t tok1 = 0, tok2 = 0;
+    auto dummy_cb = [](const ArkFrameGeometry*, uint64_t, void*) {};
+    ARK_CHECK(geom_api->subscribe_viewport_changed(owner_ctx, dummy_cb, nullptr, &tok1) == ARK_GEOMETRY_OK && tok1 != 0);
+    ARK_CHECK(geom_api->subscribe_viewport_changed(owner_ctx, dummy_cb, nullptr, &tok2) == ARK_GEOMETRY_BUDGET_EXCEEDED);
+    ARK_CHECK(geom_api->unsubscribe_viewport_changed(owner_ctx, tok1) == ARK_GEOMETRY_OK);
+    owner_tok->budget().set_limit(BudgetBucket::MountsAndSubscriptions, 128);
+
+    // 5. Provider withdrawal & re-export safety
+    gbridge->unexport();
+    ARK_CHECK(ark_test_cpp_a14_geometry_and_platform(&raw_api, owner_ctx, false) == 0);
+    ARK_CHECK(gbridge->export_to_mod_bus(loader->mod_bus()));
+    ARK_CHECK(gbridge->export_geometry(true));
+    ARK_CHECK(ark_test_cpp_a14_geometry_and_platform(&raw_api, owner_ctx, true) == 0);
+
+    loader->revoke_mod_context(owner_ctx);
+    loader->revoke_mod_context(rival_ctx);
+    host.shutdown();
+}
+
+ARK_REGISTER_TEST(sdk_contracts, test_a14_standalone_c11_cpp20_geometry_and_platform);
 ARK_REGISTER_TEST(sdk_contracts, test_a13_standalone_c11_cpp20_scene_selection);
 ARK_REGISTER_TEST(sdk_contracts, test_a11_standalone_c11_and_cpp20_audio_timing_consumers);
 ARK_REGISTER_TEST(sdk_contracts, test_a12_standalone_c11_and_cpp20_live_catalog_consumers);

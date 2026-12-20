@@ -48,6 +48,12 @@ struct WasmHostService::Instance {
         // Managed instances have already returned their resources.
         if (memory_mib && context.owner->resource_count()) context.owner->revoke();
         module.reset();
+        if (budget_bytes_reserved > 0 && context.owner) {
+            if (auto* ledger = context.owner->budget_if_allocated()) {
+                ledger->release(core::BudgetBucket::WasmVmBytes, budget_bytes_reserved);
+            }
+            budget_bytes_reserved = 0;
+        }
         reserved_memory_mib.fetch_sub(memory_mib);
     }
 
@@ -55,6 +61,7 @@ struct WasmHostService::Instance {
     WasmImportContext context;
     std::atomic_flag executing{};
     uint32_t memory_mib = 0;
+    uint64_t budget_bytes_reserved = 0;
     std::atomic<bool> ready{false};
     std::atomic<bool> has_frame_callback{false};
 };
@@ -147,10 +154,18 @@ bool WasmHostService::load_bytes(std::string_view mod_id, std::vector<uint8_t> b
             return false;
         }
         if (!reserve_memory(memory_mib)) {
+            (void)owner->budget().record_violation(core::BudgetRejectCode::GlobalVmMemoryExceeded, 1);
             error = "Global WebAssembly linear memory budget exhausted";
             return false;
         }
+        const uint64_t req_bytes = static_cast<uint64_t>(memory_mib) * 1024ull * 1024ull;
+        if (owner->budget().try_reserve(core::BudgetBucket::WasmVmBytes, req_bytes) != core::BudgetRejectCode::Ok) {
+            reserved_memory_mib.fetch_sub(memory_mib);
+            error = "WebAssembly instance or global memory budget exhausted";
+            return false;
+        }
         instance->memory_mib = memory_mib;
+        instance->budget_bytes_reserved = req_bytes;
         instances_.emplace(std::string(mod_id), instance);
     }
 
@@ -253,6 +268,11 @@ bool WasmHostService::exchange_instance(Instance& instance, std::string_view nam
         result = candidate;
         output.swap(context.output);
     } else if (trapped || frame) {
+        if (trapped) {
+            (void)context.owner->budget().record_violation(core::BudgetRejectCode::WatchdogExceeded, 3);
+        } else if (frame) {
+            (void)context.owner->budget().record_violation(core::BudgetRejectCode::WatchdogExceeded, 1);
+        }
         if (!trapped) instance.has_frame_callback.store(false, std::memory_order_release);
         if (bindings_.on_trap) bindings_.on_trap(context.mod_id, error);
     }
@@ -270,6 +290,9 @@ void WasmHostService::dispatch_frame(uint32_t delta_us) {
     }
 
     for (const auto& instance : frame_instances) {
+        if (instance->context.owner && !instance->context.owner->should_run_frame_callback()) {
+            continue;
+        }
         uint32_t result = 0;
         bool trapped = false;
         std::string error, output;

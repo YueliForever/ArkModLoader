@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "ark_geometry_api.h"
+#include "host/frame_geometry.hpp"
 #include "host/node_handle.hpp"
 
 namespace ark::runtime {
@@ -99,21 +100,25 @@ struct SpriteAtlasFrame {
 struct ModTextureMemoryStats {
     std::string mod_id;
     uint64_t estimated_bytes = 0;
+    uint64_t peak_bytes = 0;
     uint32_t texture_count = 0;
     uint32_t atlas_count = 0;
     uint32_t active_ref_textures = 0;
+    uint32_t rejections = 0;
 };
 
 struct TextureMemorySummary {
     static constexpr uint64_t kDefaultSoftBudgetBytes = 64ull * 1024ull * 1024ull; // 64 MiB mobile soft budget
 
     uint64_t total_bytes = 0;
+    uint64_t peak_bytes = 0;
     uint64_t budget_bytes = kDefaultSoftBudgetBytes;
     uint32_t texture_count = 0;
     uint32_t atlas_count = 0;
     uint32_t active_ref_textures = 0;
     uint32_t evictions = 0;
     uint32_t gc_runs = 0;
+    uint32_t rejections = 0;
     std::vector<ModTextureMemoryStats> per_mod;
 };
 
@@ -152,6 +157,37 @@ public:
     [[nodiscard]] virtual Vec2f get_win_size() const = 0;
     [[nodiscard]] virtual VisibleRect get_visible_rect() const = 0;
     [[nodiscard]] virtual std::optional<NodeBounds> get_design_bounds(ArkNodeHandle h) const = 0;
+
+    // Unified per-frame read-only geometry snapshot (H14 / P1-6)
+    using SafeAreaDesignProvider = std::function<std::array<float, 4>(float vis_w, float vis_h)>;
+    [[nodiscard]] virtual FrameGeometrySnapshot frame_geometry_snapshot() const {
+        FrameGeometrySnapshot snap{};
+        const VisibleRect vr = get_visible_rect();
+        const Vec2f win = get_win_size();
+        snap.design_width = win.x > 1.0f ? win.x : 1280.0f;
+        snap.design_height = win.y > 1.0f ? win.y : 720.0f;
+        snap.surface_width = snap.design_width;
+        snap.surface_height = snap.design_height;
+        snap.viewport_width = snap.design_width;
+        snap.viewport_height = snap.design_height;
+        snap.visible_origin_x = vr.origin_x;
+        snap.visible_origin_y = vr.origin_y;
+        snap.visible_width = vr.width > 1.0f ? vr.width : snap.design_width;
+        snap.visible_height = vr.height > 1.0f ? vr.height : snap.design_height;
+        return snap;
+    }
+    virtual bool refresh_frame_geometry(uint64_t frame_id,
+                                        uint64_t scene_generation,
+                                        FrameGeometrySnapshot* out_changed = nullptr,
+                                        uint64_t* out_prev_viewport_generation = nullptr) {
+        (void)frame_id; (void)scene_generation; (void)out_changed; (void)out_prev_viewport_generation;
+        return false;
+    }
+    virtual void set_safe_area_design_provider(SafeAreaDesignProvider provider) { (void)provider; }
+    virtual void set_viewport_metrics_for_test(std::optional<GlViewRawMetrics> metrics,
+                                               std::optional<std::array<float, 4>> safe_insets_design = std::nullopt) {
+        (void)metrics; (void)safe_insets_design;
+    }
 
     virtual ArkNodeHandle create_sprite(std::string_view mod_id,
                                         ArkNodeHandle parent,

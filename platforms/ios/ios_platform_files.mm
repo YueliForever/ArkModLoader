@@ -557,11 +557,6 @@ void bind_ios_files_and_media_dispatch(runtime::PlatformBridgeService::JniDispat
         });
     };
 
-    dispatch.export_file_to_directory = [](uint64_t req_id, const std::string& src_path,
-                                           const std::string& suggested_name, const std::string& /*mime_type*/) {
-        present_ios_export_file_picker(req_id, src_path, suggested_name, nil);
-    };
-
     dispatch.pick_file = [st](uint64_t req_id, const std::string& /*mime_type*/) {
         dispatch_async(dispatch_get_main_queue(), ^{
             UIViewController* vc = top_view_controller();

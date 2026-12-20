@@ -320,33 +320,33 @@ static int lua_theme_unbind_song(lua_State* L) {
 
 static void idl_register_i18n(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_i18n_functions[] = {
-        {"is_ready", lua_i18n_is_ready, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"status", lua_i18n_status, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"set_locale", lua_i18n_set_locale, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"get_locale", lua_i18n_get_locale, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"set", lua_i18n_set, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"load_table", lua_i18n_load_table, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"load_mo", lua_i18n_load_mo, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"remove", lua_i18n_remove, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"clear", lua_i18n_clear, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"lookup", lua_i18n_lookup, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"recent_keys", lua_i18n_recent_keys, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
+        {"is_ready", lua_i18n_is_ready, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean", "0.6", "Return true when the localization/theme service is available.", false, LuaApiStability::Stable},
+        {"status", lua_i18n_status, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkI18nStatus", "0.6", "Return active locale, hook state, theme status, font override count, and lookup hits.", false, LuaApiStability::Stable},
+        {"set_locale", lua_i18n_set_locale, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(locale: string) -> nil", "0.6", "Set the active locale code (e.g. \"zh-Hans\", \"en\", \"ja\", or \"*\").", false, LuaApiStability::Stable},
+        {"get_locale", lua_i18n_get_locale, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> string", "0.6", "Return the active locale code (defaults to \"*\").", false, LuaApiStability::Stable},
+        {"set", lua_i18n_set, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(key: string, value: string, locale?: string, priority?: integer) -> boolean", "0.6", "Register or update a single translation override owned by this mod.", false, LuaApiStability::Stable},
+        {"load_table", lua_i18n_load_table, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(entries: table<string, string>, locale?: string, priority?: integer) -> integer", "0.6", "Bulk-load string key-value translation overrides; returns number of entries applied.", false, LuaApiStability::Stable},
+        {"load_mo", lua_i18n_load_mo, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(vfs_path: string, locale?: string, priority?: integer) -> integer", "0.6", "Load a gettext .mo binary catalog from VFS; returns number of entries loaded.", false, LuaApiStability::Stable},
+        {"remove", lua_i18n_remove, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(key: string, locale?: string) -> boolean", "0.6", "Remove a translation override previously registered by this mod.", false, LuaApiStability::Stable},
+        {"clear", lua_i18n_clear, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> integer", "0.6", "Clear all translation overrides owned by this mod and return the count removed.", false, LuaApiStability::Stable},
+        {"lookup", lua_i18n_lookup, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(key: string, fallback?: string) -> string?", "0.6", "Resolve a localized string for key, returning fallback (or nil) when absent.", false, LuaApiStability::Stable},
+        {"recent_keys", lua_i18n_recent_keys, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> string[]", "0.6", "Return recently looked-up localization keys for diagnostics.", false, LuaApiStability::Stable},
     };
     reg.register_namespace({"i18n", k_i18n_functions, std::size(k_i18n_functions), "0.6", "Gettext .mo localization and string lookup overrides", LuaApiStability::Stable});
 }
 
 static void idl_register_theme(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_theme_functions[] = {
-        {"register_font", lua_theme_register_font, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"register", lua_theme_register, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"unregister", lua_theme_unregister, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"activate", lua_theme_activate, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"deactivate", lua_theme_deactivate, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"get_active", lua_theme_get_active, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"list", lua_theme_list, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"bind_song", lua_theme_bind_song, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"unbind_song", lua_theme_unbind_song, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"restore", lua_theme_restore, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(opts?: table|string) -> table?, string?", "1.3", "Restore base/scoped theme mounts and rewrite rules, purge VFS and TextureCache, clear optional caller VFS scopes, and report synchronized 4K/6K extra lane and judgement line asset states", false, LuaApiStability::Stable},
+        {"register_font", lua_theme_register_font, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(target_vfs_path: string, host_file_path: string, priority?: integer) -> boolean", "0.6", "Register a scoped font file override for target_vfs_path.", false, LuaApiStability::Stable},
+        {"register", lua_theme_register, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: string, spec: ArkThemeSpec) -> boolean", "0.6", "Register a named UI/audio/asset theme owned by this mod.", false, LuaApiStability::Stable},
+        {"unregister", lua_theme_unregister, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: string) -> boolean", "0.6", "Unregister a theme previously registered by this mod.", false, LuaApiStability::Stable},
+        {"activate", lua_theme_activate, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: string) -> boolean", "0.6", "Activate a registered theme as the active base theme.", false, LuaApiStability::Stable},
+        {"deactivate", lua_theme_deactivate, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean", "0.6", "Deactivate the currently active base theme.", false, LuaApiStability::Stable},
+        {"get_active", lua_theme_get_active, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> string", "0.6", "Return the active base theme ID (empty string if none).", false, LuaApiStability::Stable},
+        {"list", lua_theme_list, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkThemeSummary[]", "0.6", "List all registered themes.", false, LuaApiStability::Stable},
+        {"bind_song", lua_theme_bind_song, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(song_id: string, theme_id: string) -> boolean", "0.6", "Bind a scoped theme to a specific song_id.", false, LuaApiStability::Stable},
+        {"unbind_song", lua_theme_unbind_song, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(song_id: string) -> boolean", "0.6", "Remove a song-scoped theme binding owned by this mod.", false, LuaApiStability::Stable},
+        {"restore", lua_theme_restore, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(opts?: ArkThemeRestoreOptions|string) -> ArkThemeRestoreReport?, string?", "1.3", "Restore base/scoped theme mounts and rewrite rules, purge VFS and TextureCache, clear optional caller VFS scopes, and report synchronized 4K/6K extra lane and judgement line asset states", false, LuaApiStability::Stable},
     };
     reg.register_namespace({"theme", k_theme_functions, std::size(k_theme_functions), "0.6", "Multi-mod UI theme tokens and asset overrides", LuaApiStability::Stable});
 }

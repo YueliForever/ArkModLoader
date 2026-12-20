@@ -228,6 +228,9 @@ public:
         if (auto* lc = deps().live_catalog) {
             gameplay_ctx_->bind_live_catalog(lc);
         }
+        if (auto* sl = deps().scene_lifecycle) {
+            gameplay_ctx_->bind_scene_lifecycle(sl);
+        }
         if (auto* tel = deps().telemetry) {
             tel->set_finish_listener([this](void* scene_ptr, bool is_early_or_lost) {
                 handle_game_scene_finish(scene_ptr, is_early_or_lost);
@@ -277,6 +280,9 @@ public:
             });
             subs_.subscribe<PostFrameEvent>(*ctx.events, [this](const PostFrameEvent&) {
                 if (gameplay_ctx_) gameplay_ctx_->refresh_track_lane_meshes();
+            });
+            subs_.subscribe<ViewportChangedEvent>(*ctx.events, [this](const ViewportChangedEvent& ev) {
+                if (gameplay_ctx_) gameplay_ctx_->on_viewport_changed(ev.snapshot, ev.previous_viewport_generation);
             });
             subs_.subscribe_raw<FrameTickEvent>(
                 *ctx.events,
@@ -402,6 +408,8 @@ public:
         bcfg.cocos_bridge = deps().ui_bridge;
         bcfg.isolator = deps().sandbox_isolation;
         bcfg.capabilities = ctx.published_capabilities;
+        bcfg.mod_bus_facet = deps().mod_bus_facet;
+        bcfg.dispatcher = ctx.main_thread;
         c_abi_bridge_ = std::make_unique<GameplayCAbiBridge>(std::move(bcfg));
         (void)c_abi_bridge_->export_to_mod_bus(*bus_);
         if (!ctx.defer_phase1_hooks_to_gl_ready) expose_geometry();
@@ -440,7 +448,10 @@ public:
     }
 
     void shutdown() override {
-        if (gameplay_ctx_) gameplay_ctx_->bind_live_catalog(nullptr);
+        if (gameplay_ctx_) {
+            gameplay_ctx_->bind_scene_lifecycle(nullptr);
+            gameplay_ctx_->bind_live_catalog(nullptr);
+        }
         if (auto* tm = deps().gameplay_timing) tm->bind_timing_scene(nullptr);
         if (long_note_bound_) {
             note_pipeline_->clear_long_note_continuation();

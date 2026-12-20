@@ -39,6 +39,7 @@ class IChartPipelinePort;
 class IGameplayTimingPort;
 class IAudioPort;
 class ISandboxIsolationPort;
+class ISceneLifecyclePort;
 class IVfsPort;
 class ITouchRouterPort;
 
@@ -101,7 +102,21 @@ public:
 
     /* Verified read-only state introspection */
     [[nodiscard]] LiveGameplayState read_state() const override;
-    void invalidate_frame_sample() noexcept { sampled_frame_ = 0; }
+    void invalidate_frame_sample() noexcept {
+        sampled_frame_ = 0;
+        cached_geom_frame_ = 0;
+    }
+    void bump_timing_group_transform_version() noexcept {
+        timing_group_transform_version_.fetch_add(1, std::memory_order_acq_rel);
+        cached_geom_frame_ = 0;
+    }
+    void bind_scene_lifecycle(ISceneLifecyclePort* scene_lifecycle) noexcept { scene_lifecycle_ = scene_lifecycle; }
+    void on_viewport_changed(const FrameGeometrySnapshot& vp_snap, uint64_t prev_vp_gen);
+    void set_mock_camera_vp_for_test(std::optional<std::array<float, 16>> vp,
+                                     bool mirrored = false,
+                                     bool flipped_sky = false,
+                                     uint64_t scene_gen_override = 0,
+                                     float cam_z = 0.0f);
     [[nodiscard]] int32_t current_time_ms() const override;
     [[nodiscard]] float current_hp() const override;
     [[nodiscard]] ArkGameplayGaugeContext read_gauge_context() const override;
@@ -176,6 +191,18 @@ public:
     [[nodiscard]] std::optional<ProjectedPoint> project_world_to_screen(float wx, float wy, float wz) const override;
     [[nodiscard]] std::optional<WorldRay> unproject_screen_ray(float x, float y) const override;
     [[nodiscard]] uint16_t track_camera_mask() const override;
+    [[nodiscard]] FrameGeometrySnapshot frame_geometry_snapshot() const override;
+    [[nodiscard]] int32_t project_points_batch(uint64_t expected_scene_generation,
+                                               std::span<const ArkVec3> world_points,
+                                               std::span<ArkProjectedPoint> out_points,
+                                               size_t& out_written) const override;
+    [[nodiscard]] int32_t unproject_points_batch(uint64_t expected_scene_generation,
+                                                 std::span<const ArkScreenPoint> screen_points,
+                                                 std::span<ArkWorldRay> out_rays,
+                                                 size_t& out_written) const override;
+    uint64_t subscribe_viewport_changed(ViewportChangedCallback cb) override;
+    bool unsubscribe_viewport_changed(uint64_t token) override;
+    void remove_viewport_subscriptions_for_owner(const core::OwnerToken& owner);
     void mark_gameplay_entered(void* scene);
     [[nodiscard]] bool is_gameplay_thread() const noexcept override;
     uint64_t register_track_lane(ArkNodeHandle track, std::string_view mod, std::string_view id,
@@ -560,6 +587,32 @@ private:
     void (*native_director_replace_)(void* director, void* scene) = nullptr;
     void (*native_director_push_)(void* director, void* scene) = nullptr;
     void (*native_game_model_set_paused_)(void* game_model, uint8_t paused) = nullptr;
+
+    struct ViewportSubscription {
+        uint64_t token = 0;
+        core::OwnerToken owner;
+        ViewportChangedCallback cb;
+        bool budget_reserved = false;
+    };
+    struct MockCameraOverride {
+        std::array<float, 16> vp{};
+        bool mirrored = false;
+        bool flipped_sky = false;
+        uint64_t scene_gen_override = 0;
+        float cam_z = 0.0f;
+    };
+    ISceneLifecyclePort* scene_lifecycle_ = nullptr;
+    std::atomic<uint64_t> timing_group_transform_version_{1};
+    mutable FrameGeometrySnapshot cached_frame_geom_{};
+    mutable uint64_t cached_geom_frame_ = 0;
+    mutable uint64_t cached_geom_scene_gen_ = 0;
+    mutable uint64_t cached_geom_vp_gen_ = 0;
+    mutable uint64_t cached_geom_tg_ver_ = 0;
+    mutable uint64_t cached_geom_run_id_ = 0;
+    std::optional<MockCameraOverride> mock_camera_override_;
+    core::ResourceDomain viewport_sub_domain_;
+    uint64_t next_viewport_sub_token_ = 1;
+    std::vector<ViewportSubscription> viewport_subs_;
 };
 
 } // namespace ark::runtime

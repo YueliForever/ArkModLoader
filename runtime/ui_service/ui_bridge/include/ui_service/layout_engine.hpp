@@ -120,6 +120,7 @@ public:
     void on_children_changed(ArkNodeHandle container);
     void on_node_invalidated(ArkNodeHandle node);
     void on_scene_will_exit(void* scene_ptr);
+    void on_viewport_changed();
     void clear_all();
 
     /* String parsing helpers for Lua/C-ABI ergonomics */

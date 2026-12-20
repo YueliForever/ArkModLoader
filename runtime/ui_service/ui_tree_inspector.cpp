@@ -57,8 +57,19 @@ bool UiTreeService::set_node_id_raw(void* cocos_node, void* owner_scene, std::st
 }
 
 ArkNodeHandle UiTreeService::draw_inspector_highlight(ArkNodeHandle root, const NodeBounds& bounds) {
-    if (!ui_) return kInvalidNodeHandle;
-    const auto draw = ui_->create_draw_node("ark.mod_manager", root, 32767);
+    if (!ui_ || root == kInvalidNodeHandle || !ui_->is_valid(root)) return kInvalidNodeHandle;
+    const auto owner_tok = core::current_owner();
+    if (owner_tok && !owner_tok->active()) return kInvalidNodeHandle;
+    const std::string owner_id = owner_tok ? owner_tok->mod_id : std::string("__ark.inspector");
+    if (owner_tok && !ownership_.track(owner_id,
+            [this](std::string_view id) { unregister_mod(id); }, 480)) {
+        return kInvalidNodeHandle;
+    }
+
+    // Reclaim any prior highlight owned by this caller before creating the next one.
+    (void)clear_inspector_highlights(owner_id);
+
+    const auto draw = ui_->create_draw_node(owner_id, root, 32767);
     if (!draw) return kInvalidNodeHandle;
     if (!ui_->draw_rect(draw, bounds.cx - bounds.width / 2, bounds.cy - bounds.height / 2,
                         bounds.width, bounds.height, 2.5f, {56, 224, 255, 255})) {
@@ -66,7 +77,50 @@ ArkNodeHandle UiTreeService::draw_inspector_highlight(ArkNodeHandle root, const 
         return kInvalidNodeHandle;
     }
     (void)set_node_id(draw, "ark:inspector/remote-highlight");
+    void* scene_ptr = ui_->owner_scene_of(draw);
+    if (!scene_ptr) scene_ptr = ui_->owner_scene_of(root);
+    {
+        std::lock_guard lock(mutex_);
+        inspector_highlights_.push_back(InspectorHighlightEntry{draw, scene_ptr, owner_id, owner_tok});
+    }
     return draw;
+}
+
+size_t UiTreeService::clear_inspector_highlights(std::string_view owner_mod_id) {
+    std::vector<ArkNodeHandle> to_remove;
+    const auto caller = core::current_owner();
+    {
+        std::lock_guard lock(mutex_);
+        inspector_highlights_.erase(
+            std::remove_if(inspector_highlights_.begin(), inspector_highlights_.end(),
+                           [&](const InspectorHighlightEntry& e) {
+                               const bool mod_match = owner_mod_id.empty() || e.owner_mod_id == owner_mod_id;
+                               const bool tok_match = !caller || e.owner == caller;
+                               if (mod_match && tok_match) {
+                                   to_remove.push_back(e.handle);
+                                   return true;
+                               }
+                               return false;
+                           }),
+            inspector_highlights_.end());
+    }
+    size_t removed = 0;
+    if (ui_) {
+        for (ArkNodeHandle h : to_remove) {
+            if (ui_->is_valid(h)) {
+                (void)ui_->remove_node(h);
+            }
+            ++removed;
+        }
+    } else {
+        removed = to_remove.size();
+    }
+    return removed;
+}
+
+size_t UiTreeService::active_inspector_highlight_count() const {
+    std::lock_guard lock(mutex_);
+    return inspector_highlights_.size();
 }
 
 bool UiTreeService::set_node_id(ArkNodeHandle handle, std::string_view node_id) {
@@ -314,12 +368,30 @@ void UiTreeService::on_scene_will_exit(void* scene_ptr) {
     if (ui_) fields_.invalidate_if([&](ArkNodeHandle node) {
         return !ui_->is_persistent_node(node) && ui_->owner_scene_of(node) == scene_ptr;
     });
-    std::lock_guard lock(mutex_);
-    if (auto sit = scene_node_ids_.find(scene_ptr); sit != scene_node_ids_.end()) {
-        for (const auto& [nid, raw] : sit->second) {
-            raw_to_node_id_.erase(raw);
+    std::vector<ArkNodeHandle> expired_highlights;
+    {
+        std::lock_guard lock(mutex_);
+        inspector_highlights_.erase(
+            std::remove_if(inspector_highlights_.begin(), inspector_highlights_.end(),
+                           [&](const InspectorHighlightEntry& e) {
+                               if (e.owner_scene == scene_ptr) {
+                                   expired_highlights.push_back(e.handle);
+                                   return true;
+                               }
+                               return false;
+                           }),
+            inspector_highlights_.end());
+        if (auto sit = scene_node_ids_.find(scene_ptr); sit != scene_node_ids_.end()) {
+            for (const auto& [nid, raw] : sit->second) {
+                raw_to_node_id_.erase(raw);
+            }
+            scene_node_ids_.erase(sit);
         }
-        scene_node_ids_.erase(sit);
+    }
+    if (ui_) {
+        for (ArkNodeHandle h : expired_highlights) {
+            if (ui_->is_valid(h)) (void)ui_->remove_node(h);
+        }
     }
 }
 
@@ -346,6 +418,13 @@ void* UiTreeService::get_or_create_field(ArkNodeHandle handle, std::string_view 
 void UiTreeService::on_node_invalidated(ArkNodeHandle handle, void* raw_node) {
     if (shadow_) shadow_->detach(raw_node);
     fields_.invalidate({raw_node, handle});
+    {
+        std::lock_guard lock(mutex_);
+        inspector_highlights_.erase(
+            std::remove_if(inspector_highlights_.begin(), inspector_highlights_.end(),
+                           [handle](const InspectorHighlightEntry& e) { return e.handle == handle; }),
+            inspector_highlights_.end());
+    }
     on_raw_node_invalidated(raw_node);
 }
 

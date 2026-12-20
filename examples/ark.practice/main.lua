@@ -523,12 +523,24 @@ local function open_native_panel()
     end
 
     local ox, oy, vw, vh = 0, 0, 1280, 720
-    if ark.ui.get_visible_rect then
+    local snap_safe = nil
+    if ark.game and ark.game.frame_geometry then
+        local ok_fg, fg = pcall(ark.game.frame_geometry)
+        if ok_fg and type(fg) == "table" and fg.visible_width and fg.visible_height
+            and fg.visible_width > 0 and fg.visible_height > 0 then
+            ox = fg.visible_origin_x or 0
+            oy = fg.visible_origin_y or 0
+            vw = fg.visible_width
+            vh = fg.visible_height
+            snap_safe = type(fg.safe_area) == "table" and fg.safe_area or nil
+        end
+    end
+    if snap_safe == nil and ark.ui.get_visible_rect then
         local rx, ry, rw, rh = ark.ui.get_visible_rect()
         if rw and rh and rw > 0 and rh > 0 then
             ox, oy, vw, vh = rx, ry, rw, rh
         end
-    elseif ark.ui.get_visible_size then
+    elseif snap_safe == nil and ark.ui.get_visible_size then
         local rw, rh = ark.ui.get_visible_size()
         if rw and rh and rw > 0 and rh > 0 then
             vw, vh = rw, rh
@@ -555,7 +567,17 @@ local function open_native_panel()
     end
 
     -- Only interactive content needs to stay inside the safe area.
-    if ok_lp and layout_presets.safe_rect and ark.ui.get_visible_rect then
+    if snap_safe ~= nil then
+        local sl = snap_safe.left or 0
+        local sr = snap_safe.right or 0
+        local sb = snap_safe.bottom or 0
+        local st = snap_safe.top or 0
+        local sw = vw - sl - sr
+        local sh = vh - sb - st
+        if sw > 0 and sh > 0 then
+            ox, oy, vw, vh = ox + sl, oy + sb, sw, sh
+        end
+    elseif ok_lp and layout_presets.safe_rect and ark.ui.get_visible_rect then
         local sr = layout_presets.safe_rect(0)
         if sr.width > 0 and sr.height > 0 then
             ox, oy, vw, vh = sr.x, sr.y, sr.width, sr.height

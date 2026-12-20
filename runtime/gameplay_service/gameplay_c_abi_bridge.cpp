@@ -36,6 +36,50 @@ void copy_cstr_out(char* dst, size_t cap, std::string_view src) noexcept {
     dst[n] = '\0';
 }
 
+void fill_frame_geometry_c(const FrameGeometrySnapshot& src, ArkFrameGeometry* out) noexcept {
+    if (!out) return;
+    const uint32_t sz = out->struct_size;
+    std::memset(out, 0, sizeof(*out));
+    out->struct_size = sz >= sizeof(ArkFrameGeometry) ? sizeof(ArkFrameGeometry) : sz;
+    uint32_t flags = 0;
+    if (src.camera_valid) flags |= ARK_FRAME_GEOMETRY_FLAG_CAMERA_VALID;
+    if (src.inv_vp_valid) flags |= ARK_FRAME_GEOMETRY_FLAG_INV_VP_VALID;
+    if (src.mirrored) flags |= ARK_FRAME_GEOMETRY_FLAG_MIRRORED;
+    if (src.custom_mirror) flags |= ARK_FRAME_GEOMETRY_FLAG_CUSTOM_MIRROR;
+    if (src.flipped_sky_plane) flags |= ARK_FRAME_GEOMETRY_FLAG_FLIPPED_SKY_PLANE;
+    out->flags = flags;
+    out->frame_id = src.frame_id;
+    out->run_id = src.run_id;
+    out->scene_generation = src.scene_generation;
+    out->viewport_generation = src.viewport_generation;
+    out->geometry_revision = src.geometry_revision;
+    out->timing_group_transform_version = src.timing_group_transform_version;
+    out->design_width = src.design_width;
+    out->design_height = src.design_height;
+    out->surface_width = src.surface_width;
+    out->surface_height = src.surface_height;
+    out->viewport = {src.viewport_x, src.viewport_y, src.viewport_width, src.viewport_height};
+    out->visible_rect = {src.visible_origin_x, src.visible_origin_y, src.visible_width, src.visible_height};
+    out->safe_area_insets = {src.safe_top, src.safe_bottom, src.safe_left, src.safe_right};
+    out->safe_area_norm = {src.safe_norm_top, src.safe_norm_bottom, src.safe_norm_left, src.safe_norm_right};
+    out->glview_scale_x = src.glview_scale_x;
+    out->glview_scale_y = src.glview_scale_y;
+    out->pixel_ratio = src.pixel_ratio;
+    out->resolution_policy = src.resolution_policy;
+    out->coord_origin = static_cast<uint8_t>(src.coord_origin);
+    out->coord_units = static_cast<uint8_t>(src.coord_units);
+    out->handedness = static_cast<uint8_t>(src.handedness);
+    out->matrix_order = static_cast<uint8_t>(src.matrix_order);
+    out->clip_space = static_cast<uint8_t>(src.clip_space);
+    out->transform_direction = static_cast<uint8_t>(src.transform_direction);
+    out->track_camera_mask = src.track_camera_mask;
+    out->cam_z = src.cam_z;
+    out->cam_scale = src.cam_scale;
+    out->z_reference = src.z_reference;
+    std::memcpy(out->view_proj, src.view_proj.data(), sizeof(out->view_proj));
+    std::memcpy(out->inv_view_proj, src.inv_view_proj.data(), sizeof(out->inv_view_proj));
+}
+
 void fill_preview_result(const PreviewSeekResult& r, ArkGameplayPreviewResult* out) noexcept {
     if (!out) return;
     std::memset(out, 0, sizeof(*out));
@@ -716,6 +760,9 @@ void GameplayCAbiBridge::init_tables() {
     const auto geometry_apply_chart_aff = [](const char* aff_text) -> bool {
         auto* self = active_instance();
         if (!self || !self->cfg_.gameplay || !aff_text) return false;
+        if (const auto& owner = core::current_owner(); owner && !owner->permits(ARK_CAP_TIMELINE_CONTROL)) {
+            return false;
+        }
         return self->cfg_.gameplay->apply_chart_aff(aff_text).ok;
     };
 
@@ -744,6 +791,131 @@ void GameplayCAbiBridge::init_tables() {
                self->cfg_.gameplay->unregister_track_mesh_3d(mod, mesh);
     };
 
+    struct GeometryAuth {
+        static int32_t check(const ArkModContext* ctx, GameplayCAbiBridge*& out_self,
+                             core::OwnerToken& out_owner) {
+            out_self = active_instance();
+            if (!out_self || !out_self->cfg_.gameplay) return ARK_GEOMETRY_UNAVAILABLE;
+            if (out_self->cfg_.dispatcher && !out_self->cfg_.dispatcher->is_event_thread()) {
+                return ARK_GEOMETRY_WRONG_THREAD;
+            }
+            if (out_self->cfg_.mod_bus_facet) {
+                out_owner = ctx ? out_self->cfg_.mod_bus_facet->authenticate_context(ctx) : core::OwnerToken{};
+                if (!out_owner || !out_owner->active()) return ARK_GEOMETRY_UNAUTHORIZED;
+            } else {
+                if (!ctx) return ARK_GEOMETRY_UNAUTHORIZED;
+                out_owner = core::current_owner();
+                if (out_owner && !out_owner->active()) return ARK_GEOMETRY_UNAUTHORIZED;
+            }
+            return ARK_GEOMETRY_OK;
+        }
+    };
+
+    const auto geometry_get_frame_geometry = [](const ArkModContext* ctx,
+                                                ArkFrameGeometry* out_geometry) -> int32_t {
+        GameplayCAbiBridge* self = nullptr;
+        core::OwnerToken owner;
+        if (const int32_t st = GeometryAuth::check(ctx, self, owner); st != ARK_GEOMETRY_OK) return st;
+        if (!out_geometry || out_geometry->struct_size < sizeof(ArkFrameGeometry)) {
+            return ARK_GEOMETRY_INVALID_ARGUMENT;
+        }
+        core::OwnerScope scope(owner);
+        if (owner && !scope.entered()) return ARK_GEOMETRY_UNAUTHORIZED;
+        const FrameGeometrySnapshot snap = self->cfg_.gameplay->frame_geometry_snapshot();
+        fill_frame_geometry_c(snap, out_geometry);
+        return ARK_GEOMETRY_OK;
+    };
+
+    const auto geometry_project_batch = [](const ArkModContext* ctx,
+                                           uint64_t expected_scene_generation,
+                                           const ArkVec3* world_points,
+                                           size_t count,
+                                           ArkProjectedPoint* out_points,
+                                           size_t* out_written) -> int32_t {
+        if (out_written) *out_written = 0;
+        GameplayCAbiBridge* self = nullptr;
+        core::OwnerToken owner;
+        if (const int32_t st = GeometryAuth::check(ctx, self, owner); st != ARK_GEOMETRY_OK) return st;
+        if (count > ARK_GEOMETRY_BATCH_MAX_POINTS || (count > 0 && (!world_points || !out_points))) {
+            return ARK_GEOMETRY_INVALID_ARGUMENT;
+        }
+        core::OwnerScope scope(owner);
+        if (owner && !scope.entered()) return ARK_GEOMETRY_UNAUTHORIZED;
+        size_t written = 0;
+        const int32_t rc = self->cfg_.gameplay->project_points_batch(
+            expected_scene_generation,
+            count ? std::span<const ArkVec3>(world_points, count) : std::span<const ArkVec3>{},
+            count ? std::span<ArkProjectedPoint>(out_points, count) : std::span<ArkProjectedPoint>{},
+            written);
+        if (out_written) *out_written = written;
+        return rc;
+    };
+
+    const auto geometry_unproject_batch = [](const ArkModContext* ctx,
+                                             uint64_t expected_scene_generation,
+                                             const ArkScreenPoint* screen_points,
+                                             size_t count,
+                                             ArkWorldRay* out_rays,
+                                             size_t* out_written) -> int32_t {
+        if (out_written) *out_written = 0;
+        GameplayCAbiBridge* self = nullptr;
+        core::OwnerToken owner;
+        if (const int32_t st = GeometryAuth::check(ctx, self, owner); st != ARK_GEOMETRY_OK) return st;
+        if (count > ARK_GEOMETRY_BATCH_MAX_POINTS || (count > 0 && (!screen_points || !out_rays))) {
+            return ARK_GEOMETRY_INVALID_ARGUMENT;
+        }
+        core::OwnerScope scope(owner);
+        if (owner && !scope.entered()) return ARK_GEOMETRY_UNAUTHORIZED;
+        size_t written = 0;
+        const int32_t rc = self->cfg_.gameplay->unproject_points_batch(
+            expected_scene_generation,
+            count ? std::span<const ArkScreenPoint>(screen_points, count) : std::span<const ArkScreenPoint>{},
+            count ? std::span<ArkWorldRay>(out_rays, count) : std::span<ArkWorldRay>{},
+            written);
+        if (out_written) *out_written = written;
+        return rc;
+    };
+
+    const auto geometry_subscribe_viewport_changed = [](const ArkModContext* ctx,
+                                                        ArkViewportChangedFn callback,
+                                                        void* user_data,
+                                                        uint64_t* out_token) -> int32_t {
+        if (out_token) *out_token = 0;
+        GameplayCAbiBridge* self = nullptr;
+        core::OwnerToken owner;
+        if (const int32_t st = GeometryAuth::check(ctx, self, owner); st != ARK_GEOMETRY_OK) return st;
+        if (!callback || !out_token) return ARK_GEOMETRY_INVALID_ARGUMENT;
+        core::OwnerScope scope(owner);
+        if (owner && !scope.entered()) return ARK_GEOMETRY_UNAUTHORIZED;
+        const uint64_t token = self->cfg_.gameplay->subscribe_viewport_changed(
+            [callback, user_data](const FrameGeometrySnapshot& snap, uint64_t prev_gen) {
+                ArkFrameGeometry c_snap{};
+                c_snap.struct_size = sizeof(c_snap);
+                fill_frame_geometry_c(snap, &c_snap);
+                callback(&c_snap, prev_gen, user_data);
+            });
+        if (token == 0) {
+            if (owner && owner->budget_if_allocated() &&
+                owner->budget_if_allocated()->last_reject() != core::BudgetRejectCode::Ok) {
+                return ARK_GEOMETRY_BUDGET_EXCEEDED;
+            }
+            return ARK_GEOMETRY_BUSY;
+        }
+        *out_token = token;
+        return ARK_GEOMETRY_OK;
+    };
+
+    const auto geometry_unsubscribe_viewport_changed = [](const ArkModContext* ctx,
+                                                          uint64_t token) -> int32_t {
+        GameplayCAbiBridge* self = nullptr;
+        core::OwnerToken owner;
+        if (const int32_t st = GeometryAuth::check(ctx, self, owner); st != ARK_GEOMETRY_OK) return st;
+        if (token == 0) return ARK_GEOMETRY_INVALID_ARGUMENT;
+        core::OwnerScope scope(owner);
+        if (owner && !scope.entered()) return ARK_GEOMETRY_UNAUTHORIZED;
+        return self->cfg_.gameplay->unsubscribe_viewport_changed(token) ? ARK_GEOMETRY_OK : ARK_GEOMETRY_NOT_FOUND;
+    };
+
     geometry_api_ = idl::make_ArkGeometryAPI(
         geometry_project_world_to_screen,
         geometry_unproject_screen_ray,
@@ -760,7 +932,12 @@ void GameplayCAbiBridge::init_tables() {
         geometry_apply_chart_aff,
         geometry_register_track_mesh_3d,
         geometry_set_track_mesh_3d,
-        geometry_unregister_track_mesh_3d);
+        geometry_unregister_track_mesh_3d,
+        geometry_get_frame_geometry,
+        geometry_project_batch,
+        geometry_unproject_batch,
+        geometry_subscribe_viewport_changed,
+        geometry_unsubscribe_viewport_changed);
 }
 
 bool GameplayCAbiBridge::export_to_mod_bus(core::ModBus& bus) {

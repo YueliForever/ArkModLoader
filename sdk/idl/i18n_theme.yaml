@@ -68,6 +68,61 @@ c_api:
           return_type: void
           params: "const char* mod_id"
 lua:
+  types:
+    - name: ArkI18nStatus
+      result: ark.i18n.status
+      doc: "Read-only localization, active theme, and font override diagnostics."
+    - name: ArkThemeRewriteRule
+      fields:
+        - [pattern, string]
+        - [target, string]
+        - ["priority?", integer]
+        - ["match_mode?", '"glob"|"exact"|"prefix"']
+        - ["exclude?", "string|string[]"]
+        - ["excludes?", "string|string[]"]
+        - ["scenes?", "string|string[]"]
+    - name: ArkThemeSpec
+      fields:
+        - ["name?", string]
+        - ["author?", string]
+        - ["menu_bgm?", string]
+        - ["song_select_bgm?", string]
+        - ["priority?", integer]
+        - ["assets?", "table<string, string>"]
+        - ["sfx?", "table<string, string>"]
+        - ["i18n?", "table<string, string>"]
+        - ["rewrite_rules?", "ArkThemeRewriteRule[]"]
+    - name: ArkThemeSummary
+      fields:
+        - [id, string]
+        - [name, string]
+        - [author, string]
+        - [priority, integer]
+        - [asset_count, integer]
+    - name: ArkThemeRestoreOptions
+      fields:
+        - ["clear_base?", boolean]
+        - ["clear_scoped?", boolean]
+        - ["purge_textures?", boolean]
+        - ["scope?", "string|string[]"]
+        - ["scopes?", "string|string[]"]
+        - ["verify_paths?", "string|string[]"]
+    - name: ArkThemeSyncedAsset
+      fields:
+        - [path, string]
+        - [overridden, boolean]
+        - [owner_mod_id, string]
+        - [source, string]
+    - name: ArkThemeRestoreReport
+      fields:
+        - [restored, boolean]
+        - [had_base_theme, boolean]
+        - [had_scoped_theme, boolean]
+        - [path_cache_purged, boolean]
+        - [texture_cache_purged, boolean]
+        - [cleared_vfs_entries, integer]
+        - [vfs_mount_generation, integer]
+        - [synced_assets, "ArkThemeSyncedAsset[]"]
   namespaces:
     - path: i18n
       since: "0.6"
@@ -91,6 +146,8 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean"
+          doc: "Return true when the localization/theme service is available."
           c_equiv: ArkI18nThemeAPI.is_ready
         - name: status
           bind:
@@ -115,6 +172,8 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkI18nStatus"
+          doc: "Return active locale, hook state, theme status, font override count, and lookup hits."
         - name: set_locale
           bind:
             service: I18nThemeService
@@ -130,6 +189,9 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(locale: string) -> nil"
+          doc: "Set the active locale code (e.g. \"zh-Hans\", \"en\", \"ja\", or \"*\")."
           c_equiv: ArkI18nThemeAPI.set_locale
         - name: get_locale
           bind:
@@ -144,6 +206,8 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "() -> string"
+          doc: "Return the active locale code (defaults to \"*\")."
         - name: set
           bind:
             service: "I18nThemeService"
@@ -164,6 +228,9 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(key: string, value: string, locale?: string, priority?: integer) -> boolean"
+          doc: "Register or update a single translation override owned by this mod."
           c_equiv: ArkI18nThemeAPI.set_translation
         - name: load_table
           bind:
@@ -184,6 +251,8 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(entries: table<string, string>, locale?: string, priority?: integer) -> integer"
+          doc: "Bulk-load string key-value translation overrides; returns number of entries applied."
         - name: load_mo
           bind:
             service: "I18nThemeService"
@@ -203,6 +272,9 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(vfs_path: string, locale?: string, priority?: integer) -> integer"
+          doc: "Load a gettext .mo binary catalog from VFS; returns number of entries loaded."
           c_equiv: ArkI18nThemeAPI.load_mo_bytes
         - name: remove
           bind:
@@ -222,6 +294,9 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(key: string, locale?: string) -> boolean"
+          doc: "Remove a translation override previously registered by this mod."
         - name: clear
           bind:
             service: I18nThemeService
@@ -237,6 +312,8 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "() -> integer"
+          doc: "Clear all translation overrides owned by this mod and return the count removed."
         - name: lookup
           bind:
             service: I18nThemeService
@@ -253,6 +330,8 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(key: string, fallback?: string) -> string?"
+          doc: "Resolve a localized string for key, returning fallback (or nil) when absent."
         - name: recent_keys
           bind:
             service: I18nThemeService
@@ -266,6 +345,8 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "() -> string[]"
+          doc: "Return recently looked-up localization keys for diagnostics."
     - path: theme
       since: "0.6"
       doc: "Multi-mod UI theme tokens and asset overrides"
@@ -295,6 +376,9 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(target_vfs_path: string, host_file_path: string, priority?: integer) -> boolean"
+          doc: "Register a scoped font file override for target_vfs_path."
         - name: register
           bind:
             service: I18nThemeService
@@ -311,6 +395,8 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(id: string, spec: ArkThemeSpec) -> boolean"
+          doc: "Register a named UI/audio/asset theme owned by this mod."
         - name: unregister
           bind:
             service: "I18nThemeService"
@@ -328,6 +414,9 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(id: string) -> boolean"
+          doc: "Unregister a theme previously registered by this mod."
         - name: activate
           bind:
             service: I18nThemeService
@@ -343,6 +432,9 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(id: string) -> boolean"
+          doc: "Activate a registered theme as the active base theme."
           c_equiv: ArkI18nThemeAPI.activate_theme
         - name: deactivate
           bind:
@@ -356,6 +448,8 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean"
+          doc: "Deactivate the currently active base theme."
           c_equiv: ArkI18nThemeAPI.deactivate_theme
         - name: get_active
           bind:
@@ -369,6 +463,8 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "() -> string"
+          doc: "Return the active base theme ID (empty string if none)."
         - name: list
           bind:
             service: I18nThemeService
@@ -387,6 +483,8 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkThemeSummary[]"
+          doc: "List all registered themes."
         - name: bind_song
           bind:
             service: "I18nThemeService"
@@ -405,6 +503,9 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(song_id: string, theme_id: string) -> boolean"
+          doc: "Bind a scoped theme to a specific song_id."
         - name: unbind_song
           bind:
             service: "I18nThemeService"
@@ -422,6 +523,9 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(song_id: string) -> boolean"
+          doc: "Remove a song-scoped theme binding owned by this mod."
         - name: restore
           c_fn: lua_theme_restore
           capability: ARK_CAP_HUD_OVERLAY
@@ -430,5 +534,5 @@ lua:
           since: "1.3"
           stability: stable
           auto_gate: false
-          signature: "(opts?: table|string) -> table?, string?"
+          signature: "(opts?: ArkThemeRestoreOptions|string) -> ArkThemeRestoreReport?, string?"
           doc: "Restore base/scoped theme mounts and rewrite rules, purge VFS and TextureCache, clear optional caller VFS scopes, and report synchronized 4K/6K extra lane and judgement line asset states"

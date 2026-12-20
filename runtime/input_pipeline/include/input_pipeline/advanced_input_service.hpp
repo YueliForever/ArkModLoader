@@ -175,6 +175,7 @@ public:
 
     /* Lifecycle cleanup */
     void reset_session_state();
+    void cancel_active_gestures();
     bool unregister_callback(std::string_view mod_id, uint64_t handle);
     size_t unregister_mod(std::string_view mod_id);
 

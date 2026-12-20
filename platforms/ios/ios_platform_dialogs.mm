@@ -240,7 +240,8 @@ void bind_ios_dialogs_and_ui_dispatch(runtime::PlatformBridgeService::JniDispatc
         });
     };
 
-    dispatch.set_key_forwarding_enabled = [](bool) {};
+    // iOS does not expose Android-style hardware keycode forwarding; leave unset so
+    // PlatformBridgeService::capabilities() honestly reports key_forwarding = false.
 
     dispatch.copy_text_to_clipboard = [](const std::string& text, std::string& err) -> bool {
         @autoreleasepool {

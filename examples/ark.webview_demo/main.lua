@@ -46,6 +46,7 @@ local function open_hybrid_scene()
         push = true,
         close_on_back = true,
         close_on_gameplay = true,
+        allowed_methods = { "bump" },
         initial_data = {
             theme = read_theme_index(),
             greeting = read_greeting(),
@@ -101,6 +102,8 @@ local function open_demo_modal()
         backdrop_dismiss = true,
         close_on_back = false,
         close_on_gameplay = true,
+        allowed_events = { "ping" },
+        allowed_methods = { "get_state", "save_greeting", "open_settings", "open_hybrid_scene" },
         initial_data = {
             version = ark.get_version and ark.get_version() or "dev",
             theme = read_theme_index(),

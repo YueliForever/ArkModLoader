@@ -364,10 +364,33 @@ ArkNodeHandle CocosBridge::create_persistent_overlay(std::string_view mod_id,
     bool initial_visible = visible;
     {
         std::lock_guard lock(mutex_);
+        const auto& caller = core::current_owner();
+        bool overlay_budget_reserved = false;
+        if (caller) {
+            if (caller->budget().try_reserve(core::BudgetBucket::UiOverlays, 1) != core::BudgetRejectCode::Ok) {
+                return kInvalidNodeHandle;
+            }
+            overlay_budget_reserved = true;
+        } else {
+            size_t count = 0;
+            for (const auto& ov : persistent_overlays_) {
+                if (ov.mod_id == mod_id) ++count;
+            }
+            const size_t cap = (mod_id == "ark.mod_manager")
+                                   ? kDefaultStandaloneManagerOverlayCap
+                                   : kDefaultStandalonePerModOverlayCap;
+            if (count >= cap) return kInvalidNodeHandle;
+        }
         handle = alloc_handle_locked(raw, nullptr, true, mod_id, kInvalidNodeHandle, /*persistent=*/true);
-        if (!handle) return kInvalidNodeHandle;
+        if (!handle) {
+            if (overlay_budget_reserved && caller) {
+                caller->budget().release(core::BudgetBucket::UiOverlays, 1);
+            }
+            return kInvalidNodeHandle;
+        }
         if (auto* s = resolve_slot_locked(handle)) {
             s->is_draw_node = is_draw;
+            s->budget_overlay_reserved = overlay_budget_reserved;
         }
         PersistentOverlayEntry entry;
         entry.mod_id = std::string(mod_id);
@@ -628,16 +651,20 @@ ArkNodeHandle CocosBridge::create_toast_banner(std::string_view mod_id,
     if (parent == kInvalidNodeHandle) parent = active_scene_root_handle();
     if (parent == kInvalidNodeHandle || !is_valid(parent)) return kInvalidNodeHandle;
 
-    const VisibleRect vr = get_visible_rect();
+    const FrameGeometrySnapshot geom = frame_geometry_snapshot();
+    const float safe_x = geom.visible_origin_x + geom.safe_left;
+    const float safe_y = geom.visible_origin_y + geom.safe_bottom;
+    const float safe_w = std::max(220.0f, geom.visible_width - geom.safe_left - geom.safe_right);
+    const float safe_h = std::max(140.0f, geom.visible_height - geom.safe_top - geom.safe_bottom);
     const float w = std::clamp(static_cast<float>(message.size()) * 14.0f + 56.0f,
-                               220.0f, std::min(760.0f, vr.width - 80.0f));
+                               220.0f, std::min(760.0f, safe_w - 40.0f));
     const float h = 44.0f;
     const ArkNodeHandle root = create_draw_node(mod_id, parent, 9500);
     if (root == kInvalidNodeHandle) return kInvalidNodeHandle;
     set_anchor(root, 0.5f, 0.5f);
     set_content_size(root, w, h);
-    set_position(root, vr.origin_x + vr.width * 0.5f,
-                 bottom ? (vr.origin_y + 72.0f) : (vr.origin_y + vr.height - 64.0f));
+    set_position(root, safe_x + safe_w * 0.5f,
+                 bottom ? (safe_y + 72.0f) : (safe_y + safe_h - 64.0f));
     set_cascade_opacity(root, true);
     draw_solid_rect(root, 0.0f, 0.0f, w, h, Color4u8{22, 20, 36, 224});
     draw_rect(root, 0.0f, 0.0f, w, h, 1.5f, Color4u8{154, 124, 255, 220});
@@ -723,25 +750,83 @@ uint64_t CocosBridge::estimate_texture_bytes(float width, float height, std::str
     return 64ull * 64ull * 4ull; // Safe 16 KiB RGBA8888 fallback when dimensions are unavailable
 }
 
+void CocosBridge::erase_tracked_texture_locked(
+    std::unordered_map<std::string, TrackedTextureEntry>::iterator it) {
+    if (it == tracked_textures_.end()) return;
+    if (it->second.owner && it->second.budget_reserved_bytes > 0) {
+        if (auto* ledger = it->second.owner->budget_if_allocated()) {
+            ledger->release(core::BudgetBucket::TextureBytes, it->second.budget_reserved_bytes);
+        }
+    }
+    tracked_textures_.erase(it);
+}
+
 std::string CocosBridge::acquire_texture_ref_locked(std::string_view mod_id,
                                                     std::string_view path,
                                                     uint64_t estimated_bytes,
                                                     bool is_atlas,
                                                     bool add_ref,
-                                                    bool& out_need_purge) {
+                                                    bool& out_need_purge,
+                                                    bool* out_rejected) {
+    if (out_rejected) *out_rejected = false;
     if (path.empty()) return {};
     const std::string key = make_texture_key(core::resource_key(mod_id), path);
+    auto existing_it = tracked_textures_.find(key);
+    const uint64_t existing_bytes = (existing_it != tracked_textures_.end()) ? existing_it->second.estimated_bytes : 0;
+    const uint64_t delta = (estimated_bytes > existing_bytes) ? (estimated_bytes - existing_bytes) : 0;
+
+    if (delta > 0) {
+        if (enforce_texture_budget_locked(delta) > 0) {
+            out_need_purge = true;
+        }
+        uint64_t total_after_evict = 0;
+        for (const auto& [_, e] : tracked_textures_) total_after_evict += e.estimated_bytes;
+        const bool over_global = texture_budget_bytes_ > 0 && (total_after_evict + delta > texture_budget_bytes_);
+        if (over_global) {
+            ++texture_rejections_;
+            ++mod_texture_rejections_[std::string(mod_id)];
+            if (const auto& caller = core::current_owner()) {
+                (void)caller->budget().record_violation(core::BudgetRejectCode::TextureLimit, 1);
+            }
+            if (out_rejected) *out_rejected = true;
+            return {};
+        }
+        if (const auto& caller = core::current_owner()) {
+            if (caller->budget().try_reserve(core::BudgetBucket::TextureBytes, delta) != core::BudgetRejectCode::Ok) {
+                ++texture_rejections_;
+                ++mod_texture_rejections_[std::string(mod_id)];
+                if (out_rejected) *out_rejected = true;
+                return {};
+            }
+        }
+    }
+
     auto& entry = tracked_textures_[key];
     if (entry.path.empty()) {
+        entry.owner = core::current_owner();
         entry.mod_id = std::string(mod_id);
         entry.path = std::string(path);
     }
-    if (estimated_bytes > entry.estimated_bytes) {
-        entry.estimated_bytes = estimated_bytes;
+    if (delta > 0) {
+        entry.estimated_bytes += delta;
+        if (core::current_owner()) {
+            entry.budget_reserved_bytes += delta;
+        }
     }
     if (is_atlas) entry.is_atlas = true;
     if (add_ref) ++entry.active_refs;
     entry.last_use_seq = ++texture_use_seq_;
+
+    uint64_t total_now = 0;
+    uint64_t mod_now = 0;
+    for (const auto& [_, e] : tracked_textures_) {
+        total_now += e.estimated_bytes;
+        if (e.mod_id == entry.mod_id) mod_now += e.estimated_bytes;
+    }
+    if (total_now > texture_peak_bytes_) texture_peak_bytes_ = total_now;
+    auto& mod_peak = mod_texture_peaks_[entry.mod_id];
+    if (mod_now > mod_peak) mod_peak = mod_now;
+
     if (enforce_texture_budget_locked() > 0) {
         out_need_purge = true;
     }
@@ -756,9 +841,9 @@ void CocosBridge::release_texture_ref_locked(const std::string& texture_key) {
     }
 }
 
-uint32_t CocosBridge::enforce_texture_budget_locked() {
+uint32_t CocosBridge::enforce_texture_budget_locked(uint64_t extra_bytes) {
     if (texture_budget_bytes_ == 0) return 0;
-    uint64_t total = 0;
+    uint64_t total = extra_bytes;
     for (const auto& [_, e] : tracked_textures_) total += e.estimated_bytes;
     uint32_t evicted = 0;
     while (total > texture_budget_bytes_) {
@@ -776,7 +861,7 @@ uint32_t CocosBridge::enforce_texture_budget_locked() {
         }
         if (victim == tracked_textures_.end()) break;
         total = (total > victim->second.estimated_bytes) ? (total - victim->second.estimated_bytes) : 0;
-        tracked_textures_.erase(victim);
+        erase_tracked_texture_locked(victim);
         ++texture_evictions_;
         ++evicted;
     }
@@ -788,7 +873,8 @@ uint32_t CocosBridge::reclaim_unused_textures_locked(bool include_atlases) {
     uint32_t evicted = 0;
     for (auto it = tracked_textures_.begin(); it != tracked_textures_.end();) {
         if (it->second.active_refs == 0 && (include_atlases || !it->second.is_atlas)) {
-            it = tracked_textures_.erase(it);
+            auto victim = it++;
+            erase_tracked_texture_locked(victim);
             ++texture_evictions_;
             ++evicted;
         } else {
@@ -802,8 +888,18 @@ TextureMemorySummary CocosBridge::get_texture_memory_stats(std::string_view mod_
     std::lock_guard lock(mutex_);
     TextureMemorySummary out{};
     out.budget_bytes = texture_budget_bytes_;
+    out.peak_bytes = mod_id.empty()
+                         ? texture_peak_bytes_
+                         : (mod_texture_peaks_.contains(std::string(mod_id))
+                                ? mod_texture_peaks_.at(std::string(mod_id))
+                                : 0ull);
     out.evictions = texture_evictions_;
     out.gc_runs = texture_gc_runs_;
+    out.rejections = mod_id.empty()
+                         ? texture_rejections_
+                         : (mod_texture_rejections_.contains(std::string(mod_id))
+                                ? mod_texture_rejections_.at(std::string(mod_id))
+                                : 0u);
     std::unordered_map<std::string, ModTextureMemoryStats> by_mod;
     for (const auto& [_, e] : tracked_textures_) {
         if (!mod_id.empty() && e.mod_id != mod_id) continue;
@@ -819,7 +915,15 @@ TextureMemorySummary CocosBridge::get_texture_memory_stats(std::string_view mod_
         if (e.active_refs > 0) ++ms.active_ref_textures;
     }
     out.per_mod.reserve(by_mod.size());
-    for (auto& [_, ms] : by_mod) out.per_mod.push_back(std::move(ms));
+    for (auto& [mid, ms] : by_mod) {
+        if (const auto pk = mod_texture_peaks_.find(mid); pk != mod_texture_peaks_.end()) {
+            ms.peak_bytes = pk->second;
+        }
+        if (const auto rj = mod_texture_rejections_.find(mid); rj != mod_texture_rejections_.end()) {
+            ms.rejections = rj->second;
+        }
+        out.per_mod.push_back(std::move(ms));
+    }
     std::sort(out.per_mod.begin(), out.per_mod.end(),
               [](const ModTextureMemoryStats& a, const ModTextureMemoryStats& b) {
                   if (a.estimated_bytes != b.estimated_bytes) return a.estimated_bytes > b.estimated_bytes;

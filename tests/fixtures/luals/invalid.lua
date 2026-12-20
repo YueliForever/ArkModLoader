@@ -63,3 +63,33 @@ local receipt = ark.play.get_launch_status(1)
 print(receipt.run_id) -- expect need-check-nil
 local recent = ark.results.get_last_run()
 print(recent.score) -- expect need-check-nil
+ark.game.frame_geometry(1) -- expect redundant-parameter
+ark.game.project_points("not_points") -- expect param-type-mismatch
+ark.game.unproject_points(123) -- expect param-type-mismatch
+ark.game.on_viewport_changed(42) -- expect param-type-mismatch
+ark.game.off_viewport_changed("bad_tok") -- expect param-type-mismatch
+ark.platform.capabilities(1) -- expect redundant-parameter
+ark.registry.resource_budget(1) -- expect redundant-parameter
+ark.fx.fade("node", 0, 255, 0.5) -- expect param-type-mismatch
+ark.fx.cancel("bad_id") -- expect param-type-mismatch
+ark.gfx.compile_shader(123, "src") -- expect param-type-mismatch
+ark.gfx.set_shader_float(false, "u_x", 1.0) -- expect param-type-mismatch
+local qv_bad = ark.gfx.get_sprite_quad_3d(1)
+print(qv_bad[1]) -- expect need-check-nil
+ark.input_pipeline.set_autoplay("yes") -- expect param-type-mismatch
+ark.input_pipeline.on_touch_move(99) -- expect param-type-mismatch
+ark.input_pipeline.set_game_input_blocked(true, "bad_opts") -- expect param-type-mismatch
+ark.ui.set_z("node", 5) -- expect param-type-mismatch
+ark.ui.show_toast(123) -- expect param-type-mismatch
+local hit_bad = ark.ui.hit_test_node(10, 20)
+print(hit_bad.handle) -- expect need-check-nil
+ark.ui.tree.find_path(1, 999) -- expect param-type-mismatch
+local insp_bad = ark.ui.tree.inspect(1)
+print(insp_bad.rtti) -- expect need-check-nil
+ark.ui.csb.on_load("*.csb", 42) -- expect param-type-mismatch
+ark.settings.update_item("not_a_spec") -- expect param-type-mismatch
+ark.i18n.set_locale(123) -- expect param-type-mismatch
+ark.theme.register("demo", "not_a_spec") -- expect param-type-mismatch
+ark.webview.open("not_opts") -- expect param-type-mismatch
+ark.webview.open({ mode = "invalid_mode" }) -- expect assign-type-mismatch
+ark.webview.status(1) -- expect redundant-parameter

@@ -31,6 +31,32 @@
 ---@class ArkDispatchOptions
 ---@field signature_hash? integer
 
+---@class ArkBudgetCounter
+---@field current integer
+---@field peak integer
+---@field limit integer
+---@field rejections integer
+
+---@class ArkInstanceResourceBudget
+---@field mod_id string
+---@field instance_id integer
+---@field posture "active"|"throttled"|"paused"
+---@field strikes integer
+---@field throttle_divisor integer
+---@field last_reject string
+---@field buckets table<string, ArkBudgetCounter>
+
+---@class ArkGlobalResourceBudget
+---@field total_throttled_events integer
+---@field total_paused_events integer
+---@field native_heap_unbounded_caveat boolean
+---@field native_heap_boundary string
+---@field buckets table<string, ArkBudgetCounter>
+
+---@class ArkResourceBudgetSnapshot
+---@field instance ArkInstanceResourceBudget
+---@field global ArkGlobalResourceBudget
+
 ---@class ArkVfsRewriteOptions
 ---@field priority? integer
 ---@field match_mode? 'exact'|'prefix'|'glob'
@@ -615,6 +641,68 @@
 ---@field active_plan_id integer
 ---@field active_plan_state ArkPlaybackPlanState
 
+---Safe-area insets in Cocos2d-x design units matching the frame snapshot.
+---@class ArkFrameGeometrySafeArea
+---@field top number
+---@field bottom number
+---@field left number
+---@field right number
+
+---Per-frame read-only unified geometry snapshot shared by layout, hit-test, drag, overlay draw, gameplay, input pipeline, and WebView (experimental, ADR-003).
+---@class ArkFrameGeometrySnapshot
+---@field frame_id integer
+---@field run_id integer
+---@field scene_generation integer
+---@field viewport_generation integer
+---@field geometry_revision integer
+---@field timing_group_transform_version integer
+---@field surface_width number
+---@field surface_height number
+---@field viewport_x number
+---@field viewport_y number
+---@field viewport_width number
+---@field viewport_height number
+---@field design_width number
+---@field design_height number
+---@field visible_origin_x number
+---@field visible_origin_y number
+---@field visible_width number
+---@field visible_height number
+---@field pixel_ratio number
+---@field scale_x number
+---@field scale_y number
+---@field safe_area ArkFrameGeometrySafeArea
+---@field mirrored boolean
+---@field custom_mirror boolean
+---@field flipped_sky_plane boolean
+---@field camera_valid boolean
+---@field inv_vp_valid boolean
+---@field cam_z number
+---@field z_reference number
+---@field cam_scale number
+---@field track_camera_mask integer
+---@field matrix_convention string
+---@field design_coord_origin string
+---@field surface_coord_origin string
+---@field view_proj number[]
+---@field inv_view_proj number[]
+
+---Projected design-space screen coordinate from world 3D space.
+---@class ArkProjectedPoint
+---@field x number
+---@field y number
+---@field ndc_z number
+---@field clip_w number
+---@field visible boolean
+
+---Unprojected 3D world ray from design-space screen coordinate.
+---@class ArkWorldRay
+---@field origin ArkTrackVec3
+---@field direction ArkTrackVec3
+
+---Main/GL callback invoked when viewport size, pixel ratio, orientation, or safe-area insets change.
+---@alias ArkViewportChangedCallback fun(snapshot: ArkFrameGeometrySnapshot, prev_viewport_generation: integer)
+
 ---Empty table when unavailable. Revision describes the list, independent of asset and parsed chart epochs.
 ---@class ArkLiveCatalog
 ---@field hooks_installed? boolean
@@ -963,6 +1051,75 @@
 ---@field delete_assets? boolean
 ---@field confined_root? string
 
+---Read-only advanced gameplay input hook and override counts.
+---@class ArkInputPipelineStatus
+---@field installed boolean
+---@field touch_move_hooked boolean
+---@field continuous_hooked boolean
+---@field arctap_hit_hooked boolean
+---@field autoplay_active boolean
+---@field replay_playback_active boolean
+---@field timing_override_active boolean
+---@field gesture_rule_count integer
+---@field dynamic_area_count integer
+---@field touch_move_hook_count integer
+---@field continuous_hook_count integer
+
+---Live projected touch contact in screen, sky, and ground spaces.
+---@class ArkActiveFinger
+---@field touch_id integer
+---@field screen_x number
+---@field screen_y number
+---@field has_sky boolean
+---@field sky_x? number
+---@field sky_y? number
+---@field has_ground boolean
+---@field ground_x? number
+---@field ground_z? number
+
+---@class ArkGestureRuleSpec
+---@field timing_ms? integer
+---@field early_ms? integer
+---@field late_ms? integer
+---@field min_x? number
+---@field max_x? number
+---@field min_y? number
+---@field max_y? number
+---@field dir_x? number
+---@field dir_y? number
+---@field max_angle_deg? number
+---@field min_displacement? number
+---@field note_handle? integer
+---@field judge_type? integer
+
+---@alias ArkGestureTriggerCallback fun(touch_id: integer, clock_ms: integer, delta_ms: integer)
+
+---@class ArkDynamicAreaBounds
+---@field active? boolean
+---@field plane? "xy"|"xz"
+---@field min_x number
+---@field max_x number
+---@field min_v number
+---@field max_v number
+
+---@alias ArkDynamicAreaEvaluator fun(clock_ms: integer): ArkDynamicAreaBounds?
+
+---@alias ArkTouchMoveCallback fun(clock_ms: integer, fingers: ArkActiveFinger[])
+
+---@alias ArkContinuousTickCallback fun(clock_ms: integer)
+
+---@class ArkTimingWindowOverride
+---@field max_pure_ms? integer
+---@field pure_ms? integer
+---@field far_ms? integer
+---@field lost_ms? integer
+
+---@class ArkGameInputBlockOptions
+---@field block_touch? boolean
+---@field block_back_key? boolean
+---@field block_keyboard? boolean
+---@field allow_ui_overlays? boolean
+
 ---Design coordinates and deltas. Only false explicitly declines.
 ---@alias ArkDragCallback fun(phase: integer, x: number, y: number, dx: number, dy: number): boolean?
 
@@ -1011,6 +1168,263 @@
 ---@field enabled? boolean
 ---@field extra_tabs? integer
 
+---@class ArkColorRgb
+---@field r? integer
+---@field g? integer
+---@field b? integer
+
+---Keyboard/back-key event dispatched to global key listeners.
+---@class ArkPlatformKeyEvent
+---@field key_code integer
+---@field key_name string
+---@field action string
+---@field ctrl boolean
+---@field shift boolean
+---@field alt boolean
+
+---@class ArkKeyEventOptions
+---@field priority? integer
+---@field scene_filter? string|string[]
+---@field scenes? string|string[]
+
+---@class ArkToastOptions
+---@field duration? number
+---@field position? "top"|"bottom"
+---@field parent? ArkNode
+
+---@class ArkPersistentOverlayOptions
+---@field z_order? integer
+---@field visible? boolean
+---@field scenes? string|string[]
+
+---@class ArkModTextureStats
+---@field mod_id string
+---@field estimated_bytes integer
+---@field peak_bytes integer
+---@field texture_count integer
+---@field atlas_count integer
+---@field active_ref_textures integer
+---@field rejections integer
+
+---@class ArkTextureMemoryStats
+---@field total_bytes integer
+---@field peak_bytes integer
+---@field budget_bytes integer
+---@field texture_count integer
+---@field atlas_count integer
+---@field active_ref_textures integer
+---@field evictions integer
+---@field gc_runs integer
+---@field rejections integer
+---@field per_mod ArkModTextureStats[]
+
+---@class ArkSliderSpec
+---@field x? number
+---@field y? number
+---@field width? number
+---@field height? number
+---@field min? number
+---@field max? number
+---@field value? number
+---@field step? number
+---@field z_order? integer
+---@field track_color? integer[]
+---@field fill_color? integer[]
+---@field thumb_color? integer[]
+---@field modal_only? boolean
+
+---@class ArkNodeIdEntry
+---@field handle ArkNode
+---@field node_id string
+---@field name string
+---@field rtti string
+
+---@class ArkNodeHitResult
+---@field handle ArkNode
+---@field node_id string
+---@field name string
+---@field rtti string
+---@field z_order integer
+---@field depth integer
+---@field cx number
+---@field cy number
+---@field width number
+---@field height number
+---@field visible boolean
+
+---@class ArkAxisLayoutOptions
+---@field axis? "row"|"column"|"horizontal"|"vertical"
+---@field direction? "row"|"column"|"horizontal"|"vertical"
+---@field align? "start"|"center"|"end"|"even"|"between"
+---@field main_align? "start"|"center"|"end"|"even"|"between"
+---@field cross_align? "start"|"center"|"end"|"even"|"between"
+---@field gap? number
+---@field padding? number
+---@field padding_left? number
+---@field padding_right? number
+---@field padding_top? number
+---@field padding_bottom? number
+---@field auto_scale? boolean
+---@field auto_grow? boolean
+---@field wrap? boolean
+---@field reverse? boolean
+---@field ignore_invisible? boolean
+---@field respect_safe_area? boolean
+---@field max_extent? number
+---@field default_child_w? number
+---@field default_child_h? number
+
+---@class ArkAnchorLayoutOptions
+---@field anchor? string
+---@field default_anchor? string
+---@field margin? number
+---@field margin_top? number
+---@field margin_bottom? number
+---@field margin_left? number
+---@field margin_right? number
+---@field respect_safe_area? boolean
+---@field ignore_invisible? boolean
+
+---@class ArkUiTreeStatus
+---@field bound boolean
+---@field csb_hook_installed boolean
+---@field factories_ready boolean
+---@field indexed_rtti_vtables integer
+---@field active_csb_patches integer
+---@field total_csb_loads integer
+
+---@class ArkUiNodeInspect
+---@field handle ArkNode
+---@field rtti string
+---@field name string
+---@field node_id string
+---@field tag integer
+---@field local_z integer
+---@field child_count integer
+---@field x number
+---@field y number
+---@field z number
+---@field scale_x number
+---@field scale_y number
+---@field scale_z number
+---@field rotation number
+---@field skew_x number
+---@field skew_y number
+---@field anchor_x number
+---@field anchor_y number
+---@field width number
+---@field height number
+---@field opacity integer
+---@field r integer
+---@field g integer
+---@field b integer
+---@field visible boolean
+---@field is_widget boolean
+---@field is_layout boolean
+---@field touch_enabled boolean
+---@field text? string
+
+---@class ArkUiTreeDumpEntry
+---@field handle ArkNode
+---@field depth integer
+---@field path string
+---@field name string
+---@field node_id string
+---@field rtti string
+---@field tag integer
+---@field visible boolean
+---@field x number
+---@field y number
+---@field width number
+---@field height number
+
+---@class ArkUiTreeQuery
+---@field name? string
+---@field name_contains? string
+---@field rtti? string
+---@field rtti_contains? string
+---@field tag? integer
+---@field max_depth? integer
+---@field limit? integer
+
+---@class ArkCsbPatchOp
+---@field path string
+---@field visible? boolean
+---@field x? number
+---@field y? number
+---@field offset_x? number
+---@field offset_y? number
+---@field scale_x? number
+---@field scale_y? number
+---@field rotation? number
+---@field skew_x? number
+---@field skew_y? number
+---@field anchor_x? number
+---@field anchor_y? number
+---@field width? number
+---@field height? number
+---@field opacity? integer
+---@field color? ArkColorRgb|integer[]
+---@field z_order? integer
+---@field tag? integer
+---@field rename? string
+---@field text? string
+---@field texture? string
+---@field widget_enabled? boolean
+---@field touch_enabled? boolean
+---@field clipping? boolean
+---@field remove? boolean
+
+---@class ArkSettingItemUpdate
+---@field id string
+---@field category? string
+---@field title? string
+---@field description? string
+---@field text? string
+---@field hint? string
+---@field submenu_id? string
+---@field target_submenu_id? string
+---@field options? string[]
+---@field button_label? string
+---@field on_action? fun()
+
+---Read-only shader, screen FX, video, and presentation capability status.
+---@class ArkGfxStatus
+---@field bound boolean
+---@field shader_ready boolean
+---@field screen_fx_ready boolean
+---@field video_ready boolean
+---@field presentation_ready boolean
+---@field compiled_shader_count integer
+---@field render_pass_count integer
+
+---Single vertex of a Cocos2d-x Sprite 3D quad (position, RGBA8 color, UV).
+---@class ArkQuadVertex3D
+---@field x number
+---@field y number
+---@field z number
+---@field r integer
+---@field g integer
+---@field b integer
+---@field a integer
+---@field u number
+---@field v number
+
+---Partial vertex patch applied over an existing Sprite quad vertex.
+---@class ArkQuadVertex3DInput
+---@field x? number
+---@field y? number
+---@field z? number
+---@field r? integer
+---@field g? integer
+---@field b? integer
+---@field a? integer
+---@field u? number
+---@field v? number
+
+---Either a sprite/node handle or the literal string "screen" for the active post-process pass.
+---@alias ArkShaderTarget ArkNode|"screen"
+
 ---Main/GL completion for this instance. A request ID alone does not indicate user confirmation.
 ---@alias ArkDialogCallback fun(accepted: boolean, text: string, request_id: integer)
 
@@ -1038,7 +1452,155 @@
 
 ---@alias ArkStoreCommitCallback fun(record: ArkAssetStoreRecord?, err: string?, request_id: integer)
 
+---Explicit per-platform capability support matrix across the four PlatformBridgeService domains (experimental, ADR-003).
+---@class ArkPlatformCapabilities
+---@field platform string
+---@field supported_mask integer
+---@field file_storage_mask integer
+---@field system_ui_mask integer
+---@field lifecycle_input_mask integer
+---@field background_task_mask integer
+---@field file_picker boolean
+---@field directory_picker boolean
+---@field file_export boolean
+---@field asset_store boolean
+---@field secure_zip boolean
+---@field zlib_deflate boolean
+---@field alert_dialog boolean
+---@field confirm_dialog boolean
+---@field text_input_dialog boolean
+---@field form_dialog boolean
+---@field toast boolean
+---@field clipboard boolean
+---@field share_file boolean
+---@field open_url boolean
+---@field safe_area boolean
+---@field window_input_block boolean
+---@field key_forwarding boolean
+---@field host_app_info boolean
+---@field diagnostics boolean
+---@field image_process boolean
+---@field placeholder_cover boolean
+---@field package_updater boolean
+
 ---@alias ArkImportCountCallback fun(file_count: integer?, err: string?, request_id: integer)
+
+---@alias ArkWebViewMode "modal"|"fullscreen"|"panel"|"scene"|"hybrid_scene"|"hybrid"
+
+---JSON-serializable Lua scalar, array, or object value exchanged across the WebView bridge.
+---@alias ArkWebViewJsonValue boolean|number|string|table<string, unknown>|unknown[]
+
+---@class ArkWebViewStatus
+---@field backend_available boolean
+---@field in_gameplay boolean
+---@field safe_mode boolean
+---@field active_count integer
+---@field max_concurrent integer
+
+---@alias ArkWebViewReplyFn fun(ok: boolean, payload?: ArkWebViewJsonValue): boolean
+
+---@alias ArkWebViewMessageCallback fun(event_name: string, payload: ArkWebViewJsonValue?, handle: integer)
+
+---@alias ArkWebViewInvokeCallback fun(method: string, payload: ArkWebViewJsonValue?, reply: ArkWebViewReplyFn, handle: integer, req_id: integer): ArkWebViewJsonValue?, string?
+
+---@alias ArkWebViewCloseCallback fun(reason: string, handle: integer)
+
+---@alias ArkWebViewReadyCallback fun(handle: integer)
+
+---@class ArkWebViewOpenOptions
+---@field entry? string
+---@field entry_path? string
+---@field html? string
+---@field inline_html? string
+---@field title? string
+---@field scene_id? string
+---@field mode? ArkWebViewMode
+---@field hybrid? boolean
+---@field width_ratio? number
+---@field height_ratio? number
+---@field transparent? boolean
+---@field backdrop_dismiss? boolean
+---@field close_on_back? boolean
+---@field close_on_gameplay? boolean
+---@field gameplay_exit_grace_ms? integer
+---@field allow_vfs_assets? boolean
+---@field push? boolean
+---@field persist_across_scenes? boolean
+---@field allowed_events? string[]
+---@field allowed_methods? string[]
+---@field initial_data? ArkWebViewJsonValue
+---@field on_message? ArkWebViewMessageCallback
+---@field on_invoke? ArkWebViewInvokeCallback
+---@field on_close? ArkWebViewCloseCallback
+---@field on_ready? ArkWebViewReadyCallback
+
+---@class ArkWebViewSettingsOptions
+---@field category? string
+---@field theme? string
+---@field on_close? fun()
+
+---Read-only localization, active theme, and font override diagnostics.
+---@class ArkI18nStatus
+---@field mo_hooked boolean
+---@field bin_loc_hooked boolean
+---@field locale string
+---@field translation_entries integer
+---@field registered_themes integer
+---@field active_theme string
+---@field scoped_theme string
+---@field font_overrides integer
+---@field lookup_hits integer
+
+---@class ArkThemeRewriteRule
+---@field pattern string
+---@field target string
+---@field priority? integer
+---@field match_mode? "glob"|"exact"|"prefix"
+---@field exclude? string|string[]
+---@field excludes? string|string[]
+---@field scenes? string|string[]
+
+---@class ArkThemeSpec
+---@field name? string
+---@field author? string
+---@field menu_bgm? string
+---@field song_select_bgm? string
+---@field priority? integer
+---@field assets? table<string, string>
+---@field sfx? table<string, string>
+---@field i18n? table<string, string>
+---@field rewrite_rules? ArkThemeRewriteRule[]
+
+---@class ArkThemeSummary
+---@field id string
+---@field name string
+---@field author string
+---@field priority integer
+---@field asset_count integer
+
+---@class ArkThemeRestoreOptions
+---@field clear_base? boolean
+---@field clear_scoped? boolean
+---@field purge_textures? boolean
+---@field scope? string|string[]
+---@field scopes? string|string[]
+---@field verify_paths? string|string[]
+
+---@class ArkThemeSyncedAsset
+---@field path string
+---@field overridden boolean
+---@field owner_mod_id string
+---@field source string
+
+---@class ArkThemeRestoreReport
+---@field restored boolean
+---@field had_base_theme boolean
+---@field had_scoped_theme boolean
+---@field path_cache_purged boolean
+---@field texture_cache_purged boolean
+---@field cleared_vfs_entries integer
+---@field vfs_mount_generation integer
+---@field synced_assets ArkThemeSyncedAsset[]
 
 ---Primary scene snapshot or a live custom proxy. A retired proxy loses its root. No launch confirmation.
 ---@class ArkActiveScene
@@ -2428,59 +2990,94 @@ function ark.events.on_frame(callback, options) end
 ark.fx = {}
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.fx.fade(...) end
+---@param node ArkNode
+---@param from_alpha integer
+---@param to_alpha integer
+---@param duration_sec number
+---@param ease? string
+---@param delay_sec? number
+---@return integer
+function ark.fx.fade(node, from_alpha, to_alpha, duration_sec, ease, delay_sec) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.fx.move(...) end
+---@param node ArkNode
+---@param to_x number
+---@param to_y number
+---@param duration_sec number
+---@param ease? string
+---@param delay_sec? number
+---@return integer
+function ark.fx.move(node, to_x, to_y, duration_sec, ease, delay_sec) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.fx.scale(...) end
+---@param node ArkNode
+---@param to_sx number
+---@param to_sy number
+---@param duration_sec number
+---@param ease? string
+---@param delay_sec? number
+---@return integer
+function ark.fx.scale(node, to_sx, to_sy, duration_sec, ease, delay_sec) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.fx.rotate(...) end
+---@param node ArkNode
+---@param from_deg number
+---@param to_deg number
+---@param duration_sec number
+---@param ease? string
+---@param delay_sec? number
+---@return integer
+function ark.fx.rotate(node, from_deg, to_deg, duration_sec, ease, delay_sec) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.fx.shake(...) end
+---@param node ArkNode
+---@param intensity_px number
+---@param duration_sec number
+---@return integer
+function ark.fx.shake(node, intensity_px, duration_sec) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.fx.flash(...) end
+---@param node ArkNode
+---@param peak_opacity integer
+---@param duration_sec number
+---@return integer
+function ark.fx.flash(node, peak_opacity, duration_sec) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.fx.pulse(...) end
+---@param node ArkNode
+---@param min_scale number
+---@param max_scale number
+---@param half_period_sec number
+---@return integer
+function ark.fx.pulse(node, min_scale, max_scale, half_period_sec) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.fx.bar_to(...) end
+---@param bar ArkNode
+---@param to_progress number
+---@param duration_sec number
+---@param ease? string
+---@return integer
+function ark.fx.bar_to(bar, to_progress, duration_sec, ease) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.fx.shader_float(...) end
+---@param node ArkNode
+---@param uniform string
+---@param from_val number
+---@param to_val number
+---@param duration_sec number
+---@param ease? string
+---@return integer
+function ark.fx.shader_float(node, uniform, from_val, to_val, duration_sec, ease) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.fx.cancel(...) end
+---@param tween_id integer
+---@return boolean
+function ark.fx.cancel(tween_id) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.fx.cancel_node(...) end
+---@param node ArkNode
+---@return integer
+function ark.fx.cancel_node(node) end
 
 ---Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks (since 0.1)
 ---@class ark.game
@@ -2965,114 +3562,184 @@ function ark.game.request_restart(start_ms, opts) end
 ---@return ArkTimelineStatus
 function ark.game.get_timeline_status() end
 
+---Read-only per-frame unified geometry snapshot shared by layout, hit-test, drag, overlay draw, gameplay, and WebView (experimental, ADR-003)
+---[stability=experimental, tier=standard, thread=main_gl, since=1.1]
+---@return ArkFrameGeometrySnapshot
+function ark.game.frame_geometry() end
+
+---Batch-project 3D world points to design-space screen coordinates using the current frame geometry snapshot (experimental, ADR-003)
+---[stability=experimental, tier=standard, thread=main_gl, since=1.1]
+---@param points ArkTrackVec3[]
+---@param expected_scene_generation? integer
+---@return ArkProjectedPoint[]?
+---@return string?
+function ark.game.project_points(points, expected_scene_generation) end
+
+---Batch-unproject design-space screen points to 3D world rays using the cached inverse view-projection matrix (experimental, ADR-003)
+---[stability=experimental, tier=standard, thread=main_gl, since=1.1]
+---@param points ArkPoint[]
+---@param expected_scene_generation? integer
+---@return ArkWorldRay[]?
+---@return string?
+function ark.game.unproject_points(points, expected_scene_generation) end
+
+---Subscribe to viewport, rotation, pixel-ratio, or safe-area changes; auto-released on mod unload (experimental, ADR-003)
+---[stability=experimental, tier=standard, thread=main_gl, since=1.1]
+---@param cb ArkViewportChangedCallback
+---@return integer
+function ark.game.on_viewport_changed(cb) end
+
+---Unsubscribe a viewport-changed listener by token (experimental, ADR-003)
+---[stability=experimental, tier=standard, thread=main_gl, since=1.1]
+---@param token integer
+---@return boolean
+function ark.game.off_viewport_changed(token) end
+
 ---Dynamic GLSL shaders, screen FX, 3D quads, video, and presentation masks (since 0.5)
 ---@class ark.gfx
 ark.gfx = {}
 
+---Return true when the graphics/media subsystem is bound and ready.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.5, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.gfx.is_ready(...) end
+---@return boolean
+function ark.gfx.is_ready() end
 
+---Query shader, screen FX, video, presentation readiness, and active shader/pass counts.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.5, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.gfx.status(...) end
+---@return ArkGfxStatus
+function ark.gfx.status() end
 
+---Compile and cache a fragment GLSL shader under key.
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.5, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.gfx.compile_shader(...) end
+---@param key string
+---@param fragment_source string
+---@return boolean
+function ark.gfx.compile_shader(key, fragment_source) end
 
+---Load and compile a fragment GLSL shader from VFS under key.
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.5, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.gfx.compile_shader_file(...) end
+---@param key string
+---@param vfs_path string
+---@return boolean
+function ark.gfx.compile_shader_file(key, vfs_path) end
 
+---Attach a compiled shader program to a managed UI/sprite node handle.
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.5, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.gfx.apply_node_shader(...) end
+---@param node ArkNode
+---@param key string
+---@return boolean
+function ark.gfx.apply_node_shader(node, key) end
 
+---Activate a compiled full-screen post-processing shader pass.
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.5, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.gfx.apply_screen_shader(...) end
+---@param key string
+---@return boolean
+function ark.gfx.apply_screen_shader(key) end
 
+---Remove any active full-screen post-processing shader pass.
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.5, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.gfx.clear_screen_shader(...) end
+---@return boolean
+function ark.gfx.clear_screen_shader() end
 
+---Set a float GLSL uniform on a node handle or the active screen pass.
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.5, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.gfx.set_shader_float(...) end
+---@param target ArkShaderTarget
+---@param uniform string
+---@param value number
+---@return boolean
+function ark.gfx.set_shader_float(target, uniform, value) end
 
+---Set a vec2 GLSL uniform on a node handle or the active screen pass.
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.5, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.gfx.set_shader_vec2(...) end
+---@param target ArkShaderTarget
+---@param uniform string
+---@param x number
+---@param y number
+---@return boolean
+function ark.gfx.set_shader_vec2(target, uniform, x, y) end
 
+---Set a vec4 GLSL uniform on a node handle or the active screen pass.
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.5, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.gfx.set_shader_vec4(...) end
+---@param target ArkShaderTarget
+---@param uniform string
+---@param x number
+---@param y number
+---@param z number
+---@param w number
+---@return boolean
+function ark.gfx.set_shader_vec4(target, uniform, x, y, z, w) end
 
+---Bind a VFS texture path to a sampler2D uniform on a node handle or the active screen pass.
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.5, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.gfx.set_shader_texture(...) end
+---@param target ArkShaderTarget
+---@param uniform string
+---@param vfs_path string
+---@return boolean
+function ark.gfx.set_shader_texture(target, uniform, vfs_path) end
 
+---Update the four 3D quad vertices (1..4) of a Cocos Sprite node.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.5, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.gfx.set_sprite_quad_3d(...) end
+---@param sprite ArkNode
+---@param verts ArkQuadVertex3DInput[]
+---@return boolean
+function ark.gfx.set_sprite_quad_3d(sprite, verts) end
 
+---Read the four 3D quad vertices of a Cocos Sprite node, or nil if unavailable.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.5, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.gfx.get_sprite_quad_3d(...) end
+---@param sprite ArkNode
+---@return ArkQuadVertex3D[]?
+function ark.gfx.get_sprite_quad_3d(sprite) end
 
+---Start background video playback, or attach a video node under parent when parent is provided (returns ArkNode handle).
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.5, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.gfx.play_video(...) end
+---@overload fun(resource_id: string, offset_ms: integer|nil, parent: ArkNode, z_order?: integer): ArkNode
+---@param resource_id string
+---@param offset_ms? integer
+---@return boolean
+function ark.gfx.play_video(resource_id, offset_ms) end
 
+---Toggle gameplay HUD visibility.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.5, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.gfx.set_hud_visible(...) end
+---@param visible boolean
+---@return boolean
+function ark.gfx.set_hud_visible(visible) end
 
+---Toggle gameplay recall gauge visibility.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.5, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.gfx.set_health_visible(...) end
+---@param visible boolean
+---@return boolean
+function ark.gfx.set_health_visible(visible) end
 
+---Toggle gameplay track visibility.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.5, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.gfx.set_track_visible(...) end
+---@param visible boolean
+---@return boolean
+function ark.gfx.set_track_visible(visible) end
 
+---Toggle native gameplay track display state.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.5, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.gfx.set_track_display(...) end
+---@param visible boolean
+---@return boolean
+function ark.gfx.set_track_display(visible) end
 
+---Toggle gameplay song jacket visibility.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.5, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.gfx.set_jacket_visible(...) end
+---@param visible boolean
+---@return boolean
+function ark.gfx.set_jacket_visible(visible) end
 
+---Mask or unmask song title/artist display during gameplay presentation.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.5, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.gfx.mask_song_info(...) end
+---@param masked boolean
+---@return boolean
+function ark.gfx.mask_song_info(masked) end
 
+---Set cascading opacity (0..255) for a managed UI subtree.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.5, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.gfx.set_ui_group_opacity(...) end
+---@param node ArkNode
+---@param opacity integer
+---@return boolean
+function ark.gfx.set_ui_group_opacity(node, opacity) end
 
 ---Offline play history, best scores, and clear lamps (since 0.2)
 ---@class ark.history
@@ -3194,129 +3861,161 @@ function ark.hooks.invoke_replacement(...) end
 ---@class ark.i18n
 ark.i18n = {}
 
+---Return true when the localization/theme service is available.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.i18n.is_ready(...) end
+---@return boolean
+function ark.i18n.is_ready() end
 
+---Return active locale, hook state, theme status, font override count, and lookup hits.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.i18n.status(...) end
+---@return ArkI18nStatus
+function ark.i18n.status() end
 
+---Set the active locale code (e.g. "zh-Hans", "en", "ja", or "*").
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.i18n.set_locale(...) end
+---@param locale string
+---@return nil
+function ark.i18n.set_locale(locale) end
 
+---Return the active locale code (defaults to "*").
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.i18n.get_locale(...) end
+---@return string
+function ark.i18n.get_locale() end
 
+---Register or update a single translation override owned by this mod.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.i18n.set(...) end
+---Defaults locale="*", priority=0.
+---@param key string
+---@param value string
+---@param locale? string
+---@param priority? integer
+---@return boolean
+function ark.i18n.set(key, value, locale, priority) end
 
+---Bulk-load string key-value translation overrides; returns number of entries applied.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.i18n.load_table(...) end
+---@param entries table<string, string>
+---@param locale? string
+---@param priority? integer
+---@return integer
+function ark.i18n.load_table(entries, locale, priority) end
 
+---Load a gettext .mo binary catalog from VFS; returns number of entries loaded.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.i18n.load_mo(...) end
+---Defaults locale="*", priority=0.
+---@param vfs_path string
+---@param locale? string
+---@param priority? integer
+---@return integer
+function ark.i18n.load_mo(vfs_path, locale, priority) end
 
+---Remove a translation override previously registered by this mod.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.i18n.remove(...) end
+---Defaults locale="".
+---@param key string
+---@param locale? string
+---@return boolean
+function ark.i18n.remove(key, locale) end
 
+---Clear all translation overrides owned by this mod and return the count removed.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.i18n.clear(...) end
+---@return integer
+function ark.i18n.clear() end
 
+---Resolve a localized string for key, returning fallback (or nil) when absent.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.i18n.lookup(...) end
+---@param key string
+---@param fallback? string
+---@return string?
+function ark.i18n.lookup(key, fallback) end
 
+---Return recently looked-up localization keys for diagnostics.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.i18n.recent_keys(...) end
+---@return string[]
+function ark.i18n.recent_keys() end
 
 ---Multi-touch gesture recognizers and dynamic hitboxes (since 0.5)
 ---@class ark.input_pipeline
 ark.input_pipeline = {}
 
+---Return true when the advanced gameplay input pipeline hooks are installed.
 ---[stability=stable, tier=offline, thread=main_gl, since=0.5, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.input_pipeline.is_ready(...) end
+---@return boolean
+function ark.input_pipeline.is_ready() end
 
+---Query installed input hook flags, active modes, and registered callback counts.
 ---[stability=stable, tier=offline, thread=main_gl, since=0.5, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.input_pipeline.status(...) end
+---@return ArkInputPipelineStatus
+function ark.input_pipeline.status() end
 
+---Register a directional gesture recognizer rule; returns non-zero handle or 0 on failure.
 ---[stability=experimental, tier=offline, thread=main_gl, since=0.5, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.input_pipeline.register_gesture_rule(...) end
+---@param spec ArkGestureRuleSpec
+---@param on_trigger? ArkGestureTriggerCallback
+---@return integer
+function ark.input_pipeline.register_gesture_rule(spec, on_trigger) end
 
+---Bind a dynamic hitbox evaluator to a live note handle; returns non-zero handle or 0.
 ---[stability=experimental, tier=offline, thread=main_gl, since=0.5, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.input_pipeline.register_dynamic_area(...) end
+---@param note_handle integer
+---@param evaluator ArkDynamicAreaEvaluator
+---@return integer
+function ark.input_pipeline.register_dynamic_area(note_handle, evaluator) end
 
+---Override the horizontal hit span of a live ArcTap note in offline sandbox mode.
 ---[stability=experimental, tier=offline, thread=main_gl, since=0.5, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.input_pipeline.set_arctap_horizontal_span(...) end
+---@param note_handle integer
+---@param center_x number
+---@param half_width_px number
+---@return boolean
+function ark.input_pipeline.set_arctap_horizontal_span(note_handle, center_x, half_width_px) end
 
+---Subscribe to active finger samples on touch move updates; returns non-zero token.
 ---[stability=experimental, tier=offline, thread=main_gl, since=0.5, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.input_pipeline.on_touch_move(...) end
+---@param callback ArkTouchMoveCallback
+---@return integer
+function ark.input_pipeline.on_touch_move(callback) end
 
+---Return a snapshot of currently tracked active fingers in screen, sky, and ground coordinates.
 ---[stability=experimental, tier=offline, thread=main_gl, since=0.5, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.input_pipeline.get_active_fingers(...) end
+---@return ArkActiveFinger[]
+function ark.input_pipeline.get_active_fingers() end
 
+---Subscribe to continuous per-tick gameplay input updates; returns non-zero token.
 ---[stability=experimental, tier=offline, thread=main_gl, since=0.5, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.input_pipeline.on_continuous_tick(...) end
+---@param callback ArkContinuousTickCallback
+---@return integer
+function ark.input_pipeline.on_continuous_tick(callback) end
 
+---Enable or disable offline sandbox autoplay with optional timing offset in milliseconds.
 ---[stability=stable, tier=offline, thread=main_gl, since=0.5, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.input_pipeline.set_autoplay(...) end
+---Defaults target_delta_ms=0.
+---@param enabled boolean
+---@param target_delta_ms? integer
+---@return boolean
+function ark.input_pipeline.set_autoplay(enabled, target_delta_ms) end
 
+---Override judgement timing windows (max_pure_ms, pure_ms, far_ms, lost_ms) in offline mode.
 ---[stability=stable, tier=offline, thread=main_gl, since=0.5, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.input_pipeline.set_timing_windows(...) end
+---@param windows ArkTimingWindowOverride
+---@return boolean
+function ark.input_pipeline.set_timing_windows(windows) end
 
+---Clear this mod's judgement timing window override.
 ---[stability=stable, tier=offline, thread=main_gl, since=0.5, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.input_pipeline.clear_timing_windows(...) end
+---@return boolean
+function ark.input_pipeline.clear_timing_windows() end
 
+---Unregister a gesture rule, dynamic area, touch-move, or continuous-tick handle owned by this mod.
 ---[stability=stable, tier=offline, thread=main_gl, since=0.5, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.input_pipeline.unregister(...) end
+---@param handle integer
+---@return boolean
+function ark.input_pipeline.unregister(handle) end
 
 ---Block or unblock underlying game touch, back key, and keyboard input (scoped per mod_id)
 ---[stability=stable, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_HUD_OVERLAY]
 ---@param blocked boolean
----@param opts? table
+---@param opts? ArkGameInputBlockOptions
 ---@return boolean
 function ark.input_pipeline.set_game_input_blocked(blocked, opts) end
 
@@ -4659,6 +5358,11 @@ function ark.platform.unwatch_store(watch_id) end
 ---@return integer
 function ark.platform.poll_store_watches(watch_id) end
 
+---Query explicit per-feature platform capability support across file storage, system UI, lifecycle/focus, and background tasks (experimental, ADR-003)
+---[stability=experimental, tier=standard, thread=main_gl, since=1.6]
+---@return ArkPlatformCapabilities
+function ark.platform.capabilities() end
+
 ---Programmatic play launch, intro cutscene hooks, and result listeners (since 0.1)
 ---@class ark.play
 ark.play = {}
@@ -4834,6 +5538,11 @@ function ark.registry.host_profile() end
 ---@param stability? string
 ---@return table[]
 function ark.registry.api_metadata(namespace, stability) end
+
+---Read-only snapshot of tiered per-instance and global resource budgets, peak usage, rejections, throttling posture, and native heap boundary disclosure (ADR-003 experimental).
+---[stability=experimental, tier=standard, thread=any, since=2.3]
+---@return ArkResourceBudgetSnapshot
+function ark.registry.resource_budget() end
 
 ---Replay recording, playback, rewind, and ghost pace comparison (since 0.6)
 ---@class ark.replay
@@ -5227,10 +5936,12 @@ function ark.settings.add_submenu(id, category, title, description, target, call
 ---@return boolean
 function ark.settings.remove_item(id, owner) end
 
+---Update title, description, options, text, hint, or action callback of an existing mod setting item.
 ---[stability=stable, tier=standard, thread=main_gl, since=2.1]
----@param ... any
----@return any
-function ark.settings.update_item(...) end
+---@param spec ArkSettingItemUpdate
+---@param owner? string
+---@return boolean
+function ark.settings.update_item(spec, owner) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=2.1]
 ---@param category? string
@@ -5817,55 +6528,66 @@ function ark.story.get_hide_locked_progress_entries(...) end
 ---@class ark.theme
 ark.theme = {}
 
+---Register a scoped font file override for target_vfs_path.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.theme.register_font(...) end
+---Defaults priority=250.
+---@param target_vfs_path string
+---@param host_file_path string
+---@param priority? integer
+---@return boolean
+function ark.theme.register_font(target_vfs_path, host_file_path, priority) end
 
+---Register a named UI/audio/asset theme owned by this mod.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.theme.register(...) end
+---@param id string
+---@param spec ArkThemeSpec
+---@return boolean
+function ark.theme.register(id, spec) end
 
+---Unregister a theme previously registered by this mod.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.theme.unregister(...) end
+---@param id string
+---@return boolean
+function ark.theme.unregister(id) end
 
+---Activate a registered theme as the active base theme.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.theme.activate(...) end
+---@param id string
+---@return boolean
+function ark.theme.activate(id) end
 
+---Deactivate the currently active base theme.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.theme.deactivate(...) end
+---@return boolean
+function ark.theme.deactivate() end
 
+---Return the active base theme ID (empty string if none).
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.theme.get_active(...) end
+---@return string
+function ark.theme.get_active() end
 
+---List all registered themes.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.theme.list(...) end
+---@return ArkThemeSummary[]
+function ark.theme.list() end
 
+---Bind a scoped theme to a specific song_id.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.theme.bind_song(...) end
+---@param song_id string
+---@param theme_id string
+---@return boolean
+function ark.theme.bind_song(song_id, theme_id) end
 
+---Remove a song-scoped theme binding owned by this mod.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.theme.unbind_song(...) end
+---@param song_id string
+---@return boolean
+function ark.theme.unbind_song(song_id) end
 
 ---Restore base/scoped theme mounts and rewrite rules, purge VFS and TextureCache, clear optional caller VFS scopes, and report synchronized 4K/6K extra lane and judgement line asset states
 ---[stability=stable, tier=standard, thread=main_gl, since=1.3, cap=ARK_CAP_HUD_OVERLAY]
----@param opts? table|string
----@return table?
+---@param opts? ArkThemeRestoreOptions|string
+---@return ArkThemeRestoreReport?
 ---@return string?
 function ark.theme.restore(opts) end
 
@@ -5918,14 +6640,14 @@ function ark.ui.find_child_recursive(parent, name, max_depth) end
 function ark.ui.get_parent(node) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.get_customize_button(...) end
+---@param main_menu_root ArkNode
+---@return ArkNode
+function ark.ui.get_customize_button(main_menu_root) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.get_dialog_content_container(...) end
+---@param dialog_root ArkNode
+---@return ArkNode
+function ark.ui.get_dialog_content_container(dialog_root) end
 
 ---Design width and height, fallback 1280 and 720.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
@@ -5942,29 +6664,36 @@ function ark.ui.get_visible_size() end
 function ark.ui.get_visible_rect() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.play_sfx(...) end
+---Defaults sfx_id=13.
+---@param sfx_id? integer
+---@return boolean
+function ark.ui.play_sfx(sfx_id) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.get_content_size(...) end
+---@param node ArkNode
+---@return number?
+---@return number?
+function ark.ui.get_content_size(node) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.get_scale(...) end
+---@param node ArkNode
+---@return number?
+---@return number?
+function ark.ui.get_scale(node) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.get_anchor(...) end
+---@param node ArkNode
+---@return number?
+---@return number?
+function ark.ui.get_anchor(node) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.get_design_bounds(...) end
+---@param node ArkNode
+---@return number?
+---@return number?
+---@return number?
+---@return number?
+function ark.ui.get_design_bounds(node) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
 ---@param node ArkNode
@@ -5974,24 +6703,35 @@ function ark.ui.get_design_bounds(...) end
 function ark.ui.size_sprite(node, width, height) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.register_button(...) end
+---@param node ArkNode
+---@param modal_only boolean
+---@param on_click fun()
+---@param on_press? fun(pressed: boolean)
+---@return integer
+function ark.ui.register_button(node, modal_only, on_click, on_press) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.unregister_button(...) end
+---@param token integer
+---@return boolean
+function ark.ui.unregister_button(token) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.register_scroll_area(...) end
+---@param node ArkNode
+---@param modal_only boolean
+---@param on_scroll fun(dy: number)
+---@return integer
+function ark.ui.register_scroll_area(node, modal_only, on_scroll) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.register_scroll_rect(...) end
+---@param owner_node ArkNode
+---@param x number
+---@param y number
+---@param width number
+---@param height number
+---@param modal_only boolean
+---@param on_scroll fun(dy: number)
+---@return integer
+function ark.ui.register_scroll_rect(owner_node, x, y, width, height, modal_only, on_scroll) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
 ---@param node ArkNode
@@ -6022,9 +6762,11 @@ function ark.ui.unregister_drag_area(token) end
 function ark.ui.create_sprite(parent, path, z) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.load_csb(...) end
+---@param parent ArkNode
+---@param csb_path string
+---@param z? integer
+---@return ArkNode
+function ark.ui.load_csb(parent, csb_path, z) end
 
 ---Scale defaults to 1 and z to 10. Returns zero on failure.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
@@ -6049,14 +6791,17 @@ function ark.ui.set_text(node, text) end
 function ark.ui.set_font(node, font_path) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.set_sprite_texture(...) end
+---@param sprite ArkNode
+---@param texture_path string
+---@return boolean
+function ark.ui.set_sprite_texture(sprite, texture_path) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.create_dialog_panel(...) end
+---@param parent ArkNode
+---@param title string
+---@param z? integer
+---@return ArkNode
+function ark.ui.create_dialog_panel(parent, title, z) end
 
 ---Nil z selects 20. Zero on failure.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
@@ -6074,9 +6819,13 @@ function ark.ui.create_dialog_panel(...) end
 function ark.ui.create_button(parent, texture, label, x, y, width, height, z, callback, modal_only) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.create_native_button(...) end
+---@param parent ArkNode
+---@param normal_tex string
+---@param pressed_tex? string
+---@param z? integer
+---@param on_click? fun()
+---@return ArkNode
+function ark.ui.create_native_button(parent, normal_tex, pressed_tex, z, on_click) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
 ---@param id string
@@ -6089,19 +6838,26 @@ function ark.ui.push_modal(id, owner_or_options) end
 function ark.ui.pop_modal(id) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.create_bar(...) end
+---@param parent ArkNode
+---@param bg_texture string
+---@param fill_texture string
+---@param width number
+---@param height number
+---@param horizontal? boolean
+---@param z? integer
+---@return ArkNode
+function ark.ui.create_bar(parent, bg_texture, fill_texture, width, height, horizontal, z) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.set_bar_progress(...) end
+---@param bar ArkNode
+---@param progress number
+---@return boolean
+function ark.ui.set_bar_progress(bar, progress) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.get_bar_progress(...) end
+---@param bar ArkNode
+---@return number?
+function ark.ui.get_bar_progress(bar) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
 ---@param node ArkNode
@@ -6128,34 +6884,47 @@ function ark.ui.fields(node) end
 function ark.ui.set_pos(node, x, y) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.get_pos(...) end
+---@param node ArkNode
+---@return number?
+---@return number?
+function ark.ui.get_pos(node) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.set_scale(...) end
+---@param node ArkNode
+---@param sx number
+---@param sy? number
+---@return boolean
+function ark.ui.set_scale(node, sx, sy) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.set_rotation(...) end
+---@param node ArkNode
+---@param degrees number
+---@return boolean
+function ark.ui.set_rotation(node, degrees) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.set_position_3d(...) end
+---@param node ArkNode
+---@param x number
+---@param y number
+---@param z number
+---@return boolean
+function ark.ui.set_position_3d(node, x, y, z) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.set_rotation_3d(...) end
+---@param node ArkNode
+---@param x number
+---@param y number
+---@param z number
+---@return boolean
+function ark.ui.set_rotation_3d(node, x, y, z) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.set_scale_3d(...) end
+---@param node ArkNode
+---@param x number
+---@param y number
+---@param z number
+---@return boolean
+function ark.ui.set_scale_3d(node, x, y, z) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
 ---@param node ArkNode
@@ -6185,9 +6954,10 @@ function ark.ui.set_visible(node, visible) end
 function ark.ui.set_opacity(node, alpha) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.set_cascade_opacity(...) end
+---@param node ArkNode
+---@param enabled boolean
+---@return boolean
+function ark.ui.set_cascade_opacity(node, enabled) end
 
 ---RGB bytes in 0..255.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
@@ -6199,29 +6969,34 @@ function ark.ui.set_cascade_opacity(...) end
 function ark.ui.set_color(node, red, green, blue) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.set_z(...) end
+---@param node ArkNode
+---@param z_order integer
+---@return boolean
+function ark.ui.set_z(node, z_order) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.get_z(...) end
+---@param node ArkNode
+---@return integer?
+function ark.ui.get_z(node) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.set_camera_mask(...) end
+---@param node ArkNode
+---@param mask integer
+---@param apply_children? boolean
+---@return boolean
+function ark.ui.set_camera_mask(node, mask, apply_children) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.get_camera_mask(...) end
+---@param node ArkNode
+---@return integer?
+function ark.ui.get_camera_mask(node) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.set_shader_float(...) end
+---@param node ArkNode
+---@param uniform string
+---@param value number
+---@return boolean
+function ark.ui.set_shader_float(node, uniform, value) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
 ---@param parent ArkNode
@@ -6276,9 +7051,17 @@ function ark.ui.draw_rect(node, x1, y1, x2, y2, width, r, g, b, a) end
 function ark.ui.draw_line(node, x1, y1, x2, y2, width, r, g, b, a) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.draw_circle(...) end
+---@param node ArkNode
+---@param cx number
+---@param cy number
+---@param radius number
+---@param r integer
+---@param g integer
+---@param b integer
+---@param a? integer
+---@param segments? integer
+---@return boolean
+function ark.ui.draw_circle(node, cx, cy, radius, r, g, b, a, segments) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
 ---@param node ArkNode
@@ -6291,14 +7074,21 @@ function ark.ui.draw_circle(...) end
 function ark.ui.draw_poly(node, points, r, g, b, a) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.draw_poly_outline(...) end
+---@param node ArkNode
+---@param points ArkPoint[]|number[][]
+---@param thickness number
+---@param r integer
+---@param g integer
+---@param b integer
+---@param a? integer
+---@param closed? boolean
+---@return boolean
+function ark.ui.draw_poly_outline(node, points, thickness, r, g, b, a, closed) end
 
 ---Register a global back-key/keyboard listener (hardware volume and power keys always pass through)
 ---[stability=stable, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_HUD_OVERLAY]
----@param handler fun(ev: table): boolean?
----@param opts? table|integer
+---@param handler fun(ev: ArkPlatformKeyEvent): boolean?
+---@param opts? ArkKeyEventOptions|integer
 ---@return integer
 function ark.ui.on_key_event(handler, opts) end
 
@@ -6311,15 +7101,15 @@ function ark.ui.unregister_key_event(handle) end
 ---Show a non-blocking in-game overlay toast banner on the active scene
 ---[stability=stable, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_HUD_OVERLAY]
 ---@param message string
----@param duration_sec? number|table
+---@param duration_or_opts? number|ArkToastOptions
 ---@return boolean
-function ark.ui.show_toast(message, duration_sec) end
+function ark.ui.show_toast(message, duration_or_opts) end
 
 ---Create or update a cross-scene persistent overlay root retained across scene transitions
 ---[stability=stable, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_HUD_OVERLAY]
 ---@param overlay_id string
----@param opts? table
----@return integer?
+---@param opts? ArkPersistentOverlayOptions
+---@return ArkNode?
 ---@return string?
 function ark.ui.create_persistent_overlay(overlay_id, opts) end
 
@@ -6336,10 +7126,10 @@ function ark.ui.set_persistent_overlay_scenes(overlay_id, scenes) end
 ---@return boolean
 function ark.ui.destroy_persistent_overlay(overlay_id) end
 
----Query estimated GPU VRAM bytes, atlas counts, active texture references, and per-mod texture breakdown
+---Query estimated GPU VRAM bytes, peak usage, rejections, atlas counts, active texture references, and per-mod texture breakdown
 ---[stability=stable, tier=standard, thread=main_gl, since=2.3]
 ---@param mod_id? string
----@return table
+---@return ArkTextureMemoryStats
 function ark.ui.get_texture_stats(mod_id) end
 
 ---Set the mobile soft texture VRAM budget in bytes (256 KiB to 1 GiB) and trigger LRU eviction if over budget
@@ -6355,10 +7145,10 @@ function ark.ui.purge_unused_textures() end
 
 ---Create an interactive DrawNode + TouchRouter slider widget
 ---[stability=stable, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_HUD_OVERLAY]
----@param parent integer
----@param spec table
+---@param parent ArkNode
+---@param spec ArkSliderSpec
 ---@param on_change? fun(value: number, phase: string)
----@return integer?
+---@return ArkNode?
 function ark.ui.create_slider(parent, spec, on_change) end
 
 ---Set the current value of a slider widget and redraw its thumb/fill
@@ -6396,29 +7186,29 @@ function ark.ui.get_node_id(node) end
 
 ---List all semantic node IDs registered in the active scene or under an optional root handle
 ---[stability=stable, tier=standard, thread=main_gl, since=1.5, cap=ARK_CAP_HUD_OVERLAY]
----@param root? integer
----@return table[]
+---@param root? ArkNode
+---@return ArkNodeIdEntry[]
 function ark.ui.list_node_ids(root) end
 
 ---Hit-test the live scene graph at Cocos design coordinates for the interactive Node Tree Inspector
 ---[stability=stable, tier=standard, thread=main_gl, since=1.5, cap=ARK_CAP_HUD_OVERLAY]
 ---@param design_x number
 ---@param design_y number
----@param root? integer
----@return table?
+---@param root? ArkNode
+---@return ArkNodeHitResult?
 function ark.ui.hit_test_node(design_x, design_y, root) end
 
 ---Attach a horizontal/vertical AxisLayout with alignment, gap, padding, wrap, auto_grow, and idempotent auto_scale
 ---[stability=stable, tier=standard, thread=main_gl, since=1.5, cap=ARK_CAP_HUD_OVERLAY]
----@param container integer
----@param opts? table
+---@param container ArkNode
+---@param opts? ArkAxisLayoutOptions
 ---@return boolean
 function ark.ui.set_axis_layout(container, opts) end
 
 ---Attach a 9-point Safe-Area-aware AnchorLayout to a container node
 ---[stability=stable, tier=standard, thread=main_gl, since=1.5, cap=ARK_CAP_HUD_OVERLAY]
----@param container integer
----@param opts? table
+---@param container ArkNode
+---@param opts? ArkAnchorLayoutOptions
 ---@return boolean
 function ark.ui.set_anchor_layout(container, opts) end
 
@@ -6468,157 +7258,185 @@ function ark.ui.remove_node_interceptor(id) end
 ark.ui.csb = {}
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.csb.on_load(...) end
+---@param csb_pattern string
+---@param callback fun(csb_path: string, root: ArkNode)
+---@param priority? integer
+---@return integer
+function ark.ui.csb.on_load(csb_pattern, callback, priority) end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.csb.add_patch(...) end
+---@param csb_pattern string
+---@param ops ArkCsbPatchOp[]
+---@param priority? integer
+---@return integer
+function ark.ui.csb.add_patch(csb_pattern, ops, priority) end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.csb.remove_patch(...) end
+---@param patch_id integer
+---@return boolean
+function ark.ui.csb.remove_patch(patch_id) end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.csb.recent_loads(...) end
+---@return string[]
+function ark.ui.csb.recent_loads() end
 
 ---Universal Cocos2d-x scene graph inspection and widget surgery (since 0.6)
 ---@class ark.ui.tree
 ark.ui.tree = {}
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.is_ready(...) end
+---@return boolean
+function ark.ui.tree.is_ready() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.status(...) end
+---@return ArkUiTreeStatus
+function ark.ui.tree.status() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
 ---@return ArkNode
 function ark.ui.tree.running_scene() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.inspect(...) end
+---@param node ArkNode
+---@return ArkUiNodeInspect?
+function ark.ui.tree.inspect(node) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.children(...) end
+---@param parent ArkNode
+---@return ArkNode[]
+function ark.ui.tree.children(parent) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.dump(...) end
+---@param root ArkNode
+---@param max_depth? integer
+---@return ArkUiTreeDumpEntry[]
+function ark.ui.tree.dump(root, max_depth) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.find_path(...) end
+---@param root ArkNode
+---@param path string
+---@return ArkNode
+function ark.ui.tree.find_path(root, path) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.find_all(...) end
+---@param root ArkNode
+---@param query ArkUiTreeQuery
+---@return ArkNode[]
+function ark.ui.tree.find_all(root, query) end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.reparent(...) end
+---@param node ArkNode
+---@param new_parent ArkNode
+---@param z_order? integer
+---@return boolean
+function ark.ui.tree.reparent(node, new_parent, z_order) end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.clone_widget(...) end
+---@param source_widget ArkNode
+---@param target_parent ArkNode
+---@param z_order? integer
+---@return ArkNode
+function ark.ui.tree.clone_widget(source_widget, target_parent, z_order) end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.on_widget_click(...) end
+---@param widget ArkNode
+---@param on_click fun(widget: ArkNode)
+---@return boolean
+function ark.ui.tree.on_widget_click(widget, on_click) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.create_container(...) end
+---@param parent ArkNode
+---@param z_order? integer
+---@return ArkNode
+function ark.ui.tree.create_container(parent, z_order) end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.create_layout(...) end
+---@param parent ArkNode
+---@param width? number
+---@param height? number
+---@param clipping? boolean
+---@param z_order? integer
+---@return ArkNode
+function ark.ui.tree.create_layout(parent, width, height, clipping, z_order) end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.create_clipping_node(...) end
+---@param parent ArkNode
+---@param stencil? ArkNode
+---@param z_order? integer
+---@return ArkNode
+function ark.ui.tree.create_clipping_node(parent, stencil, z_order) end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.create_scale9_sprite(...) end
+---@param parent ArkNode
+---@param z_order? integer
+---@return ArkNode
+function ark.ui.tree.create_scale9_sprite(parent, z_order) end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.set_name(...) end
+---@param node ArkNode
+---@param name string
+---@return boolean
+function ark.ui.tree.set_name(node, name) end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.set_tag(...) end
+---@param node ArkNode
+---@param tag integer
+---@return boolean
+function ark.ui.tree.set_tag(node, tag) end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.set_skew(...) end
+---@param node ArkNode
+---@param skew_x number
+---@param skew_y number
+---@return boolean
+function ark.ui.tree.set_skew(node, skew_x, skew_y) end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.set_cascade_color(...) end
+---@param node ArkNode
+---@param enabled boolean
+---@return boolean
+function ark.ui.tree.set_cascade_color(node, enabled) end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.remove_all_children(...) end
+---@param node ArkNode
+---@param cleanup? boolean
+---@return boolean
+function ark.ui.tree.remove_all_children(node, cleanup) end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.set_widget_enabled(...) end
+---@param widget ArkNode
+---@param enabled boolean
+---@return boolean
+function ark.ui.tree.set_widget_enabled(widget, enabled) end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.set_widget_touch_enabled(...) end
+---@param widget ArkNode
+---@param enabled boolean
+---@return boolean
+function ark.ui.tree.set_widget_touch_enabled(widget, enabled) end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.set_widget_swallow_touches(...) end
+---@param widget ArkNode
+---@param swallow boolean
+---@return boolean
+function ark.ui.tree.set_widget_swallow_touches(widget, swallow) end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.set_layout_clipping(...) end
+---@param layout ArkNode
+---@param clipping boolean
+---@return boolean
+function ark.ui.tree.set_layout_clipping(layout, clipping) end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.set_layout_type(...) end
+---@param layout ArkNode
+---@param layout_type integer
+---@return boolean
+function ark.ui.tree.set_layout_type(layout, layout_type) end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@param ... any
----@return any
-function ark.ui.tree.force_do_layout(...) end
+---@param layout ArkNode
+---@return boolean
+function ark.ui.tree.force_do_layout(layout) end
 
 ---Custom song unlock rules (never bypasses official DRM) (since 0.1)
 ---@class ark.unlocks
@@ -6861,28 +7679,28 @@ function ark.webview.is_available() end
 
 ---Returns current WebView subsystem status (backend_available, active_count, max_concurrent, in_gameplay, safe_mode).
 ---[stability=stable, tier=standard, thread=any, since=1.2]
----@return table
+---@return ArkWebViewStatus
 function ark.webview.status() end
 
 ---Opens a sandboxed offline WebView modal, panel, or fullscreen overlay owned by the calling Mod.
 ---[stability=stable, tier=privileged, thread=main_gl, since=1.2, cap=ARK_CAP_PLATFORM_UI]
----@param opts table
+---@param opts ArkWebViewOpenOptions
 ---@return integer?
 ---@return string?
 function ark.webview.open(opts) end
 
 ---Opens a WebView bound to a pushed/replaced custom Cocos host scene (pure or transparent hybrid_scene). Returns handle and Cocos scene root on success.
 ---[stability=stable, tier=privileged, thread=main_gl, since=1.2, cap=ARK_CAP_PLATFORM_UI]
----@param opts table
+---@param opts ArkWebViewOpenOptions
 ---@return integer?
----@return integer|string?
+---@return ArkNode|string?
 function ark.webview.open_scene(opts) end
 
 ---Opens the built-in offline WebView settings renderer for a Mod's registered ark.settings / mod.json settings (or global native settings when mod_id is omitted).
 ---[stability=stable, tier=privileged, thread=main_gl, since=1.2, cap=ARK_CAP_PLATFORM_UI]
 ---@param mod_id? string
 ---@param title? string
----@param opts? table
+---@param opts? ArkWebViewSettingsOptions
 ---@return integer?
 ---@return string?
 function ark.webview.open_settings(mod_id, title, opts) end

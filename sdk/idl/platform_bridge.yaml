@@ -12,7 +12,7 @@ c_api:
     - stdint.h
   mod_id: ark
   api_name: platform_bridge
-  version: "1.5"
+  version: "1.6"
   declarations:
     - kind: macro
       name: ARK_PLATFORM_BRIDGE_API_MOD_ID
@@ -22,7 +22,73 @@ c_api:
       value: "\"platform_bridge\""
     - kind: macro
       name: ARK_PLATFORM_BRIDGE_API_VERSION
-      value: "0x00010005u"
+      value: "0x00010006u"
+    - kind: macro
+      name: ARK_PLATFORM_CAP_FILE_PICKER
+      value: "(1u << 0)"
+    - kind: macro
+      name: ARK_PLATFORM_CAP_DIRECTORY_PICKER
+      value: "(1u << 1)"
+    - kind: macro
+      name: ARK_PLATFORM_CAP_FILE_EXPORT
+      value: "(1u << 2)"
+    - kind: macro
+      name: ARK_PLATFORM_CAP_ASSET_STORE
+      value: "(1u << 3)"
+    - kind: macro
+      name: ARK_PLATFORM_CAP_SECURE_ZIP
+      value: "(1u << 4)"
+    - kind: macro
+      name: ARK_PLATFORM_CAP_ZLIB_DEFLATE
+      value: "(1u << 5)"
+    - kind: macro
+      name: ARK_PLATFORM_CAP_ALERT_DIALOG
+      value: "(1u << 6)"
+    - kind: macro
+      name: ARK_PLATFORM_CAP_CONFIRM_DIALOG
+      value: "(1u << 7)"
+    - kind: macro
+      name: ARK_PLATFORM_CAP_TEXT_INPUT_DIALOG
+      value: "(1u << 8)"
+    - kind: macro
+      name: ARK_PLATFORM_CAP_FORM_DIALOG
+      value: "(1u << 9)"
+    - kind: macro
+      name: ARK_PLATFORM_CAP_TOAST
+      value: "(1u << 10)"
+    - kind: macro
+      name: ARK_PLATFORM_CAP_CLIPBOARD
+      value: "(1u << 11)"
+    - kind: macro
+      name: ARK_PLATFORM_CAP_SHARE_FILE
+      value: "(1u << 12)"
+    - kind: macro
+      name: ARK_PLATFORM_CAP_OPEN_URL
+      value: "(1u << 13)"
+    - kind: macro
+      name: ARK_PLATFORM_CAP_SAFE_AREA
+      value: "(1u << 14)"
+    - kind: macro
+      name: ARK_PLATFORM_CAP_WINDOW_INPUT_BLOCK
+      value: "(1u << 15)"
+    - kind: macro
+      name: ARK_PLATFORM_CAP_KEY_FORWARDING
+      value: "(1u << 16)"
+    - kind: macro
+      name: ARK_PLATFORM_CAP_HOST_APP_INFO
+      value: "(1u << 17)"
+    - kind: macro
+      name: ARK_PLATFORM_CAP_DIAGNOSTICS
+      value: "(1u << 18)"
+    - kind: macro
+      name: ARK_PLATFORM_CAP_IMAGE_PROCESS
+      value: "(1u << 19)"
+    - kind: macro
+      name: ARK_PLATFORM_CAP_PLACEHOLDER_COVER
+      value: "(1u << 20)"
+    - kind: macro
+      name: ARK_PLATFORM_CAP_PACKAGE_UPDATER
+      value: "(1u << 21)"
     - kind: struct
       name: ArkFormFieldSpec
       fields:
@@ -203,6 +269,24 @@ c_api:
           type: float
         - name: right
           type: float
+    - kind: struct
+      name: ArkPlatformCapabilities
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: supported_mask
+          type: uint32_t
+        - name: file_storage_mask
+          type: uint32_t
+        - name: system_ui_mask
+          type: uint32_t
+        - name: lifecycle_input_mask
+          type: uint32_t
+        - name: background_task_mask
+          type: uint32_t
+        - name: platform
+          type: char
+          array: "32"
     - kind: api_table
       name: ArkPlatformBridgeAPI
       runtime_export: ARK_PLATFORM_BRIDGE_API
@@ -301,6 +385,10 @@ c_api:
           return_type: uint64_t
           params: "const char* owner_mod_id, const char* src_path, const char* suggested_name, const char* mime_type, ArkPickerResultFn cb, void* user_data"
           lua_equiv: ark.platform.export_file_to_directory
+        - name: get_capabilities
+          return_type: int32_t
+          params: "ArkPlatformCapabilities* out_caps"
+          lua_equiv: ark.platform.capabilities
 lua:
   types:
     - name: ArkDialogCallback
@@ -318,6 +406,37 @@ lua:
         - ["max_entries?", integer]
     - name: ArkStoreCommitCallback
       alias: "fun(record: ArkAssetStoreRecord?, err: string?, request_id: integer)"
+    - name: ArkPlatformCapabilities
+      fields:
+        - [platform, string]
+        - [supported_mask, integer]
+        - [file_storage_mask, integer]
+        - [system_ui_mask, integer]
+        - [lifecycle_input_mask, integer]
+        - [background_task_mask, integer]
+        - [file_picker, boolean]
+        - [directory_picker, boolean]
+        - [file_export, boolean]
+        - [asset_store, boolean]
+        - [secure_zip, boolean]
+        - [zlib_deflate, boolean]
+        - [alert_dialog, boolean]
+        - [confirm_dialog, boolean]
+        - [text_input_dialog, boolean]
+        - [form_dialog, boolean]
+        - [toast, boolean]
+        - [clipboard, boolean]
+        - [share_file, boolean]
+        - [open_url, boolean]
+        - [safe_area, boolean]
+        - [window_input_block, boolean]
+        - [key_forwarding, boolean]
+        - [host_app_info, boolean]
+        - [diagnostics, boolean]
+        - [image_process, boolean]
+        - [placeholder_cover, boolean]
+        - [package_updater, boolean]
+      doc: "Explicit per-platform capability support matrix across the four PlatformBridgeService domains (experimental, ADR-003)."
     - name: ArkImportCountCallback
       alias: "fun(file_count: integer?, err: string?, request_id: integer)"
   codecs:
@@ -1093,6 +1212,18 @@ lua:
           source_file: runtime/lua_projection/platform_lua_bind.cpp
           signature: "(watch_id?: integer) -> integer"
           doc: "Force an immediate coalesced scan of active store watches owned by the caller mod and return how many watches detected changes"
+        - name: capabilities
+          c_fn: lua_platform_capabilities
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.6"
+          stability: experimental
+          auto_gate: false
+          source_file: runtime/lua_projection/platform_lua_bind.cpp
+          signature: "() -> ArkPlatformCapabilities"
+          doc: "Query explicit per-feature platform capability support across file storage, system UI, lifecycle/focus, and background tasks (experimental, ADR-003)"
+          c_equiv: ArkPlatformBridgeAPI.get_capabilities
     - path: storage
       since: "0.1"
       doc: "Per-mod sandboxed persistent key-value storage"

@@ -42,13 +42,33 @@ LayoutSafeAreaInsets LayoutEngine::current_safe_area() const {
         std::lock_guard lock(mutex_);
         fn = safe_area_provider_;
     }
-    if (!fn) return {};
-    auto ins = fn();
-    ins.top = sanitize_dim(ins.top, 0.0f);
-    ins.bottom = sanitize_dim(ins.bottom, 0.0f);
-    ins.left = sanitize_dim(ins.left, 0.0f);
-    ins.right = sanitize_dim(ins.right, 0.0f);
-    return ins;
+    if (fn) {
+        auto ins = fn();
+        ins.top = sanitize_dim(ins.top, 0.0f);
+        ins.bottom = sanitize_dim(ins.bottom, 0.0f);
+        ins.left = sanitize_dim(ins.left, 0.0f);
+        ins.right = sanitize_dim(ins.right, 0.0f);
+        return ins;
+    }
+    const auto snap = ui_.frame_geometry_snapshot();
+    return LayoutSafeAreaInsets{
+        sanitize_dim(snap.safe_top, 0.0f),
+        sanitize_dim(snap.safe_bottom, 0.0f),
+        sanitize_dim(snap.safe_left, 0.0f),
+        sanitize_dim(snap.safe_right, 0.0f),
+    };
+}
+
+void LayoutEngine::on_viewport_changed() {
+    std::vector<ArkNodeHandle> containers;
+    {
+        std::lock_guard lock(mutex_);
+        containers.reserve(layouts_.size());
+        for (const auto& [h, _] : layouts_) containers.push_back(h);
+    }
+    for (ArkNodeHandle h : containers) {
+        (void)update_layout(h);
+    }
 }
 
 LayoutAxis LayoutEngine::parse_axis(std::string_view s, LayoutAxis fallback) noexcept {
@@ -286,8 +306,13 @@ bool LayoutEngine::apply_axis_layout_locked(ArkNodeHandle container, ManagedLayo
     }
 
     LayoutSafeAreaInsets safe{};
-    if (spec.respect_safe_area && safe_area_provider_) {
-        safe = safe_area_provider_();
+    if (spec.respect_safe_area) {
+        if (safe_area_provider_) {
+            safe = safe_area_provider_();
+        } else {
+            const auto snap = ui_.frame_geometry_snapshot();
+            safe = LayoutSafeAreaInsets{snap.safe_top, snap.safe_bottom, snap.safe_left, snap.safe_right};
+        }
         safe.top = sanitize_dim(safe.top, 0.0f);
         safe.bottom = sanitize_dim(safe.bottom, 0.0f);
         safe.left = sanitize_dim(safe.left, 0.0f);
@@ -513,8 +538,13 @@ bool LayoutEngine::apply_anchor_layout_locked(ArkNodeHandle container, ManagedLa
     }
 
     LayoutSafeAreaInsets safe{};
-    if (spec.respect_safe_area && safe_area_provider_) {
-        safe = safe_area_provider_();
+    if (spec.respect_safe_area) {
+        if (safe_area_provider_) {
+            safe = safe_area_provider_();
+        } else {
+            const auto snap = ui_.frame_geometry_snapshot();
+            safe = LayoutSafeAreaInsets{snap.safe_top, snap.safe_bottom, snap.safe_left, snap.safe_right};
+        }
         safe.top = sanitize_dim(safe.top, 0.0f);
         safe.bottom = sanitize_dim(safe.bottom, 0.0f);
         safe.left = sanitize_dim(safe.left, 0.0f);

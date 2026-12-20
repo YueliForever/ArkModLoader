@@ -178,7 +178,8 @@ void CocosBridge::unregister_mod_spritesheets(std::string_view mod_id) {
         for (auto it = tracked_textures_.begin(); it != tracked_textures_.end();) {
             if (it->second.mod_id == mod_id && it->second.owner == core::current_owner() && it->second.is_atlas) {
                 if (it->second.active_refs == 0) {
-                    it = tracked_textures_.erase(it);
+                    auto victim = it++;
+                    erase_tracked_texture_locked(victim);
                     ++texture_evictions_;
                     freed_any = true;
                     continue;
@@ -644,6 +645,7 @@ bool CocosBridge::set_sprite_texture(ArkNodeHandle h, std::string_view texture_p
         est_bytes = estimate_texture_bytes(sz.x, sz.y, tracked_path);
     }
     bool need_purge = false;
+    bool rejected = false;
     std::function<bool()> purge_cb;
     {
         std::lock_guard lock(mutex_);
@@ -653,12 +655,12 @@ bool CocosBridge::set_sprite_texture(ArkNodeHandle h, std::string_view texture_p
                 s->texture_key.clear();
             }
             s->texture_key = acquire_texture_ref_locked(owner_mod_id, tracked_path, est_bytes, is_atlas_tex,
-                                                        /*add_ref=*/true, need_purge);
+                                                        /*add_ref=*/true, need_purge, &rejected);
         }
         if (need_purge) purge_cb = texture_purge_cb_;
     }
     if (need_purge && purge_cb) (void)purge_cb();
-    return true;
+    return !rejected;
 }
 
 ArkNodeHandle CocosBridge::create_dialog_panel(std::string_view mod_id,
@@ -842,15 +844,174 @@ ArkNodeHandle CocosBridge::get_dialog_v2_content_container(ArkNodeHandle dialog_
     return wrap_borrowed_node(container_ptr, scene_ptr);
 }
 
+FrameGeometrySnapshot CocosBridge::sample_viewport_snapshot_locked(uint64_t frame_id,
+                                                                   uint64_t scene_generation) const {
+    FrameGeometrySnapshot snap{};
+    snap.frame_id = frame_id;
+    snap.scene_generation = scene_generation;
+    snap.viewport_generation = viewport_generation_;
+    snap.geometry_revision = geometry_revision_;
+
+    GlViewRawMetrics raw{};
+    if (test_viewport_override_.has_value()) {
+        raw = *test_viewport_override_;
+    } else if (ops_) {
+        raw = ops_->get_glview_metrics();
+    }
+    populate_viewport_from_glview_metrics(raw, snap);
+
+    std::array<float, 4> insets{0.0f, 0.0f, 0.0f, 0.0f};
+    if (test_safe_area_override_.has_value()) {
+        insets = *test_safe_area_override_;
+    } else if (safe_area_design_provider_) {
+        insets = safe_area_design_provider_(snap.visible_width, snap.visible_height);
+    }
+    auto clean_inset = [](float v) noexcept -> float {
+        return (std::isfinite(v) && v > 0.0f) ? v : 0.0f;
+    };
+    snap.safe_top = clean_inset(insets[0]);
+    snap.safe_bottom = clean_inset(insets[1]);
+    snap.safe_left = clean_inset(insets[2]);
+    snap.safe_right = clean_inset(insets[3]);
+    auto to_norm = [](float px, float dim) noexcept -> float {
+        if (!(dim > 1.0f) || !(px > 0.0f)) return 0.0f;
+        return std::min(px / dim, 0.45f);
+    };
+    snap.safe_norm_top = to_norm(snap.safe_top, snap.visible_height);
+    snap.safe_norm_bottom = to_norm(snap.safe_bottom, snap.visible_height);
+    snap.safe_norm_left = to_norm(snap.safe_left, snap.visible_width);
+    snap.safe_norm_right = to_norm(snap.safe_right, snap.visible_width);
+    return snap;
+}
+
+FrameGeometrySnapshot CocosBridge::frame_geometry_snapshot() const {
+    std::lock_guard lock(geom_mutex_);
+    if (has_sampled_geom_ && sampled_geom_frame_ != 0) {
+        return frame_geometry_;
+    }
+    return sample_viewport_snapshot_locked(frame_geometry_.frame_id, frame_geometry_.scene_generation);
+}
+
+bool CocosBridge::refresh_frame_geometry(uint64_t frame_id,
+                                         uint64_t scene_generation,
+                                         FrameGeometrySnapshot* out_changed,
+                                         uint64_t* out_prev_viewport_generation) {
+    SafeAreaDesignProvider safe_fn;
+    std::optional<GlViewRawMetrics> vp_override;
+    std::optional<std::array<float, 4>> safe_override;
+    {
+        std::lock_guard lock(geom_mutex_);
+        safe_fn = safe_area_design_provider_;
+        vp_override = test_viewport_override_;
+        safe_override = test_safe_area_override_;
+    }
+    // Sample outside lock so any platform/ops provider never deadlocks with geom_mutex_
+    FrameGeometrySnapshot next{};
+    next.frame_id = frame_id;
+    next.scene_generation = scene_generation;
+    GlViewRawMetrics raw{};
+    if (vp_override.has_value()) {
+        raw = *vp_override;
+    } else if (ops_) {
+        raw = ops_->get_glview_metrics();
+    }
+    populate_viewport_from_glview_metrics(raw, next);
+    std::array<float, 4> insets{0.0f, 0.0f, 0.0f, 0.0f};
+    if (safe_override.has_value()) {
+        insets = *safe_override;
+    } else if (safe_fn) {
+        insets = safe_fn(next.visible_width, next.visible_height);
+    }
+    auto clean_inset = [](float v) noexcept -> float {
+        return (std::isfinite(v) && v > 0.0f) ? v : 0.0f;
+    };
+    next.safe_top = clean_inset(insets[0]);
+    next.safe_bottom = clean_inset(insets[1]);
+    next.safe_left = clean_inset(insets[2]);
+    next.safe_right = clean_inset(insets[3]);
+    auto to_norm = [](float px, float dim) noexcept -> float {
+        if (!(dim > 1.0f) || !(px > 0.0f)) return 0.0f;
+        return std::min(px / dim, 0.45f);
+    };
+    next.safe_norm_top = to_norm(next.safe_top, next.visible_height);
+    next.safe_norm_bottom = to_norm(next.safe_bottom, next.visible_height);
+    next.safe_norm_left = to_norm(next.safe_left, next.visible_width);
+    next.safe_norm_right = to_norm(next.safe_right, next.visible_width);
+
+    std::lock_guard lock(geom_mutex_);
+    const bool vp_changed = has_sampled_geom_ && !frame_geometry_.viewport_metrics_equal(next);
+    const bool scene_changed = has_sampled_geom_ && frame_geometry_.scene_generation != scene_generation;
+    const uint64_t prev_vp_gen = viewport_generation_;
+    if (vp_changed) {
+        ++viewport_generation_;
+        ++geometry_revision_;
+    } else if (scene_changed || !has_sampled_geom_) {
+        ++geometry_revision_;
+    }
+    next.viewport_generation = viewport_generation_;
+    next.geometry_revision = geometry_revision_;
+    frame_geometry_ = next;
+    sampled_geom_frame_ = frame_id;
+    has_sampled_geom_ = true;
+    if (vp_changed) {
+        if (out_changed) *out_changed = next;
+        if (out_prev_viewport_generation) *out_prev_viewport_generation = prev_vp_gen;
+    }
+    return vp_changed;
+}
+
+void CocosBridge::set_safe_area_design_provider(SafeAreaDesignProvider provider) {
+    std::lock_guard lock(geom_mutex_);
+    safe_area_design_provider_ = std::move(provider);
+}
+
+void CocosBridge::set_viewport_metrics_for_test(std::optional<GlViewRawMetrics> metrics,
+                                                std::optional<std::array<float, 4>> safe_insets_design) {
+    std::lock_guard lock(geom_mutex_);
+    test_viewport_override_ = metrics;
+    test_safe_area_override_ = safe_insets_design;
+    sampled_geom_frame_ = 0;
+}
+
 Vec2f CocosBridge::get_visible_size() const {
+    {
+        std::lock_guard lock(geom_mutex_);
+        if (test_viewport_override_.has_value() || (has_sampled_geom_ && sampled_geom_frame_ != 0)) {
+            const auto snap = (has_sampled_geom_ && sampled_geom_frame_ != 0)
+                                  ? frame_geometry_
+                                  : sample_viewport_snapshot_locked(frame_geometry_.frame_id,
+                                                                    frame_geometry_.scene_generation);
+            return Vec2f{snap.visible_width, snap.visible_height};
+        }
+    }
     return ops_ ? ops_->get_visible_size() : Vec2f{1280.0f, 720.0f};
 }
 
 Vec2f CocosBridge::get_win_size() const {
+    {
+        std::lock_guard lock(geom_mutex_);
+        if (test_viewport_override_.has_value() || (has_sampled_geom_ && sampled_geom_frame_ != 0)) {
+            const auto snap = (has_sampled_geom_ && sampled_geom_frame_ != 0)
+                                  ? frame_geometry_
+                                  : sample_viewport_snapshot_locked(frame_geometry_.frame_id,
+                                                                    frame_geometry_.scene_generation);
+            return Vec2f{snap.design_width, snap.design_height};
+        }
+    }
     return ops_ ? ops_->get_win_size() : Vec2f{1280.0f, 720.0f};
 }
 
 VisibleRect CocosBridge::get_visible_rect() const {
+    {
+        std::lock_guard lock(geom_mutex_);
+        if (test_viewport_override_.has_value() || (has_sampled_geom_ && sampled_geom_frame_ != 0)) {
+            const auto snap = (has_sampled_geom_ && sampled_geom_frame_ != 0)
+                                  ? frame_geometry_
+                                  : sample_viewport_snapshot_locked(frame_geometry_.frame_id,
+                                                                    frame_geometry_.scene_generation);
+            return VisibleRect{snap.visible_origin_x, snap.visible_origin_y, snap.visible_width, snap.visible_height};
+        }
+    }
     return ops_ ? ops_->get_visible_rect() : VisibleRect{0.0f, 0.0f, 1280.0f, 720.0f};
 }
 

@@ -13,7 +13,10 @@
 
 #include "ark/core/shadow_vtable_manager.hpp"
 #include "host/registry_port.hpp"
+#include "host/typed_event_bus.hpp"
 #include "sandbox_service/isolation_port.hpp"
+#include "ui_service/scene_lifecycle_port.hpp"
+#include "ui_service/touch_port.hpp"
 
 namespace ark::runtime {
 /* ========================================================================= */
@@ -127,15 +130,271 @@ ProjectedPoint GameplayContext::project_with_matrix(const float vp[16],
     return out;
 }
 
+void GameplayContext::set_mock_camera_vp_for_test(std::optional<std::array<float, 16>> vp,
+                                                 bool mirrored,
+                                                 bool flipped_sky,
+                                                 uint64_t scene_gen_override,
+                                                 float cam_z) {
+    std::lock_guard lock(mutex_);
+    if (vp.has_value()) {
+        mock_camera_override_ = MockCameraOverride{*vp, mirrored, flipped_sky, scene_gen_override, cam_z};
+    } else {
+        mock_camera_override_.reset();
+    }
+    cached_geom_frame_ = 0;
+}
+
+FrameGeometrySnapshot GameplayContext::frame_geometry_snapshot() const {
+    FrameGeometrySnapshot base = cocos_ ? cocos_->frame_geometry_snapshot() : FrameGeometrySnapshot{};
+    const uint64_t ev_frame = TypedEventBus::current_event().frame;
+    if (base.frame_id == 0 && ev_frame != 0) base.frame_id = ev_frame;
+
+    void* scene = nullptr;
+    GameRun run_copy{};
+    std::optional<MockCameraOverride> mock_cam;
+    {
+        std::lock_guard lock(mutex_);
+        scene = active_scene_;
+        run_copy = run_;
+        mock_cam = mock_camera_override_;
+    }
+
+    uint64_t scene_gen = base.scene_generation;
+    if (mock_cam && mock_cam->scene_gen_override != 0) {
+        scene_gen = mock_cam->scene_gen_override;
+    } else if (scene) {
+        scene_gen = run_copy.scene_generation != 0 ? run_copy.scene_generation : run_copy.game_generation;
+    } else if (scene_lifecycle_) {
+        const auto ssnap = scene_lifecycle_->scene_snapshot();
+        if (ssnap.scene_generation != 0) scene_gen = ssnap.scene_generation;
+    }
+
+    const uint64_t tg_ver = timing_group_transform_version_.load(std::memory_order_acquire);
+    const uint64_t run_id = scene ? run_copy.run_id : 0;
+
+    // Fast path: reuse cached per-frame snapshot when frame_id, scene_generation,
+    // viewport_generation, run_id, and timing-group transform version all match.
+    {
+        std::lock_guard lock(mutex_);
+        if (base.frame_id != 0 &&
+            cached_geom_frame_ == base.frame_id &&
+            cached_geom_scene_gen_ == scene_gen &&
+            cached_geom_vp_gen_ == base.viewport_generation &&
+            cached_geom_tg_ver_ == tg_ver &&
+            cached_geom_run_id_ == run_id) {
+            return cached_frame_geom_;
+        }
+    }
+
+    FrameGeometrySnapshot snap = base;
+    snap.run_id = run_id;
+    snap.scene_generation = scene_gen;
+    snap.timing_group_transform_version = tg_ver;
+    snap.geometry_revision = base.geometry_revision ^ (tg_ver << 16) ^ (scene_gen << 32);
+
+    if (mock_cam) {
+        snap.camera_valid = true;
+        snap.view_proj = mock_cam->vp;
+        snap.inv_vp_valid = invert_mat4_col_major(snap.view_proj.data(), snap.inv_view_proj.data());
+        snap.mirrored = mock_cam->mirrored;
+        snap.cam_z = mock_cam->cam_z;
+        bool computed_flip = false;
+        compute_camera_scale_and_sky_flip(snap.cam_z, snap.visible_height, mock_cam->flipped_sky,
+                                          snap.z_reference, snap.cam_scale, computed_flip);
+        snap.flipped_sky_plane = mock_cam->flipped_sky || computed_flip;
+        snap.track_camera_mask = 1;
+    } else if (scene) {
+        const auto& b = bindings_.get();
+        void* game = bindings::GameSceneView(scene, b).game_model().raw();
+        if (game) {
+            const bindings::GameModelView gm(game, b);
+            const auto lc = gm.logic_chart();
+            if (lc) {
+                snap.mirrored = lc.is_mirror() != 0;
+                snap.custom_mirror = lc.custom_mirror_map_flag() != 0;
+            }
+            void* camera = resolve_active_camera(scene, game);
+            if (camera) {
+                float vp[16]{};
+                if (read_view_projection_matrix(camera, vp)) {
+                    snap.camera_valid = true;
+                    std::memcpy(snap.view_proj.data(), vp, sizeof(vp));
+                    snap.inv_vp_valid = invert_mat4_col_major(snap.view_proj.data(), snap.inv_view_proj.data());
+                }
+                snap.cam_z = bindings::CocosNodeView(camera, b).position_z_field();
+                snap.track_camera_mask = bindings::CocosCameraView(camera, b).camera_flag();
+                const bool sky_flip_rule = lc && lc.sky_input_flip() != 0;
+                compute_camera_scale_and_sky_flip(snap.cam_z, snap.visible_height, sky_flip_rule,
+                                                  snap.z_reference, snap.cam_scale, snap.flipped_sky_plane);
+            }
+        }
+    }
+
+    if (snap.frame_id != 0) {
+        std::lock_guard lock(mutex_);
+        cached_frame_geom_ = snap;
+        cached_geom_frame_ = snap.frame_id;
+        cached_geom_scene_gen_ = scene_gen;
+        cached_geom_vp_gen_ = base.viewport_generation;
+        cached_geom_tg_ver_ = tg_ver;
+        cached_geom_run_id_ = run_id;
+    }
+    return snap;
+}
+
+int32_t GameplayContext::project_points_batch(uint64_t expected_scene_generation,
+                                              std::span<const ArkVec3> world_points,
+                                              std::span<ArkProjectedPoint> out_points,
+                                              size_t& out_written) const {
+    out_written = 0;
+    if (world_points.size() > ARK_GEOMETRY_BATCH_MAX_POINTS || out_points.size() < world_points.size()) {
+        return ARK_GEOMETRY_INVALID_ARGUMENT;
+    }
+    const FrameGeometrySnapshot snap = frame_geometry_snapshot();
+    if (expected_scene_generation != 0 && snap.scene_generation != expected_scene_generation) {
+        return ARK_GEOMETRY_STALE_GENERATION;
+    }
+    if (!snap.camera_valid) {
+        return ARK_GEOMETRY_UNAVAILABLE;
+    }
+    for (size_t i = 0; i < world_points.size(); ++i) {
+        const auto& w = world_points[i];
+        if (!std::isfinite(w.x) || !std::isfinite(w.y) || !std::isfinite(w.z)) {
+            return ARK_GEOMETRY_INVALID_ARGUMENT;
+        }
+        float sx = 0.0f, sy = 0.0f, ndc_z = 0.0f, clip_w = 0.0f;
+        bool vis = false;
+        if (!project_world_with_snapshot(snap, w.x, w.y, w.z, sx, sy, ndc_z, clip_w, vis)) {
+            return ARK_GEOMETRY_UNAVAILABLE;
+        }
+        out_points[i] = ArkProjectedPoint{sx, sy, ndc_z, clip_w, static_cast<uint8_t>(vis ? 1 : 0), {0, 0, 0}};
+        ++out_written;
+    }
+    return ARK_GEOMETRY_OK;
+}
+
+int32_t GameplayContext::unproject_points_batch(uint64_t expected_scene_generation,
+                                                std::span<const ArkScreenPoint> screen_points,
+                                                std::span<ArkWorldRay> out_rays,
+                                                size_t& out_written) const {
+    out_written = 0;
+    if (screen_points.size() > ARK_GEOMETRY_BATCH_MAX_POINTS || out_rays.size() < screen_points.size()) {
+        return ARK_GEOMETRY_INVALID_ARGUMENT;
+    }
+    const FrameGeometrySnapshot snap = frame_geometry_snapshot();
+    if (expected_scene_generation != 0 && snap.scene_generation != expected_scene_generation) {
+        return ARK_GEOMETRY_STALE_GENERATION;
+    }
+    if (!snap.camera_valid) {
+        return ARK_GEOMETRY_UNAVAILABLE;
+    }
+    if (!snap.inv_vp_valid) {
+        return ARK_GEOMETRY_NOT_INVERTIBLE;
+    }
+    for (size_t i = 0; i < screen_points.size(); ++i) {
+        const auto& p = screen_points[i];
+        if (!std::isfinite(p.x) || !std::isfinite(p.y)) {
+            return ARK_GEOMETRY_INVALID_ARGUMENT;
+        }
+        float org[3]{};
+        float dir[3]{};
+        if (!unproject_screen_with_snapshot(snap, p.x, p.y, org, dir)) {
+            return ARK_GEOMETRY_NOT_INVERTIBLE;
+        }
+        out_rays[i] = ArkWorldRay{{org[0], org[1], org[2]}, {dir[0], dir[1], dir[2]}};
+        ++out_written;
+    }
+    return ARK_GEOMETRY_OK;
+}
+
+uint64_t GameplayContext::subscribe_viewport_changed(ViewportChangedCallback cb) {
+    if (!cb) return 0;
+    std::lock_guard lock(mutex_);
+    const auto owner = core::current_owner();
+    if (owner) {
+        if (!owner->active()) return 0;
+        if (!viewport_sub_domain_.track(owner->mod_id, [this](std::string_view) {
+                remove_viewport_subscriptions_for_owner(core::current_owner());
+            }, 990)) {
+            return 0;
+        }
+    }
+    bool reserved = false;
+    if (owner) {
+        if (owner->budget().try_reserve(core::BudgetBucket::MountsAndSubscriptions, 1) != core::BudgetRejectCode::Ok) {
+            return 0;
+        }
+        reserved = true;
+    }
+    const uint64_t tok = next_viewport_sub_token_++;
+    viewport_subs_.push_back(ViewportSubscription{tok, owner, std::move(cb), reserved});
+    return tok;
+}
+
+bool GameplayContext::unsubscribe_viewport_changed(uint64_t token) {
+    if (token == 0) return false;
+    std::lock_guard lock(mutex_);
+    const auto it = std::find_if(viewport_subs_.begin(), viewport_subs_.end(),
+                                 [token](const ViewportSubscription& s) { return s.token == token; });
+    if (it == viewport_subs_.end() || !core::same_owner(it->owner)) return false;
+    if (it->budget_reserved && it->owner) {
+        if (auto* ledger = it->owner->budget_if_allocated()) {
+            ledger->release(core::BudgetBucket::MountsAndSubscriptions, 1);
+        }
+    }
+    viewport_subs_.erase(it);
+    return true;
+}
+
+void GameplayContext::remove_viewport_subscriptions_for_owner(const core::OwnerToken& owner) {
+    std::lock_guard lock(mutex_);
+    viewport_subs_.erase(std::remove_if(viewport_subs_.begin(), viewport_subs_.end(),
+                                        [&](const ViewportSubscription& s) {
+                                            if (s.owner == owner) {
+                                                if (s.budget_reserved && s.owner) {
+                                                    if (auto* ledger = s.owner->budget_if_allocated()) {
+                                                        ledger->release(core::BudgetBucket::MountsAndSubscriptions, 1);
+                                                    }
+                                                }
+                                                return true;
+                                            }
+                                            return false;
+                                        }),
+                         viewport_subs_.end());
+}
+
+void GameplayContext::on_viewport_changed(const FrameGeometrySnapshot&, uint64_t prev_vp_gen) {
+    invalidate_frame_sample();
+    {
+        std::lock_guard lock(mutex_);
+        // Rotation / viewport resize invalidates held finger rays from the old geometry.
+        active_fingers_.clear();
+    }
+    const FrameGeometrySnapshot full = frame_geometry_snapshot();
+    std::vector<std::pair<core::OwnerToken, ViewportChangedCallback>> cbs;
+    {
+        std::lock_guard lock(mutex_);
+        cbs.reserve(viewport_subs_.size());
+        for (const auto& s : viewport_subs_) {
+            if (!s.owner || s.owner->active()) cbs.emplace_back(s.owner, s.cb);
+        }
+    }
+    for (const auto& [owner, cb] : cbs) {
+        if (!cb) continue;
+        core::OwnerScope scope(owner);
+        if (owner && !scope.entered()) continue;
+        cb(full, prev_vp_gen);
+    }
+}
+
 std::optional<ProjectedPoint> GameplayContext::project_world_to_screen(float wx, float wy, float wz) const {
-    void* scene = active_scene();
-    if (!scene) return std::nullopt;
-    void* game = bindings::GameSceneView(scene, bindings_.get()).game_model().raw();
-    void* camera = resolve_active_camera(scene, game);
-    float vp[16]{};
-    if (!read_view_projection_matrix(camera, vp)) return std::nullopt;
-    const Vec2f win = cocos_ ? cocos_->get_win_size() : Vec2f{1280.0f, 720.0f};
-    return project_with_matrix(vp, win, wx, wy, wz);
+    const FrameGeometrySnapshot snap = frame_geometry_snapshot();
+    if (!snap.camera_valid) return std::nullopt;
+    ProjectedPoint out{};
+    if (!project_world_with_snapshot(snap, wx, wy, wz, out.x, out.y, out.ndc_z, out.clip_w, out.visible)) {
+        return std::nullopt;
+    }
+    return out;
 }
 
 void GameplayContext::mark_gameplay_entered(void* scene) {
@@ -164,70 +423,18 @@ bool GameplayContext::is_gameplay_thread() const noexcept {
 }
 
 std::optional<WorldRay> GameplayContext::unproject_screen_ray(float x, float y) const {
-    if (!is_gameplay_thread() || !std::isfinite(x) || !std::isfinite(y)) return std::nullopt;
-    void* scene = active_scene();
-    void* game = bindings::GameSceneView(scene, bindings_.get()).game_model().raw();
-    void* camera = resolve_active_camera(scene, game);
-    float vp[16]{};
-    if (!read_view_projection_matrix(camera, vp)) return std::nullopt;
-    const Vec2f viewport = cocos_ ? cocos_->get_win_size() : Vec2f{1280.0f, 720.0f};
-    if (!std::isfinite(viewport.x) || viewport.x <= 0.0f ||
-        !std::isfinite(viewport.y) || viewport.y <= 0.0f) return std::nullopt;
-
-    const double ndc_x = 2.0 * x / viewport.x - 1.0;
-    const double ndc_y = 2.0 * y / viewport.y - 1.0;
-    const std::array<double, 4> near_clip{ndc_x, ndc_y, -1.0, 1.0};
-    const std::array<double, 4> far_clip{ndc_x, ndc_y, 1.0, 1.0};
-    // Solve VP * world = clip for both endpoints using the same row operations.
-    std::array<std::array<double, 6>, 4> equations{};
-    for (size_t row = 0; row < equations.size(); ++row) {
-        for (size_t col = 0; col < equations.size(); ++col) {
-            const float value = vp[col * 4 + row];
-            if (!std::isfinite(value)) return std::nullopt;
-            equations[row][col] = value;
-        }
-        equations[row][4] = near_clip[row];
-        equations[row][5] = far_clip[row];
-    }
-    for (size_t col = 0; col < equations.size(); ++col) {
-        size_t pivot = col;
-        for (size_t row = col + 1; row < equations.size(); ++row) {
-            if (std::abs(equations[row][col]) > std::abs(equations[pivot][col])) pivot = row;
-        }
-        const double divisor = equations[pivot][col];
-        if (std::abs(divisor) < 1e-12) return std::nullopt;
-        std::swap(equations[col], equations[pivot]);
-        for (double& value : equations[col]) value /= divisor;
-        for (size_t row = 0; row < equations.size(); ++row) {
-            if (row == col) continue;
-            const double factor = equations[row][col];
-            for (size_t idx = col; idx < equations[row].size(); ++idx) {
-                equations[row][idx] -= factor * equations[col][idx];
-            }
-        }
-    }
-
-    const double near_w = equations[3][4];
-    const double far_w = equations[3][5];
-    if (std::abs(near_w) < 1e-12) return std::nullopt;
-    std::array<double, 3> origin{};
-    std::array<double, 3> direction{};
-    for (size_t axis = 0; axis < origin.size(); ++axis) {
-        origin[axis] = equations[axis][4] / near_w;
-        if (!std::isfinite(origin[axis]) || std::abs(origin[axis]) > std::numeric_limits<float>::max()) {
+    if (!std::isfinite(x) || !std::isfinite(y)) return std::nullopt;
+    {
+        std::lock_guard lock(mutex_);
+        if (!mock_camera_override_.has_value() && (!active_scene_ || gameplay_thread_ != std::this_thread::get_id())) {
             return std::nullopt;
         }
-        direction[axis] = std::abs(far_w) < 1e-12
-                              ? equations[axis][5] * std::copysign(1.0, near_w)
-                              : equations[axis][5] / far_w - origin[axis];
     }
-    const double length = std::hypot(direction[0], direction[1], direction[2]);
-    if (!std::isfinite(length) || length < 1e-12) return std::nullopt;
-    return WorldRay{
-        {static_cast<float>(origin[0]), static_cast<float>(origin[1]), static_cast<float>(origin[2])},
-        {static_cast<float>(direction[0] / length), static_cast<float>(direction[1] / length),
-         static_cast<float>(direction[2] / length)}
-    };
+    const FrameGeometrySnapshot snap = frame_geometry_snapshot();
+    float org[3]{};
+    float dir[3]{};
+    if (!unproject_screen_with_snapshot(snap, x, y, org, dir)) return std::nullopt;
+    return WorldRay{{org[0], org[1], org[2]}, {dir[0], dir[1], dir[2]}};
 }
 
 uint64_t GameplayContext::register_track_lane(ArkNodeHandle track, std::string_view mod,
@@ -698,13 +905,13 @@ void GameplayContext::refresh_track_lane_meshes() {
         }
     }
     if (has_3d && cocos_) {
-        float vp[16]{};
-        const bool has_vp = read_view_projection_matrix(camera, vp);
-        const Vec2f win = has_vp ? cocos_->get_win_size() : Vec2f{};
+        const FrameGeometrySnapshot geom = frame_geometry_snapshot();
+        const bool has_vp = geom.camera_valid;
+        const Vec2f win = has_vp ? Vec2f{geom.design_width, geom.design_height} : Vec2f{};
         for (auto& mesh : track_meshes_3d_) {
             if (!mesh.draw_node || mesh.vertices.empty()) continue;
             if (has_vp) {
-                render_track_mesh_3d_locked(mesh, vp, win);
+                render_track_mesh_3d_locked(mesh, geom.view_proj.data(), win);
             } else {
                 cocos_->set_visible(mesh.draw_node, false);
             }
@@ -760,12 +967,19 @@ std::optional<ArkTrackLaneHit> GameplayContext::pick_track_lane(float x, float y
 void GameplayContext::record_track_touch(ArkTrackTouchPhase phase, int64_t id, float x, float y) {
     if (!std::isfinite(x) || !std::isfinite(y) || !is_gameplay_thread()) return;
     ArkNodeHandle track;
+    uint64_t expected_scene_gen = 0;
     {
         std::lock_guard lock(mutex_);
         if (track_lanes_.empty()) return;
         track = lanes_track_;
+        expected_scene_gen = run_.scene_generation != 0 ? run_.scene_generation : run_.game_generation;
     }
     if (track != track_layer_handle()) return;
+    const FrameGeometrySnapshot geom = frame_geometry_snapshot();
+    if (expected_scene_gen != 0 && geom.scene_generation != 0 && geom.scene_generation != expected_scene_gen) {
+        // Stale scene generation: refuse interactive track-touch projection while keeping display alive.
+        return;
+    }
     const auto hit = pick_track_lane(x, y);
     std::lock_guard lock(mutex_);
     if (track_lanes_.empty() || track != lanes_track_) return;

@@ -169,6 +169,7 @@ bool GameplayContext::match_custom_note_input(const CustomNoteMetadata& meta,
 
 std::optional<int32_t> GameplayContext::find_earliest_stock_candidate_ms(
     void* game, void* camera, const WorldRay& ray, int32_t cur_ms) const {
+    (void)camera;
     if (!game) return std::nullopt;
     const auto& b = bindings_.get();
     using GC = bindings::GameplayConstants;
@@ -180,18 +181,12 @@ std::optional<int32_t> GameplayContext::find_earliest_stock_candidate_ms(
     const size_t total = static_cast<size_t>(vec_end - vec_begin);
     if (total == 0 || total > 65536) return std::nullopt;
 
-    float cam_scale = 1.0f;
-    float cam_z = 0.0f;
-    if (camera) {
-        cam_z = bindings::CocosNodeView(camera, b).position_z_field();
-        const float visible_h = cocos_ ? cocos_->get_visible_rect().height : 720.0f;
-        const float z_reference = 900.0f - std::clamp(visible_h - 720.0f, 0.0f, 240.0f) * (100.0f / 240.0f);
-        if (cam_z < 0.0f) cam_scale = 2.0f;
-        else if (cam_z > z_reference) cam_scale = cam_z / z_reference;
-    }
+    const FrameGeometrySnapshot geom = frame_geometry_snapshot();
+    const float cam_scale = geom.cam_scale;
+    const float cam_z = geom.cam_z;
     const auto logic_chart = gm.logic_chart();
     const bool extended_rules = logic_chart && logic_chart.sky_input_flip() != 0;
-    const bool flipped_sky_plane = extended_rules && cam_z < 0.0f;
+    const bool flipped_sky_plane = geom.flipped_sky_plane;
     const bool expanded_ground_z = extended_rules && (cam_z < 0.0f || cam_z > 900.0f);
     const float extra_lanes_alpha = gm.extra_lanes_alpha();
     const float enwiden_cam = gm.enwiden_cam_factor();
@@ -338,6 +333,17 @@ void GameplayContext::intercept_gameplay_touches(ArkTrackTouchPhase phase, int c
 
     const int32_t cur_ms = read_state().time_ms;
     void* camera = resolve_active_camera(scene, game);
+    const FrameGeometrySnapshot geom = frame_geometry_snapshot();
+    uint64_t expected_scene_gen = 0;
+    {
+        std::lock_guard lock(mutex_);
+        expected_scene_gen = run_.scene_generation != 0 ? run_.scene_generation : run_.game_generation;
+    }
+    if (expected_scene_gen != 0 && geom.scene_generation != 0 && geom.scene_generation != expected_scene_gen) {
+        std::lock_guard lock(mutex_);
+        active_fingers_.clear();
+        return;
+    }
 
     auto* vec_begin = gm.notes_begin();
     auto* vec_end = gm.notes_end();
@@ -631,23 +637,13 @@ std::vector<LiveNoteSnapshot> GameplayContext::query_active_notes(int32_t window
     const int64_t min_t = static_cast<int64_t>(cur_ms) - std::max<int32_t>(0, window_before_ms);
     const int64_t max_t = static_cast<int64_t>(cur_ms) + std::max<int32_t>(0, window_after_ms);
 
-    void* camera = resolve_active_camera(scene, gm.raw());
-    float vp[16]{};
-    const bool has_vp = project_hitboxes && read_view_projection_matrix(camera, vp);
-    const Vec2f win = cocos_ ? cocos_->get_win_size() : Vec2f{1280.0f, 720.0f};
-
-    float cam_scale = 1.0f;
-    float cam_z = 0.0f;
-    if (camera) {
-        cam_z = bindings::CocosNodeView(camera, b).position_z_field();
-        const float visible_h = cocos_ ? cocos_->get_visible_rect().height : 720.0f;
-        const float z_reference = 900.0f - std::clamp(visible_h - 720.0f, 0.0f, 240.0f) * (100.0f / 240.0f);
-        if (cam_z < 0.0f) cam_scale = 2.0f;
-        else if (cam_z > z_reference) cam_scale = cam_z / z_reference;
-    }
+    const FrameGeometrySnapshot geom = frame_geometry_snapshot();
+    const bool has_vp = project_hitboxes && geom.camera_valid;
+    const float* vp = geom.view_proj.data();
+    const Vec2f win{geom.design_width, geom.design_height};
+    const float cam_scale = geom.cam_scale;
     const auto logic_chart = gm.logic_chart();
-    const bool extended_rules = logic_chart && logic_chart.sky_input_flip() != 0;
-    const bool flipped_sky_plane = extended_rules && cam_z < 0.0f;
+    const bool flipped_sky_plane = geom.flipped_sky_plane;
     const float extra_lanes_alpha = gm.extra_lanes_alpha();
     const float enwiden_cam = gm.enwiden_cam_factor();
     const float widen_shift = (std::isfinite(enwiden_cam) && enwiden_cam > 1.0f)
@@ -936,10 +932,10 @@ size_t GameplayContext::draw_active_hitboxes(ArkNodeHandle draw_node,
     const float thick = std::clamp(line_thickness, 1.0f, 8.0f);
 
     if (draw_ground_lanes) {
-        void* camera = resolve_active_camera(scene, gm.raw());
-        float vp[16]{};
-        if (read_view_projection_matrix(camera, vp)) {
-            const Vec2f win = cocos_->get_win_size();
+        const FrameGeometrySnapshot geom = frame_geometry_snapshot();
+        if (geom.camera_valid) {
+            const float* vp = geom.view_proj.data();
+            const Vec2f win{geom.design_width, geom.design_height};
             const bool six_k = gm.extra_lanes_alpha() > 0.0f;
             const int lane_min = six_k ? 1 : 2;
             const int lane_max = six_k ? 6 : 5;

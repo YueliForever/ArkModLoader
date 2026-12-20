@@ -119,6 +119,7 @@ DeveloperToolsRegistration::DeveloperToolsRegistration(
                     {"name", JsonVal{hit->name}}, {"node_id", JsonVal{hit->node_id}}, {"rtti", JsonVal{hit->rtti_class}},
                     {"bounds", bounds_json({hit->cx, hit->cy, hit->width, hit->height})}}});
             }
+            (void)tree->clear_inspector_highlights("__ark.inspector");
             if (*outline && ui->is_valid(*outline)) (void)ui->remove_node(*outline);
             *outline = 0;
             const auto* id = params.find("node_id");

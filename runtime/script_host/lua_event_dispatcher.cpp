@@ -68,6 +68,9 @@ bool LuaEventDispatcher::dispatch_slot(LuaScriptHost& host,
         // over all subscribers. The snapshot may outlive a VM retirement.
         std::lock_guard execution(host.vm_mutex());
         if (!entry->alive.load(std::memory_order_acquire)) continue;
+        if (desc.is_frame && entry->vm && entry->vm->owner && !entry->vm->owner->should_run_frame_callback()) {
+            continue;
+        }
         LuaScriptHost::ScopedVm selected(host, entry->vm);
         lua_State* L = selected.state();
         if (!L || !lua_checkstack(L, 2)) continue;

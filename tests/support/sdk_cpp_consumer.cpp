@@ -321,3 +321,61 @@ extern "C" bool ark_test_cpp_scene_receipt(const ArkHostAPI* host, const ArkModC
            client.match_launch(id, root + 1) == ark::sdk::LaunchMatch::Rejected &&
            client.song_select()->cancel_launch(ctx, id) == ARK_SONG_SELECT_TOO_LATE;
 }
+
+static_assert(!std::is_copy_constructible_v<ark::sdk::ScopedViewportSub>);
+static_assert(!std::is_copy_assignable_v<ark::sdk::ScopedViewportSub>);
+static_assert(std::is_move_constructible_v<ark::sdk::ScopedViewportSub>);
+static_assert(std::is_move_assignable_v<ark::sdk::ScopedViewportSub>);
+
+extern "C" int ark_test_cpp_a14_geometry_and_platform(const ArkHostAPI* host,
+                                                      const ArkModContext* ctx,
+                                                      bool geom_present) {
+    ark::sdk::HostClient client;
+    if (!client.bind(ctx, host)) return 1;
+    if (!geom_present) {
+        return (client.geometry() == nullptr && !client.frame_geometry().has_value() &&
+                !client.on_viewport_changed([](const ArkFrameGeometry*, uint64_t, void*) {}))
+                   ? 0
+                   : 2;
+    }
+    if (!client.geometry() || !client.platform()) return 3;
+    const auto fg = client.frame_geometry();
+    if (!fg || fg->viewport.width <= 0.0f || fg->viewport.height <= 0.0f) return 4;
+
+    const ArkVec3 world[1] = { { 1.0f, -0.5f, -1.5f } };
+    ArkProjectedPoint projected[1]{};
+    size_t written = 0;
+    if (client.project_batch(fg->scene_generation, world, 1, projected, &written) != ARK_GEOMETRY_OK ||
+        written != 1 || projected[0].visible == 0) {
+        return 5;
+    }
+    const ArkScreenPoint screen[1] = { { projected[0].x, projected[0].y } };
+    ArkWorldRay rays[1]{};
+    if (client.unproject_batch(fg->scene_generation, screen, 1, rays, &written) != ARK_GEOMETRY_OK ||
+        written != 1 || std::fabs(rays[0].direction.z) < 1e-5f) {
+        return 6;
+    }
+    const float t = (world[0].z - rays[0].origin.z) / rays[0].direction.z;
+    if (std::fabs(rays[0].origin.x + rays[0].direction.x * t - world[0].x) > 1e-3f ||
+        std::fabs(rays[0].origin.y + rays[0].direction.y * t - world[0].y) > 1e-3f) {
+        return 7;
+    }
+
+    auto sub = client.on_viewport_changed([](const ArkFrameGeometry*, uint64_t, void*) {});
+    if (!sub || sub.id() == 0) return 8;
+    const uint64_t tok = sub.id();
+    auto moved = std::move(sub);
+    if (sub || !moved || moved.id() != tok) return 9;
+    moved.reset();
+    moved.reset();
+    if (client.geometry()->unsubscribe_viewport_changed(ctx, tok) != ARK_GEOMETRY_NOT_FOUND) return 10;
+
+    const auto caps = client.platform_capabilities();
+    if (!caps || caps->platform[0] == '\0') return 11;
+    if (caps->supported_mask !=
+        (caps->file_storage_mask | caps->system_ui_mask |
+         caps->lifecycle_input_mask | caps->background_task_mask)) {
+        return 12;
+    }
+    return 0;
+}

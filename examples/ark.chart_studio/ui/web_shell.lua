@@ -1634,6 +1634,7 @@ function M.mount(scene_root, host_mode, opts)
         close_on_gameplay = true,
         gameplay_exit_grace_ms = 650,
         allow_vfs_assets = true,
+        allowed_events = { "sfx" },
         initial_data = {
             _boot_theme = (state.data.ui and state.data.ui.web_theme) or "light",
             _boot_lang = (state.data.ui and state.data.ui.web_lang) or "zh",

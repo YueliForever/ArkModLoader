@@ -213,6 +213,7 @@ void GameplayContext::rewind_camera_and_scene_controls(void* scene,
         if (cam_reset_cb) cam_reset_cb(cam_ctrl);
         else if (native_cam_reset) native_cam_reset(cam_ctrl);
     }
+    bump_timing_group_transform_version();
     if (!cam_events.empty()) {
         std::stable_sort(cam_events.begin(), cam_events.end(), [&](void* lhs, void* rhs) {
             return bindings::LogicNoteView(lhs, b).end_time_ms() <
@@ -972,6 +973,9 @@ bool GameplayContext::prepare_segment(int32_t start_ms, PrepareSegmentOptions op
                     gm.set_enwiden_lane_enable(target_lane_enable);
                     gm.set_enwiden_lane_dur_ms(1.0f);
                     gm.set_extra_lanes_alpha(target_lane_alpha);
+                }
+                if (saw_cam || saw_lane) {
+                    bump_timing_group_transform_version();
                 }
             }
         }

@@ -36,59 +36,70 @@ bool handle_native_touch(ArkTrackTouchPhase phase, void* glview, int num, const 
     auto* router = touch_state().router.load(std::memory_order_acquire);
     if (!router) return false;
     if (!router->external_focus()) return false;
-    if (num > 0 && xs && ys) {
-        float dx = xs[0];
-        float dy = ys[0];
-        Vec2f design_sz{};
-        if (TouchRouterService::surface_to_design(glview, xs[0], ys[0], dx, dy, &design_sz, &router->bindings())) {
-            if (design_sz.x > 1.0f && design_sz.y > 1.0f) {
-                router->set_last_design_size(design_sz);
-            }
-        } else {
-            dx = xs[0] * 0.5f;
-            dy = 720.0f - ys[0] * 0.5f;
+
+    const auto* id_arr = static_cast<const int64_t*>(ids);
+    const FrameGeometrySnapshot frame_snap = router->current_frame_geometry();
+    const uint64_t geom_rev = frame_snap.geometry_revision;
+
+    // Single pass surface -> design conversion per batch (retiring 3x redundant transforms & hardcoded 0.5/720 fallback).
+    constexpr int kStackMax = 16;
+    const int capped = (num > 0 && xs && ys) ? std::min(num, kStackMax) : 0;
+    float dxs[kStackMax]{};
+    float dys[kStackMax]{};
+    int64_t dids[kStackMax]{};
+    int idx_map[kStackMax]{};
+    bool converted[kStackMax]{};
+    int valid_n = 0;
+    Vec2f batch_design_sz{};
+    for (int i = 0; i < capped; ++i) {
+        float dx = 0.0f, dy = 0.0f;
+        Vec2f dsz{};
+        bool ok = TouchRouterService::surface_to_design(glview, xs[i], ys[i], dx, dy, &dsz, &router->bindings());
+        if (!ok) {
+            ok = surface_to_design_with_snapshot(frame_snap, xs[i], ys[i], dx, dy);
+            dsz = {frame_snap.design_width, frame_snap.design_height};
         }
-        if (router->dispatch_design_touch(phase, dx, dy)) {
+        if (ok) {
+            converted[i] = true;
+            if (i == 0 && dsz.x > 1.0f && dsz.y > 1.0f) batch_design_sz = dsz;
+            dids[valid_n] = id_arr ? id_arr[i] : static_cast<int64_t>(i);
+            dxs[valid_n] = dx;
+            dys[valid_n] = dy;
+            idx_map[valid_n] = i;
+            ++valid_n;
+        }
+    }
+    if (batch_design_sz.x > 1.0f && batch_design_sz.y > 1.0f) {
+        router->set_last_design_size(batch_design_sz);
+    }
+
+    if (capped > 0 && converted[0]) {
+        const int64_t ptr0 = id_arr ? id_arr[0] : 0;
+        if (router->dispatch_design_touch_ex(phase, ptr0, dxs[0], dys[0], geom_rev)) {
+            // If END arrived for a pointer that had been forwarded to the game, never leave it stranded.
+            if (phase == ARK_TRACK_TOUCH_END && id_arr && router->has_native_touch_id(ptr0)) {
+                return false;
+            }
             return true;
         }
     }
     if (router->has_active_modal() || router->is_touch_input_blocked()) return true;
     if (!router->gameplay_input_ready()) return false;
-    const auto* id_arr = static_cast<const int64_t*>(ids);
     router->observe_forwarded_touches(phase, glview, num, id_arr, xs, ys);
 
-    if (num > 0 && id_arr && xs && ys) {
+    if (valid_n > 0 && id_arr) {
         const auto filter = router->gameplay_touch_filter();
         if (filter.intercept) {
-            constexpr int kStackMax = 16;
-            const int capped = std::min(num, kStackMax);
-            float dxs[kStackMax]{};
-            float dys[kStackMax]{};
-            int64_t dids[kStackMax]{};
-            int valid_n = 0;
-            int idx_map[kStackMax]{};
-            for (int i = 0; i < capped; ++i) {
-                float dx = 0.0f, dy = 0.0f;
-                if (TouchRouterService::surface_to_design(glview, xs[i], ys[i], dx, dy, nullptr, &router->bindings())) {
-                    dids[valid_n] = id_arr[i];
-                    dxs[valid_n] = dx;
-                    dys[valid_n] = dy;
-                    idx_map[valid_n] = i;
-                    ++valid_n;
-                }
-            }
-            if (valid_n > 0) {
-                uint64_t local_mask = 0;
-                filter.intercept(phase, valid_n, dids, dxs, dys, &local_mask, filter.user_data);
-                if (out_consumed_mask && phase == ARK_TRACK_TOUCH_BEGIN && local_mask != 0) {
-                    uint64_t mapped = 0;
-                    for (int k = 0; k < valid_n; ++k) {
-                        if ((local_mask & (1ull << k)) != 0) {
-                            mapped |= (1ull << idx_map[k]);
-                        }
+            uint64_t local_mask = 0;
+            filter.intercept(phase, valid_n, dids, dxs, dys, &local_mask, filter.user_data);
+            if (out_consumed_mask && phase == ARK_TRACK_TOUCH_BEGIN && local_mask != 0) {
+                uint64_t mapped = 0;
+                for (int k = 0; k < valid_n; ++k) {
+                    if ((local_mask & (1ull << k)) != 0) {
+                        mapped |= (1ull << idx_map[k]);
                     }
-                    *out_consumed_mask = mapped;
                 }
+                *out_consumed_mask = mapped;
             }
         }
     }
@@ -180,7 +191,66 @@ TouchRouterService::TouchRouterService(const core::RttiResolver& resolver,
 }
 
 TouchRouterService::~TouchRouterService() {
+    {
+        std::lock_guard lock(mutex_);
+        for (const auto& b : buttons_) release_entry_budget(b.owner, b.budget_reserved);
+        for (const auto& s : scroll_areas_) release_entry_budget(s.owner, s.budget_reserved);
+        for (const auto& k : key_listeners_) release_entry_budget(k.owner, k.budget_reserved);
+        buttons_.clear();
+        scroll_areas_.clear();
+        key_listeners_.clear();
+    }
     uninstall();
+}
+
+void TouchRouterService::release_entry_budget(const core::OwnerToken& owner, bool reserved) noexcept {
+    if (reserved && owner) {
+        if (auto* ledger = owner->budget_if_allocated()) {
+            ledger->release(core::BudgetBucket::MountsAndSubscriptions, 1);
+        }
+    }
+}
+
+void TouchRouterService::notify_focus_changed() {
+    std::function<void()> cb;
+    {
+        std::lock_guard lock(mutex_);
+        cb = on_focus_changed_;
+    }
+    if (cb) cb();
+}
+
+void TouchRouterService::set_focus_changed_callback(std::function<void()> cb) {
+    std::lock_guard lock(mutex_);
+    on_focus_changed_ = std::move(cb);
+}
+
+bool TouchRouterService::is_modal_entry_valid_locked(const ModalEntry& m, void* running_scene) const noexcept {
+    if (m.owner && !m.owner->active()) return false;
+    if (!m.persistent) {
+        if (running_scene && m.owner_scene && m.owner_scene != running_scene) return false;
+        if (active_scene_ptr_ && m.owner_scene && m.owner_scene != active_scene_ptr_) return false;
+        if (active_scene_generation_ != 0 && m.scene_generation != 0 &&
+            m.scene_generation != active_scene_generation_) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool TouchRouterService::prune_invalid_modals_locked(void* running_scene) {
+    const size_t before = modals_.size();
+    modals_.erase(std::remove_if(modals_.begin(), modals_.end(),
+                                 [&](const ModalEntry& m) {
+                                     return !is_modal_entry_valid_locked(m, running_scene);
+                                 }),
+                  modals_.end());
+    input_blocks_.erase(std::remove_if(input_blocks_.begin(), input_blocks_.end(),
+                                       [](const InputBlockEntry& b) {
+                                           return b.owner && !b.owner->active();
+                                       }),
+                        input_blocks_.end());
+    return modals_.size() != before;
 }
 
 bool TouchRouterService::install() {
@@ -389,10 +459,19 @@ uint64_t TouchRouterService::register_button(std::string mod_id,
     if (!on_click) return 0;
     std::lock_guard lock(mutex_);
     if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 590)) return 0;
+    const auto owner = core::current_owner();
+    bool reserved = false;
+    if (owner) {
+        if (owner->budget().try_reserve(core::BudgetBucket::MountsAndSubscriptions, 1) != core::BudgetRejectCode::Ok) {
+            return 0;
+        }
+        reserved = true;
+    }
     const uint64_t id = next_id_++;
     buttons_.push_back(ButtonEntry{
         id, std::move(mod_id), owner_scene, visual_handle, fallback_rect,
-        modal_only, core::owned_callback(std::move(on_click)), core::owned_callback(std::move(on_press))});
+        modal_only, core::owned_callback(std::move(on_click)), core::owned_callback(std::move(on_press)),
+        owner, reserved});
     return id;
 }
 
@@ -405,10 +484,18 @@ uint64_t TouchRouterService::register_scroll_area(std::string mod_id,
     if (!on_scroll) return 0;
     std::lock_guard lock(mutex_);
     if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 590)) return 0;
+    const auto owner = core::current_owner();
+    bool reserved = false;
+    if (owner) {
+        if (owner->budget().try_reserve(core::BudgetBucket::MountsAndSubscriptions, 1) != core::BudgetRejectCode::Ok) {
+            return 0;
+        }
+        reserved = true;
+    }
     const uint64_t id = next_id_++;
     scroll_areas_.push_back(ScrollAreaEntry{
         id, std::move(mod_id), owner_scene, bounds_handle, fallback_rect,
-        modal_only, core::owned_callback(std::move(on_scroll)), nullptr});
+        modal_only, core::owned_callback(std::move(on_scroll)), nullptr, owner, reserved});
     return id;
 }
 
@@ -436,9 +523,18 @@ uint64_t TouchRouterService::register_drag_area_filter(std::string mod_id,
     if (!on_drag) return 0;
     std::lock_guard lock(mutex_);
     if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 590)) return 0;
+    const auto owner = core::current_owner();
+    bool reserved = false;
+    if (owner) {
+        if (owner->budget().try_reserve(core::BudgetBucket::MountsAndSubscriptions, 1) != core::BudgetRejectCode::Ok) {
+            return 0;
+        }
+        reserved = true;
+    }
     const uint64_t id = next_id_++;
     scroll_areas_.push_back(ScrollAreaEntry{
-        id, std::move(mod_id), owner_scene, bounds_handle, fallback_rect, modal_only, nullptr, core::owned_callback(std::move(on_drag))});
+        id, std::move(mod_id), owner_scene, bounds_handle, fallback_rect, modal_only, nullptr,
+        core::owned_callback(std::move(on_drag)), owner, reserved});
     return id;
 }
 
@@ -446,10 +542,12 @@ bool TouchRouterService::unregister_button(uint64_t button_id) {
     std::lock_guard lock(mutex_);
     const auto it = std::ranges::find(buttons_, button_id, &ButtonEntry::id);
     if (it == buttons_.end() || !core::same_owner(it->owner)) return false;
+    release_entry_budget(it->owner, it->budget_reserved);
     buttons_.erase(it);
     if (pressed_btn_id_ == button_id) {
         pressed_btn_id_ = 0;
         pressed_btn_inside_ = false;
+        if (active_scroll_id_ == 0) active_pointer_id_.reset();
     }
     return true;
 }
@@ -458,10 +556,13 @@ bool TouchRouterService::unregister_scroll_area(uint64_t scroll_id) {
     std::lock_guard lock(mutex_);
     const auto it = std::ranges::find(scroll_areas_, scroll_id, &ScrollAreaEntry::id);
     if (it == scroll_areas_.end() || !core::same_owner(it->owner)) return false;
+    release_entry_budget(it->owner, it->budget_reserved);
     scroll_areas_.erase(it);
     if (active_scroll_id_ == scroll_id) {
         active_scroll_id_ = 0;
         scroll_dragging_ = false;
+        active_drag_began_ = false;
+        if (pressed_btn_id_ == 0) active_pointer_id_.reset();
     }
     return true;
 }
@@ -477,20 +578,38 @@ void TouchRouterService::prune_gestures_locked() {
         scroll_dragging_ = false;
         active_drag_began_ = false;
     }
+    if (pressed_btn_id_ == 0 && active_scroll_id_ == 0) {
+        active_pointer_id_.reset();
+        active_gesture_geometry_rev_ = 0;
+    }
 }
 
 size_t TouchRouterService::unregister_mod(std::string_view mod_id) {
     IPlatformInputPort* pi = nullptr;
     bool win_touch = false, win_back = false, win_kbd = false;
+    bool modal_changed = false;
     size_t removed_buttons = 0;
     {
         std::lock_guard lock(mutex_);
         const size_t before = buttons_.size();
+        const size_t modals_before = modals_.size();
         buttons_.erase(std::remove_if(buttons_.begin(), buttons_.end(),
-                                      [&](const ButtonEntry& b) { return b.mod_id == mod_id && b.owner == core::current_owner(); }),
+                                      [&](const ButtonEntry& b) {
+                                          if (b.mod_id == mod_id && b.owner == core::current_owner()) {
+                                              release_entry_budget(b.owner, b.budget_reserved);
+                                              return true;
+                                          }
+                                          return false;
+                                      }),
                        buttons_.end());
         scroll_areas_.erase(std::remove_if(scroll_areas_.begin(), scroll_areas_.end(),
-                                           [&](const ScrollAreaEntry& s) { return s.mod_id == mod_id && s.owner == core::current_owner(); }),
+                                           [&](const ScrollAreaEntry& s) {
+                                               if (s.mod_id == mod_id && s.owner == core::current_owner()) {
+                                                   release_entry_budget(s.owner, s.budget_reserved);
+                                                   return true;
+                                               }
+                                               return false;
+                                           }),
                             scroll_areas_.end());
         if (!mod_id.empty()) {
             modals_.erase(std::remove_if(modals_.begin(), modals_.end(),
@@ -500,41 +619,87 @@ size_t TouchRouterService::unregister_mod(std::string_view mod_id) {
                                                [&](const InputBlockEntry& b) { return b.mod_id == mod_id && b.owner == core::current_owner(); }),
                                 input_blocks_.end());
             key_listeners_.erase(std::remove_if(key_listeners_.begin(), key_listeners_.end(),
-                                                [&](const KeyListenerEntry& k) { return k.mod_id == mod_id && k.owner == core::current_owner(); }),
+                                                [&](const KeyListenerEntry& k) {
+                                                    if (k.mod_id == mod_id && k.owner == core::current_owner()) {
+                                                        release_entry_budget(k.owner, k.budget_reserved);
+                                                        return true;
+                                                    }
+                                                    return false;
+                                                }),
                                  key_listeners_.end());
+        } else if (core::current_owner()) {
+            modals_.erase(std::remove_if(modals_.begin(), modals_.end(),
+                                         [&](const ModalEntry& m) { return m.owner == core::current_owner(); }),
+                          modals_.end());
         }
+        (void)prune_invalid_modals_locked(running_scene_raw());
         prune_gestures_locked();
         removed_buttons = before - buttons_.size();
+        modal_changed = (modals_.size() != modals_before);
         pi = platform_input_;
         compute_window_block_state_locked(win_touch, win_back, win_kbd);
     }
     push_window_block_state(pi, win_touch, win_back, win_kbd);
+    if (modal_changed) notify_focus_changed();
     return removed_buttons;
 }
 
 size_t TouchRouterService::cleanup_scene(void* scene_ptr) {
     if (!scene_ptr) return 0;
+    // Cancel all in-flight UI & native touches before tearing down scene registrations so
+    // persistent overlays & gameplay never retain stuck pressed states after scene replacement.
+    (void)dispatch_design_touch(3, 0.0f, 0.0f);
+    cancel_native_touches();
+
     IPlatformInputPort* pi = nullptr;
     bool win_touch = false, win_back = false, win_kbd = false;
+    bool modal_changed = false;
     size_t removed_buttons = 0;
     {
         std::lock_guard lock(mutex_);
         const size_t before = buttons_.size();
+        const size_t modals_before = modals_.size();
         buttons_.erase(std::remove_if(buttons_.begin(), buttons_.end(),
-                                      [&](const ButtonEntry& b) { return b.owner_scene == scene_ptr; }),
+                                      [&](const ButtonEntry& b) {
+                                          if (b.owner_scene == scene_ptr || (b.owner && !b.owner->active())) {
+                                              release_entry_budget(b.owner, b.budget_reserved);
+                                              return true;
+                                          }
+                                          return false;
+                                      }),
                        buttons_.end());
         scroll_areas_.erase(std::remove_if(scroll_areas_.begin(), scroll_areas_.end(),
-                                           [&](const ScrollAreaEntry& s) { return s.owner_scene == scene_ptr; }),
+                                           [&](const ScrollAreaEntry& s) {
+                                               if (s.owner_scene == scene_ptr || (s.owner && !s.owner->active())) {
+                                                   release_entry_budget(s.owner, s.budget_reserved);
+                                                   return true;
+                                               }
+                                               return false;
+                                           }),
                             scroll_areas_.end());
         modals_.erase(std::remove_if(modals_.begin(), modals_.end(),
-                                     [&](const ModalEntry& m) { return m.owner_scene == scene_ptr; }),
+                                     [&](const ModalEntry& m) {
+                                         if (m.owner && !m.owner->active()) return true;
+                                         if (m.owner_scene == scene_ptr) return true;
+                                         if (m.owner_scene == nullptr && !m.persistent) return true;
+                                         return false;
+                                     }),
                       modals_.end());
+        input_blocks_.erase(std::remove_if(input_blocks_.begin(), input_blocks_.end(),
+                                           [](const InputBlockEntry& b) {
+                                               return b.owner && !b.owner->active();
+                                           }),
+                            input_blocks_.end());
+        native_touch_count_ = 0;
+        if (active_scene_ptr_ == scene_ptr) active_scene_ptr_ = nullptr;
         prune_gestures_locked();
         removed_buttons = before - buttons_.size();
+        modal_changed = (modals_.size() != modals_before);
         pi = platform_input_;
         compute_window_block_state_locked(win_touch, win_back, win_kbd);
     }
     push_window_block_state(pi, win_touch, win_back, win_kbd);
+    if (modal_changed) notify_focus_changed();
     return removed_buttons;
 }
 
@@ -552,14 +717,32 @@ void TouchRouterService::push_modal_ex(std::string modal_id, ModalOptions opts) 
     bool win_touch = false, win_back = false, win_kbd = false;
     {
         std::lock_guard lock(mutex_);
+        const auto cur_owner = core::current_owner();
+        if (opts.owner_mod_id.empty() && cur_owner) {
+            opts.owner_mod_id = cur_owner->mod_id;
+        }
         if (!ownership_.track(opts.owner_mod_id, [this](std::string_view id) { unregister_mod(id); }, 590)) return;
-        for (auto& m : modals_) {
-            if (m.id == modal_id && core::same_owner(m.owner)) {
-                m.owner_scene = opts.owner_scene;
-                if (!opts.owner_mod_id.empty()) m.mod_id = std::move(opts.owner_mod_id);
-                m.block_back_key = opts.block_back_key;
-                m.allow_nodes = std::move(opts.allow_nodes);
-                m.on_back_key = core::owned_callback(std::move(opts.on_back_key));
+        (void)prune_invalid_modals_locked(running_scene_raw());
+        void* resolved_scene = opts.owner_scene;
+        if (!resolved_scene && !opts.persistent) {
+            resolved_scene = active_scene_ptr_ ? active_scene_ptr_ : running_scene_raw();
+        }
+        const uint64_t resolved_gen =
+            opts.scene_generation != 0 ? opts.scene_generation : (!opts.persistent ? active_scene_generation_ : 0);
+
+        for (auto it = modals_.begin(); it != modals_.end(); ++it) {
+            if (it->id == modal_id && core::same_owner(it->owner)) {
+                ModalEntry updated = std::move(*it);
+                modals_.erase(it);
+                updated.owner_scene = resolved_scene;
+                if (!opts.owner_mod_id.empty()) updated.mod_id = std::move(opts.owner_mod_id);
+                updated.block_back_key = opts.block_back_key;
+                updated.allow_nodes = std::move(opts.allow_nodes);
+                updated.on_back_key = core::owned_callback(std::move(opts.on_back_key));
+                updated.persistent = opts.persistent;
+                updated.scene_generation = resolved_gen;
+                // Promote re-pushed modal to the top of the focus stack.
+                modals_.push_back(std::move(updated));
                 pi = platform_input_;
                 compute_window_block_state_locked(win_touch, win_back, win_kbd);
                 goto sync_modal;
@@ -567,11 +750,14 @@ void TouchRouterService::push_modal_ex(std::string modal_id, ModalOptions opts) 
         }
         modals_.push_back(ModalEntry{
             std::move(modal_id),
-            opts.owner_scene,
+            resolved_scene,
             std::move(opts.owner_mod_id),
             opts.block_back_key,
             std::move(opts.allow_nodes),
             core::owned_callback(std::move(opts.on_back_key)),
+            cur_owner,
+            opts.persistent,
+            resolved_gen,
         });
         pi = platform_input_;
         compute_window_block_state_locked(win_touch, win_back, win_kbd);
@@ -579,25 +765,66 @@ void TouchRouterService::push_modal_ex(std::string modal_id, ModalOptions opts) 
 sync_modal:
     cancel_native_touches();
     push_window_block_state(pi, win_touch, win_back, win_kbd);
+    notify_focus_changed();
 }
 
 void TouchRouterService::pop_modal(std::string_view modal_id) {
     IPlatformInputPort* pi = nullptr;
     bool win_touch = false, win_back = false, win_kbd = false;
+    bool modal_changed = false;
     {
         std::lock_guard lock(mutex_);
+        const size_t before = modals_.size();
         modals_.erase(std::remove_if(modals_.begin(), modals_.end(),
                                      [&](const ModalEntry& m) { return m.id == modal_id && core::same_owner(m.owner); }),
                       modals_.end());
+        (void)prune_invalid_modals_locked(running_scene_raw());
+        modal_changed = (modals_.size() != before);
         pi = platform_input_;
         compute_window_block_state_locked(win_touch, win_back, win_kbd);
     }
     push_window_block_state(pi, win_touch, win_back, win_kbd);
+    if (modal_changed) notify_focus_changed();
 }
 
 bool TouchRouterService::has_active_modal() const {
+    void* const running_scene = running_scene_raw();
     std::lock_guard lock(mutex_);
-    return !modals_.empty();
+    for (const auto& m : modals_) {
+        if (is_modal_entry_valid_locked(m, running_scene)) return true;
+    }
+    return false;
+}
+
+std::string TouchRouterService::top_modal_id() const {
+    void* const running_scene = running_scene_raw();
+    std::lock_guard lock(mutex_);
+    for (auto it = modals_.rbegin(); it != modals_.rend(); ++it) {
+        if (is_modal_entry_valid_locked(*it, running_scene)) return it->id;
+    }
+    return {};
+}
+
+std::string TouchRouterService::top_modal_owner() const {
+    void* const running_scene = running_scene_raw();
+    std::lock_guard lock(mutex_);
+    for (auto it = modals_.rbegin(); it != modals_.rend(); ++it) {
+        if (is_modal_entry_valid_locked(*it, running_scene)) return it->mod_id;
+    }
+    return {};
+}
+
+size_t TouchRouterService::active_native_touch_count() const {
+    std::lock_guard lock(mutex_);
+    return native_touch_count_;
+}
+
+bool TouchRouterService::has_native_touch_id(int64_t touch_id) const {
+    std::lock_guard lock(mutex_);
+    for (size_t i = 0; i < native_touch_count_; ++i) {
+        if (native_touches_[i].id == touch_id) return true;
+    }
+    return false;
 }
 
 void TouchRouterService::compute_window_block_state_locked(bool& block_touch,
@@ -692,9 +919,18 @@ uint64_t TouchRouterService::register_key_listener(std::string mod_id,
     if (!cb) return 0;
     std::lock_guard lock(mutex_);
     if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 590)) return 0;
+    const auto owner = core::current_owner();
+    bool reserved = false;
+    if (owner) {
+        if (owner->budget().try_reserve(core::BudgetBucket::MountsAndSubscriptions, 1) != core::BudgetRejectCode::Ok) {
+            return 0;
+        }
+        reserved = true;
+    }
     const uint64_t id = next_id_++;
     key_listeners_.push_back(KeyListenerEntry{
-        id, std::move(mod_id), priority, std::move(scene_filters), core::owned_callback(std::move(cb))});
+        id, std::move(mod_id), priority, std::move(scene_filters), core::owned_callback(std::move(cb)),
+        owner, reserved});
     std::stable_sort(key_listeners_.begin(), key_listeners_.end(),
                      [](const KeyListenerEntry& a, const KeyListenerEntry& b) {
                          return a.priority > b.priority;
@@ -707,18 +943,84 @@ bool TouchRouterService::unregister_key_listener(uint64_t listener_id) {
     std::lock_guard lock(mutex_);
     const size_t before = key_listeners_.size();
     key_listeners_.erase(std::remove_if(key_listeners_.begin(), key_listeners_.end(),
-                                        [listener_id](const KeyListenerEntry& k) { return k.id == listener_id && core::same_owner(k.owner); }),
+                                        [this, listener_id](const KeyListenerEntry& k) {
+                                            if (k.id == listener_id && core::same_owner(k.owner)) {
+                                                release_entry_budget(k.owner, k.budget_reserved);
+                                                return true;
+                                            }
+                                            return false;
+                                        }),
                          key_listeners_.end());
     return key_listeners_.size() != before;
 }
 
 void TouchRouterService::set_external_focus(bool available) {
-    if (external_focus_.exchange(available) && !available) dispatch_design_touch(3, 0, 0);
+    if (external_focus_.exchange(available) && !available) {
+        dispatch_design_touch(3, 0, 0);
+        cancel_native_touches();
+    }
 }
 
 void TouchRouterService::set_active_scene(std::string_view scene_name) {
     std::lock_guard lock(mutex_);
     active_scene_name_ = std::string(scene_name);
+}
+
+void TouchRouterService::set_active_scene_context(std::string_view scene_name,
+                                                  void* scene_ptr,
+                                                  uint64_t scene_generation) {
+    bool scene_replaced = false;
+    bool modal_changed = false;
+    IPlatformInputPort* pi = nullptr;
+    bool win_touch = false, win_back = false, win_kbd = false;
+    {
+        std::lock_guard lock(mutex_);
+        scene_replaced = (active_scene_ptr_ != nullptr && scene_ptr != nullptr && active_scene_ptr_ != scene_ptr) ||
+                         (active_scene_generation_ != 0 && scene_generation != 0 &&
+                          active_scene_generation_ != scene_generation);
+        active_scene_name_ = std::string(scene_name);
+        if (scene_ptr) active_scene_ptr_ = scene_ptr;
+        if (scene_generation != 0) active_scene_generation_ = scene_generation;
+        if (scene_replaced) {
+            modal_changed = prune_invalid_modals_locked(scene_ptr ? scene_ptr : running_scene_raw());
+            pi = platform_input_;
+            compute_window_block_state_locked(win_touch, win_back, win_kbd);
+        }
+    }
+    if (scene_replaced) {
+        (void)dispatch_design_touch(3, 0.0f, 0.0f);
+        cancel_native_touches();
+        push_window_block_state(pi, win_touch, win_back, win_kbd);
+        if (modal_changed) notify_focus_changed();
+    }
+}
+
+void TouchRouterService::on_viewport_changed(const FrameGeometrySnapshot& snap) {
+    viewport_generation_.store(snap.viewport_generation, std::memory_order_release);
+    geometry_revision_.store(snap.geometry_revision, std::memory_order_release);
+    if (snap.design_width > 1.0f && snap.design_height > 1.0f) {
+        set_last_design_size({snap.design_width, snap.design_height});
+    }
+    // Rotation or viewport resize invalidates all in-flight touch coordinates -> auto-cancel UI & native touches.
+    (void)dispatch_design_touch(3, 0.0f, 0.0f);
+    cancel_native_touches();
+}
+
+FrameGeometrySnapshot TouchRouterService::current_frame_geometry() const {
+    if (bridge_) return bridge_->frame_geometry_snapshot();
+    FrameGeometrySnapshot snap{};
+    const Vec2f dsz = last_design_size();
+    snap.design_width = dsz.x > 1.0f ? dsz.x : 1280.0f;
+    snap.design_height = dsz.y > 1.0f ? dsz.y : 720.0f;
+    snap.surface_width = snap.design_width;
+    snap.surface_height = snap.design_height;
+    snap.viewport_width = snap.design_width;
+    snap.viewport_height = snap.design_height;
+    snap.visible_width = snap.design_width;
+    snap.visible_height = snap.design_height;
+    snap.viewport_generation = viewport_generation_.load(std::memory_order_acquire);
+    snap.geometry_revision = geometry_revision_.load(std::memory_order_acquire);
+    return snap;
 }
 
 bool TouchRouterService::simulate_native_tap_node(ArkNodeHandle node_handle) {
@@ -739,40 +1041,13 @@ bool TouchRouterService::simulate_native_tap_node(ArkNodeHandle node_handle) {
     void* glview = bindings::DirectorView(director, bindings_.get()).open_gl_view().raw();
     if (!glview) return false;
 
-    const bindings::GLViewView gv(glview, bindings_.get());
-    const float design_w = gv.design_width();
-    const float design_h = gv.design_height();
-    const float vp_x = gv.viewport_x();
-    const float vp_y = gv.viewport_y();
-    const float vp_w = gv.viewport_width();
-    const float vp_h = gv.viewport_height();
-    float scale_x = gv.scale_x();
-    float scale_y = gv.scale_y();
-    if (!(design_h > 1.0f)) return false;
+    GlViewRawMetrics raw{};
+    if (!extract_glview_metrics(glview, raw, &bindings_.get())) return false;
+    FrameGeometrySnapshot snap{};
+    populate_viewport_from_glview_metrics(raw, snap);
+    float sx = 0.0f, sy = 0.0f;
+    if (!design_to_surface_with_snapshot(snap, bounds->cx, bounds->cy, sx, sy)) return false;
 
-    if (!(scale_x > 0.01f && scale_x < 64.0f)) {
-        if (vp_w > 1.0f && design_w > 1.0f) {
-            scale_x = vp_w / design_w;
-        } else {
-            const float surface_w = gv.surface_width();
-            scale_x = (surface_w > 1.0f && design_w > 1.0f) ? (surface_w / design_w) : 0.0f;
-        }
-    }
-    if (!(scale_y > 0.01f && scale_y < 64.0f)) {
-        if (vp_h > 1.0f) {
-            scale_y = vp_h / design_h;
-        } else {
-            const float surface_h = gv.surface_height();
-            scale_y = (surface_h > 1.0f) ? (surface_h / design_h) : 0.0f;
-        }
-    }
-    if (!(scale_y > 0.01f)) return false;
-    if (!(scale_x > 0.01f)) scale_x = scale_y;
-
-    const float safe_vx = (std::fabs(vp_x) < 16384.0f) ? vp_x : 0.0f;
-    const float safe_vy = (std::fabs(vp_y) < 16384.0f) ? vp_y : 0.0f;
-    float sx = safe_vx + bounds->cx * scale_x;
-    float sy = safe_vy + (design_h - bounds->cy) * scale_y;
     int64_t tid = 0x5A70;
     orig_begin(glview, 1, &tid, &sx, &sy, nullptr, nullptr, nullptr);
     orig_end(glview, 1, &tid, &sx, &sy, nullptr, nullptr, nullptr);
@@ -793,6 +1068,7 @@ bool TouchRouterService::dispatch_key_event(const PlatformKeyEvent& ev) {
     bool block_keyboard = false;
     {
         std::lock_guard lock(mutex_);
+        (void)prune_invalid_modals_locked(running_scene_raw());
         for (const auto& k : key_listeners_) {
             if (!k.scene_filters.empty()) {
                 bool match = false;
@@ -860,57 +1136,44 @@ Vec2f TouchRouterService::last_design_size() const {
     return last_design_size_;
 }
 
+bool TouchRouterService::extract_glview_metrics(const void* glview,
+                                                GlViewRawMetrics& out,
+                                                const bindings::ResolvedBindings* resolved) noexcept {
+    if (!glview) return false;
+    const bindings::GLViewView gv(glview, resolved ? *resolved : bindings::ResolvedBindings::baseline());
+    const float design_h = gv.design_height();
+    if (!(std::isfinite(design_h) && design_h > 1.0f)) return false;
+    out.valid = true;
+    out.design_width = gv.design_width();
+    out.design_height = design_h;
+    out.surface_width = gv.surface_width();
+    out.surface_height = gv.surface_height();
+    out.viewport_x = gv.viewport_x();
+    out.viewport_y = gv.viewport_y();
+    out.viewport_width = gv.viewport_width();
+    out.viewport_height = gv.viewport_height();
+    out.scale_x = gv.scale_x();
+    out.scale_y = gv.scale_y();
+    out.resolution_policy = gv.resolution_policy();
+    // Validate scale can be derived cleanly (reject degenerate zero-sized GLViews)
+    const bool has_valid_sy = (std::isfinite(out.scale_y) && out.scale_y > 0.01f && out.scale_y < 64.0f) ||
+                              (std::isfinite(out.viewport_height) && out.viewport_height > 1.0f) ||
+                              (std::isfinite(out.surface_height) && out.surface_height > 1.0f);
+    return has_valid_sy;
+}
+
 bool TouchRouterService::surface_to_design(const void* glview, float sx, float sy,
                                            float& out_dx, float& out_dy,
                                            Vec2f* out_design_size,
                                            const bindings::ResolvedBindings* resolved) noexcept {
-    if (!glview) return false;
-    const bindings::GLViewView gv(glview, resolved ? *resolved : bindings::ResolvedBindings::baseline());
-    const float design_w  = gv.design_width();
-    const float design_h  = gv.design_height();
-    const float vp_x      = gv.viewport_x();
-    const float vp_y      = gv.viewport_y();
-    const float vp_w      = gv.viewport_width();
-    const float vp_h      = gv.viewport_height();
-    float scale_x         = gv.scale_x();
-    float scale_y         = gv.scale_y();
-
-    if (!(design_h > 1.0f)) return false;
-
-    // Exact Cocos2d-x 3.12 transform verified at GLView::handleTouchesBegin (0xAE5CA4..0xAE5CB8)
-    // + Director::convertToGL():
-    //   ui_x     = (surface_x - _viewPortRect.origin.x) / _scaleX
-    //   ui_y     = (surface_y - _viewPortRect.origin.y) / _scaleY
-    //   design_x = ui_x
-    //   design_y = _designResolutionSize.height - ui_y
-    // Note: _viewPortRect.origin.x/y MAY be NEGATIVE under ResolutionPolicy::NO_BORDER!
-    if (!(scale_x > 0.01f && scale_x < 64.0f)) {
-        if (vp_w > 1.0f && design_w > 1.0f) {
-            scale_x = vp_w / design_w;
-        } else {
-            const float surface_w = gv.surface_width();
-            scale_x = (surface_w > 1.0f && design_w > 1.0f) ? (surface_w / design_w) : 0.0f;
-        }
-    }
-    if (!(scale_y > 0.01f && scale_y < 64.0f)) {
-        if (vp_h > 1.0f) {
-            scale_y = vp_h / design_h;
-        } else {
-            const float surface_h = gv.surface_height();
-            scale_y = (surface_h > 1.0f) ? (surface_h / design_h) : 0.0f;
-        }
-    }
-    if (!(scale_y > 0.01f)) return false;
-    if (!(scale_x > 0.01f)) scale_x = scale_y;
-
-    const float safe_vx = (std::fabs(vp_x) < 16384.0f) ? vp_x : 0.0f;
-    const float safe_vy = (std::fabs(vp_y) < 16384.0f) ? vp_y : 0.0f;
-
-    out_dx = (sx - safe_vx) / scale_x;
-    out_dy = design_h - ((sy - safe_vy) / scale_y);
-    if (out_design_size && design_w > 1.0f) {
-        out_design_size->x = design_w;
-        out_design_size->y = design_h;
+    GlViewRawMetrics raw{};
+    if (!extract_glview_metrics(glview, raw, resolved)) return false;
+    FrameGeometrySnapshot snap{};
+    populate_viewport_from_glview_metrics(raw, snap);
+    if (!surface_to_design_with_snapshot(snap, sx, sy, out_dx, out_dy)) return false;
+    if (out_design_size && raw.design_width > 1.0f) {
+        out_design_size->x = snap.design_width;
+        out_design_size->y = snap.design_height;
     }
     return true;
 }
@@ -939,6 +1202,12 @@ void* TouchRouterService::running_scene_raw() const noexcept {
 }
 
 bool TouchRouterService::dispatch_design_touch(int phase, float design_x, float design_y) {
+    return dispatch_design_touch_ex(phase, 0, design_x, design_y, 0);
+}
+
+bool TouchRouterService::dispatch_design_touch_ex(int phase, int64_t pointer_id,
+                                                  float design_x, float design_y,
+                                                  uint64_t geometry_revision) {
     if (phase != 3 && !external_focus()) return false;
     ButtonPressCallback press_cb;
     bool press_arg = false;
@@ -954,9 +1223,12 @@ bool TouchRouterService::dispatch_design_touch(int phase, float design_x, float 
     float drag_dx = 0.0f;
     float drag_dy = 0.0f;
     bool consumed = false;
+    int effective_phase = phase;
 
     {
         std::lock_guard lock(mutex_);
+        void* const running_scene = running_scene_raw();
+        (void)prune_invalid_modals_locked(running_scene);
         const bool modal_active = !modals_.empty();
         bool touch_blocked = false;
         bool block_overlays = false;
@@ -966,24 +1238,40 @@ bool TouchRouterService::dispatch_design_touch(int phase, float design_x, float 
                 if (!ib.opts.allow_ui_overlays) block_overlays = true;
             }
         }
-        if (block_overlays && phase != 3) {
+        if (block_overlays && effective_phase != 3) {
             return true;
         }
         modal_was_active = modal_active || touch_blocked;
         consumed = modal_was_active;
 
-        void* const running_scene = running_scene_raw();
+        // Multi-touch pointer isolation & geometry-revision mismatch cancellation
+        if (effective_phase == 0 && active_pointer_id_.has_value() && *active_pointer_id_ != pointer_id &&
+            (pressed_btn_id_ != 0 || active_scroll_id_ != 0)) {
+            return modal_was_active;
+        }
+        if ((effective_phase == 1 || effective_phase == 2) && active_pointer_id_.has_value() &&
+            *active_pointer_id_ != pointer_id) {
+            return modal_was_active;
+        }
+        if ((effective_phase == 1 || effective_phase == 2) &&
+            geometry_revision != 0 && active_gesture_geometry_rev_ != 0 &&
+            geometry_revision != active_gesture_geometry_rev_) {
+            effective_phase = 3;
+        }
+
         auto is_owner_scene_active = [running_scene](void* owner_scene) noexcept -> bool {
             return !running_scene || !owner_scene || owner_scene == running_scene;
         };
 
-        if (phase == 0) {
+        if (effective_phase == 0) {
             // Touch begin: capture top-most matching button AND optional scroll/drag region
             pressed_btn_id_ = 0;
             pressed_btn_inside_ = false;
             active_scroll_id_ = 0;
             scroll_dragging_ = false;
             active_drag_began_ = false;
+            active_pointer_id_.reset();
+            active_gesture_geometry_rev_ = geometry_revision;
             touch_start_x_ = design_x;
             touch_start_y_ = design_y;
             touch_last_x_ = design_x;
@@ -997,6 +1285,7 @@ bool TouchRouterService::dispatch_design_touch(int phase, float design_x, float 
                 const DesignRect r = resolve_rect(it->bounds_handle, it->fallback_rect);
                 if (r.contains(design_x, design_y)) {
                     active_scroll_id_ = it->id;
+                    active_pointer_id_ = pointer_id;
                     if (it->on_drag) {
                         drag_cb = it->on_drag;
                         drag_begin_id = it->id;
@@ -1016,6 +1305,7 @@ bool TouchRouterService::dispatch_design_touch(int phase, float design_x, float 
                 if (r.contains(design_x, design_y)) {
                     pressed_btn_id_ = it->id;
                     pressed_btn_inside_ = true;
+                    active_pointer_id_ = pointer_id;
                     press_cb = it->on_press;
                     press_arg = true;
                     if (drag_begin_id != 0) {
@@ -1028,7 +1318,7 @@ bool TouchRouterService::dispatch_design_touch(int phase, float design_x, float 
                     break;
                 }
             }
-        } else if (phase == 1) {
+        } else if (effective_phase == 1) {
             // Touch move: check drag/scroll threshold first; cancel button press if dragging or moved outside!
             const float dx = design_x - touch_last_x_;
             const float dy = design_y - touch_last_y_;
@@ -1099,9 +1389,9 @@ bool TouchRouterService::dispatch_design_touch(int phase, float design_x, float 
                     }
                 }
             }
-        } else if (phase == 2 || phase == 3) {
-            // Touch end: release button or end 2D drag
-            if (phase == 3) {
+        } else if (effective_phase == 2 || effective_phase == 3) {
+            // Touch end or cancel: release button or end 2D drag
+            if (effective_phase == 3) {
                 design_x = touch_last_x_;
                 design_y = touch_last_y_;
             }
@@ -1115,7 +1405,7 @@ bool TouchRouterService::dispatch_design_touch(int phase, float design_x, float 
 
                 for (const auto& b : buttons_) {
                     if (b.id == bid) {
-                        const bool inside = phase == 2 && !was_dragging &&
+                        const bool inside = effective_phase == 2 && !was_dragging &&
                                             is_owner_scene_active(b.owner_scene) &&
                                             is_handle_interactive(b.handle) &&
                                             resolve_rect(b.handle, b.fallback_rect).contains(design_x, design_y);
@@ -1142,20 +1432,26 @@ bool TouchRouterService::dispatch_design_touch(int phase, float design_x, float 
             active_scroll_id_ = 0;
             scroll_dragging_ = false;
             active_drag_began_ = false;
+            active_pointer_id_.reset();
+            active_gesture_geometry_rev_ = 0;
         }
     }
 
     if (press_cb) press_cb(press_arg);
     if (drag_cb && emit_synthetic_drag_begin) (void)drag_cb(0, synthetic_begin_x, synthetic_begin_y, 0.0f, 0.0f);
     if (drag_cb) {
-        const bool accepted = drag_cb(phase, design_x, design_y, drag_dx, drag_dy);
-        if (phase == 0 && !accepted) {
+        const bool accepted = drag_cb(effective_phase, design_x, design_y, drag_dx, drag_dy);
+        if (effective_phase == 0 && !accepted) {
             {
                 std::lock_guard lock(mutex_);
                 if (active_scroll_id_ == drag_begin_id) {
                     active_scroll_id_ = 0;
                     scroll_dragging_ = false;
                     active_drag_began_ = false;
+                    if (pressed_btn_id_ == 0) {
+                        active_pointer_id_.reset();
+                        active_gesture_geometry_rev_ = 0;
+                    }
                 }
             }
             consumed = modal_was_active;

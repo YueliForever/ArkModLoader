@@ -70,4 +70,76 @@ inline bool contains_non_ascii_utf8(std::string_view text) noexcept {
     return false;
 }
 
+inline constexpr std::string_view kPlatformSystemCjkFontName =
+#if defined(__APPLE__) && defined(__MACH__)
+    "PingFangSC-Regular";
+#else
+    "sans-serif";
+#endif
+
+inline constexpr const char* kPlatformSystemCjkFontLogLabel =
+#if defined(__APPLE__) && defined(__MACH__)
+    "iOS PingFangSC-Regular";
+#else
+    "Android sans-serif";
+#endif
+
+enum class ResolvedUiFontKind : uint8_t {
+    ManagerBundledTtf = 0, // Scoped `ark.mod_manager/Fonts/*` host path (never overrides stock game Fonts/*)
+    VfsModTtf         = 1, // Explicit non-manager VFS-mounted TTF (`Fonts/L2-Semibold.ttf` or `Fonts/L2-Regular.ttf`)
+    GameAsciiTtf      = 2, // Stock game ASCII font (`Fonts/L2-Regular.ttf`) for pure-ASCII labels when manager font absent
+    SystemFont        = 3, // Platform system CJK fallback (`PingFangSC-Regular` on iOS, `sans-serif` on Android/Host)
+};
+
+struct ResolvedUiFont {
+    ResolvedUiFontKind kind = ResolvedUiFontKind::SystemFont;
+    std::string font_name;
+};
+
+/**
+ * Single unified manager-font & CJK fallback resolver shared by `CocosNodeOps` and `NativeMenuService`.
+ *
+ * Precedence:
+ *  1. Built-in manager scoped CJK font (`ark.mod_manager/Fonts/L2-Semibold.ttf`,
+ *     then `ark.mod_manager/Fonts/NotoSansCJKtc-Regular.otf`) owned strictly by `ark.mod_manager`.
+ *  2. When `allow_vfs_game_fonts` is true (pause-overlay buttons), an explicit VFS-mounted
+ *     `Fonts/L2-Semibold.ttf` or `Fonts/L2-Regular.ttf` if mounted by a mod; or `Fonts/L2-Regular.ttf`
+ *     only for pure-ASCII labels.
+ *  3. Platform system CJK font (`PingFangSC-Regular` on iOS, `sans-serif` on Android/Host) whenever
+ *     manager resources are absent and text needs non-ASCII CJK glyphs — never guessing the game's
+ *     aggressively subsetted `Fonts/L2-Semibold.ttf` for arbitrary Chinese text.
+ */
+template <typename VfsLike>
+inline ResolvedUiFont resolve_manager_or_fallback_font(const VfsLike* vfs,
+                                                       bool has_non_ascii,
+                                                       bool allow_vfs_game_fonts = false) {
+    if (vfs) {
+        static constexpr std::string_view kManagerFonts[] = {
+            "ark.mod_manager/Fonts/L2-Semibold.ttf",
+            "ark.mod_manager/Fonts/NotoSansCJKtc-Regular.otf",
+        };
+        for (const auto vpath : kManagerFonts) {
+            const auto font = vfs->resolve(vpath);
+            if (font && font->owner_mod_id == "ark.mod_manager" &&
+                !font->is_virtual_alias && !font->host_path.empty()) {
+                return ResolvedUiFont{ResolvedUiFontKind::ManagerBundledTtf, font->host_path};
+            }
+        }
+        if (allow_vfs_game_fonts) {
+            if (const auto semi = vfs->resolve("Fonts/L2-Semibold.ttf");
+                semi && !semi->is_virtual_alias && !semi->host_path.empty()) {
+                return ResolvedUiFont{ResolvedUiFontKind::VfsModTtf, "Fonts/L2-Semibold.ttf"};
+            }
+            if (const auto reg = vfs->resolve("Fonts/L2-Regular.ttf");
+                reg && !reg->is_virtual_alias && !reg->host_path.empty()) {
+                return ResolvedUiFont{ResolvedUiFontKind::VfsModTtf, "Fonts/L2-Regular.ttf"};
+            }
+        }
+    }
+    if (allow_vfs_game_fonts && !has_non_ascii) {
+        return ResolvedUiFont{ResolvedUiFontKind::GameAsciiTtf, "Fonts/L2-Regular.ttf"};
+    }
+    return ResolvedUiFont{ResolvedUiFontKind::SystemFont, std::string(kPlatformSystemCjkFontName)};
+}
+
 } // namespace ark::runtime

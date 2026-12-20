@@ -58,6 +58,7 @@ public:
 
 private:
     PlatformBridgeService* platform_;
+    IUiBridgePort* ui_;
     LayoutEngine* layout_;
     SettingsUiInjector* settings_;
     NativeMenuService* menu_;

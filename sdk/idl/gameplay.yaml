@@ -950,6 +950,68 @@ lua:
       types:
         active_plan_state: ArkPlaybackPlanState
       doc: "Read-only snapshot of timeline state, A/B bounds, generations, write version, control ownership, and held_failure status."
+    - name: ArkFrameGeometrySafeArea
+      fields:
+        - [top, number]
+        - [bottom, number]
+        - [left, number]
+        - [right, number]
+      doc: "Safe-area insets in Cocos2d-x design units matching the frame snapshot."
+    - name: ArkFrameGeometrySnapshot
+      fields:
+        - [frame_id, integer]
+        - [run_id, integer]
+        - [scene_generation, integer]
+        - [viewport_generation, integer]
+        - [geometry_revision, integer]
+        - [timing_group_transform_version, integer]
+        - [surface_width, number]
+        - [surface_height, number]
+        - [viewport_x, number]
+        - [viewport_y, number]
+        - [viewport_width, number]
+        - [viewport_height, number]
+        - [design_width, number]
+        - [design_height, number]
+        - [visible_origin_x, number]
+        - [visible_origin_y, number]
+        - [visible_width, number]
+        - [visible_height, number]
+        - [pixel_ratio, number]
+        - [scale_x, number]
+        - [scale_y, number]
+        - [safe_area, ArkFrameGeometrySafeArea]
+        - [mirrored, boolean]
+        - [custom_mirror, boolean]
+        - [flipped_sky_plane, boolean]
+        - [camera_valid, boolean]
+        - [inv_vp_valid, boolean]
+        - [cam_z, number]
+        - [z_reference, number]
+        - [cam_scale, number]
+        - [track_camera_mask, integer]
+        - [matrix_convention, string]
+        - [design_coord_origin, string]
+        - [surface_coord_origin, string]
+        - [view_proj, "number[]"]
+        - [inv_view_proj, "number[]"]
+      doc: "Per-frame read-only unified geometry snapshot shared by layout, hit-test, drag, overlay draw, gameplay, input pipeline, and WebView (experimental, ADR-003)."
+    - name: ArkProjectedPoint
+      fields:
+        - [x, number]
+        - [y, number]
+        - [ndc_z, number]
+        - [clip_w, number]
+        - [visible, boolean]
+      doc: "Projected design-space screen coordinate from world 3D space."
+    - name: ArkWorldRay
+      fields:
+        - [origin, ArkTrackVec3]
+        - [direction, ArkTrackVec3]
+      doc: "Unprojected 3D world ray from design-space screen coordinate."
+    - name: ArkViewportChangedCallback
+      alias: "fun(snapshot: ArkFrameGeometrySnapshot, prev_viewport_generation: integer)"
+      doc: "Main/GL callback invoked when viewport size, pixel ratio, orientation, or safe-area insets change."
   codecs:
     encoders:
       - name: encode_specialscene_action
@@ -2610,6 +2672,61 @@ lua:
           signature: "() -> ArkTimelineStatus"
           doc: "Read-only timeline status snapshot including A/B bounds, generations, write version, control lease, and held_failure state (experimental, ADR-003)"
           c_equiv: ArkTimingAPI.get_timeline_status
+        - name: frame_geometry
+          c_fn: lua_game_frame_geometry
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          signature: "() -> ArkFrameGeometrySnapshot"
+          doc: "Read-only per-frame unified geometry snapshot shared by layout, hit-test, drag, overlay draw, gameplay, and WebView (experimental, ADR-003)"
+          c_equiv: ArkGeometryAPI.get_frame_geometry
+        - name: project_points
+          c_fn: lua_game_project_points
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(points: ArkTrackVec3[], expected_scene_generation?: integer) -> ArkProjectedPoint[]?, string?"
+          doc: "Batch-project 3D world points to design-space screen coordinates using the current frame geometry snapshot (experimental, ADR-003)"
+          c_equiv: ArkGeometryAPI.project_batch
+        - name: unproject_points
+          c_fn: lua_game_unproject_points
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(points: ArkPoint[], expected_scene_generation?: integer) -> ArkWorldRay[]?, string?"
+          doc: "Batch-unproject design-space screen points to 3D world rays using the cached inverse view-projection matrix (experimental, ADR-003)"
+          c_equiv: ArkGeometryAPI.unproject_batch
+        - name: on_viewport_changed
+          c_fn: lua_game_on_viewport_changed
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(cb: ArkViewportChangedCallback) -> integer"
+          doc: "Subscribe to viewport, rotation, pixel-ratio, or safe-area changes; auto-released on mod unload (experimental, ADR-003)"
+          c_equiv: ArkGeometryAPI.subscribe_viewport_changed
+        - name: off_viewport_changed
+          c_fn: lua_game_off_viewport_changed
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(token: integer) -> boolean"
+          doc: "Unsubscribe a viewport-changed listener by token (experimental, ADR-003)"
+          c_equiv: ArkGeometryAPI.unsubscribe_viewport_changed
     - path: notes
       since: "0.4"
       doc: "Composable custom AFF keywords, note types, and render transforms"

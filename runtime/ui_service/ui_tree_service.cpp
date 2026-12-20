@@ -794,10 +794,11 @@ size_t UiTreeService::unregister_mod(std::string_view mod_id) {
     if (mod_id.empty()) return 0;
     if (const auto& caller = core::current_owner(); caller && caller->mod_id != mod_id) return 0;
     fields_.unload(core::resource_key(mod_id));
+    size_t removed = clear_inspector_highlights(mod_id);
     std::lock_guard lock(mutex_);
     const size_t before = csb_patches_.size();
     std::erase_if(csb_patches_, [&](const CsbPatchEntry& e) { return e.owner_mod_id == mod_id && e.owner == core::current_owner(); });
-    size_t removed = before - csb_patches_.size();
+    removed += before - csb_patches_.size();
     if (const auto& owner = core::current_owner()) {
         for (auto& [scene, ids] : scene_node_ids_) {
             std::erase_if(ids, [&](const auto& item) {

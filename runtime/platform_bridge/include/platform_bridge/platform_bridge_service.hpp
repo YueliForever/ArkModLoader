@@ -44,6 +44,46 @@ struct PlatformBridgeStatus {
     std::string staging_root;
 };
 
+// Explicit per-platform capability support matrix split across the 4 PlatformBridgeService domains.
+struct PlatformCapabilities {
+    std::string platform; // "android" | "ios" | "host"
+    uint32_t supported_mask = 0;
+    uint32_t file_storage_mask = 0;
+    uint32_t system_ui_mask = 0;
+    uint32_t lifecycle_input_mask = 0;
+    uint32_t background_task_mask = 0;
+
+    // 1. File authorization & storage adapter
+    bool file_picker = false;
+    bool directory_picker = false;
+    bool file_export = false;
+    bool asset_store = true;
+    bool secure_zip = true;
+    bool zlib_deflate = false;
+
+    // 2. System UI & dialogs
+    bool alert_dialog = false;
+    bool confirm_dialog = false;
+    bool text_input_dialog = false;
+    bool form_dialog = false;
+    bool toast = false;
+    bool clipboard = false;
+    bool share_file = false;
+    bool open_url = false;
+    bool safe_area = false;
+
+    // 3. Platform lifecycle, window focus & key forwarding
+    bool window_input_block = false;
+    bool key_forwarding = false;
+    bool host_app_info = true;
+    bool diagnostics = true;
+
+    // 4. Platform background tasks & media jobs
+    bool image_process = false;
+    bool placeholder_cover = true;
+    bool package_updater = false;
+};
+
 struct AssetStoreRecord {
     std::string ns;
     std::string item_id;
@@ -173,6 +213,7 @@ public:
     using UpdateBuilder = std::function<UpdateResult(const std::string&, const UpdateProgress&)>;
 
     struct JniDispatch {
+        std::string platform_name; // "android" | "ios" | "" ("host")
         std::function<void(uint64_t, const std::string&, const std::string&, const std::string&)> show_alert;
         std::function<void(uint64_t, const std::string&, const std::string&, const std::string&, const std::string&)> show_confirm;
         std::function<void(uint64_t, const std::string&, const std::string&, const std::string&, const std::string&, const std::string&)> show_text_input;
@@ -258,6 +299,7 @@ public:
     void set_visible_size_provider(VisibleSizeProvider provider);
     void set_safe_area_insets_override(std::optional<SafeAreaInsets> override_insets);
     [[nodiscard]] SafeAreaInsets get_safe_area_insets() const;
+    [[nodiscard]] SafeAreaInsets get_safe_area_insets_for_size(float vis_w, float vis_h) const;
 
     /* Non-blocking OS Toast notification */
     bool show_toast(const std::string& message, bool long_duration = false);
@@ -380,6 +422,7 @@ public:
 
     void unregister_mod(std::string_view mod_id);
     [[nodiscard]] PlatformBridgeStatus status() const;
+    [[nodiscard]] PlatformCapabilities capabilities() const;
 
     /* Security helpers */
     [[nodiscard]] static bool is_valid_store_token(std::string_view token) noexcept;
@@ -423,10 +466,16 @@ private:
                                       uint32_t required, bool submit);
     template<class Callback>
     AsyncRequest pending_request(uint64_t id);
+    struct WorkerItem {
+        std::string owner_mod_id;
+        core::OwnerToken owner_token;
+        bool budget_reserved = false;
+        std::function<void()> fn;
+    };
     void collect_released_requests();
     void discard_request(uint64_t id);
     void deliver_result(const RequestReceipt& receipt);
-    bool enqueue_worker(std::function<void()> work);
+    bool enqueue_worker(std::function<void()> work, std::string owner_mod_id = {});
     void worker_loop();
     MainThreadDispatcher* active_dispatcher() noexcept;
     void deliver_store_watch(const StoreWatchEvent& ev);
@@ -444,7 +493,8 @@ private:
     UpdateBuilder build_update_;
     std::function<void(bool)> readiness_sink_;
     std::condition_variable wake_worker_;
-    std::deque<std::function<void()>> work_;
+    std::deque<WorkerItem> work_;
+    std::unordered_map<std::string, uint32_t> worker_inflight_by_owner_;
     std::thread worker_;
     mutable std::mutex mutex_;
     JniDispatch jni_{};

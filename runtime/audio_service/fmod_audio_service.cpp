@@ -259,6 +259,34 @@ FmodAudioService::~FmodAudioService() {
     if (waveform_worker_.joinable()) {
         waveform_worker_.join();
     }
+    {
+        std::lock_guard lock(waveform_mutex_);
+        for (auto& e : waveform_lru_) {
+            release_waveform_entry_budget_locked(e);
+        }
+        waveform_lru_.clear();
+        waveform_cache_idx_.clear();
+        waveform_cache_bytes_ = 0;
+    }
+    {
+        std::lock_guard lock(sfx_resolver_mutex_);
+        for (const auto& e : sfx_resolvers_) {
+            if (e.owner) {
+                if (auto* ledger = e.owner->budget_if_allocated()) {
+                    ledger->release(core::BudgetBucket::MountsAndSubscriptions, 1);
+                }
+            }
+        }
+        sfx_resolvers_.clear();
+        for (const auto& [_, owner] : preloaded_sfx_owners_) {
+            if (owner) {
+                if (auto* ledger = owner->budget_if_allocated()) {
+                    ledger->release(core::BudgetBucket::AudioPreloadSfx, 1);
+                }
+            }
+        }
+        preloaded_sfx_owners_.clear();
+    }
     uninstall_provider_hooks();
 }
 
@@ -1053,8 +1081,15 @@ uint64_t FmodAudioService::subscribe_audio_state(std::string_view owner_mod_id, 
     if (!cb || owner_mod_id.empty()) return 0;
     const auto caller = core::current_owner();
     if (caller && (!caller->active() || caller->mod_id != owner_mod_id)) return 0;
+    if (caller &&
+        caller->budget().try_reserve(core::BudgetBucket::MountsAndSubscriptions, 1) != core::BudgetRejectCode::Ok) {
+        return 0;
+    }
     std::lock_guard lock(state_sub_mutex_);
-    if (!ownership_.track(owner_mod_id, [this](std::string_view id) { unregister_mod(id); }, 400)) return 0;
+    if (!ownership_.track(owner_mod_id, [this](std::string_view id) { unregister_mod(id); }, 400)) {
+        if (caller) caller->budget().release(core::BudgetBucket::MountsAndSubscriptions, 1);
+        return 0;
+    }
     const uint64_t id = next_state_sub_id_++;
     state_subs_.push_back(AudioStateSubscriber{
         id,
@@ -1073,6 +1108,11 @@ bool FmodAudioService::unsubscribe_audio_state(uint64_t handle) {
         if (it->id == handle) {
             if (!core::same_owner(it->owner)) return false;
             if (it->alive) it->alive->store(false, std::memory_order_release);
+            if (it->owner) {
+                if (auto* ledger = it->owner->budget_if_allocated()) {
+                    ledger->release(core::BudgetBucket::MountsAndSubscriptions, 1);
+                }
+            }
             state_subs_.erase(it);
             return true;
         }
@@ -1084,6 +1124,11 @@ void FmodAudioService::clear_audio_state_subscribers() {
     std::lock_guard lock(state_sub_mutex_);
     for (auto& sub : state_subs_) {
         if (sub.alive) sub.alive->store(false, std::memory_order_release);
+        if (sub.owner) {
+            if (auto* ledger = sub.owner->budget_if_allocated()) {
+                ledger->release(core::BudgetBucket::MountsAndSubscriptions, 1);
+            }
+        }
     }
     state_subs_.clear();
     last_state_sig_.reset();

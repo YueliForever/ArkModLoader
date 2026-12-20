@@ -6,6 +6,7 @@
 #include <iomanip>
 #include <sstream>
 
+#include "ark/core/activation.hpp"
 #include "ark/core/fs_utf8.hpp"
 #include "data/atomic_document_store.hpp"
 
@@ -154,12 +155,31 @@ bool ModStorageService::flush_bucket_locked(const std::string& mod_id, ModBucket
 
 bool ModStorageService::set_string(std::string_view mod_id, std::string_view key, std::string_view value) {
     if (!is_valid_mod_id(mod_id) || !is_valid_key(key)) return false;
+    constexpr size_t kMaxKvEntriesPerMod = 2048u;
+    constexpr size_t kMaxKvValueBytes = 256u * 1024u;
+    if (value.size() > kMaxKvValueBytes) {
+        if (const auto& owner = core::current_owner()) {
+            (void)owner->budget().record_violation(core::BudgetRejectCode::FileLimit, 1);
+        }
+        return false;
+    }
+    if (const auto& owner = core::current_owner();
+        owner && owner->execution_posture() == core::ExecutionPosture::Paused) {
+        return false;
+    }
     std::lock_guard lock(mutex_);
     if (writes_paused_.load(std::memory_order_acquire)) return false;
     std::string id(mod_id);
     auto& bucket = buckets_[id];
     if (!ensure_loaded_locked(id, bucket)) return false;
-    bucket.entries[std::string(key)] = std::string(value);
+    const std::string key_str(key);
+    if (!bucket.entries.contains(key_str) && bucket.entries.size() >= kMaxKvEntriesPerMod) {
+        if (const auto& owner = core::current_owner()) {
+            (void)owner->budget().record_violation(core::BudgetRejectCode::FileLimit, 1);
+        }
+        return false;
+    }
+    bucket.entries[key_str] = std::string(value);
     bucket.dirty = true;
     return true;
 }
@@ -509,7 +529,38 @@ bool ModStorageService::write_file(std::string_view mod_id,
         if (out_error) *out_error = "Refusing to overwrite symlink";
         return false;
     }
-    return data::atomic_write_file(target, data, out_error);
+    const auto& owner = core::current_owner();
+    if (owner && owner->execution_posture() == core::ExecutionPosture::Paused) {
+        if (out_error) *out_error = "budget_instance_paused: instance storage writes paused";
+        return false;
+    }
+    const uint64_t bytes_limit = owner
+        ? owner->budget().limit(core::BudgetBucket::StorageBytes)
+        : core::default_instance_budget_limit(core::BudgetBucket::StorageBytes, false);
+    const uint64_t files_limit = owner
+        ? owner->budget().limit(core::BudgetBucket::StorageFiles)
+        : core::default_instance_budget_limit(core::BudgetBucket::StorageFiles, false);
+    const bool existing_file = fs::is_regular_file(target, ec);
+    const uint64_t old_size = existing_file ? fs::file_size(target, ec) : 0ull;
+    const auto cur_stats = dir_stats(mod_id).value_or(ModStorageDirStats{0, 0});
+    const uint64_t next_files = cur_stats.file_count + (existing_file ? 0ull : 1ull);
+    const uint64_t base_bytes = (cur_stats.total_bytes >= old_size) ? (cur_stats.total_bytes - old_size) : 0ull;
+    const uint64_t next_bytes = base_bytes + static_cast<uint64_t>(data.size());
+    if ((files_limit > 0 && next_files > files_limit) || (bytes_limit > 0 && next_bytes > bytes_limit)) {
+        if (owner) {
+            (void)owner->budget().record_violation(core::BudgetRejectCode::FileLimit, 1);
+        }
+        if (out_error) *out_error = "budget_file_limit: mod storage quota exceeded";
+        return false;
+    }
+    if (!data::atomic_write_file(target, data, out_error)) {
+        return false;
+    }
+    if (owner) {
+        owner->budget().sync_external_usage(core::BudgetBucket::StorageBytes, next_bytes, next_bytes, bytes_limit);
+        owner->budget().sync_external_usage(core::BudgetBucket::StorageFiles, next_files, next_files, files_limit);
+    }
+    return true;
 }
 
 bool ModStorageService::delete_file(std::string_view mod_id,
@@ -535,6 +586,15 @@ bool ModStorageService::delete_file(std::string_view mod_id,
     if (ec || !removed) {
         if (out_error) *out_error = ec ? ec.message() : "File not found";
         return false;
+    }
+    if (const auto& owner = core::current_owner()) {
+        const auto cur_stats = dir_stats(mod_id).value_or(ModStorageDirStats{0, 0});
+        owner->budget().sync_external_usage(core::BudgetBucket::StorageBytes, cur_stats.total_bytes,
+                                            cur_stats.total_bytes,
+                                            owner->budget().limit(core::BudgetBucket::StorageBytes));
+        owner->budget().sync_external_usage(core::BudgetBucket::StorageFiles, cur_stats.file_count,
+                                            cur_stats.file_count,
+                                            owner->budget().limit(core::BudgetBucket::StorageFiles));
     }
     return true;
 }
@@ -571,6 +631,15 @@ bool ModStorageService::clear_dir(std::string_view mod_id,
     if (ec) {
         if (out_error) *out_error = ec.message();
         return false;
+    }
+    if (const auto& owner = core::current_owner()) {
+        const auto cur_stats = dir_stats(mod_id).value_or(ModStorageDirStats{0, 0});
+        owner->budget().sync_external_usage(core::BudgetBucket::StorageBytes, cur_stats.total_bytes,
+                                            cur_stats.total_bytes,
+                                            owner->budget().limit(core::BudgetBucket::StorageBytes));
+        owner->budget().sync_external_usage(core::BudgetBucket::StorageFiles, cur_stats.file_count,
+                                            cur_stats.file_count,
+                                            owner->budget().limit(core::BudgetBucket::StorageFiles));
     }
     return true;
 }

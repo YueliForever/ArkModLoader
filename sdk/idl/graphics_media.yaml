@@ -144,6 +144,19 @@ c_api:
           return_type: bool
           params: "bool* out_video_ready, bool* out_shader_ready"
 lua:
+  types:
+    - name: ArkGfxStatus
+      result: ark.gfx.status
+      doc: "Read-only shader, screen FX, video, and presentation capability status."
+    - name: ArkQuadVertex3D
+      encoder: encode_quad_vertex_3d
+      doc: "Single vertex of a Cocos2d-x Sprite 3D quad (position, RGBA8 color, UV)."
+    - name: ArkQuadVertex3DInput
+      partial_of: ArkQuadVertex3D
+      doc: "Partial vertex patch applied over an existing Sprite quad vertex."
+    - name: ArkShaderTarget
+      alias: 'ArkNode|"screen"'
+      doc: "Either a sprite/node handle or the literal string \"screen\" for the active post-process pass."
   codecs:
     encoders:
       - name: encode_quad_vertex_3d
@@ -182,6 +195,8 @@ lua:
           since: "0.5"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean"
+          doc: "Return true when the graphics/media subsystem is bound and ready."
           c_equiv: ArkGraphicsMediaAPI.is_ready
         - name: status
           bind:
@@ -204,6 +219,8 @@ lua:
           since: "0.5"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkGfxStatus"
+          doc: "Query shader, screen FX, video, presentation readiness, and active shader/pass counts."
         - name: compile_shader
           bind:
             service: GraphicsMediaService
@@ -220,6 +237,9 @@ lua:
           since: "0.5"
           stability: experimental
           auto_gate: false
+          verify_bind: true
+          signature: "(key: string, fragment_source: string) -> boolean"
+          doc: "Compile and cache a fragment GLSL shader under key."
         - name: compile_shader_file
           bind:
             service: GraphicsMediaService
@@ -236,6 +256,9 @@ lua:
           since: "0.5"
           stability: experimental
           auto_gate: false
+          verify_bind: true
+          signature: "(key: string, vfs_path: string) -> boolean"
+          doc: "Load and compile a fragment GLSL shader from VFS under key."
         - name: apply_node_shader
           bind:
             service: GraphicsMediaService
@@ -252,6 +275,8 @@ lua:
           since: "0.5"
           stability: experimental
           auto_gate: false
+          signature: "(node: ArkNode, key: string) -> boolean"
+          doc: "Attach a compiled shader program to a managed UI/sprite node handle."
         - name: apply_screen_shader
           bind:
             service: GraphicsMediaService
@@ -267,6 +292,9 @@ lua:
           since: "0.5"
           stability: experimental
           auto_gate: false
+          verify_bind: true
+          signature: "(key: string) -> boolean"
+          doc: "Activate a compiled full-screen post-processing shader pass."
           c_equiv: ArkGraphicsMediaAPI.apply_screen_shader
         - name: clear_screen_shader
           bind:
@@ -280,6 +308,8 @@ lua:
           since: "0.5"
           stability: experimental
           auto_gate: false
+          signature: "() -> boolean"
+          doc: "Remove any active full-screen post-processing shader pass."
           c_equiv: ArkGraphicsMediaAPI.clear_screen_shader
         - name: set_shader_float
           bind:
@@ -301,6 +331,8 @@ lua:
           since: "0.5"
           stability: experimental
           auto_gate: false
+          signature: "(target: ArkShaderTarget, uniform: string, value: number) -> boolean"
+          doc: "Set a float GLSL uniform on a node handle or the active screen pass."
         - name: set_shader_vec2
           bind:
             service: GraphicsMediaService
@@ -322,6 +354,8 @@ lua:
           since: "0.5"
           stability: experimental
           auto_gate: false
+          signature: "(target: ArkShaderTarget, uniform: string, x: number, y: number) -> boolean"
+          doc: "Set a vec2 GLSL uniform on a node handle or the active screen pass."
         - name: set_shader_vec4
           bind:
             service: GraphicsMediaService
@@ -345,6 +379,8 @@ lua:
           since: "0.5"
           stability: experimental
           auto_gate: false
+          signature: "(target: ArkShaderTarget, uniform: string, x: number, y: number, z: number, w: number) -> boolean"
+          doc: "Set a vec4 GLSL uniform on a node handle or the active screen pass."
         - name: set_shader_texture
           bind:
             service: GraphicsMediaService
@@ -365,6 +401,8 @@ lua:
           since: "0.5"
           stability: experimental
           auto_gate: false
+          signature: "(target: ArkShaderTarget, uniform: string, vfs_path: string) -> boolean"
+          doc: "Bind a VFS texture path to a sampler2D uniform on a node handle or the active screen pass."
         - name: set_sprite_quad_3d
           bind:
             service: GraphicsMediaService
@@ -381,6 +419,8 @@ lua:
           since: "0.5"
           stability: stable
           auto_gate: false
+          signature: "(sprite: ArkNode, verts: ArkQuadVertex3DInput[]) -> boolean"
+          doc: "Update the four 3D quad vertices (1..4) of a Cocos Sprite node."
         - name: get_sprite_quad_3d
           bind:
             service: GraphicsMediaService
@@ -397,6 +437,8 @@ lua:
           since: "0.5"
           stability: stable
           auto_gate: false
+          signature: "(sprite: ArkNode) -> ArkQuadVertex3D[]?"
+          doc: "Read the four 3D quad vertices of a Cocos Sprite node, or nil if unavailable."
         - name: play_video
           c_fn: lua_gfx_play_video
           capability: ARK_CAP_HUD_OVERLAY
@@ -405,6 +447,9 @@ lua:
           since: "0.5"
           stability: experimental
           auto_gate: false
+          signature: "(resource_id: string, offset_ms?: integer) -> boolean"
+          overload: "fun(resource_id: string, offset_ms: integer|nil, parent: ArkNode, z_order?: integer): ArkNode"
+          doc: "Start background video playback, or attach a video node under parent when parent is provided (returns ArkNode handle)."
           c_equiv: ArkGraphicsMediaAPI.play_video
         - name: set_hud_visible
           bind:
@@ -421,6 +466,9 @@ lua:
           since: "0.5"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(visible: boolean) -> boolean"
+          doc: "Toggle gameplay HUD visibility."
         - name: set_health_visible
           bind:
             service: GraphicsMediaService
@@ -436,6 +484,9 @@ lua:
           since: "0.5"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(visible: boolean) -> boolean"
+          doc: "Toggle gameplay recall gauge visibility."
         - name: set_track_visible
           bind:
             service: GraphicsMediaService
@@ -451,6 +502,9 @@ lua:
           since: "0.5"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(visible: boolean) -> boolean"
+          doc: "Toggle gameplay track visibility."
         - name: set_track_display
           bind:
             service: GraphicsMediaService
@@ -466,6 +520,9 @@ lua:
           since: "0.5"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(visible: boolean) -> boolean"
+          doc: "Toggle native gameplay track display state."
           c_equiv: ArkGraphicsMediaAPI.set_track_display
         - name: set_jacket_visible
           bind:
@@ -482,6 +539,9 @@ lua:
           since: "0.5"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(visible: boolean) -> boolean"
+          doc: "Toggle gameplay song jacket visibility."
         - name: mask_song_info
           bind:
             service: GraphicsMediaService
@@ -497,6 +557,9 @@ lua:
           since: "0.5"
           stability: stable
           auto_gate: false
+          verify_bind: true
+          signature: "(masked: boolean) -> boolean"
+          doc: "Mask or unmask song title/artist display during gameplay presentation."
           c_equiv: ArkGraphicsMediaAPI.mask_song_info
         - name: set_ui_group_opacity
           bind:
@@ -514,6 +577,8 @@ lua:
           since: "0.5"
           stability: stable
           auto_gate: false
+          signature: "(node: ArkNode, opacity: integer) -> boolean"
+          doc: "Set cascading opacity (0..255) for a managed UI subtree."
           c_equiv: ArkGraphicsMediaAPI.set_ui_group_opacity
 
 wasm_imports:

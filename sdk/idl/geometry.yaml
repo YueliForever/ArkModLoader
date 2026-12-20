@@ -11,9 +11,11 @@ c_api:
     - stdbool.h
     - stddef.h
     - stdint.h
+  local_includes:
+    - ark_api.h
   mod_id: ark
   api_name: geometry
-  version: "1.0"
+  version: "1.1"
   declarations:
     - kind: macro
       name: ARK_GEOMETRY_API_MOD_ID
@@ -23,7 +25,25 @@ c_api:
       value: "\"geometry\""
     - kind: macro
       name: ARK_GEOMETRY_API_VERSION
-      value: "0x00010000u"
+      value: "0x00010001u"
+    - kind: macro
+      name: ARK_FRAME_GEOMETRY_FLAG_CAMERA_VALID
+      value: "0x01u"
+    - kind: macro
+      name: ARK_FRAME_GEOMETRY_FLAG_INV_VP_VALID
+      value: "0x02u"
+    - kind: macro
+      name: ARK_FRAME_GEOMETRY_FLAG_MIRRORED
+      value: "0x04u"
+    - kind: macro
+      name: ARK_FRAME_GEOMETRY_FLAG_CUSTOM_MIRROR
+      value: "0x08u"
+    - kind: macro
+      name: ARK_FRAME_GEOMETRY_FLAG_FLIPPED_SKY_PLANE
+      value: "0x10u"
+    - kind: macro
+      name: ARK_GEOMETRY_BATCH_MAX_POINTS
+      value: "16384u"
     - kind: struct
       name: ArkVec3
       fields:
@@ -340,6 +360,175 @@ c_api:
           type: ArkNoteCustomJudgeFn
         - name: user_data
           type: "void*"
+    - kind: enum
+      name: ArkGeometryStatus
+      values:
+        - name: ARK_GEOMETRY_OK
+          value: "0"
+        - name: ARK_GEOMETRY_INVALID_ARGUMENT
+          value: "1"
+        - name: ARK_GEOMETRY_UNAVAILABLE
+          value: "2"
+        - name: ARK_GEOMETRY_WRONG_THREAD
+          value: "3"
+        - name: ARK_GEOMETRY_UNAUTHORIZED
+          value: "4"
+        - name: ARK_GEOMETRY_NOT_INVERTIBLE
+          value: "5"
+        - name: ARK_GEOMETRY_STALE_GENERATION
+          value: "6"
+        - name: ARK_GEOMETRY_NOT_FOUND
+          value: "7"
+        - name: ARK_GEOMETRY_BUSY
+          value: "8"
+        - name: ARK_GEOMETRY_BUDGET_EXCEEDED
+          value: "9"
+    - kind: enum
+      name: ArkCoordOrigin
+      values:
+        - name: ARK_COORD_ORIGIN_BOTTOM_LEFT
+          value: "0"
+        - name: ARK_COORD_ORIGIN_TOP_LEFT
+          value: "1"
+    - kind: enum
+      name: ArkCoordUnits
+      values:
+        - name: ARK_COORD_UNITS_DESIGN_POINTS
+          value: "0"
+        - name: ARK_COORD_UNITS_SURFACE_PIXELS
+          value: "1"
+        - name: ARK_COORD_UNITS_NORMALIZED
+          value: "2"
+    - kind: enum
+      name: ArkHandedness
+      values:
+        - name: ARK_HANDEDNESS_RIGHT
+          value: "0"
+        - name: ARK_HANDEDNESS_LEFT
+          value: "1"
+    - kind: enum
+      name: ArkMatrixOrder
+      values:
+        - name: ARK_MATRIX_COLUMN_MAJOR
+          value: "0"
+        - name: ARK_MATRIX_ROW_MAJOR
+          value: "1"
+    - kind: enum
+      name: ArkClipSpace
+      values:
+        - name: ARK_CLIP_SPACE_OPENGL_NEG1_TO_1
+          value: "0"
+        - name: ARK_CLIP_SPACE_ZERO_TO_ONE_Z
+          value: "1"
+    - kind: enum
+      name: ArkTransformDirection
+      values:
+        - name: ARK_TRANSFORM_WORLD_TO_CLIP
+          value: "0"
+    - kind: struct
+      name: ArkViewportRect
+      fields:
+        - name: x
+          type: float
+        - name: y
+          type: float
+        - name: width
+          type: float
+        - name: height
+          type: float
+    - kind: struct
+      name: ArkGeometrySafeArea
+      fields:
+        - name: top
+          type: float
+        - name: bottom
+          type: float
+        - name: left
+          type: float
+        - name: right
+          type: float
+    - kind: struct
+      name: ArkScreenPoint
+      fields:
+        - name: x
+          type: float
+        - name: y
+          type: float
+    - kind: struct
+      name: ArkFrameGeometry
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: flags
+          type: uint32_t
+        - name: frame_id
+          type: uint64_t
+        - name: run_id
+          type: uint64_t
+        - name: scene_generation
+          type: uint64_t
+        - name: viewport_generation
+          type: uint64_t
+        - name: geometry_revision
+          type: uint64_t
+        - name: timing_group_transform_version
+          type: uint64_t
+        - name: design_width
+          type: float
+        - name: design_height
+          type: float
+        - name: surface_width
+          type: float
+        - name: surface_height
+          type: float
+        - name: viewport
+          type: ArkViewportRect
+        - name: visible_rect
+          type: ArkViewportRect
+        - name: safe_area_insets
+          type: ArkGeometrySafeArea
+        - name: safe_area_norm
+          type: ArkGeometrySafeArea
+        - name: glview_scale_x
+          type: float
+        - name: glview_scale_y
+          type: float
+        - name: pixel_ratio
+          type: float
+        - name: resolution_policy
+          type: int32_t
+        - name: coord_origin
+          type: uint8_t
+        - name: coord_units
+          type: uint8_t
+        - name: handedness
+          type: uint8_t
+        - name: matrix_order
+          type: uint8_t
+        - name: clip_space
+          type: uint8_t
+        - name: transform_direction
+          type: uint8_t
+        - name: track_camera_mask
+          type: uint16_t
+        - name: cam_z
+          type: float
+        - name: cam_scale
+          type: float
+        - name: z_reference
+          type: float
+        - name: reserved
+          type: uint32_t
+        - name: view_proj
+          type: float
+          array: "16"
+        - name: inv_view_proj
+          type: float
+          array: "16"
+    - kind: callback
+      name: ArkViewportChangedFn
+      return_type: void
+      params: "const ArkFrameGeometry* snapshot, uint64_t previous_viewport_generation, void* user_data"
     - kind: api_table
       name: ArkGeometryAPI
       runtime_export: ARK_GEOMETRY_API
@@ -400,3 +589,23 @@ c_api:
         - name: unregister_track_mesh_3d
           return_type: bool
           params: "const char* mod_id, uint64_t mesh"
+        - name: get_frame_geometry
+          return_type: int32_t
+          params: "const ArkModContext* ctx, ArkFrameGeometry* out_geometry"
+          lua_equiv: ark.game.frame_geometry
+        - name: project_batch
+          return_type: int32_t
+          params: "const ArkModContext* ctx, uint64_t expected_scene_generation, const ArkVec3* world_points, size_t count, ArkProjectedPoint* out_points, size_t* out_written"
+          lua_equiv: ark.game.project_points
+        - name: unproject_batch
+          return_type: int32_t
+          params: "const ArkModContext* ctx, uint64_t expected_scene_generation, const ArkScreenPoint* screen_points, size_t count, ArkWorldRay* out_rays, size_t* out_written"
+          lua_equiv: ark.game.unproject_points
+        - name: subscribe_viewport_changed
+          return_type: int32_t
+          params: "const ArkModContext* ctx, ArkViewportChangedFn callback, void* user_data, uint64_t* out_token"
+          lua_equiv: ark.game.on_viewport_changed
+        - name: unsubscribe_viewport_changed
+          return_type: int32_t
+          params: "const ArkModContext* ctx, uint64_t token"
+          lua_equiv: ark.game.off_viewport_changed

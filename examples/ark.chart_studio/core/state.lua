@@ -153,6 +153,12 @@ function M.detect_host_capabilities(force_refresh)
     if ark and ark.json and type(ark.json.decode_lenient) == "function" then
         caps.lenient_json = true
     end
+    if ark and ark.platform and type(ark.platform.capabilities) == "function" then
+        local ok, pc = pcall(ark.platform.capabilities)
+        if ok and type(pc) == "table" then
+            caps.platform = pc
+        end
+    end
     caps.zip_max_entries_opt = caps.vfs_exists or caps.lenient_json or caps.isolated_native_scores
     M.runtime.host_caps = caps
     return caps

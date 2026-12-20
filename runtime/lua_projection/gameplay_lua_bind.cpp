@@ -855,6 +855,316 @@ int lua_game_request_restart(lua_State* L) {
     return 1;
 }
 
+static const char* geometry_status_str(int32_t st) noexcept {
+    switch (st) {
+        case ARK_GEOMETRY_OK: return "ok";
+        case ARK_GEOMETRY_INVALID_ARGUMENT: return "invalid_argument";
+        case ARK_GEOMETRY_UNAVAILABLE: return "unavailable";
+        case ARK_GEOMETRY_STALE_GENERATION: return "stale_generation";
+        case ARK_GEOMETRY_NOT_INVERTIBLE: return "not_invertible";
+        case ARK_GEOMETRY_UNAUTHORIZED: return "unauthorized";
+        case ARK_GEOMETRY_BUDGET_EXCEEDED: return "budget_exceeded";
+        default: return "error";
+    }
+}
+
+static void encode_frame_geometry_snapshot(lua_State* L, const FrameGeometrySnapshot& snap) {
+    lua_createtable(L, 0, 36);
+    auto set_u64 = [&](const char* k, uint64_t v) {
+        lua_pushinteger(L, static_cast<lua_Integer>(v));
+        lua_setfield(L, -2, k);
+    };
+    auto set_num = [&](const char* k, float v) {
+        lua_pushnumber(L, static_cast<lua_Number>(v));
+        lua_setfield(L, -2, k);
+    };
+    auto set_bool = [&](const char* k, bool v) {
+        lua_pushboolean(L, v ? 1 : 0);
+        lua_setfield(L, -2, k);
+    };
+    set_u64("frame_id", snap.frame_id);
+    set_u64("run_id", snap.run_id);
+    set_u64("scene_generation", snap.scene_generation);
+    set_u64("viewport_generation", snap.viewport_generation);
+    set_u64("geometry_revision", snap.geometry_revision);
+    set_u64("timing_group_transform_version", snap.timing_group_transform_version);
+    set_num("surface_width", snap.surface_width);
+    set_num("surface_height", snap.surface_height);
+    set_num("viewport_x", snap.viewport_x);
+    set_num("viewport_y", snap.viewport_y);
+    set_num("viewport_width", snap.viewport_width);
+    set_num("viewport_height", snap.viewport_height);
+    set_num("design_width", snap.design_width);
+    set_num("design_height", snap.design_height);
+    set_num("visible_origin_x", snap.visible_origin_x);
+    set_num("visible_origin_y", snap.visible_origin_y);
+    set_num("visible_width", snap.visible_width);
+    set_num("visible_height", snap.visible_height);
+    set_num("pixel_ratio", snap.pixel_ratio);
+    set_num("scale_x", snap.glview_scale_x);
+    set_num("scale_y", snap.glview_scale_y);
+
+    lua_createtable(L, 0, 4);
+    lua_pushnumber(L, snap.safe_top);    lua_setfield(L, -2, "top");
+    lua_pushnumber(L, snap.safe_bottom); lua_setfield(L, -2, "bottom");
+    lua_pushnumber(L, snap.safe_left);   lua_setfield(L, -2, "left");
+    lua_pushnumber(L, snap.safe_right);  lua_setfield(L, -2, "right");
+    lua_setfield(L, -2, "safe_area");
+
+    set_bool("mirrored", snap.mirrored);
+    set_bool("custom_mirror", snap.custom_mirror);
+    set_bool("flipped_sky_plane", snap.flipped_sky_plane);
+    set_bool("camera_valid", snap.camera_valid);
+    set_bool("inv_vp_valid", snap.inv_vp_valid);
+    set_num("cam_z", snap.cam_z);
+    set_num("z_reference", snap.z_reference);
+    set_num("cam_scale", snap.cam_scale);
+    set_u64("track_camera_mask", snap.track_camera_mask);
+    lua_pushliteral(L, "column_major_opengl_ndc_neg1_pos1");
+    lua_setfield(L, -2, "matrix_convention");
+    lua_pushliteral(L, "bottom_left");
+    lua_setfield(L, -2, "design_coord_origin");
+    lua_pushliteral(L, "top_left");
+    lua_setfield(L, -2, "surface_coord_origin");
+
+    lua_createtable(L, 16, 0);
+    for (int i = 0; i < 16; ++i) {
+        lua_pushnumber(L, static_cast<lua_Number>(snap.view_proj[static_cast<size_t>(i)]));
+        lua_rawseti(L, -2, i + 1);
+    }
+    lua_setfield(L, -2, "view_proj");
+
+    lua_createtable(L, 16, 0);
+    for (int i = 0; i < 16; ++i) {
+        lua_pushnumber(L, static_cast<lua_Number>(snap.inv_view_proj[static_cast<size_t>(i)]));
+        lua_rawseti(L, -2, i + 1);
+    }
+    lua_setfield(L, -2, "inv_view_proj");
+}
+
+int lua_game_frame_geometry(lua_State* L) {
+    auto* host = get_host(L);
+    const auto ports = gameplay_ports(host);
+    FrameGeometrySnapshot snap{};
+    if (ports.gameplay) {
+        snap = ports.gameplay->frame_geometry_snapshot();
+    } else if (ports.ui_bridge) {
+        snap = ports.ui_bridge->frame_geometry_snapshot();
+    }
+    encode_frame_geometry_snapshot(L, snap);
+    return 1;
+}
+
+int lua_game_project_points(lua_State* L) {
+    auto* host = get_host(L);
+    auto* gp = gameplay_ports(host).gameplay;
+    if (!gp) {
+        lua_pushnil(L);
+        lua_pushliteral(L, "unavailable");
+        return 2;
+    }
+    if (!lua_istable(L, 1)) {
+        lua_pushnil(L);
+        lua_pushliteral(L, "invalid_argument");
+        return 2;
+    }
+    uint64_t expected_gen = 0;
+    if (!lua_isnoneornil(L, 2)) {
+        int ok = 0;
+        const lua_Integer v = lua_tointegerx(L, 2, &ok);
+        if (!ok || v < 0) {
+            lua_pushnil(L);
+            lua_pushliteral(L, "invalid_argument");
+            return 2;
+        }
+        expected_gen = static_cast<uint64_t>(v);
+    }
+    const lua_Integer len = static_cast<lua_Integer>(lua_rawlen(L, 1));
+    if (len < 0 || static_cast<size_t>(len) > ARK_GEOMETRY_BATCH_MAX_POINTS) {
+        lua_pushnil(L);
+        lua_pushliteral(L, "invalid_argument");
+        return 2;
+    }
+    std::vector<ArkVec3> pts;
+    pts.reserve(static_cast<size_t>(len));
+    for (lua_Integer i = 1; i <= len; ++i) {
+        lua_rawgeti(L, 1, i);
+        if (!lua_istable(L, -1)) {
+            lua_pop(L, 1);
+            lua_pushnil(L);
+            lua_pushliteral(L, "invalid_argument");
+            return 2;
+        }
+        const int idx = lua_gettop(L);
+        auto read_axis = [&](const char* key, lua_Integer arr_idx, float& dst) -> bool {
+            lua_getfield(L, idx, key);
+            if (lua_isnil(L, -1)) {
+                lua_pop(L, 1);
+                lua_rawgeti(L, idx, arr_idx);
+            }
+            int num_ok = 0;
+            const lua_Number n = lua_tonumberx(L, -1, &num_ok);
+            lua_pop(L, 1);
+            if (!num_ok) return false;
+            dst = static_cast<float>(n);
+            return true;
+        };
+        ArkVec3 v{};
+        if (!read_axis("x", 1, v.x) || !read_axis("y", 2, v.y) || !read_axis("z", 3, v.z)) {
+            lua_pop(L, 1);
+            lua_pushnil(L);
+            lua_pushliteral(L, "invalid_argument");
+            return 2;
+        }
+        lua_pop(L, 1);
+        pts.push_back(v);
+    }
+    std::vector<ArkProjectedPoint> out(pts.size());
+    size_t written = 0;
+    const int32_t st = gp->project_points_batch(expected_gen, pts, out, written);
+    if (st != ARK_GEOMETRY_OK) {
+        lua_pushnil(L);
+        lua_pushstring(L, geometry_status_str(st));
+        return 2;
+    }
+    lua_createtable(L, static_cast<int>(written), 0);
+    for (size_t i = 0; i < written; ++i) {
+        lua_createtable(L, 0, 5);
+        lua_pushnumber(L, out[i].x);        lua_setfield(L, -2, "x");
+        lua_pushnumber(L, out[i].y);        lua_setfield(L, -2, "y");
+        lua_pushnumber(L, out[i].ndc_z);    lua_setfield(L, -2, "ndc_z");
+        lua_pushnumber(L, out[i].clip_w);   lua_setfield(L, -2, "clip_w");
+        lua_pushboolean(L, out[i].visible); lua_setfield(L, -2, "visible");
+        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+    }
+    return 1;
+}
+
+int lua_game_unproject_points(lua_State* L) {
+    auto* host = get_host(L);
+    auto* gp = gameplay_ports(host).gameplay;
+    if (!gp) {
+        lua_pushnil(L);
+        lua_pushliteral(L, "unavailable");
+        return 2;
+    }
+    if (!lua_istable(L, 1)) {
+        lua_pushnil(L);
+        lua_pushliteral(L, "invalid_argument");
+        return 2;
+    }
+    uint64_t expected_gen = 0;
+    if (!lua_isnoneornil(L, 2)) {
+        int ok = 0;
+        const lua_Integer v = lua_tointegerx(L, 2, &ok);
+        if (!ok || v < 0) {
+            lua_pushnil(L);
+            lua_pushliteral(L, "invalid_argument");
+            return 2;
+        }
+        expected_gen = static_cast<uint64_t>(v);
+    }
+    const lua_Integer len = static_cast<lua_Integer>(lua_rawlen(L, 1));
+    if (len < 0 || static_cast<size_t>(len) > ARK_GEOMETRY_BATCH_MAX_POINTS) {
+        lua_pushnil(L);
+        lua_pushliteral(L, "invalid_argument");
+        return 2;
+    }
+    std::vector<ArkScreenPoint> pts;
+    pts.reserve(static_cast<size_t>(len));
+    for (lua_Integer i = 1; i <= len; ++i) {
+        lua_rawgeti(L, 1, i);
+        if (!lua_istable(L, -1)) {
+            lua_pop(L, 1);
+            lua_pushnil(L);
+            lua_pushliteral(L, "invalid_argument");
+            return 2;
+        }
+        const int idx = lua_gettop(L);
+        auto read_axis = [&](const char* key, lua_Integer arr_idx, float& dst) -> bool {
+            lua_getfield(L, idx, key);
+            if (lua_isnil(L, -1)) {
+                lua_pop(L, 1);
+                lua_rawgeti(L, idx, arr_idx);
+            }
+            int num_ok = 0;
+            const lua_Number n = lua_tonumberx(L, -1, &num_ok);
+            lua_pop(L, 1);
+            if (!num_ok) return false;
+            dst = static_cast<float>(n);
+            return true;
+        };
+        ArkScreenPoint p{};
+        if (!read_axis("x", 1, p.x) || !read_axis("y", 2, p.y)) {
+            lua_pop(L, 1);
+            lua_pushnil(L);
+            lua_pushliteral(L, "invalid_argument");
+            return 2;
+        }
+        lua_pop(L, 1);
+        pts.push_back(p);
+    }
+    std::vector<ArkWorldRay> out(pts.size());
+    size_t written = 0;
+    const int32_t st = gp->unproject_points_batch(expected_gen, pts, out, written);
+    if (st != ARK_GEOMETRY_OK) {
+        lua_pushnil(L);
+        lua_pushstring(L, geometry_status_str(st));
+        return 2;
+    }
+    lua_createtable(L, static_cast<int>(written), 0);
+    for (size_t i = 0; i < written; ++i) {
+        lua_createtable(L, 0, 2);
+        lua_createtable(L, 0, 3);
+        lua_pushnumber(L, out[i].origin.x); lua_setfield(L, -2, "x");
+        lua_pushnumber(L, out[i].origin.y); lua_setfield(L, -2, "y");
+        lua_pushnumber(L, out[i].origin.z); lua_setfield(L, -2, "z");
+        lua_setfield(L, -2, "origin");
+        lua_createtable(L, 0, 3);
+        lua_pushnumber(L, out[i].direction.x); lua_setfield(L, -2, "x");
+        lua_pushnumber(L, out[i].direction.y); lua_setfield(L, -2, "y");
+        lua_pushnumber(L, out[i].direction.z); lua_setfield(L, -2, "z");
+        lua_setfield(L, -2, "direction");
+        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+    }
+    return 1;
+}
+
+int lua_game_on_viewport_changed(lua_State* L) {
+    auto* host = get_host(L);
+    auto* gp = gameplay_ports(host).gameplay;
+    if (!gp || !lua_isfunction(L, 1)) {
+        lua_pushinteger(L, 0);
+        return 1;
+    }
+    auto guard = lua_bind::retain_lua_ref(L, host, 1);
+    const std::string mod_id = caller_mod_id(L);
+    const uint64_t tok = gp->subscribe_viewport_changed(
+        [host, guard = std::move(guard), mod_id](const FrameGeometrySnapshot& snap, uint64_t prev_vp_gen) {
+            lua_bind::invoke_lua_callback(
+                host, guard, mod_id, "viewport.changed", 2,
+                [&snap, prev_vp_gen](lua_State* vm) {
+                    encode_frame_geometry_snapshot(vm, snap);
+                    lua_pushinteger(vm, static_cast<lua_Integer>(prev_vp_gen));
+                });
+        });
+    lua_pushinteger(L, static_cast<lua_Integer>(tok));
+    return 1;
+}
+
+int lua_game_off_viewport_changed(lua_State* L) {
+    auto* host = get_host(L);
+    auto* gp = gameplay_ports(host).gameplay;
+    int ok = 0;
+    const lua_Integer tok = lua_tointegerx(L, 1, &ok);
+    if (!gp || !ok || tok <= 0) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    lua_pushboolean(L, gp->unsubscribe_viewport_changed(static_cast<uint64_t>(tok)) ? 1 : 0);
+    return 1;
+}
+
 namespace lua_bind {
 
 void register_game(ILuaBindingRegistrar& reg) {

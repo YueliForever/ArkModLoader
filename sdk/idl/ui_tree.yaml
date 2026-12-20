@@ -507,6 +507,166 @@ lua:
     - name: ArkSettingsPage
       result: ark.settings.native_page_status
       partial: true
+    - name: ArkColorRgb
+      fields:
+        - ["r?", integer]
+        - ["g?", integer]
+        - ["b?", integer]
+    - name: ArkPlatformKeyEvent
+      encoder: encode_platform_key_event
+      doc: "Keyboard/back-key event dispatched to global key listeners."
+    - name: ArkKeyEventOptions
+      fields:
+        - ["priority?", integer]
+        - ["scene_filter?", "string|string[]"]
+        - ["scenes?", "string|string[]"]
+    - name: ArkToastOptions
+      fields:
+        - ["duration?", number]
+        - ["position?", '"top"|"bottom"']
+        - ["parent?", ArkNode]
+    - name: ArkPersistentOverlayOptions
+      fields:
+        - ["z_order?", integer]
+        - ["visible?", boolean]
+        - ["scenes?", "string|string[]"]
+    - name: ArkModTextureStats
+      fields:
+        - [mod_id, string]
+        - [estimated_bytes, integer]
+        - [peak_bytes, integer]
+        - [texture_count, integer]
+        - [atlas_count, integer]
+        - [active_ref_textures, integer]
+        - [rejections, integer]
+    - name: ArkTextureMemoryStats
+      fields:
+        - [total_bytes, integer]
+        - [peak_bytes, integer]
+        - [budget_bytes, integer]
+        - [texture_count, integer]
+        - [atlas_count, integer]
+        - [active_ref_textures, integer]
+        - [evictions, integer]
+        - [gc_runs, integer]
+        - [rejections, integer]
+        - [per_mod, "ArkModTextureStats[]"]
+    - name: ArkSliderSpec
+      fields:
+        - ["x?", number]
+        - ["y?", number]
+        - ["width?", number]
+        - ["height?", number]
+        - ["min?", number]
+        - ["max?", number]
+        - ["value?", number]
+        - ["step?", number]
+        - ["z_order?", integer]
+        - ["track_color?", "integer[]"]
+        - ["fill_color?", "integer[]"]
+        - ["thumb_color?", "integer[]"]
+        - ["modal_only?", boolean]
+    - name: ArkNodeIdEntry
+      result: ark.ui.list_node_ids
+      types:
+        handle: ArkNode
+    - name: ArkNodeHitResult
+      result: ark.ui.hit_test_node
+      types:
+        handle: ArkNode
+    - name: ArkAxisLayoutOptions
+      fields:
+        - ["axis?", '"row"|"column"|"horizontal"|"vertical"']
+        - ["direction?", '"row"|"column"|"horizontal"|"vertical"']
+        - ["align?", '"start"|"center"|"end"|"even"|"between"']
+        - ["main_align?", '"start"|"center"|"end"|"even"|"between"']
+        - ["cross_align?", '"start"|"center"|"end"|"even"|"between"']
+        - ["gap?", number]
+        - ["padding?", number]
+        - ["padding_left?", number]
+        - ["padding_right?", number]
+        - ["padding_top?", number]
+        - ["padding_bottom?", number]
+        - ["auto_scale?", boolean]
+        - ["auto_grow?", boolean]
+        - ["wrap?", boolean]
+        - ["reverse?", boolean]
+        - ["ignore_invisible?", boolean]
+        - ["respect_safe_area?", boolean]
+        - ["max_extent?", number]
+        - ["default_child_w?", number]
+        - ["default_child_h?", number]
+    - name: ArkAnchorLayoutOptions
+      fields:
+        - ["anchor?", string]
+        - ["default_anchor?", string]
+        - ["margin?", number]
+        - ["margin_top?", number]
+        - ["margin_bottom?", number]
+        - ["margin_left?", number]
+        - ["margin_right?", number]
+        - ["respect_safe_area?", boolean]
+        - ["ignore_invisible?", boolean]
+    - name: ArkUiTreeStatus
+      result: ark.ui.tree.status
+    - name: ArkUiNodeInspect
+      result: ark.ui.tree.inspect
+      types:
+        handle: ArkNode
+    - name: ArkUiTreeDumpEntry
+      result: ark.ui.tree.dump
+      types:
+        handle: ArkNode
+    - name: ArkUiTreeQuery
+      fields:
+        - ["name?", string]
+        - ["name_contains?", string]
+        - ["rtti?", string]
+        - ["rtti_contains?", string]
+        - ["tag?", integer]
+        - ["max_depth?", integer]
+        - ["limit?", integer]
+    - name: ArkCsbPatchOp
+      fields:
+        - [path, string]
+        - ["visible?", boolean]
+        - ["x?", number]
+        - ["y?", number]
+        - ["offset_x?", number]
+        - ["offset_y?", number]
+        - ["scale_x?", number]
+        - ["scale_y?", number]
+        - ["rotation?", number]
+        - ["skew_x?", number]
+        - ["skew_y?", number]
+        - ["anchor_x?", number]
+        - ["anchor_y?", number]
+        - ["width?", number]
+        - ["height?", number]
+        - ["opacity?", integer]
+        - ["color?", "ArkColorRgb|integer[]"]
+        - ["z_order?", integer]
+        - ["tag?", integer]
+        - ["rename?", string]
+        - ["text?", string]
+        - ["texture?", string]
+        - ["widget_enabled?", boolean]
+        - ["touch_enabled?", boolean]
+        - ["clipping?", boolean]
+        - ["remove?", boolean]
+    - name: ArkSettingItemUpdate
+      fields:
+        - [id, string]
+        - ["category?", string]
+        - ["title?", string]
+        - ["description?", string]
+        - ["text?", string]
+        - ["hint?", string]
+        - ["submenu_id?", string]
+        - ["target_submenu_id?", string]
+        - ["options?", "string[]"]
+        - ["button_label?", string]
+        - ["on_action?", "fun()"]
   codecs:
     encoders:
       - name: encode_platform_key_event
@@ -734,6 +894,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(main_menu_root: ArkNode) -> ArkNode"
         - name: get_dialog_content_container
           bind:
             service: IUiBridgePort
@@ -750,6 +911,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(dialog_root: ArkNode) -> ArkNode"
         - name: get_visible_size
           bind:
             service: "IUiBridgePort"
@@ -801,6 +963,8 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          verify_bind: true
+          signature: "(sfx_id?: integer) -> boolean"
         - name: get_content_size
           bind:
             service: IUiBridgePort
@@ -819,6 +983,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode) -> number?, number?"
         - name: get_scale
           bind:
             service: IUiBridgePort
@@ -837,6 +1002,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode) -> number?, number?"
         - name: get_anchor
           bind:
             service: IUiBridgePort
@@ -855,6 +1021,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode) -> number?, number?"
         - name: get_design_bounds
           bind:
             service: IUiBridgePort
@@ -875,6 +1042,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode) -> number?, number?, number?, number?"
         - name: size_sprite
           bind:
             service: IUiBridgePort
@@ -927,6 +1095,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode, modal_only: boolean, on_click: fun(), on_press?: fun(pressed: boolean)) -> integer"
         - name: unregister_button
           bind:
             service: ITouchRouterPort
@@ -943,6 +1112,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(token: integer) -> boolean"
         - name: register_scroll_area
           bind:
             service: ITouchRouterPort
@@ -969,6 +1139,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode, modal_only: boolean, on_scroll: fun(dy: number)) -> integer"
         - name: register_scroll_rect
           bind:
             service: ITouchRouterPort
@@ -1001,6 +1172,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(owner_node: ArkNode, x: number, y: number, width: number, height: number, modal_only: boolean, on_scroll: fun(dy: number)) -> integer"
         - name: register_drag_rect
           bind:
             service: ITouchRouterPort
@@ -1110,6 +1282,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(parent: ArkNode, csb_path: string, z?: integer) -> ArkNode"
         - name: create_label
           bind:
             service: "IUiBridgePort"
@@ -1190,6 +1363,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(sprite: ArkNode, texture_path: string) -> boolean"
         - name: create_dialog_panel
           bind:
             service: "IUiBridgePort"
@@ -1211,6 +1385,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(parent: ArkNode, title: string, z?: integer) -> ArkNode"
         - name: create_button
           c_fn: lua_ui_create_button
           capability: ARK_CAP_HUD_OVERLAY
@@ -1250,6 +1425,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(parent: ArkNode, normal_tex: string, pressed_tex?: string, z?: integer, on_click?: fun()) -> ArkNode"
         - name: push_modal
           bind:
             service: ITouchRouterPort
@@ -1313,6 +1489,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(parent: ArkNode, bg_texture: string, fill_texture: string, width: number, height: number, horizontal?: boolean, z?: integer) -> ArkNode"
         - name: set_bar_progress
           bind:
             service: IUiBridgePort
@@ -1330,6 +1507,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(bar: ArkNode, progress: number) -> boolean"
         - name: get_bar_progress
           bind:
             service: IUiBridgePort
@@ -1346,6 +1524,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(bar: ArkNode) -> number?"
         - name: remove
           bind:
             service: IUiBridgePort
@@ -1428,6 +1607,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode) -> number?, number?"
         - name: set_scale
           bind:
             service: IUiBridgePort
@@ -1447,6 +1627,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode, sx: number, sy?: number) -> boolean"
         - name: set_rotation
           bind:
             service: IUiBridgePort
@@ -1463,6 +1644,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode, degrees: number) -> boolean"
         - name: set_position_3d
           bind:
             service: IUiBridgePort
@@ -1481,6 +1663,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode, x: number, y: number, z: number) -> boolean"
         - name: set_rotation_3d
           bind:
             service: IUiBridgePort
@@ -1499,6 +1682,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode, x: number, y: number, z: number) -> boolean"
         - name: set_scale_3d
           bind:
             service: IUiBridgePort
@@ -1517,6 +1701,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode, x: number, y: number, z: number) -> boolean"
         - name: set_anchor
           bind:
             service: IUiBridgePort
@@ -1606,6 +1791,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode, enabled: boolean) -> boolean"
         - name: set_color
           bind:
             service: "IUiBridgePort"
@@ -1642,6 +1828,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode, z_order: integer) -> boolean"
         - name: get_z
           bind:
             service: "IUiBridgePort"
@@ -1658,6 +1845,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode) -> integer?"
         - name: set_camera_mask
           bind:
             service: IUiBridgePort
@@ -1676,6 +1864,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode, mask: integer, apply_children?: boolean) -> boolean"
         - name: get_camera_mask
           bind:
             service: IUiBridgePort
@@ -1691,6 +1880,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode) -> integer?"
         - name: set_shader_float
           bind:
             service: IUiBridgePort
@@ -1708,6 +1898,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode, uniform: string, value: number) -> boolean"
         - name: create_draw_node
           bind:
             service: "IUiBridgePort"
@@ -1835,6 +2026,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode, cx: number, cy: number, radius: number, r: integer, g: integer, b: integer, a?: integer, segments?: integer) -> boolean"
         - name: draw_poly
           bind:
             service: IUiBridgePort
@@ -1876,6 +2068,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: ArkNode, points: ArkPoint[]|number[][], thickness: number, r: integer, g: integer, b: integer, a?: integer, closed?: boolean) -> boolean"
         - name: on_key_event
           bind:
             service: ITouchRouterPort
@@ -1893,7 +2086,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
-          signature: "(handler: fun(ev: table): boolean?, opts?: table|integer) -> integer"
+          signature: "(handler: fun(ev: ArkPlatformKeyEvent): boolean?, opts?: ArkKeyEventOptions|integer) -> integer"
           doc: "Register a global back-key/keyboard listener (hardware volume and power keys always pass through)"
         - name: unregister_key_event
           bind:
@@ -1933,7 +2126,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
-          signature: "(message: string, duration_sec?: number|table) -> boolean"
+          signature: "(message: string, duration_or_opts?: number|ArkToastOptions) -> boolean"
           doc: "Show a non-blocking in-game overlay toast banner on the active scene"
         - name: create_persistent_overlay
           bind:
@@ -1956,7 +2149,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
-          signature: "(overlay_id: string, opts?: table) -> integer?, string?"
+          signature: "(overlay_id: string, opts?: ArkPersistentOverlayOptions) -> ArkNode?, string?"
           doc: "Create or update a cross-scene persistent overlay root retained across scene transitions"
         - name: set_persistent_overlay_scenes
           bind:
@@ -2010,20 +2203,24 @@ lua:
             result: record
             fields:
               - [integer, total_bytes, total_bytes]
+              - [integer, peak_bytes, peak_bytes]
               - [integer, budget_bytes, budget_bytes]
               - [integer, texture_count, texture_count]
               - [integer, atlas_count, atlas_count]
               - [integer, active_ref_textures, active_ref_textures]
               - [integer, evictions, evictions]
               - [integer, gc_runs, gc_runs]
+              - [integer, rejections, rejections]
               - - inline_array
                 - per_mod
                 - per_mod
                 - - [string, mod_id, mod_id]
                   - [integer, estimated_bytes, estimated_bytes]
+                  - [integer, peak_bytes, peak_bytes]
                   - [integer, texture_count, texture_count]
                   - [integer, atlas_count, atlas_count]
                   - [integer, active_ref_textures, active_ref_textures]
+                  - [integer, rejections, rejections]
           c_fn: lua_ui_get_texture_stats
           capability: ARK_CAP_NONE
           tier: standard
@@ -2033,8 +2230,8 @@ lua:
           auto_gate: false
           c_equiv: ArkUiTreeAPI.get_texture_memory_stats
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
-          signature: "(mod_id?: string) -> table"
-          doc: "Query estimated GPU VRAM bytes, atlas counts, active texture references, and per-mod texture breakdown"
+          signature: "(mod_id?: string) -> ArkTextureMemoryStats"
+          doc: "Query estimated GPU VRAM bytes, peak usage, rejections, atlas counts, active texture references, and per-mod texture breakdown"
         - name: set_texture_memory_budget
           bind:
             service: IUiBridgePort
@@ -2091,7 +2288,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
-          signature: "(parent: integer, spec: table, on_change?: fun(value: number, phase: string)) -> integer?"
+          signature: "(parent: ArkNode, spec: ArkSliderSpec, on_change?: fun(value: number, phase: string)) -> ArkNode?"
           doc: "Create an interactive DrawNode + TouchRouter slider widget"
         - name: set_slider_value
           bind:
@@ -2211,7 +2408,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
-          signature: "(root?: integer) -> table[]"
+          signature: "(root?: ArkNode) -> ArkNodeIdEntry[]"
           doc: "List all semantic node IDs registered in the active scene or under an optional root handle"
         - name: hit_test_node
           bind:
@@ -2243,7 +2440,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
-          signature: "(design_x: number, design_y: number, root?: integer) -> table?"
+          signature: "(design_x: number, design_y: number, root?: ArkNode) -> ArkNodeHitResult?"
           doc: "Hit-test the live scene graph at Cocos design coordinates for the interactive Node Tree Inspector"
         - name: set_axis_layout
           bind:
@@ -2263,7 +2460,7 @@ lua:
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
           c_equiv: ArkUiTreeAPI.set_axis_layout
-          signature: "(container: integer, opts?: table) -> boolean"
+          signature: "(container: ArkNode, opts?: ArkAxisLayoutOptions) -> boolean"
           doc: "Attach a horizontal/vertical AxisLayout with alignment, gap, padding, wrap, auto_grow, and idempotent auto_scale"
         - name: set_anchor_layout
           bind:
@@ -2283,7 +2480,7 @@ lua:
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
           c_equiv: ArkUiTreeAPI.set_anchor_layout
-          signature: "(container: integer, opts?: table) -> boolean"
+          signature: "(container: ArkNode, opts?: ArkAnchorLayoutOptions) -> boolean"
           doc: "Attach a 9-point Safe-Area-aware AnchorLayout to a container node"
         - name: set_anchor_layout_child
           bind:
@@ -2401,6 +2598,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean"
           c_equiv: ArkUiTreeAPI.is_ready
         - name: status
           bind:
@@ -2422,6 +2620,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkUiTreeStatus"
         - name: running_scene
           bind:
             service: UiTreeService
@@ -2481,6 +2680,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(node: ArkNode) -> ArkUiNodeInspect?"
         - name: children
           bind:
             service: "IUiBridgePort"
@@ -2497,6 +2697,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(parent: ArkNode) -> ArkNode[]"
         - name: dump
           bind:
             service: UiTreeService
@@ -2526,6 +2727,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(root: ArkNode, max_depth?: integer) -> ArkUiTreeDumpEntry[]"
         - name: find_path
           bind:
             service: UiTreeService
@@ -2543,6 +2745,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(root: ArkNode, path: string) -> ArkNode"
         - name: find_all
           bind:
             service: UiTreeService
@@ -2569,6 +2772,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(root: ArkNode, query: ArkUiTreeQuery) -> ArkNode[]"
         - name: reparent
           bind:
             service: UiTreeService
@@ -2586,6 +2790,7 @@ lua:
           since: "0.6"
           stability: experimental
           auto_gate: false
+          signature: "(node: ArkNode, new_parent: ArkNode, z_order?: integer) -> boolean"
         - name: clone_widget
           bind:
             service: "UiTreeService"
@@ -2606,6 +2811,7 @@ lua:
           since: "0.6"
           stability: experimental
           auto_gate: false
+          signature: "(source_widget: ArkNode, target_parent: ArkNode, z_order?: integer) -> ArkNode"
           c_equiv: ArkUiTreeAPI.clone_widget
         - name: on_widget_click
           bind:
@@ -2631,6 +2837,7 @@ lua:
           since: "0.6"
           stability: experimental
           auto_gate: false
+          signature: "(widget: ArkNode, on_click: fun(widget: ArkNode)) -> boolean"
         - name: create_container
           bind:
             service: "UiTreeService"
@@ -2650,6 +2857,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(parent: ArkNode, z_order?: integer) -> ArkNode"
         - name: create_layout
           bind:
             service: "UiTreeService"
@@ -2672,6 +2880,7 @@ lua:
           since: "0.6"
           stability: experimental
           auto_gate: false
+          signature: "(parent: ArkNode, width?: number, height?: number, clipping?: boolean, z_order?: integer) -> ArkNode"
           c_equiv: ArkUiTreeAPI.create_layout
         - name: create_clipping_node
           bind:
@@ -2693,6 +2902,7 @@ lua:
           since: "0.6"
           stability: experimental
           auto_gate: false
+          signature: "(parent: ArkNode, stencil?: ArkNode, z_order?: integer) -> ArkNode"
           c_equiv: ArkUiTreeAPI.create_clipping_node
         - name: create_scale9_sprite
           bind:
@@ -2713,6 +2923,7 @@ lua:
           since: "0.6"
           stability: experimental
           auto_gate: false
+          signature: "(parent: ArkNode, z_order?: integer) -> ArkNode"
           c_equiv: ArkUiTreeAPI.create_scale9_sprite
         - name: set_name
           bind:
@@ -2729,6 +2940,7 @@ lua:
           since: "0.6"
           stability: experimental
           auto_gate: false
+          signature: "(node: ArkNode, name: string) -> boolean"
           c_equiv: ArkUiTreeAPI.set_name
         - name: set_tag
           bind:
@@ -2745,6 +2957,7 @@ lua:
           since: "0.6"
           stability: experimental
           auto_gate: false
+          signature: "(node: ArkNode, tag: integer) -> boolean"
           c_equiv: ArkUiTreeAPI.set_tag
         - name: set_skew
           bind:
@@ -2762,6 +2975,7 @@ lua:
           since: "0.6"
           stability: experimental
           auto_gate: false
+          signature: "(node: ArkNode, skew_x: number, skew_y: number) -> boolean"
           c_equiv: ArkUiTreeAPI.set_skew
         - name: set_cascade_color
           bind:
@@ -2778,6 +2992,7 @@ lua:
           since: "0.6"
           stability: experimental
           auto_gate: false
+          signature: "(node: ArkNode, enabled: boolean) -> boolean"
         - name: remove_all_children
           bind:
             service: "UiTreeService"
@@ -2795,6 +3010,7 @@ lua:
           since: "0.6"
           stability: experimental
           auto_gate: false
+          signature: "(node: ArkNode, cleanup?: boolean) -> boolean"
         - name: set_widget_enabled
           bind:
             service: UiTreeService
@@ -2810,6 +3026,7 @@ lua:
           since: "0.6"
           stability: experimental
           auto_gate: false
+          signature: "(widget: ArkNode, enabled: boolean) -> boolean"
           c_equiv: ArkUiTreeAPI.set_widget_enabled
         - name: set_widget_touch_enabled
           bind:
@@ -2826,6 +3043,7 @@ lua:
           since: "0.6"
           stability: experimental
           auto_gate: false
+          signature: "(widget: ArkNode, enabled: boolean) -> boolean"
           c_equiv: ArkUiTreeAPI.set_widget_touch_enabled
         - name: set_widget_swallow_touches
           bind:
@@ -2842,6 +3060,7 @@ lua:
           since: "0.6"
           stability: experimental
           auto_gate: false
+          signature: "(widget: ArkNode, swallow: boolean) -> boolean"
         - name: set_layout_clipping
           bind:
             service: UiTreeService
@@ -2857,6 +3076,7 @@ lua:
           since: "0.6"
           stability: experimental
           auto_gate: false
+          signature: "(layout: ArkNode, clipping: boolean) -> boolean"
           c_equiv: ArkUiTreeAPI.set_layout_clipping
         - name: set_layout_type
           bind:
@@ -2873,6 +3093,7 @@ lua:
           since: "0.6"
           stability: experimental
           auto_gate: false
+          signature: "(layout: ArkNode, layout_type: integer) -> boolean"
         - name: force_do_layout
           bind:
             service: UiTreeService
@@ -2887,6 +3108,7 @@ lua:
           since: "0.6"
           stability: experimental
           auto_gate: false
+          signature: "(layout: ArkNode) -> boolean"
     - path: ui.csb
       since: "0.6"
       doc: "CSB load interception and declarative node patching"
@@ -2922,6 +3144,7 @@ lua:
           since: "0.6"
           stability: experimental
           auto_gate: false
+          signature: "(csb_pattern: string, callback: fun(csb_path: string, root: ArkNode), priority?: integer) -> integer"
           c_equiv: ArkUiTreeAPI.register_csb_callback
         - name: add_patch
           bind:
@@ -2942,6 +3165,7 @@ lua:
           since: "0.6"
           stability: experimental
           auto_gate: false
+          signature: "(csb_pattern: string, ops: ArkCsbPatchOp[], priority?: integer) -> integer"
         - name: remove_patch
           bind:
             service: "UiTreeService"
@@ -2959,6 +3183,7 @@ lua:
           since: "0.6"
           stability: experimental
           auto_gate: false
+          signature: "(patch_id: integer) -> boolean"
         - name: recent_loads
           bind:
             service: UiTreeService
@@ -2972,6 +3197,7 @@ lua:
           since: "0.6"
           stability: experimental
           auto_gate: false
+          signature: "() -> string[]"
     - path: fx
       since: "0.1"
       doc: "Frame-driven tween and visual effect presets"
@@ -3006,6 +3232,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(node: ArkNode, from_alpha: integer, to_alpha: integer, duration_sec: number, ease?: string, delay_sec?: number) -> integer"
         - name: move
           bind:
             service: "ITweenPort"
@@ -3030,6 +3257,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(node: ArkNode, to_x: number, to_y: number, duration_sec: number, ease?: string, delay_sec?: number) -> integer"
         - name: scale
           bind:
             service: "ITweenPort"
@@ -3054,6 +3282,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(node: ArkNode, to_sx: number, to_sy: number, duration_sec: number, ease?: string, delay_sec?: number) -> integer"
         - name: rotate
           bind:
             service: "ITweenPort"
@@ -3078,6 +3307,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(node: ArkNode, from_deg: number, to_deg: number, duration_sec: number, ease?: string, delay_sec?: number) -> integer"
         - name: shake
           bind:
             service: "ITweenPort"
@@ -3099,6 +3329,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(node: ArkNode, intensity_px: number, duration_sec: number) -> integer"
         - name: flash
           bind:
             service: "ITweenPort"
@@ -3120,6 +3351,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(node: ArkNode, peak_opacity: integer, duration_sec: number) -> integer"
         - name: pulse
           bind:
             service: "ITweenPort"
@@ -3142,6 +3374,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(node: ArkNode, min_scale: number, max_scale: number, half_period_sec: number) -> integer"
         - name: bar_to
           bind:
             service: "ITweenPort"
@@ -3164,6 +3397,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(bar: ArkNode, to_progress: number, duration_sec: number, ease?: string) -> integer"
         - name: shader_float
           bind:
             service: "ITweenPort"
@@ -3188,6 +3422,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(node: ArkNode, uniform: string, from_val: number, to_val: number, duration_sec: number, ease?: string) -> integer"
         - name: cancel
           bind:
             service: ITweenPort
@@ -3202,6 +3437,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(tween_id: integer) -> boolean"
         - name: cancel_node
           bind:
             service: ITweenPort
@@ -3216,6 +3452,7 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(node: ArkNode) -> integer"
     - path: settings
       since: "0.1"
       doc: "Unified per-mod declarative & imperative configuration API (replaces legacy dual settings/mod_settings)"
@@ -3457,6 +3694,8 @@ lua:
           since: "2.1"
           stability: stable
           auto_gate: false
+          signature: "(spec: ArkSettingItemUpdate, owner?: string) -> boolean"
+          doc: "Update title, description, options, text, hint, or action callback of an existing mod setting item."
         - name: clear_items
           bind:
             service: ISettingsPort

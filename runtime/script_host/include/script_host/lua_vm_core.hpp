@@ -82,6 +82,7 @@ public:
 
     /* Allocator / memory limits */
     void set_memory_limit_bytes(size_t max_bytes) noexcept;
+    void bind_budget_ledger(std::shared_ptr<core::ResourceBudgetLedger> ledger) noexcept;
     [[nodiscard]] size_t memory_bytes() const noexcept;
     [[nodiscard]] size_t peak_memory_bytes() const noexcept;
 
@@ -108,6 +109,8 @@ private:
         std::atomic<size_t> limit_bytes{64u * 1024u * 1024u};
         std::atomic<uint64_t> total_alloc_bytes{0};
         std::atomic<uint64_t> total_freed_bytes{0};
+        std::atomic<core::ResourceBudgetLedger*> ledger{nullptr};
+        std::shared_ptr<core::ResourceBudgetLedger> ledger_owner;
         std::shared_ptr<MemoryBudget> budget;
     };
 

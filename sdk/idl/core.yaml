@@ -813,6 +813,32 @@ lua:
       fields:
         - ["signature_hash?", integer]
       doc: "Unsigned 32-bit hash. Absent or zero disables signature matching."
+    - name: ArkBudgetCounter
+      fields:
+        - [current, integer]
+        - [peak, integer]
+        - [limit, integer]
+        - [rejections, integer]
+    - name: ArkInstanceResourceBudget
+      fields:
+        - [mod_id, string]
+        - [instance_id, integer]
+        - [posture, '"active"|"throttled"|"paused"']
+        - [strikes, integer]
+        - [throttle_divisor, integer]
+        - [last_reject, string]
+        - [buckets, "table<string, ArkBudgetCounter>"]
+    - name: ArkGlobalResourceBudget
+      fields:
+        - [total_throttled_events, integer]
+        - [total_paused_events, integer]
+        - [native_heap_unbounded_caveat, boolean]
+        - [native_heap_boundary, string]
+        - [buckets, "table<string, ArkBudgetCounter>"]
+    - name: ArkResourceBudgetSnapshot
+      fields:
+        - [instance, ArkInstanceResourceBudget]
+        - [global, ArkGlobalResourceBudget]
     - name: ArkVfsRewriteOptions
       fields:
         - ["priority?", integer]
@@ -2427,6 +2453,16 @@ lua:
           auto_gate: false
           signature: "(namespace?: string, stability?: string) -> table[]"
           doc: "List declarative Lua API binding metadata entries (filterable by namespace and stability tier)"
+        - name: resource_budget
+          c_fn: lua_registry_resource_budget
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "2.3"
+          stability: experimental
+          auto_gate: false
+          signature: "() -> ArkResourceBudgetSnapshot"
+          doc: "Read-only snapshot of tiered per-instance and global resource budgets, peak usage, rejections, throttling posture, and native heap boundary disclosure (ADR-003 experimental)."
     - path: hooks
       since: "0.2"
       doc: "Observer, modifier, and exclusive replacement hook arbitration"

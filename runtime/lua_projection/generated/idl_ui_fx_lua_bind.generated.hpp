@@ -1082,9 +1082,11 @@ static int lua_ui_get_texture_stats(lua_State* L) {
     auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         const auto value = decltype(service->get_texture_memory_stats(arg1)){};
-        lua_createtable(L, 0, 8);
+        lua_createtable(L, 0, 10);
         lua_pushinteger(L, static_cast<lua_Integer>(value.total_bytes));
         lua_setfield(L, -2, "total_bytes");
+        lua_pushinteger(L, static_cast<lua_Integer>(value.peak_bytes));
+        lua_setfield(L, -2, "peak_bytes");
         lua_pushinteger(L, static_cast<lua_Integer>(value.budget_bytes));
         lua_setfield(L, -2, "budget_bytes");
         lua_pushinteger(L, static_cast<lua_Integer>(value.texture_count));
@@ -1097,28 +1099,36 @@ static int lua_ui_get_texture_stats(lua_State* L) {
         lua_setfield(L, -2, "evictions");
         lua_pushinteger(L, static_cast<lua_Integer>(value.gc_runs));
         lua_setfield(L, -2, "gc_runs");
+        lua_pushinteger(L, static_cast<lua_Integer>(value.rejections));
+        lua_setfield(L, -2, "rejections");
         lua_createtable(L, static_cast<int>(value.per_mod.size()), 0);
         for (size_t ai_0 = 0; ai_0 < value.per_mod.size(); ++ai_0) {
-            lua_createtable(L, 0, 5);
+            lua_createtable(L, 0, 7);
             lua_pushlstring(L, value.per_mod[ai_0].mod_id.data(), value.per_mod[ai_0].mod_id.size());
             lua_setfield(L, -2, "mod_id");
             lua_pushinteger(L, static_cast<lua_Integer>(value.per_mod[ai_0].estimated_bytes));
             lua_setfield(L, -2, "estimated_bytes");
+            lua_pushinteger(L, static_cast<lua_Integer>(value.per_mod[ai_0].peak_bytes));
+            lua_setfield(L, -2, "peak_bytes");
             lua_pushinteger(L, static_cast<lua_Integer>(value.per_mod[ai_0].texture_count));
             lua_setfield(L, -2, "texture_count");
             lua_pushinteger(L, static_cast<lua_Integer>(value.per_mod[ai_0].atlas_count));
             lua_setfield(L, -2, "atlas_count");
             lua_pushinteger(L, static_cast<lua_Integer>(value.per_mod[ai_0].active_ref_textures));
             lua_setfield(L, -2, "active_ref_textures");
+            lua_pushinteger(L, static_cast<lua_Integer>(value.per_mod[ai_0].rejections));
+            lua_setfield(L, -2, "rejections");
             lua_rawseti(L, -2, static_cast<lua_Integer>(ai_0 + 1));
         }
         lua_setfield(L, -2, "per_mod");
         return 1;
     }
     const auto value = service->get_texture_memory_stats(arg1);
-    lua_createtable(L, 0, 8);
+    lua_createtable(L, 0, 10);
     lua_pushinteger(L, static_cast<lua_Integer>(value.total_bytes));
     lua_setfield(L, -2, "total_bytes");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.peak_bytes));
+    lua_setfield(L, -2, "peak_bytes");
     lua_pushinteger(L, static_cast<lua_Integer>(value.budget_bytes));
     lua_setfield(L, -2, "budget_bytes");
     lua_pushinteger(L, static_cast<lua_Integer>(value.texture_count));
@@ -1131,19 +1141,25 @@ static int lua_ui_get_texture_stats(lua_State* L) {
     lua_setfield(L, -2, "evictions");
     lua_pushinteger(L, static_cast<lua_Integer>(value.gc_runs));
     lua_setfield(L, -2, "gc_runs");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.rejections));
+    lua_setfield(L, -2, "rejections");
     lua_createtable(L, static_cast<int>(value.per_mod.size()), 0);
     for (size_t ai_0 = 0; ai_0 < value.per_mod.size(); ++ai_0) {
-        lua_createtable(L, 0, 5);
+        lua_createtable(L, 0, 7);
         lua_pushlstring(L, value.per_mod[ai_0].mod_id.data(), value.per_mod[ai_0].mod_id.size());
         lua_setfield(L, -2, "mod_id");
         lua_pushinteger(L, static_cast<lua_Integer>(value.per_mod[ai_0].estimated_bytes));
         lua_setfield(L, -2, "estimated_bytes");
+        lua_pushinteger(L, static_cast<lua_Integer>(value.per_mod[ai_0].peak_bytes));
+        lua_setfield(L, -2, "peak_bytes");
         lua_pushinteger(L, static_cast<lua_Integer>(value.per_mod[ai_0].texture_count));
         lua_setfield(L, -2, "texture_count");
         lua_pushinteger(L, static_cast<lua_Integer>(value.per_mod[ai_0].atlas_count));
         lua_setfield(L, -2, "atlas_count");
         lua_pushinteger(L, static_cast<lua_Integer>(value.per_mod[ai_0].active_ref_textures));
         lua_setfield(L, -2, "active_ref_textures");
+        lua_pushinteger(L, static_cast<lua_Integer>(value.per_mod[ai_0].rejections));
+        lua_setfield(L, -2, "rejections");
         lua_rawseti(L, -2, static_cast<lua_Integer>(ai_0 + 1));
     }
     lua_setfield(L, -2, "per_mod");
@@ -1585,85 +1601,85 @@ static void idl_register_ui(ILuaBindingRegistrar& reg) {
         {"find_child", lua_ui_find_child, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(parent: ArkNode, name: string) -> ArkNode", "0.1", nullptr, false, LuaApiStability::Stable},
         {"find_child_recursive", lua_ui_find_child_recursive, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(parent: ArkNode, name: string, max_depth?: integer) -> ArkNode", "0.1", nullptr, false, LuaApiStability::Stable},
         {"get_parent", lua_ui_get_parent, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode) -> ArkNode", "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_customize_button", lua_ui_get_customize_button, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_dialog_content_container", lua_ui_get_dialog_content_container, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_customize_button", lua_ui_get_customize_button, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(main_menu_root: ArkNode) -> ArkNode", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_dialog_content_container", lua_ui_get_dialog_content_container, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(dialog_root: ArkNode) -> ArkNode", "0.1", nullptr, false, LuaApiStability::Stable},
         {"get_visible_size", lua_ui_get_visible_size, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> number, number", "0.1", "Design width and height, fallback 1280 and 720.", false, LuaApiStability::Stable},
         {"get_visible_rect", lua_ui_get_visible_rect, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> number, number, number, number", "0.1", "Origin x and y, width and height in design coordinates.", false, LuaApiStability::Stable},
-        {"play_sfx", lua_ui_play_sfx, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_content_size", lua_ui_get_content_size, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_scale", lua_ui_get_scale, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_anchor", lua_ui_get_anchor, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_design_bounds", lua_ui_get_design_bounds, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"play_sfx", lua_ui_play_sfx, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(sfx_id?: integer) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_content_size", lua_ui_get_content_size, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode) -> number?, number?", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_scale", lua_ui_get_scale, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode) -> number?, number?", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_anchor", lua_ui_get_anchor, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode) -> number?, number?", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_design_bounds", lua_ui_get_design_bounds, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode) -> number?, number?, number?, number?", "0.1", nullptr, false, LuaApiStability::Stable},
         {"size_sprite", lua_ui_size_sprite, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, width: number, height: number) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
-        {"register_button", lua_ui_register_button, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"unregister_button", lua_ui_unregister_button, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"register_scroll_area", lua_ui_register_scroll_area, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"register_scroll_rect", lua_ui_register_scroll_rect, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"register_button", lua_ui_register_button, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, modal_only: boolean, on_click: fun(), on_press?: fun(pressed: boolean)) -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"unregister_button", lua_ui_unregister_button, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(token: integer) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"register_scroll_area", lua_ui_register_scroll_area, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, modal_only: boolean, on_scroll: fun(dy: number)) -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"register_scroll_rect", lua_ui_register_scroll_rect, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(owner_node: ArkNode, x: number, y: number, width: number, height: number, modal_only: boolean, on_scroll: fun(dy: number)) -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
         {"register_drag_rect", lua_ui_register_drag_rect, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, x: number, y: number, width: number, height: number, modal_only: boolean, callback: ArkDragCallback) -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
         {"unregister_scroll_area", lua_ui_unregister_scroll_area, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(token: integer) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
         {"unregister_drag_area", lua_ui_unregister_scroll_area, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(token: integer) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
         {"create_sprite", lua_ui_create_sprite, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(parent: ArkNode, path: string, z?: integer) -> ArkNode", "0.1", nullptr, false, LuaApiStability::Stable},
-        {"load_csb", lua_ui_load_csb, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"load_csb", lua_ui_load_csb, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(parent: ArkNode, csb_path: string, z?: integer) -> ArkNode", "0.1", nullptr, false, LuaApiStability::Stable},
         {"create_label", lua_ui_create_label, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(parent: ArkNode, text: string, scale?: number, z?: integer) -> ArkNode", "0.1", "Scale defaults to 1 and z to 10. Returns zero on failure.", false, LuaApiStability::Stable},
         {"set_text", lua_ui_set_text, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, text: string) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
         {"set_font", lua_ui_set_font, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: integer, font_path: string) -> boolean", "3.1", "Set TTF/OTF font asset path (game Fonts/* or VFS mod font) on a label node", false, LuaApiStability::Stable},
-        {"set_sprite_texture", lua_ui_set_sprite_texture, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"create_dialog_panel", lua_ui_create_dialog_panel, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_sprite_texture", lua_ui_set_sprite_texture, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(sprite: ArkNode, texture_path: string) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"create_dialog_panel", lua_ui_create_dialog_panel, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(parent: ArkNode, title: string, z?: integer) -> ArkNode", "0.1", nullptr, false, LuaApiStability::Stable},
         {"create_button", lua_ui_create_button, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(parent: ArkNode, texture: string, label: string, x: number, y: number, width: number, height: number, z: integer|nil, callback: fun(), modal_only?: boolean) -> ArkNode", "0.1", "Nil z selects 20. Zero on failure.", false, LuaApiStability::Stable},
-        {"create_native_button", lua_ui_create_native_button, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"create_native_button", lua_ui_create_native_button, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(parent: ArkNode, normal_tex: string, pressed_tex?: string, z?: integer, on_click?: fun()) -> ArkNode", "0.1", nullptr, false, LuaApiStability::Stable},
         {"push_modal", lua_ui_push_modal, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: string, owner_or_options?: ArkNode|ArkModalOptions) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
         {"pop_modal", lua_ui_pop_modal, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: string) -> void", "0.1", nullptr, false, LuaApiStability::Stable},
-        {"create_bar", lua_ui_create_bar, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_bar_progress", lua_ui_set_bar_progress, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_bar_progress", lua_ui_get_bar_progress, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"create_bar", lua_ui_create_bar, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(parent: ArkNode, bg_texture: string, fill_texture: string, width: number, height: number, horizontal?: boolean, z?: integer) -> ArkNode", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_bar_progress", lua_ui_set_bar_progress, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(bar: ArkNode, progress: number) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_bar_progress", lua_ui_get_bar_progress, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(bar: ArkNode) -> number?", "0.1", nullptr, false, LuaApiStability::Stable},
         {"remove", lua_ui_remove, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
         {"is_valid", lua_ui_is_valid, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
         {"fields", lua_ui_fields, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: integer) -> table|nil", "2.1", "Get the calling Mod's state table for a live node handle. The host releases its reference when the node is invalidated or the Mod unloads.", false, LuaApiStability::Stable},
         {"set_pos", lua_ui_set_pos, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, x: number, y: number) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_pos", lua_ui_get_pos, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_scale", lua_ui_set_scale, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_rotation", lua_ui_set_rotation, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_position_3d", lua_ui_set_position_3d, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_rotation_3d", lua_ui_set_rotation_3d, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_scale_3d", lua_ui_set_scale_3d, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_pos", lua_ui_get_pos, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode) -> number?, number?", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_scale", lua_ui_set_scale, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, sx: number, sy?: number) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_rotation", lua_ui_set_rotation, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, degrees: number) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_position_3d", lua_ui_set_position_3d, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, x: number, y: number, z: number) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_rotation_3d", lua_ui_set_rotation_3d, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, x: number, y: number, z: number) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_scale_3d", lua_ui_set_scale_3d, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, x: number, y: number, z: number) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
         {"set_anchor", lua_ui_set_anchor, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, x: number, y: number) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
         {"set_size", lua_ui_set_size, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, width: number, height: number) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
         {"set_visible", lua_ui_set_visible, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, visible: boolean) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
         {"set_opacity", lua_ui_set_opacity, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, alpha: integer) -> boolean", "0.1", "Integer alpha clamps to 0..255 before byte conversion.", false, LuaApiStability::Stable},
-        {"set_cascade_opacity", lua_ui_set_cascade_opacity, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_cascade_opacity", lua_ui_set_cascade_opacity, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, enabled: boolean) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
         {"set_color", lua_ui_set_color, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, red: integer, green: integer, blue: integer) -> boolean", "0.1", "RGB bytes in 0..255.", false, LuaApiStability::Stable},
-        {"set_z", lua_ui_set_z, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_z", lua_ui_get_z, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_camera_mask", lua_ui_set_camera_mask, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_camera_mask", lua_ui_get_camera_mask, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_shader_float", lua_ui_set_shader_float, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_z", lua_ui_set_z, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, z_order: integer) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_z", lua_ui_get_z, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode) -> integer?", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_camera_mask", lua_ui_set_camera_mask, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, mask: integer, apply_children?: boolean) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"get_camera_mask", lua_ui_get_camera_mask, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode) -> integer?", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"set_shader_float", lua_ui_set_shader_float, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, uniform: string, value: number) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
         {"create_draw_node", lua_ui_create_draw_node, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(parent: ArkNode, z?: integer) -> ArkNode", "0.1", nullptr, false, LuaApiStability::Stable},
         {"draw_clear", lua_ui_draw_clear, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
         {"draw_solid_rect", lua_ui_draw_solid_rect, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, x1: number, y1: number, x2: number, y2: number, r: integer, g: integer, b: integer, a?: integer) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
         {"draw_rect", lua_ui_draw_rect, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, x1: number, y1: number, x2: number, y2: number, width: number, r: integer, g: integer, b: integer, a?: integer) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
         {"draw_line", lua_ui_draw_line, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, x1: number, y1: number, x2: number, y2: number, width: number, r: integer, g: integer, b: integer, a?: integer) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
-        {"draw_circle", lua_ui_draw_circle, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"draw_circle", lua_ui_draw_circle, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, cx: number, cy: number, radius: number, r: integer, g: integer, b: integer, a?: integer, segments?: integer) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
         {"draw_poly", lua_ui_draw_poly, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, points: ArkPoint[]|number[][], r: integer, g: integer, b: integer, a?: integer) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
-        {"draw_poly_outline", lua_ui_draw_poly_outline, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"on_key_event", lua_ui_on_key_event, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(handler: fun(ev: table): boolean?, opts?: table|integer) -> integer", "1.1", "Register a global back-key/keyboard listener (hardware volume and power keys always pass through)", false, LuaApiStability::Stable},
+        {"draw_poly_outline", lua_ui_draw_poly_outline, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, points: ArkPoint[]|number[][], thickness: number, r: integer, g: integer, b: integer, a?: integer, closed?: boolean) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"on_key_event", lua_ui_on_key_event, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(handler: fun(ev: ArkPlatformKeyEvent): boolean?, opts?: ArkKeyEventOptions|integer) -> integer", "1.1", "Register a global back-key/keyboard listener (hardware volume and power keys always pass through)", false, LuaApiStability::Stable},
         {"unregister_key_event", lua_ui_unregister_key_event, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(handle: integer) -> boolean", "1.1", "Unregister a previously registered key event listener", false, LuaApiStability::Stable},
-        {"show_toast", lua_ui_show_toast, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(message: string, duration_sec?: number|table) -> boolean", "1.1", "Show a non-blocking in-game overlay toast banner on the active scene", false, LuaApiStability::Stable},
-        {"create_persistent_overlay", lua_ui_create_persistent_overlay, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(overlay_id: string, opts?: table) -> integer?, string?", "1.1", "Create or update a cross-scene persistent overlay root retained across scene transitions", false, LuaApiStability::Stable},
+        {"show_toast", lua_ui_show_toast, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(message: string, duration_or_opts?: number|ArkToastOptions) -> boolean", "1.1", "Show a non-blocking in-game overlay toast banner on the active scene", false, LuaApiStability::Stable},
+        {"create_persistent_overlay", lua_ui_create_persistent_overlay, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(overlay_id: string, opts?: ArkPersistentOverlayOptions) -> ArkNode?, string?", "1.1", "Create or update a cross-scene persistent overlay root retained across scene transitions", false, LuaApiStability::Stable},
         {"set_persistent_overlay_scenes", lua_ui_set_persistent_overlay_scenes, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(overlay_id: string, scenes: string[]|'all') -> boolean", "1.1", "Update the scene visibility filter for a persistent overlay", false, LuaApiStability::Stable},
         {"destroy_persistent_overlay", lua_ui_destroy_persistent_overlay, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(overlay_id: string) -> boolean", "1.1", "Destroy a mod-owned persistent overlay container and all of its children", false, LuaApiStability::Stable},
-        {"get_texture_stats", lua_ui_get_texture_stats, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(mod_id?: string) -> table", "2.3", "Query estimated GPU VRAM bytes, atlas counts, active texture references, and per-mod texture breakdown", false, LuaApiStability::Stable},
+        {"get_texture_stats", lua_ui_get_texture_stats, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(mod_id?: string) -> ArkTextureMemoryStats", "2.3", "Query estimated GPU VRAM bytes, peak usage, rejections, atlas counts, active texture references, and per-mod texture breakdown", false, LuaApiStability::Stable},
         {"set_texture_memory_budget", lua_ui_set_texture_memory_budget, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(budget_bytes: integer) -> boolean", "2.3", "Set the mobile soft texture VRAM budget in bytes (256 KiB to 1 GiB) and trigger LRU eviction if over budget", false, LuaApiStability::Stable},
         {"purge_unused_textures", lua_ui_purge_unused_textures, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> integer", "2.3", "Actively reclaim unreferenced mod textures and trigger Cocos TextureCache::removeUnusedTextures", false, LuaApiStability::Stable},
-        {"create_slider", lua_ui_create_slider, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(parent: integer, spec: table, on_change?: fun(value: number, phase: string)) -> integer?", "1.1", "Create an interactive DrawNode + TouchRouter slider widget", false, LuaApiStability::Stable},
+        {"create_slider", lua_ui_create_slider, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(parent: ArkNode, spec: ArkSliderSpec, on_change?: fun(value: number, phase: string)) -> ArkNode?", "1.1", "Create an interactive DrawNode + TouchRouter slider widget", false, LuaApiStability::Stable},
         {"set_slider_value", lua_ui_set_slider_value, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(slider_handle: integer, value: number) -> boolean", "1.1", "Set the current value of a slider widget and redraw its thumb/fill", false, LuaApiStability::Stable},
         {"get_slider_value", lua_ui_get_slider_value, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(slider_handle: integer) -> number?", "1.1", "Query the current value of a slider widget", false, LuaApiStability::Stable},
         {"get_by_id", lua_ui_get_by_id, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node_id: string, root?: integer) -> integer", "1.5", "Find a Cocos2d-x node by its semantic ark.node-ids identifier (e.g. 'ark:main-menu/bottom-actions')", false, LuaApiStability::Stable},
         {"set_node_id", lua_ui_set_node_id, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: integer, node_id: string) -> boolean", "1.5", "Assign a semantic node ID to a managed or borrowed Cocos2d-x node", false, LuaApiStability::Stable},
         {"get_node_id", lua_ui_get_node_id, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: integer) -> string", "1.5", "Query the semantic node ID assigned to a Cocos2d-x node", false, LuaApiStability::Stable},
-        {"list_node_ids", lua_ui_list_node_ids, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(root?: integer) -> table[]", "1.5", "List all semantic node IDs registered in the active scene or under an optional root handle", false, LuaApiStability::Stable},
-        {"hit_test_node", lua_ui_hit_test_node, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(design_x: number, design_y: number, root?: integer) -> table?", "1.5", "Hit-test the live scene graph at Cocos design coordinates for the interactive Node Tree Inspector", false, LuaApiStability::Stable},
-        {"set_axis_layout", lua_ui_set_axis_layout, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(container: integer, opts?: table) -> boolean", "1.5", "Attach a horizontal/vertical AxisLayout with alignment, gap, padding, wrap, auto_grow, and idempotent auto_scale", false, LuaApiStability::Stable},
-        {"set_anchor_layout", lua_ui_set_anchor_layout, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(container: integer, opts?: table) -> boolean", "1.5", "Attach a 9-point Safe-Area-aware AnchorLayout to a container node", false, LuaApiStability::Stable},
+        {"list_node_ids", lua_ui_list_node_ids, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(root?: ArkNode) -> ArkNodeIdEntry[]", "1.5", "List all semantic node IDs registered in the active scene or under an optional root handle", false, LuaApiStability::Stable},
+        {"hit_test_node", lua_ui_hit_test_node, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(design_x: number, design_y: number, root?: ArkNode) -> ArkNodeHitResult?", "1.5", "Hit-test the live scene graph at Cocos design coordinates for the interactive Node Tree Inspector", false, LuaApiStability::Stable},
+        {"set_axis_layout", lua_ui_set_axis_layout, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(container: ArkNode, opts?: ArkAxisLayoutOptions) -> boolean", "1.5", "Attach a horizontal/vertical AxisLayout with alignment, gap, padding, wrap, auto_grow, and idempotent auto_scale", false, LuaApiStability::Stable},
+        {"set_anchor_layout", lua_ui_set_anchor_layout, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(container: ArkNode, opts?: ArkAnchorLayoutOptions) -> boolean", "1.5", "Attach a 9-point Safe-Area-aware AnchorLayout to a container node", false, LuaApiStability::Stable},
         {"set_anchor_layout_child", lua_ui_set_anchor_layout_child, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(container: integer, child: integer, anchor: string, offset_x?: number, offset_y?: number) -> boolean", "1.5", "Set a per-child 9-point anchor and offset constraint within an AnchorLayout container", false, LuaApiStability::Stable},
         {"clear_layout", lua_ui_clear_layout, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(container: integer) -> boolean", "1.5", "Detach any AxisLayout or AnchorLayout managed on a container node", false, LuaApiStability::Stable},
         {"update_layout", lua_ui_update_layout, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(container: integer) -> boolean", "1.5", "Recompute child layout positions and scales for a layout-managed container", false, LuaApiStability::Stable},
@@ -1676,17 +1692,17 @@ static void idl_register_ui(ILuaBindingRegistrar& reg) {
 
 static void idl_register_fx(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_fx_functions[] = {
-        {"fade", lua_fx_fade, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"move", lua_fx_move, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"scale", lua_fx_scale, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"rotate", lua_fx_rotate, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"shake", lua_fx_shake, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"flash", lua_fx_flash, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"pulse", lua_fx_pulse, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"bar_to", lua_fx_bar_to, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"shader_float", lua_fx_shader_float, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"cancel", lua_fx_cancel, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"cancel_node", lua_fx_cancel_node, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"fade", lua_fx_fade, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, from_alpha: integer, to_alpha: integer, duration_sec: number, ease?: string, delay_sec?: number) -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"move", lua_fx_move, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, to_x: number, to_y: number, duration_sec: number, ease?: string, delay_sec?: number) -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"scale", lua_fx_scale, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, to_sx: number, to_sy: number, duration_sec: number, ease?: string, delay_sec?: number) -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"rotate", lua_fx_rotate, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, from_deg: number, to_deg: number, duration_sec: number, ease?: string, delay_sec?: number) -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"shake", lua_fx_shake, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, intensity_px: number, duration_sec: number) -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"flash", lua_fx_flash, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, peak_opacity: integer, duration_sec: number) -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"pulse", lua_fx_pulse, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, min_scale: number, max_scale: number, half_period_sec: number) -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"bar_to", lua_fx_bar_to, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(bar: ArkNode, to_progress: number, duration_sec: number, ease?: string) -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"shader_float", lua_fx_shader_float, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, uniform: string, from_val: number, to_val: number, duration_sec: number, ease?: string) -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"cancel", lua_fx_cancel, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(tween_id: integer) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"cancel_node", lua_fx_cancel_node, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode) -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
     };
     reg.register_namespace({"fx", k_fx_functions, std::size(k_fx_functions), "0.1", "Frame-driven tween and visual effect presets", LuaApiStability::Stable});
 }

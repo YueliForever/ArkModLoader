@@ -22,6 +22,7 @@
 #include "ark_api.h"
 #include "ark_audio_api.h"
 #include "ark_capabilities_api.h"
+#include "ark_geometry_api.h"
 #include "ark_host_binding_api.h"
 #include "ark_host_binding_meta_api.h"
 #include "ark_host_hook_api.h"
@@ -31,6 +32,7 @@
 #include "ark_host_vfs_api.h"
 #include "ark_live_catalog_api.h"
 #include "ark_net_api.h"
+#include "ark_platform_bridge_api.h"
 #include "ark_scene_api.h"
 #include "ark_song_select_api.h"
 #include "ark_timing_api.h"
@@ -136,6 +138,14 @@ struct ApiTraits<ArkLiveCatalogAPI> {
 };
 
 template <>
+struct ApiTraits<ArkPlatformBridgeAPI> {
+    static constexpr const char* kModId = ARK_PLATFORM_BRIDGE_API_MOD_ID;
+    static constexpr const char* kName = ARK_PLATFORM_BRIDGE_API_NAME;
+    static constexpr uint32_t kMinVersion = 0x00010000u;
+    static constexpr size_t kMinSize = offsetof(ArkPlatformBridgeAPI, show_form);
+};
+
+template <>
 struct ApiTraits<ArkDispatchAPI> {
     static constexpr const char* kModId = "ark";
     static constexpr const char* kName = "dispatch";
@@ -169,6 +179,14 @@ struct ApiTraits<ArkTimingAPI> {
     static constexpr const char* kModId = ARK_TIMING_API_MOD_ID;
     static constexpr const char* kName = ARK_TIMING_API_NAME;
     static constexpr uint32_t kMinVersion = ARK_TIMING_API_VERSION;
+};
+
+template <>
+struct ApiTraits<ArkGeometryAPI> {
+    static constexpr const char* kModId = ARK_GEOMETRY_API_MOD_ID;
+    static constexpr const char* kName = ARK_GEOMETRY_API_NAME;
+    static constexpr uint32_t kMinVersion = 0x00010000u;
+    static constexpr size_t kMinSize = offsetof(ArkGeometryAPI, get_frame_geometry);
 };
 
 [[nodiscard]] constexpr uint32_t dispatch_signature_hash(std::string_view signature) noexcept {
@@ -1404,6 +1422,7 @@ using ScopedSceneSub = ScopedDomainToken<ArkSceneAPI, &ArkSceneAPI::unsubscribe>
 using ScopedSceneMount = ScopedDomainToken<ArkSceneAPI, &ArkSceneAPI::release_mount>;
 using ScopedSelectionSub = ScopedDomainToken<ArkSongSelectAPI, &ArkSongSelectAPI::unsubscribe_selection_changed>;
 using ScopedLaunchRequest = ScopedDomainToken<ArkSongSelectAPI, &ArkSongSelectAPI::cancel_launch>;
+using ScopedViewportSub = ScopedDomainToken<ArkGeometryAPI, &ArkGeometryAPI::unsubscribe_viewport_changed>;
 
 enum class LaunchMatch { Waiting, Confirmed, Rejected };
 
@@ -1434,7 +1453,9 @@ public:
         songs_ = ark::sdk::import_api<ArkSongSelectAPI>(host_);
         audio_ = ark::sdk::import_api<ArkAudioAPI>(host_);
         timing_ = ark::sdk::import_api<ArkTimingAPI>(host_);
+        geometry_ = ark::sdk::import_api<ArkGeometryAPI>(host_);
         live_catalog_ = ark::sdk::import_api<ArkLiveCatalogAPI>(host_);
+        platform_ = ark::sdk::import_api<ArkPlatformBridgeAPI>(host_);
         return true;
     }
 
@@ -1451,9 +1472,11 @@ public:
         shadow_vtable_ = nullptr;
         audio_ = nullptr;
         timing_ = nullptr;
+        geometry_ = nullptr;
         scene_ = nullptr;
         songs_ = nullptr;
         live_catalog_ = nullptr;
+        platform_ = nullptr;
     }
 
     [[nodiscard]] bool bound() const noexcept { return ctx_ != nullptr && host_ != nullptr; }
@@ -1518,7 +1541,70 @@ public:
     }
     [[nodiscard]] const ArkAudioAPI* audio() const noexcept { return audio_; }
     [[nodiscard]] const ArkTimingAPI* timing() const noexcept { return timing_; }
+    [[nodiscard]] const ArkGeometryAPI* geometry() const noexcept { return geometry_; }
     [[nodiscard]] const ArkLiveCatalogAPI* live_catalog() const noexcept { return live_catalog_; }
+    [[nodiscard]] const ArkPlatformBridgeAPI* platform() const noexcept { return platform_; }
+
+    [[nodiscard]] std::optional<ArkPlatformCapabilities> platform_capabilities() const noexcept {
+        if (!ARK_API_HAS_FIELD(platform_, ArkPlatformBridgeAPI, get_capabilities) ||
+            !platform_->get_capabilities) {
+            return std::nullopt;
+        }
+        ArkPlatformCapabilities out{};
+        out.struct_size = static_cast<uint32_t>(sizeof(out));
+        if (!platform_->get_capabilities(&out)) return std::nullopt;
+        return out;
+    }
+
+    [[nodiscard]] std::optional<ArkFrameGeometry> frame_geometry() const noexcept {
+        if (!ctx_ || !ARK_API_HAS_FIELD(geometry_, ArkGeometryAPI, get_frame_geometry) ||
+            !geometry_->get_frame_geometry) {
+            return std::nullopt;
+        }
+        ArkFrameGeometry out{};
+        out.struct_size = static_cast<uint32_t>(sizeof(out));
+        if (geometry_->get_frame_geometry(ctx_, &out) != ARK_GEOMETRY_OK) return std::nullopt;
+        return out;
+    }
+
+    [[nodiscard]] int32_t project_batch(uint64_t expected_scene_generation,
+                                        const ArkVec3* world_points,
+                                        size_t count,
+                                        ArkProjectedPoint* out_points,
+                                        size_t* out_written = nullptr) const noexcept {
+        if (!ctx_ || !ARK_API_HAS_FIELD(geometry_, ArkGeometryAPI, project_batch) ||
+            !geometry_->project_batch) {
+            if (out_written) *out_written = 0;
+            return ARK_GEOMETRY_UNAVAILABLE;
+        }
+        return geometry_->project_batch(ctx_, expected_scene_generation, world_points, count, out_points, out_written);
+    }
+
+    [[nodiscard]] int32_t unproject_batch(uint64_t expected_scene_generation,
+                                          const ArkScreenPoint* screen_points,
+                                          size_t count,
+                                          ArkWorldRay* out_rays,
+                                          size_t* out_written = nullptr) const noexcept {
+        if (!ctx_ || !ARK_API_HAS_FIELD(geometry_, ArkGeometryAPI, unproject_batch) ||
+            !geometry_->unproject_batch) {
+            if (out_written) *out_written = 0;
+            return ARK_GEOMETRY_UNAVAILABLE;
+        }
+        return geometry_->unproject_batch(ctx_, expected_scene_generation, screen_points, count, out_rays, out_written);
+    }
+
+    [[nodiscard]] ScopedViewportSub on_viewport_changed(ArkViewportChangedFn cb,
+                                                        void* user_data = nullptr) const noexcept {
+        if (!ctx_ || !cb || !ARK_API_HAS_FIELD(geometry_, ArkGeometryAPI, subscribe_viewport_changed) ||
+            !geometry_->subscribe_viewport_changed) {
+            return {};
+        }
+        uint64_t token = 0;
+        if (geometry_->subscribe_viewport_changed(ctx_, cb, user_data, &token) != ARK_GEOMETRY_OK || token == 0) {
+            return {};
+        }
+        return ScopedViewportSub(ctx_, geometry_, token);
+    }
 
     [[nodiscard]] uint64_t catalog_revision() const noexcept {
         if (!ARK_API_HAS_FIELD(live_catalog_, ArkLiveCatalogAPI, get_catalog_revision) ||
@@ -1867,9 +1953,11 @@ private:
     const ArkShadowVTableAPI* shadow_vtable_ = nullptr;
     const ArkAudioAPI* audio_ = nullptr;
     const ArkTimingAPI* timing_ = nullptr;
+    const ArkGeometryAPI* geometry_ = nullptr;
     const ArkSceneAPI* scene_ = nullptr;
     const ArkSongSelectAPI* songs_ = nullptr;
     const ArkLiveCatalogAPI* live_catalog_ = nullptr;
+    const ArkPlatformBridgeAPI* platform_ = nullptr;
 };
 
 } // namespace ark::sdk

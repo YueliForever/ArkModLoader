@@ -15,6 +15,7 @@
 #include "ark_geometry_api.h"
 #include "ark_input_pipeline_api.h"
 #include "gameplay_service/telemetry_port.hpp"
+#include "host/frame_geometry.hpp"
 #include "host/game_run.hpp"
 #include "host/node_handle.hpp"
 #include "ui_service/ui_bridge_port.hpp"
@@ -298,6 +299,34 @@ public:
     [[nodiscard]] virtual std::optional<ProjectedPoint> project_world_to_screen(float wx, float wy, float wz) const = 0;
     [[nodiscard]] virtual std::optional<WorldRay> unproject_screen_ray(float x, float y) const = 0;
     [[nodiscard]] virtual uint16_t track_camera_mask() const = 0;
+
+    // Unified per-frame read-only geometry snapshot & native batch projection (H14 / P1-6)
+    using ViewportChangedCallback = std::function<void(const FrameGeometrySnapshot&, uint64_t)>;
+    [[nodiscard]] virtual FrameGeometrySnapshot frame_geometry_snapshot() const { return {}; }
+    [[nodiscard]] virtual int32_t project_points_batch(uint64_t expected_scene_generation,
+                                                       std::span<const ArkVec3> world_points,
+                                                       std::span<ArkProjectedPoint> out_points,
+                                                       size_t& out_written) const {
+        (void)expected_scene_generation; (void)world_points; (void)out_points;
+        out_written = 0;
+        return ARK_GEOMETRY_UNAVAILABLE;
+    }
+    [[nodiscard]] virtual int32_t unproject_points_batch(uint64_t expected_scene_generation,
+                                                         std::span<const ArkScreenPoint> screen_points,
+                                                         std::span<ArkWorldRay> out_rays,
+                                                         size_t& out_written) const {
+        (void)expected_scene_generation; (void)screen_points; (void)out_rays;
+        out_written = 0;
+        return ARK_GEOMETRY_UNAVAILABLE;
+    }
+    virtual uint64_t subscribe_viewport_changed(ViewportChangedCallback cb) {
+        (void)cb;
+        return 0;
+    }
+    virtual bool unsubscribe_viewport_changed(uint64_t token) {
+        (void)token;
+        return false;
+    }
 
     virtual uint64_t register_track_lane(ArkNodeHandle track, std::string_view mod, std::string_view id,
                                          const ArkTrackLaneSpec& spec) = 0;

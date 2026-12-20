@@ -22,7 +22,12 @@ inline ArkGeometryAPI make_ArkGeometryAPI(
     decltype(ArkGeometryAPI::apply_chart_aff) apply_chart_aff,
     decltype(ArkGeometryAPI::register_track_mesh_3d) register_track_mesh_3d,
     decltype(ArkGeometryAPI::set_track_mesh_3d) set_track_mesh_3d,
-    decltype(ArkGeometryAPI::unregister_track_mesh_3d) unregister_track_mesh_3d) noexcept {
+    decltype(ArkGeometryAPI::unregister_track_mesh_3d) unregister_track_mesh_3d,
+    decltype(ArkGeometryAPI::get_frame_geometry) get_frame_geometry,
+    decltype(ArkGeometryAPI::project_batch) project_batch,
+    decltype(ArkGeometryAPI::unproject_batch) unproject_batch,
+    decltype(ArkGeometryAPI::subscribe_viewport_changed) subscribe_viewport_changed,
+    decltype(ArkGeometryAPI::unsubscribe_viewport_changed) unsubscribe_viewport_changed) noexcept {
     return {
         .api_version = ARK_GEOMETRY_API_VERSION,
         .struct_size = sizeof(ArkGeometryAPI),
@@ -42,6 +47,11 @@ inline ArkGeometryAPI make_ArkGeometryAPI(
         .register_track_mesh_3d = register_track_mesh_3d,
         .set_track_mesh_3d = set_track_mesh_3d,
         .unregister_track_mesh_3d = unregister_track_mesh_3d,
+        .get_frame_geometry = get_frame_geometry,
+        .project_batch = project_batch,
+        .unproject_batch = unproject_batch,
+        .subscribe_viewport_changed = subscribe_viewport_changed,
+        .unsubscribe_viewport_changed = unsubscribe_viewport_changed,
     };
 }
 

@@ -261,10 +261,22 @@ std::optional<WaveformResult> FmodAudioService::lookup_waveform_cache(const std:
     return hit;
 }
 
+void FmodAudioService::release_waveform_entry_budget_locked(WaveformCacheEntry& entry) noexcept {
+    if (entry.owner && entry.reserved_bytes > 0) {
+        if (auto* ledger = entry.owner->budget_if_allocated()) {
+            ledger->release(core::BudgetBucket::AudioWaveformBytes, entry.reserved_bytes);
+            ledger->release(core::BudgetBucket::AudioWaveformItems, 1);
+        }
+    }
+    entry.reserved_bytes = 0;
+    entry.owner.reset();
+}
+
 void FmodAudioService::store_waveform_cache(const std::string& key,
                                             const WaveformResult& res,
                                             std::string_view song_id,
-                                            std::string_view asset_revision) {
+                                            std::string_view asset_revision,
+                                            core::OwnerToken owner) {
     if (!res.ok) return;
     const size_t entry_bytes = estimate_waveform_bytes(key, res);
     if (entry_bytes > kWaveformMaxCacheBytes) return;
@@ -273,28 +285,86 @@ void FmodAudioService::store_waveform_cache(const std::string& key,
     if (it != waveform_cache_idx_.end()) {
         const size_t old_bytes = estimate_waveform_bytes(it->second->key, it->second->result);
         waveform_cache_bytes_ = (waveform_cache_bytes_ >= old_bytes) ? (waveform_cache_bytes_ - old_bytes) : 0u;
+        release_waveform_entry_budget_locked(*it->second);
         it->second->song_id.assign(song_id);
         it->second->asset_revision.assign(asset_revision);
         it->second->result = res;
         it->second->result.cache_hit = false;
+        if (owner) {
+            if (owner->budget().try_reserve(core::BudgetBucket::AudioWaveformItems, 1) == core::BudgetRejectCode::Ok) {
+                if (owner->budget().try_reserve(core::BudgetBucket::AudioWaveformBytes, entry_bytes) ==
+                    core::BudgetRejectCode::Ok) {
+                    it->second->owner = owner;
+                    it->second->reserved_bytes = entry_bytes;
+                } else {
+                    owner->budget().release(core::BudgetBucket::AudioWaveformItems, 1);
+                }
+            }
+        }
         waveform_cache_bytes_ += entry_bytes;
         waveform_lru_.splice(waveform_lru_.begin(), waveform_lru_, it->second);
     } else {
+        if (owner) {
+            // Reclaim oldest entries owned by this instance before admitting new cached waveforms.
+            while (owner->budget().try_reserve(core::BudgetBucket::AudioWaveformItems, 1) !=
+                   core::BudgetRejectCode::Ok) {
+                auto victim = waveform_lru_.end();
+                for (auto lit = waveform_lru_.rbegin(); lit != waveform_lru_.rend(); ++lit) {
+                    if (lit->owner == owner) {
+                        victim = std::next(lit).base();
+                        break;
+                    }
+                }
+                if (victim == waveform_lru_.end()) return;
+                const size_t vb = estimate_waveform_bytes(victim->key, victim->result);
+                waveform_cache_bytes_ = (waveform_cache_bytes_ >= vb) ? (waveform_cache_bytes_ - vb) : 0u;
+                release_waveform_entry_budget_locked(*victim);
+                waveform_cache_idx_.erase(victim->key);
+                waveform_lru_.erase(victim);
+            }
+            while (owner->budget().try_reserve(core::BudgetBucket::AudioWaveformBytes, entry_bytes) !=
+                   core::BudgetRejectCode::Ok) {
+                auto victim = waveform_lru_.end();
+                for (auto lit = waveform_lru_.rbegin(); lit != waveform_lru_.rend(); ++lit) {
+                    if (lit->owner == owner) {
+                        victim = std::next(lit).base();
+                        break;
+                    }
+                }
+                if (victim == waveform_lru_.end()) {
+                    owner->budget().release(core::BudgetBucket::AudioWaveformItems, 1);
+                    return;
+                }
+                const size_t vb = estimate_waveform_bytes(victim->key, victim->result);
+                waveform_cache_bytes_ = (waveform_cache_bytes_ >= vb) ? (waveform_cache_bytes_ - vb) : 0u;
+                release_waveform_entry_budget_locked(*victim);
+                waveform_cache_idx_.erase(victim->key);
+                waveform_lru_.erase(victim);
+            }
+        }
         WaveformCacheEntry entry;
         entry.key = key;
         entry.song_id.assign(song_id);
         entry.asset_revision.assign(asset_revision);
         entry.result = res;
         entry.result.cache_hit = false;
+        if (owner) {
+            entry.owner = std::move(owner);
+            entry.reserved_bytes = entry_bytes;
+        }
         waveform_lru_.push_front(std::move(entry));
         waveform_cache_idx_[key] = waveform_lru_.begin();
         waveform_cache_bytes_ += entry_bytes;
     }
+    if (waveform_cache_bytes_ > waveform_cache_peak_bytes_) {
+        waveform_cache_peak_bytes_ = waveform_cache_bytes_;
+    }
     while (waveform_lru_.size() > kWaveformLruCapacity ||
            (waveform_cache_bytes_ > kWaveformMaxCacheBytes && waveform_lru_.size() > 1u)) {
-        const auto& back = waveform_lru_.back();
+        auto& back = waveform_lru_.back();
         const size_t b = estimate_waveform_bytes(back.key, back.result);
         waveform_cache_bytes_ = (waveform_cache_bytes_ >= b) ? (waveform_cache_bytes_ - b) : 0u;
+        release_waveform_entry_budget_locked(back);
         waveform_cache_idx_.erase(back.key);
         waveform_lru_.pop_back();
     }
@@ -332,6 +402,7 @@ size_t FmodAudioService::invalidate_song_caches(
             if (match) {
                 const size_t b = estimate_waveform_bytes(it->key, it->result);
                 waveform_cache_bytes_ = (waveform_cache_bytes_ >= b) ? (waveform_cache_bytes_ - b) : 0u;
+                release_waveform_entry_budget_locked(*it);
                 waveform_cache_idx_.erase(it->key);
                 it = waveform_lru_.erase(it);
                 ++evicted;
@@ -560,7 +631,7 @@ WaveformResult FmodAudioService::decode_waveform_sync(const PendingWaveformJob& 
         if (!decoded.ok || !job.request.live()) return;
         const std::string fp_after = compute_waveform_file_fingerprint(req.resolved_path);
         if (fp_after != fp_before) return;
-        store_waveform_cache(key, decoded, req.song_id, req.asset_revision);
+        store_waveform_cache(key, decoded, req.song_id, req.asset_revision, job.request.owner());
     };
 
     if (decode_wav_waveform(req, job.request, res)) {

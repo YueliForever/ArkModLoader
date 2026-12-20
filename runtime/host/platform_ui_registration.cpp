@@ -15,8 +15,8 @@ constexpr char kSettingsOwner[] = "__ark.settings_ui";
 PlatformUiRegistration::PlatformUiRegistration(PlatformBridgeService* platform, IUiBridgePort* ui,
                                                LayoutEngine* layout, SettingsUiInjector* settings,
                                                I18nThemeService* locale, NativeMenuService* menu, IUiTreePort* tree)
-    : platform_(platform), layout_(platform ? layout : nullptr), settings_(settings),
-      menu_(tree ? menu : nullptr), visible_size_(platform && ui), locale_(settings && locale),
+    : platform_(platform), ui_(platform && ui ? ui : nullptr), layout_((platform || ui) ? layout : nullptr),
+      settings_(settings), menu_(tree ? menu : nullptr), visible_size_(platform && ui), locale_(settings && locale),
       text_(settings && platform && !settings->has_text_input_handler()),
       picker_(settings && platform && !settings->has_file_pick_handler()) {
     if (visible_size_) {
@@ -24,9 +24,17 @@ PlatformUiRegistration::PlatformUiRegistration(PlatformBridgeService* platform, 
             const auto sz = ui->get_visible_size();
             return {sz.x, sz.y};
         });
+        ui_->set_safe_area_design_provider([platform](float vis_w, float vis_h) -> std::array<float, 4> {
+            const auto ins = platform->get_safe_area_insets_for_size(vis_w, vis_h);
+            return {ins.top, ins.bottom, ins.left, ins.right};
+        });
     }
     if (layout_) {
-        layout_->set_safe_area_provider([platform]() -> LayoutSafeAreaInsets {
+        layout_->set_safe_area_provider([ui = ui_, platform]() -> LayoutSafeAreaInsets {
+            if (ui) {
+                const auto geom = ui->frame_geometry_snapshot();
+                return LayoutSafeAreaInsets{geom.safe_top, geom.safe_bottom, geom.safe_left, geom.safe_right};
+            }
             const auto ins = platform->get_safe_area_insets();
             return LayoutSafeAreaInsets{ins.top, ins.bottom, ins.left, ins.right};
         });
@@ -63,6 +71,7 @@ PlatformUiRegistration::~PlatformUiRegistration() {
     if (text_) settings_->set_text_input_handler({});
     if (text_ || picker_) platform_->unregister_mod(kSettingsOwner);
     if (layout_) layout_->set_safe_area_provider({});
+    if (ui_) ui_->set_safe_area_design_provider({});
     if (visible_size_) platform_->set_visible_size_provider({});
 }
 

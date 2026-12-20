@@ -217,13 +217,25 @@ void* LuaVmCore::bounded_alloc(void* ud, void* ptr, size_t osize, size_t nsize) 
     if (growth) {
         const size_t cur = st->used_bytes.load(std::memory_order_relaxed);
         if (limit > 0 && (growth > limit || cur > limit - growth)) {
+            if (auto* l = st->ledger.load(std::memory_order_acquire)) {
+                l->sync_external_usage(core::BudgetBucket::LuaVmBytes, cur,
+                                       st->peak_bytes.load(std::memory_order_relaxed), limit);
+                (void)l->record_violation(core::BudgetRejectCode::VmMemoryExceeded, 2);
+            }
             return nullptr;
         }
         if (auto& budget = st->budget) {
             const size_t group_limit = budget->limit.load(std::memory_order_relaxed);
             size_t group_used = budget->used.load(std::memory_order_relaxed);
             do {
-                if (group_limit > 0 && (growth > group_limit || group_used > group_limit - growth)) return nullptr;
+                if (group_limit > 0 && (growth > group_limit || group_used > group_limit - growth)) {
+                    if (auto* l = st->ledger.load(std::memory_order_acquire)) {
+                        l->sync_external_usage(core::BudgetBucket::LuaVmBytes, cur,
+                                               st->peak_bytes.load(std::memory_order_relaxed), limit);
+                        (void)l->record_violation(core::BudgetRejectCode::GlobalVmMemoryExceeded, 1);
+                    }
+                    return nullptr;
+                }
             } while (!budget->used.compare_exchange_weak(group_used, group_used + growth, std::memory_order_relaxed));
         }
     }
@@ -364,6 +376,12 @@ void LuaVmCore::close_vm_locked() {
         lua_close(L_);
         L_ = nullptr;
     }
+    if (auto* l = alloc_state_.ledger.exchange(nullptr, std::memory_order_acq_rel)) {
+        l->sync_external_usage(core::BudgetBucket::LuaVmBytes, 0,
+                               alloc_state_.peak_bytes.load(std::memory_order_relaxed),
+                               alloc_state_.limit_bytes.load(std::memory_order_relaxed));
+    }
+    alloc_state_.ledger_owner.reset();
 }
 
 void LuaVmToken::retire(int ref) noexcept {
@@ -409,12 +427,36 @@ bool LuaVmCore::consume_watchdog_budget(int step) noexcept {
     if (!watchdog_tripped_) {
         watchdog_remaining_ -= step;
         watchdog_tripped_ = watchdog_remaining_ <= 0;
+        if (watchdog_tripped_) {
+            if (auto* l = alloc_state_.ledger.load(std::memory_order_acquire)) {
+                (void)l->record_violation(core::BudgetRejectCode::WatchdogExceeded, 3);
+            }
+        }
     }
     return !watchdog_tripped_;
 }
 
 void LuaVmCore::set_memory_limit_bytes(size_t max_bytes) noexcept {
     alloc_state_.limit_bytes.store(max_bytes, std::memory_order_relaxed);
+    if (auto* l = alloc_state_.ledger.load(std::memory_order_acquire)) {
+        l->sync_external_usage(core::BudgetBucket::LuaVmBytes,
+                               alloc_state_.used_bytes.load(std::memory_order_relaxed),
+                               alloc_state_.peak_bytes.load(std::memory_order_relaxed),
+                               max_bytes);
+    }
+}
+
+void LuaVmCore::bind_budget_ledger(std::shared_ptr<core::ResourceBudgetLedger> ledger) noexcept {
+    alloc_state_.ledger.store(nullptr, std::memory_order_release);
+    alloc_state_.ledger_owner = std::move(ledger);
+    auto* raw = alloc_state_.ledger_owner.get();
+    alloc_state_.ledger.store(raw, std::memory_order_release);
+    if (raw) {
+        raw->sync_external_usage(core::BudgetBucket::LuaVmBytes,
+                                 alloc_state_.used_bytes.load(std::memory_order_relaxed),
+                                 alloc_state_.peak_bytes.load(std::memory_order_relaxed),
+                                 alloc_state_.limit_bytes.load(std::memory_order_relaxed));
+    }
 }
 
 size_t LuaVmCore::memory_bytes() const noexcept {
@@ -494,6 +536,12 @@ void LuaVmCore::end_mod_execution_locked(bool had_error) noexcept {
                     core::ScopedTraceSection overrun_trace("ark.perf.frame_budget_overrun", frame.mod_id);
                 }
             }
+        }
+        if (auto* l = alloc_state_.ledger.load(std::memory_order_acquire)) {
+            l->sync_external_usage(core::BudgetBucket::LuaVmBytes,
+                                   alloc_state_.used_bytes.load(std::memory_order_relaxed),
+                                   alloc_state_.peak_bytes.load(std::memory_order_relaxed),
+                                   alloc_state_.limit_bytes.load(std::memory_order_relaxed));
         }
 
         if (!exec_stack_.empty()) {

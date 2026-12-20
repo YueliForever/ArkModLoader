@@ -177,6 +177,61 @@ c_api:
           return_type: void
           params: "const char* owner_mod_id"
 lua:
+  types:
+    - name: ArkWebViewMode
+      alias: '"modal"|"fullscreen"|"panel"|"scene"|"hybrid_scene"|"hybrid"'
+    - name: ArkWebViewJsonValue
+      alias: "boolean|number|string|table<string, unknown>|unknown[]"
+      doc: "JSON-serializable Lua scalar, array, or object value exchanged across the WebView bridge."
+    - name: ArkWebViewStatus
+      fields:
+        - [backend_available, boolean]
+        - [in_gameplay, boolean]
+        - [safe_mode, boolean]
+        - [active_count, integer]
+        - [max_concurrent, integer]
+    - name: ArkWebViewReplyFn
+      alias: "fun(ok: boolean, payload?: ArkWebViewJsonValue): boolean"
+    - name: ArkWebViewMessageCallback
+      alias: "fun(event_name: string, payload: ArkWebViewJsonValue?, handle: integer)"
+    - name: ArkWebViewInvokeCallback
+      alias: "fun(method: string, payload: ArkWebViewJsonValue?, reply: ArkWebViewReplyFn, handle: integer, req_id: integer): ArkWebViewJsonValue?, string?"
+    - name: ArkWebViewCloseCallback
+      alias: "fun(reason: string, handle: integer)"
+    - name: ArkWebViewReadyCallback
+      alias: "fun(handle: integer)"
+    - name: ArkWebViewOpenOptions
+      fields:
+        - ["entry?", string]
+        - ["entry_path?", string]
+        - ["html?", string]
+        - ["inline_html?", string]
+        - ["title?", string]
+        - ["scene_id?", string]
+        - ["mode?", ArkWebViewMode]
+        - ["hybrid?", boolean]
+        - ["width_ratio?", number]
+        - ["height_ratio?", number]
+        - ["transparent?", boolean]
+        - ["backdrop_dismiss?", boolean]
+        - ["close_on_back?", boolean]
+        - ["close_on_gameplay?", boolean]
+        - ["gameplay_exit_grace_ms?", integer]
+        - ["allow_vfs_assets?", boolean]
+        - ["push?", boolean]
+        - ["persist_across_scenes?", boolean]
+        - ["allowed_events?", "string[]"]
+        - ["allowed_methods?", "string[]"]
+        - ["initial_data?", ArkWebViewJsonValue]
+        - ["on_message?", ArkWebViewMessageCallback]
+        - ["on_invoke?", ArkWebViewInvokeCallback]
+        - ["on_close?", ArkWebViewCloseCallback]
+        - ["on_ready?", ArkWebViewReadyCallback]
+    - name: ArkWebViewSettingsOptions
+      fields:
+        - ["category?", string]
+        - ["theme?", string]
+        - ["on_close?", "fun()"]
   namespaces:
     - path: webview
       since: "1.2"
@@ -208,7 +263,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/webview_lua_bind.cpp
-          signature: "() -> table"
+          signature: "() -> ArkWebViewStatus"
           doc: "Returns current WebView subsystem status (backend_available, active_count, max_concurrent, in_gameplay, safe_mode)."
           c_equiv: ArkWebViewAPI.get_status
         - name: open
@@ -220,7 +275,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/webview_lua_bind.cpp
-          signature: "(opts: table) -> integer?, string?"
+          signature: "(opts: ArkWebViewOpenOptions) -> integer?, string?"
           doc: "Opens a sandboxed offline WebView modal, panel, or fullscreen overlay owned by the calling Mod."
           c_equiv: ArkWebViewAPI.open
         - name: open_scene
@@ -232,7 +287,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/webview_lua_bind.cpp
-          signature: "(opts: table) -> integer?, integer|string?"
+          signature: "(opts: ArkWebViewOpenOptions) -> integer?, ArkNode|string?"
           doc: "Opens a WebView bound to a pushed/replaced custom Cocos host scene (pure or transparent hybrid_scene). Returns handle and Cocos scene root on success."
         - name: open_settings
           c_fn: lua_webview_open_settings
@@ -243,7 +298,7 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/webview_lua_bind.cpp
-          signature: "(mod_id?: string, title?: string, opts?: table) -> integer?, string?"
+          signature: "(mod_id?: string, title?: string, opts?: ArkWebViewSettingsOptions) -> integer?, string?"
           doc: "Opens the built-in offline WebView settings renderer for a Mod's registered ark.settings / mod.json settings (or global native settings when mod_id is omitted)."
         - name: close
           c_fn: lua_webview_close

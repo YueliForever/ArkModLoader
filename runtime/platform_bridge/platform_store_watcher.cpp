@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "ark/core/fs_utf8.hpp"
+#include "ark/core/resource_budget.hpp"
 
 namespace ark::runtime {
 namespace {
@@ -172,10 +173,12 @@ std::optional<uint64_t> PlatformBridgeService::watch_store(std::string owner_mod
             return std::nullopt;
         }
         // Hot-reload idempotency: replace any prior watch by same owner + dedupe_key.
+        bool replaced_existing = false;
         for (auto it = store_watches_.begin(); it != store_watches_.end(); ++it) {
             if (core::same_owner(it->second.token) && it->second.owner_mod_id == owner_mod_id && it->second.dedupe_key == dedupe_key) {
                 retired_cb = std::move(it->second.cb);
                 store_watches_.erase(it);
+                replaced_existing = true;
                 break;
             }
         }
@@ -185,6 +188,12 @@ std::optional<uint64_t> PlatformBridgeService::watch_store(std::string owner_mod
             }) >= 16) {
             if (out_error) *out_error = "Store watch limit reached";
             return std::nullopt;
+        }
+        if (!replaced_existing && token) {
+            if (token->budget().try_reserve(core::BudgetBucket::StoreWatches, 1) != core::BudgetRejectCode::Ok) {
+                if (out_error) *out_error = "Store watch resource budget exceeded";
+                return std::nullopt;
+            }
         }
         watch_id = next_watch_id_.fetch_add(1, std::memory_order_relaxed);
         StoreWatchEntry entry{};
@@ -258,6 +267,11 @@ bool PlatformBridgeService::unwatch_store(std::string_view owner_mod_id, uint64_
             (!core::current_owner() || core::same_owner(it->second.token)) &&
             (owner_mod_id.empty() || it->second.owner_mod_id == owner_mod_id)) {
             retired_cb = std::move(it->second.cb);
+            if (it->second.token) {
+                if (auto* ledger = it->second.token->budget_if_allocated()) {
+                    ledger->release(core::BudgetBucket::StoreWatches, 1);
+                }
+            }
             store_watches_.erase(it);
             store_watch_count_.store(static_cast<uint32_t>(store_watches_.size()), std::memory_order_release);
             removed = true;
@@ -346,7 +360,7 @@ void PlatformBridgeService::tick_store_watches(float dt) {
     if (store_watch_count_.load(std::memory_order_relaxed) == 0) return;
     if (!(dt > 0.0f)) return;
     const float dt_ms = std::min(dt * 1000.0f, 5000.0f);
-    std::vector<uint64_t> due_ids;
+    std::vector<std::pair<uint64_t, std::string>> due_ids;
     {
         std::lock_guard lock(mutex_);
         for (auto& [id, w] : store_watches_) {
@@ -354,11 +368,11 @@ void PlatformBridgeService::tick_store_watches(float dt) {
             if (!w.scheduled && w.accum_ms >= static_cast<float>(w.poll_interval_ms)) {
                 w.scheduled = true;
                 w.accum_ms = 0.0f;
-                due_ids.push_back(id);
+                due_ids.emplace_back(id, w.owner_mod_id);
             }
         }
     }
-    for (uint64_t id : due_ids) {
+    for (const auto& [id, owner] : due_ids) {
         auto done = [this, id] {
             std::lock_guard lock(mutex_);
             if (auto it = store_watches_.find(id); it != store_watches_.end()) it->second.scheduled = false;
@@ -367,7 +381,7 @@ void PlatformBridgeService::tick_store_watches(float dt) {
                 try { (void)poll_store_watches({}, id); }
                 catch (...) { done(); throw; }
                 done();
-            })) done();
+            }, owner)) done();
     }
 }
 

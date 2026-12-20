@@ -735,6 +735,7 @@ ChartEditResult GameplayContext::apply_chart_batch(std::span<const ChartMutation
         chart_revision_ += 1;
         new_rev = chart_revision_;
     }
+    bump_timing_group_transform_version();
 
     if (preserve_time_ms.has_value()) {
         (void)seek_to_ms(*preserve_time_ms, true, false);
@@ -798,6 +799,7 @@ ChartEditResult GameplayContext::set_scroll_speed(float scroll_speed,
         chart_revision_ += 1;
         new_rev = chart_revision_;
     }
+    bump_timing_group_transform_version();
     return {true, new_rev, {}};
 }
 
@@ -866,6 +868,7 @@ ChartEditResult GameplayContext::set_bpm_base_override(std::optional<float> bpm_
         chart_revision_ += 1;
         new_rev = chart_revision_;
     }
+    bump_timing_group_transform_version();
     return {true, new_rev, {}};
 }
 

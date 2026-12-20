@@ -45,8 +45,16 @@ uint64_t FmodAudioService::add_sfx_path_resolver(std::string_view owner_mod_id,
                                                  SfxPathResolverFn resolver,
                                                  int32_t priority) {
     if (!resolver) return 0;
+    const auto caller = core::current_owner();
+    if (caller &&
+        caller->budget().try_reserve(core::BudgetBucket::MountsAndSubscriptions, 1) != core::BudgetRejectCode::Ok) {
+        return 0;
+    }
     std::lock_guard lock(sfx_resolver_mutex_);
-    if (!ownership_.track(owner_mod_id, [this](std::string_view id) { unregister_mod(id); }, 400)) return 0;
+    if (!ownership_.track(owner_mod_id, [this](std::string_view id) { unregister_mod(id); }, 400)) {
+        if (caller) caller->budget().release(core::BudgetBucket::MountsAndSubscriptions, 1);
+        return 0;
+    }
     const uint64_t id = next_sfx_resolver_id_++;
     sfx_resolvers_.push_back(SfxResolverEntry{id, std::string(owner_mod_id), priority, core::owned_callback(std::move(resolver))});
     std::stable_sort(sfx_resolvers_.begin(), sfx_resolvers_.end(),
@@ -63,7 +71,17 @@ bool FmodAudioService::remove_sfx_path_resolver(uint64_t resolver_id) {
     const size_t before = sfx_resolvers_.size();
     sfx_resolvers_.erase(
         std::remove_if(sfx_resolvers_.begin(), sfx_resolvers_.end(),
-                       [resolver_id](const SfxResolverEntry& e) { return e.id == resolver_id && core::same_owner(e.owner); }),
+                       [resolver_id](const SfxResolverEntry& e) {
+                           if (e.id == resolver_id && core::same_owner(e.owner)) {
+                               if (e.owner) {
+                                   if (auto* ledger = e.owner->budget_if_allocated()) {
+                                       ledger->release(core::BudgetBucket::MountsAndSubscriptions, 1);
+                                   }
+                               }
+                               return true;
+                           }
+                           return false;
+                       }),
         sfx_resolvers_.end());
     has_sfx_resolvers_.store(!sfx_resolvers_.empty(), std::memory_order_release);
     return sfx_resolvers_.size() != before;
@@ -79,11 +97,30 @@ size_t FmodAudioService::unregister_mod(std::string_view owner_mod_id) {
         sfx_resolvers_.erase(
             std::remove_if(sfx_resolvers_.begin(), sfx_resolvers_.end(),
                            [owner_mod_id, &caller](const SfxResolverEntry& e) {
-                               return e.owner_mod_id == owner_mod_id && e.owner == caller;
+                               if (e.owner_mod_id == owner_mod_id && e.owner == caller) {
+                                   if (e.owner) {
+                                       if (auto* ledger = e.owner->budget_if_allocated()) {
+                                           ledger->release(core::BudgetBucket::MountsAndSubscriptions, 1);
+                                       }
+                                   }
+                                   return true;
+                               }
+                               return false;
                            }),
             sfx_resolvers_.end());
         removed += (before - sfx_resolvers_.size());
         has_sfx_resolvers_.store(!sfx_resolvers_.empty(), std::memory_order_release);
+
+        for (auto it = preloaded_sfx_owners_.begin(); it != preloaded_sfx_owners_.end();) {
+            if (caller && it->second == caller) {
+                if (auto* ledger = caller->budget_if_allocated()) {
+                    ledger->release(core::BudgetBucket::AudioPreloadSfx, 1);
+                }
+                it = preloaded_sfx_owners_.erase(it);
+            } else {
+                ++it;
+            }
+        }
 
         const size_t before_ovr = bgm_overrides_.size();
         bgm_overrides_.erase(
@@ -98,8 +135,13 @@ size_t FmodAudioService::unregister_mod(std::string_view owner_mod_id) {
         std::lock_guard lock(state_sub_mutex_);
         const size_t before_subs = state_subs_.size();
         for (auto& sub : state_subs_) {
-            if (sub.owner_mod_id == owner_mod_id && sub.owner == caller && sub.alive) {
-                sub.alive->store(false, std::memory_order_release);
+            if (sub.owner_mod_id == owner_mod_id && sub.owner == caller) {
+                if (sub.alive) sub.alive->store(false, std::memory_order_release);
+                if (sub.owner) {
+                    if (auto* ledger = sub.owner->budget_if_allocated()) {
+                        ledger->release(core::BudgetBucket::MountsAndSubscriptions, 1);
+                    }
+                }
             }
         }
         state_subs_.erase(

@@ -164,6 +164,8 @@ public:
     bool set_node_id_raw(void* cocos_node, void* owner_scene, std::string_view node_id) override;
     bool set_node_id(ArkNodeHandle handle, std::string_view node_id) override;
     ArkNodeHandle draw_inspector_highlight(ArkNodeHandle root, const NodeBounds& bounds) override;
+    size_t clear_inspector_highlights(std::string_view owner_mod_id = {}) override;
+    [[nodiscard]] size_t active_inspector_highlight_count() const;
     [[nodiscard]] std::string get_node_id_raw(void* cocos_node) const;
     [[nodiscard]] std::string get_node_id(ArkNodeHandle handle) const override;
     [[nodiscard]] ArkNodeHandle get_by_id(std::string_view node_id,
@@ -335,8 +337,15 @@ private:
         std::string name;
         core::OwnerToken owner;
     };
+    struct InspectorHighlightEntry {
+        ArkNodeHandle handle = kInvalidNodeHandle;
+        void* owner_scene = nullptr;
+        std::string owner_mod_id;
+        core::OwnerToken owner;
+    };
     std::unordered_map<void*, NodeId> raw_to_node_id_;
     std::unordered_map<void*, std::unordered_map<std::string, void*>> scene_node_ids_;
+    std::vector<InspectorHighlightEntry> inspector_highlights_;
     core::ServiceInstanceSlot<UiTreeService>::Guard active_guard_;
 };
 

@@ -53,6 +53,8 @@ struct ModalOptions {
     bool block_back_key = true;
     std::vector<ArkNodeHandle> allow_nodes;
     std::function<void()> on_back_key;
+    bool persistent = false;
+    uint64_t scene_generation = 0;
 };
 
 struct GameInputBlockOptions {
@@ -151,6 +153,13 @@ public:
         return 0;
     }
     virtual void set_active_scene(std::string_view scene_name) { (void)scene_name; }
+    virtual void set_active_scene_context(std::string_view scene_name, void* scene_ptr, uint64_t scene_generation) {
+        (void)scene_ptr;
+        (void)scene_generation;
+        set_active_scene(scene_name);
+    }
+    virtual void on_viewport_changed(const FrameGeometrySnapshot& snap) { (void)snap; }
+    [[nodiscard]] virtual uint64_t current_geometry_revision() const noexcept { return 0; }
     virtual bool simulate_native_tap_node(ArkNodeHandle node_handle) {
         (void)node_handle;
         return false;

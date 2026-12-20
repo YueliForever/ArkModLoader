@@ -384,11 +384,12 @@ void SettingsUiInjector::on_scene_enter(std::string_view scene_name, ArkNodeHand
     settings_root_ = root_handle;
     settings_scene_ptr_ = bridge_.owner_scene_of(root_handle);
 
-    const VisibleRect vr = bridge_.get_visible_rect();
-    const float btn_w = std::clamp(vr.width * 0.140f, 152.0f, 192.0f);
+    const FrameGeometrySnapshot geom = bridge_.frame_geometry_snapshot();
+    const float safe_w = std::max(320.0f, geom.visible_width - geom.safe_left - geom.safe_right);
+    const float btn_w = std::clamp(safe_w * 0.140f, 152.0f, 192.0f);
     const float btn_h = std::clamp(btn_w * (76.0f / 224.0f), 46.0f, 58.0f);
-    const float bx = vr.origin_x + vr.width - btn_w * 0.5f - 28.0f;
-    const float by = vr.origin_y + btn_h * 0.5f + 16.0f;
+    const float bx = geom.visible_origin_x + geom.visible_width - geom.safe_right - btn_w * 0.5f - 28.0f;
+    const float by = geom.visible_origin_y + geom.safe_bottom + btn_h * 0.5f + 16.0f;
 
     // Attach entry button to DialogLayerV2's animated content container (+0x2F0) so its
     // fade/scale open & close animations stay 100% locked-step with the native Settings dialog!
@@ -654,15 +655,17 @@ bool SettingsUiInjector::open_modal_internal(ArkNodeHandle host_root,
     active_category_.clear();
     submenu_stack_.clear();
 
-    const VisibleRect vr = bridge_.get_visible_rect();
-    const float cx = vr.origin_x + vr.width * 0.5f;
-    const float cy = vr.origin_y + vr.height * 0.5f;
+    const FrameGeometrySnapshot geom = bridge_.frame_geometry_snapshot();
+    const float safe_w = std::max(360.0f, geom.visible_width - geom.safe_left - geom.safe_right);
+    const float safe_h = std::max(280.0f, geom.visible_height - geom.safe_top - geom.safe_bottom);
+    const float cx = geom.visible_origin_x + geom.safe_left + safe_w * 0.5f;
+    const float cy = geom.visible_origin_y + geom.safe_bottom + safe_h * 0.5f;
 
     // 1. Translucent dark scrim covering full visible rect
     ArkNodeHandle dim = bridge_.create_draw_node(kOwnerId, host_root, 200);
     if (dim != kInvalidNodeHandle) {
-        bridge_.draw_solid_rect(dim, vr.origin_x - 20.0f, vr.origin_y - 20.0f,
-                                vr.width + 40.0f, vr.height + 40.0f, Color4u8{12, 10, 22, 168});
+        bridge_.draw_solid_rect(dim, geom.visible_origin_x - 20.0f, geom.visible_origin_y - 20.0f,
+                                geom.visible_width + 40.0f, geom.visible_height + 40.0f, Color4u8{12, 10, 22, 168});
         modal_nodes_.push_back(dim);
     }
 
@@ -688,7 +691,7 @@ bool SettingsUiInjector::open_modal_internal(ArkNodeHandle host_root,
     const float top_overhang = 72.0f;
     const float total_panel_h = base_h_ + top_overhang;
     panel_scale_ = std::clamp(
-        std::min({0.84f, (vr.width - 44.0f) / base_w_, (vr.height - 48.0f) / total_panel_h}),
+        std::min({0.84f, (safe_w - 44.0f) / base_w_, (safe_h - 48.0f) / total_panel_h}),
         0.42f, 1.0f);
     base_cx_ = cx;
     base_cy_ = cy - top_overhang * 0.5f * panel_scale_;

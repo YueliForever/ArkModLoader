@@ -17,6 +17,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "webview_service/webview_service.hpp"
@@ -28,6 +29,7 @@
 @property (nonatomic, assign) BOOL revealed;
 @property (nonatomic, assign) BOOL backdropDismiss;
 @property (nonatomic, assign) BOOL transparent;
+@property (nonatomic, copy) void (^onTerminateCleanup)(uint64_t handle);
 - (void)revealIfNeeded;
 - (void)handleBackdropTap:(UITapGestureRecognizer*)gr;
 @end
@@ -148,10 +150,18 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
 }
 
 - (void)webViewWebContentProcessDidTerminate:(WKWebView*)webView {
-    (void)webView;
     const uint64_t h = self.handle;
+    if (webView) {
+        [webView stopLoading];
+        [webView.configuration.userContentController removeScriptMessageHandlerForName:@"arkNativeBridge"];
+        webView.navigationDelegate = nil;
+        [webView removeFromSuperview];
+    }
     if (self.scrimView) {
         [self.scrimView removeFromSuperview];
+    }
+    if (self.onTerminateCleanup) {
+        self.onTerminateCleanup(h);
     }
     if (auto svc = ark::runtime::WebViewService::acquire_callback_target()) {
         svc->post_render_process_gone(h, true);
@@ -163,11 +173,17 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
     (void)userContentController;
     if (![message.body isKindOfClass:[NSString class]]) return;
     NSString* body = (NSString*)message.body;
-    const std::string raw = ark::ios::from_ns(body);
-    if (raw.find("\"type\":\"ready\"") != std::string::npos ||
-        raw.find("\"type\": \"ready\"") != std::string::npos) {
-        [self revealIfNeeded];
+    NSData* data = [body dataUsingEncoding:NSUTF8StringEncoding];
+    if (data) {
+        id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if ([parsed isKindOfClass:[NSDictionary class]]) {
+            id typeVal = [(NSDictionary*)parsed objectForKey:@"type"];
+            if ([typeVal isKindOfClass:[NSString class]] && [(NSString*)typeVal isEqualToString:@"ready"]) {
+                [self revealIfNeeded];
+            }
+        }
     }
+    const std::string raw = ark::ios::from_ns(body);
     if (auto svc = ark::runtime::WebViewService::acquire_callback_target()) {
         svc->post_js_message(self.handle, raw);
     }
@@ -189,6 +205,7 @@ struct IosWebViewSlot {
 struct IosWebViewManagerState {
     std::mutex mutex;
     std::unordered_map<uint64_t, IosWebViewSlot> slots;
+    std::unordered_set<uint64_t> closed_before_open;
     WKContentRuleList* offlineRuleList = nil;
     bool ruleCompileStarted = false;
 };
@@ -355,13 +372,8 @@ bool read_ios_bundle_media_asset(std::string_view rel_path, std::string& out_byt
         if (docPaths.firstObject && docPaths.firstObject.UTF8String) {
             const fs::path docs(docPaths.firstObject.UTF8String);
             roots.push_back(docs / "cb" / "active");
-            roots.push_back(docs);
         }
-        NSArray<NSString*>* cachePaths =
-            NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
-        if (cachePaths.firstObject && cachePaths.firstObject.UTF8String) {
-            roots.push_back(fs::path(cachePaths.firstObject.UTF8String));
-        }
+        // Never scan bare Documents or Caches roots so /_ark/vfs/ stays confined to bundle assets.
         NSString* resPath = NSBundle.mainBundle.resourcePath;
         if (resPath && resPath.UTF8String) {
             roots.push_back(fs::path(resPath.UTF8String));
@@ -399,6 +411,12 @@ void bind_ios_webview_backend(runtime::WebViewService& service, core::ILogger* l
         (void)out_error;
         const auto copy = req;
         dispatch_async(dispatch_get_main_queue(), ^{
+            {
+                std::lock_guard lock(st->mutex);
+                if (st->closed_before_open.erase(copy.handle) > 0) {
+                    return;
+                }
+            }
             UIViewController* vc = top_view_controller();
             UIView* hostView = vc ? vc.view : find_key_window();
             if (!hostView) {
@@ -412,6 +430,11 @@ void bind_ios_webview_backend(runtime::WebViewService& service, core::ILogger* l
             del.handle = copy.handle;
             del.backdropDismiss = copy.backdrop_dismiss ? YES : NO;
             del.transparent = copy.transparent ? YES : NO;
+            del.onTerminateCleanup = ^(uint64_t h) {
+                std::lock_guard lock(st->mutex);
+                st->slots.erase(h);
+                st->closed_before_open.erase(h);
+            };
 
             WKWebViewConfiguration* cfg = [[WKWebViewConfiguration alloc] init];
             cfg.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
@@ -518,10 +541,17 @@ void bind_ios_webview_backend(runtime::WebViewService& service, core::ILogger* l
     };
 
     backend.close = [st](uint64_t handle) {
+        {
+            std::lock_guard lock(st->mutex);
+            if (st->slots.find(handle) == st->slots.end()) {
+                st->closed_before_open.insert(handle);
+            }
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             IosWebViewSlot slot{};
             {
                 std::lock_guard lock(st->mutex);
+                st->closed_before_open.erase(handle);
                 const auto it = st->slots.find(handle);
                 if (it == st->slots.end()) return;
                 slot = it->second;

@@ -24,6 +24,11 @@ int lua_game_get_playback_status(lua_State* L);
 int lua_game_cancel_playback(lua_State* L);
 int lua_game_recover_playback(lua_State* L);
 int lua_game_request_restart(lua_State* L);
+int lua_game_frame_geometry(lua_State* L);
+int lua_game_project_points(lua_State* L);
+int lua_game_unproject_points(lua_State* L);
+int lua_game_on_viewport_changed(lua_State* L);
+int lua_game_off_viewport_changed(lua_State* L);
 
 [[maybe_unused]] inline void encode_telemetry(lua_State* L, const GameplayTelemetry& value) {
     lua_createtable(L, 0, 18);
@@ -1518,6 +1523,11 @@ static void idl_register_game(ILuaBindingRegistrar& reg) {
         {"recover_playback", lua_game_recover_playback, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(force_clear?: boolean) -> ArkPlaybackPlanReceipt", "1.1", "Explicitly recover from held_failure and optionally clear active timeline controls owned by this mod (experimental, ADR-003)", false, LuaApiStability::Experimental},
         {"request_restart", lua_game_request_restart, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(start_ms: integer, opts?: ArkRestartOptions) -> ArkPlaybackPlanReceipt", "1.1", "Request an asynchronously confirmed GameScene restart awaiting next generation plus valid clock and audio evidence (experimental, ADR-003)", false, LuaApiStability::Experimental},
         {"get_timeline_status", lua_game_get_timeline_status, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkTimelineStatus", "1.1", "Read-only timeline status snapshot including A/B bounds, generations, write version, control lease, and held_failure state (experimental, ADR-003)", false, LuaApiStability::Experimental},
+        {"frame_geometry", lua_game_frame_geometry, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkFrameGeometrySnapshot", "1.1", "Read-only per-frame unified geometry snapshot shared by layout, hit-test, drag, overlay draw, gameplay, and WebView (experimental, ADR-003)", false, LuaApiStability::Experimental},
+        {"project_points", lua_game_project_points, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(points: ArkTrackVec3[], expected_scene_generation?: integer) -> ArkProjectedPoint[]?, string?", "1.1", "Batch-project 3D world points to design-space screen coordinates using the current frame geometry snapshot (experimental, ADR-003)", false, LuaApiStability::Experimental},
+        {"unproject_points", lua_game_unproject_points, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(points: ArkPoint[], expected_scene_generation?: integer) -> ArkWorldRay[]?, string?", "1.1", "Batch-unproject design-space screen points to 3D world rays using the cached inverse view-projection matrix (experimental, ADR-003)", false, LuaApiStability::Experimental},
+        {"on_viewport_changed", lua_game_on_viewport_changed, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(cb: ArkViewportChangedCallback) -> integer", "1.1", "Subscribe to viewport, rotation, pixel-ratio, or safe-area changes; auto-released on mod unload (experimental, ADR-003)", false, LuaApiStability::Experimental},
+        {"off_viewport_changed", lua_game_off_viewport_changed, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(token: integer) -> boolean", "1.1", "Unsubscribe a viewport-changed listener by token (experimental, ADR-003)", false, LuaApiStability::Experimental},
     };
     reg.register_namespace({"game", k_game_functions, std::size(k_game_functions), "0.1", "Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks", LuaApiStability::Stable});
 }

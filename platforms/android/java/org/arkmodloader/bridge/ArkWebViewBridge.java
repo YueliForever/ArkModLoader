@@ -66,6 +66,7 @@ public final class ArkWebViewBridge {
         FrameLayout scrim;
         WebView webView;
         boolean revealed;
+        volatile boolean closed;
 
         ViewSlot(long handle, String ownerModId, String entryUrl, String bootstrapJs,
                  boolean closeOnBack, boolean transparent) {
@@ -124,7 +125,7 @@ public final class ArkWebViewBridge {
         sOrder.add(handle);
 
         a.runOnUiThread(() -> {
-            if (a.isFinishing() || a.isDestroyed()) {
+            if (slot.closed || sViews.get(handle) != slot || a.isFinishing() || a.isDestroyed()) {
                 cleanupSlot(handle, "activity_destroyed", false);
                 return;
             }
@@ -173,10 +174,13 @@ public final class ArkWebViewBridge {
                 webView.addJavascriptInterface(new Object() {
                     @JavascriptInterface
                     public void postMessage(final String json) {
-                        if (json == null || json.isEmpty()) return;
-                        if (json.contains("\"type\":\"ready\"") || json.contains("\"type\": \"ready\"")) {
-                            MAIN_HANDLER.post(() -> revealSlot(slot));
-                        }
+                        if (json == null || json.isEmpty() || slot.closed) return;
+                        try {
+                            org.json.JSONObject obj = new org.json.JSONObject(json);
+                            if ("ready".equals(obj.optString("type", ""))) {
+                                MAIN_HANDLER.post(() -> revealSlot(slot));
+                            }
+                        } catch (Throwable ignored) {}
                         try {
                             nativeOnWebMessage(handle, json);
                         } catch (UnsatisfiedLinkError ignored) {}
@@ -384,7 +388,8 @@ public final class ArkWebViewBridge {
         while (clean.startsWith("/")) clean = clean.substring(1);
         if (clean.contains("..") || clean.indexOf('\0') >= 0) return null;
 
-        // Probe Arcaea 7.x extracted content bundle roots (cb/active) before APK assets
+        // Probe Arcaea 7.x extracted content bundle roots (cb/active, cb) before APK assets.
+        // Never fall back to bare filesDir / externalFilesDir so /_ark/vfs/ cannot read arbitrary app data.
         try {
             File filesDir = a.getFilesDir();
             if (filesDir != null) {
@@ -392,14 +397,10 @@ public final class ArkWebViewBridge {
                 if (b != null) return b;
                 b = readConfinedFileBytes(new File(filesDir, "cb"), clean);
                 if (b != null) return b;
-                b = readConfinedFileBytes(filesDir, clean);
-                if (b != null) return b;
             }
             File extFilesDir = a.getExternalFilesDir(null);
             if (extFilesDir != null) {
                 byte[] b = readConfinedFileBytes(new File(extFilesDir, "cb/active"), clean);
-                if (b != null) return b;
-                b = readConfinedFileBytes(extFilesDir, clean);
                 if (b != null) return b;
             }
         } catch (Throwable ignored) {}
@@ -424,6 +425,8 @@ public final class ArkWebViewBridge {
     }
 
     private static void closeInternal(final long handle, final String reason, final boolean notifyNative) {
+        ViewSlot immediate = sViews.get(handle);
+        if (immediate != null) immediate.closed = true;
         MAIN_HANDLER.post(() -> cleanupSlot(handle, reason, notifyNative));
     }
 
@@ -432,6 +435,7 @@ public final class ArkWebViewBridge {
         sOrder.remove(handle);
         Activity a = ArkPlatformBridge.currentActivity();
         if (slot != null) {
+            slot.closed = true;
             if (a != null) hideSoftKeyboard(a, slot.webView);
             detachSlotUi(slot);
         }

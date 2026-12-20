@@ -30,6 +30,7 @@ struct GameplayDeps {
     IGameplayTimingPort* gameplay_timing = nullptr;
     ILiveCatalogPort* live_catalog = nullptr;
     INotePipelinePort* note_pipeline = nullptr;
+    ISceneLifecyclePort* scene_lifecycle = nullptr;
     ITelemetryPort* telemetry = nullptr;
     ITouchRouterPort* touch_router = nullptr;
     IVfsPort* vfs = nullptr;
@@ -54,6 +55,7 @@ public:
         deps_.gameplay_timing = services.get<IGameplayTimingPort>();
         deps_.live_catalog = services.get<ILiveCatalogPort>();
         deps_.note_pipeline = services.get<INotePipelinePort>();
+        deps_.scene_lifecycle = services.get<ISceneLifecyclePort>();
         deps_.telemetry = services.get<ITelemetryPort>();
         deps_.touch_router = services.get<ITouchRouterPort>();
         deps_.vfs = services.get<IVfsPort>();

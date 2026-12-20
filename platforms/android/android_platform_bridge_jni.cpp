@@ -360,6 +360,15 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
                              reinterpret_cast<void*>(&ark_jni_on_external_file_imported)});
     (void)register_optional({"nativeOnStoragePermissionGranted", "()V",
                              reinterpret_cast<void*>(&ark_jni_on_storage_permission_granted)});
+    const auto show_alert_m = optional_method("showAlert", "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
+    const auto show_confirm_m = optional_method(
+        "showConfirm", "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
+    const auto show_text_input_m = optional_method(
+        "showTextInput", "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
+    const auto show_form_m = optional_method(
+        "showForm", "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
+    const auto pick_dir_m = optional_method("openSafDirectoryPicker", "(J)V");
+    const auto pick_file_m = optional_method("openSafFilePicker", "(JLjava/lang/String;)V");
     const auto show_toast = optional_method("showToast", "(Ljava/lang/String;Z)V");
     const auto process_image = image_callback ? optional_method("processImageAsync", "(JLjava/lang/String;)V") : nullptr;
     const auto render_cover = image_callback ? optional_method("renderPlaceholderCoverAsync", "(JLjava/lang/String;)V") : nullptr;
@@ -381,106 +390,149 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
     init_platform_bridge_activity(vm);
 
     auto with_jni = &with_bridge_jni;
+    auto fail_dialog = [](uint64_t id, const char* msg) {
+        if (auto target = runtime::PlatformBridgeService::acquire_callback_target()) {
+            target->post_dialog_result(id, false, msg);
+        }
+    };
+    auto fail_picker = [](uint64_t id, const char* msg) {
+        if (auto target = runtime::PlatformBridgeService::acquire_callback_target()) {
+            target->post_picker_result(id, false, "", msg);
+        }
+    };
 
     runtime::PlatformBridgeService::JniDispatch disp;
-    disp.show_alert = [with_jni](uint64_t id, const std::string& t, const std::string& m, const std::string& ok) {
-        with_jni([&](JNIEnv* jenv) {
-            if (jmethodID mid = jenv->GetStaticMethodID(
-                    g_platform_bridge_cls, "showAlert", "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V")) {
+    disp.platform_name = "android";
+    if (show_alert_m) {
+        disp.show_alert = [with_jni, show_alert_m, fail_dialog](uint64_t id, const std::string& t, const std::string& m, const std::string& ok) {
+            bool dispatched = false;
+            with_jni([&](JNIEnv* jenv) {
                 jstring jt = new_jni_utf8_string(jenv, t);
                 jstring jm = new_jni_utf8_string(jenv, m);
                 jstring jo = new_jni_utf8_string(jenv, ok);
-                if (jenv->ExceptionCheck()) return;
-                jenv->CallStaticVoidMethod(g_platform_bridge_cls, mid, static_cast<jlong>(id), jt, jm, jo);
-                jenv->DeleteLocalRef(jt); jenv->DeleteLocalRef(jm); jenv->DeleteLocalRef(jo);
-            }
-        });
-    };
-    disp.show_confirm = [with_jni](uint64_t id, const std::string& t, const std::string& m,
-                                   const std::string& ok, const std::string& can) {
-        with_jni([&](JNIEnv* jenv) {
-            if (jmethodID mid = jenv->GetStaticMethodID(
-                    g_platform_bridge_cls, "showConfirm",
-                    "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V")) {
+                if (!jenv->ExceptionCheck()) {
+                    jenv->CallStaticVoidMethod(g_platform_bridge_cls, show_alert_m, static_cast<jlong>(id), jt, jm, jo);
+                    dispatched = !jenv->ExceptionCheck();
+                }
+                if (jt) jenv->DeleteLocalRef(jt);
+                if (jm) jenv->DeleteLocalRef(jm);
+                if (jo) jenv->DeleteLocalRef(jo);
+            });
+            if (!dispatched) fail_dialog(id, "JNI showAlert failed");
+        };
+    }
+    if (show_confirm_m) {
+        disp.show_confirm = [with_jni, show_confirm_m, fail_dialog](uint64_t id, const std::string& t, const std::string& m,
+                                                                    const std::string& ok, const std::string& can) {
+            bool dispatched = false;
+            with_jni([&](JNIEnv* jenv) {
                 jstring jt = new_jni_utf8_string(jenv, t);
                 jstring jm = new_jni_utf8_string(jenv, m);
                 jstring jo = new_jni_utf8_string(jenv, ok);
                 jstring jc = new_jni_utf8_string(jenv, can);
-                if (jenv->ExceptionCheck()) return;
-                jenv->CallStaticVoidMethod(g_platform_bridge_cls, mid, static_cast<jlong>(id), jt, jm, jo, jc);
-                jenv->DeleteLocalRef(jt); jenv->DeleteLocalRef(jm); jenv->DeleteLocalRef(jo); jenv->DeleteLocalRef(jc);
-            }
-        });
-    };
-    disp.show_text_input = [with_jni](uint64_t id, const std::string& t, const std::string& h,
-                                      const std::string& init, const std::string& ok, const std::string& can) {
-        with_jni([&](JNIEnv* jenv) {
-            if (jmethodID mid = jenv->GetStaticMethodID(
-                    g_platform_bridge_cls, "showTextInput",
-                    "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V")) {
+                if (!jenv->ExceptionCheck()) {
+                    jenv->CallStaticVoidMethod(g_platform_bridge_cls, show_confirm_m, static_cast<jlong>(id), jt, jm, jo, jc);
+                    dispatched = !jenv->ExceptionCheck();
+                }
+                if (jt) jenv->DeleteLocalRef(jt);
+                if (jm) jenv->DeleteLocalRef(jm);
+                if (jo) jenv->DeleteLocalRef(jo);
+                if (jc) jenv->DeleteLocalRef(jc);
+            });
+            if (!dispatched) fail_dialog(id, "JNI showConfirm failed");
+        };
+    }
+    if (show_text_input_m) {
+        disp.show_text_input = [with_jni, show_text_input_m, fail_dialog](uint64_t id, const std::string& t, const std::string& h,
+                                                                          const std::string& init, const std::string& ok, const std::string& can) {
+            bool dispatched = false;
+            with_jni([&](JNIEnv* jenv) {
                 jstring jt = new_jni_utf8_string(jenv, t);
                 jstring jh = new_jni_utf8_string(jenv, h);
                 jstring ji = new_jni_utf8_string(jenv, init);
                 jstring jo = new_jni_utf8_string(jenv, ok);
                 jstring jc = new_jni_utf8_string(jenv, can);
-                if (jenv->ExceptionCheck()) return;
-                jenv->CallStaticVoidMethod(g_platform_bridge_cls, mid, static_cast<jlong>(id), jt, jh, ji, jo, jc);
-                jenv->DeleteLocalRef(jt); jenv->DeleteLocalRef(jh); jenv->DeleteLocalRef(ji);
-                jenv->DeleteLocalRef(jo); jenv->DeleteLocalRef(jc);
-            }
-        });
-    };
-    disp.show_form = [with_jni](uint64_t id, const std::string& t, const std::string& msg,
-                                const std::string& fields_json, const std::string& ok, const std::string& can) {
-        with_jni([&](JNIEnv* jenv) {
-            if (jmethodID mid = jenv->GetStaticMethodID(
-                    g_platform_bridge_cls, "showForm",
-                    "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V")) {
+                if (!jenv->ExceptionCheck()) {
+                    jenv->CallStaticVoidMethod(g_platform_bridge_cls, show_text_input_m, static_cast<jlong>(id), jt, jh, ji, jo, jc);
+                    dispatched = !jenv->ExceptionCheck();
+                }
+                if (jt) jenv->DeleteLocalRef(jt);
+                if (jh) jenv->DeleteLocalRef(jh);
+                if (ji) jenv->DeleteLocalRef(ji);
+                if (jo) jenv->DeleteLocalRef(jo);
+                if (jc) jenv->DeleteLocalRef(jc);
+            });
+            if (!dispatched) fail_dialog(id, "JNI showTextInput failed");
+        };
+    }
+    if (show_form_m) {
+        disp.show_form = [with_jni, show_form_m, fail_dialog](uint64_t id, const std::string& t, const std::string& msg,
+                                                              const std::string& fields_json, const std::string& ok, const std::string& can) {
+            bool dispatched = false;
+            with_jni([&](JNIEnv* jenv) {
                 jstring jt = new_jni_utf8_string(jenv, t);
                 jstring jm = new_jni_utf8_string(jenv, msg);
                 jstring jf = new_jni_utf8_string(jenv, fields_json);
                 jstring jo = new_jni_utf8_string(jenv, ok);
                 jstring jc = new_jni_utf8_string(jenv, can);
-                if (jenv->ExceptionCheck()) return;
-                jenv->CallStaticVoidMethod(g_platform_bridge_cls, mid, static_cast<jlong>(id), jt, jm, jf, jo, jc);
-                jenv->DeleteLocalRef(jt); jenv->DeleteLocalRef(jm); jenv->DeleteLocalRef(jf);
-                jenv->DeleteLocalRef(jo); jenv->DeleteLocalRef(jc);
-            }
-        });
-    };
-    disp.pick_directory = [with_jni](uint64_t id) {
-        with_jni([&](JNIEnv* jenv) {
-            if (jmethodID mid = jenv->GetStaticMethodID(g_platform_bridge_cls, "openSafDirectoryPicker", "(J)V")) {
-                if (jenv->ExceptionCheck()) return;
-                jenv->CallStaticVoidMethod(g_platform_bridge_cls, mid, static_cast<jlong>(id));
-            }
-        });
-    };
-    disp.pick_file = [with_jni](uint64_t id, const std::string& mime) {
-        with_jni([&](JNIEnv* jenv) {
-            if (jmethodID mid = jenv->GetStaticMethodID(g_platform_bridge_cls, "openSafFilePicker", "(JLjava/lang/String;)V")) {
+                if (!jenv->ExceptionCheck()) {
+                    jenv->CallStaticVoidMethod(g_platform_bridge_cls, show_form_m, static_cast<jlong>(id), jt, jm, jf, jo, jc);
+                    dispatched = !jenv->ExceptionCheck();
+                }
+                if (jt) jenv->DeleteLocalRef(jt);
+                if (jm) jenv->DeleteLocalRef(jm);
+                if (jf) jenv->DeleteLocalRef(jf);
+                if (jo) jenv->DeleteLocalRef(jo);
+                if (jc) jenv->DeleteLocalRef(jc);
+            });
+            if (!dispatched) fail_dialog(id, "JNI showForm failed");
+        };
+    }
+    if (pick_dir_m) {
+        disp.pick_directory = [with_jni, pick_dir_m, fail_picker](uint64_t id) {
+            bool dispatched = false;
+            with_jni([&](JNIEnv* jenv) {
+                if (!jenv->ExceptionCheck()) {
+                    jenv->CallStaticVoidMethod(g_platform_bridge_cls, pick_dir_m, static_cast<jlong>(id));
+                    dispatched = !jenv->ExceptionCheck();
+                }
+            });
+            if (!dispatched) fail_picker(id, "JNI openSafDirectoryPicker failed");
+        };
+    }
+    if (pick_file_m) {
+        disp.pick_file = [with_jni, pick_file_m, fail_picker](uint64_t id, const std::string& mime) {
+            bool dispatched = false;
+            with_jni([&](JNIEnv* jenv) {
                 jstring jm = new_jni_utf8_string(jenv, mime);
-                if (jenv->ExceptionCheck()) return;
-                jenv->CallStaticVoidMethod(g_platform_bridge_cls, mid, static_cast<jlong>(id), jm);
-                jenv->DeleteLocalRef(jm);
-            }
-        });
-    };
+                if (!jenv->ExceptionCheck()) {
+                    jenv->CallStaticVoidMethod(g_platform_bridge_cls, pick_file_m, static_cast<jlong>(id), jm);
+                    dispatched = !jenv->ExceptionCheck();
+                }
+                if (jm) jenv->DeleteLocalRef(jm);
+            });
+            if (!dispatched) fail_picker(id, "JNI openSafFilePicker failed");
+        };
+    }
     if (export_file_to_dir) {
-        disp.export_file_to_directory = [with_jni, export_file_to_dir](
+        disp.export_file_to_directory = [with_jni, export_file_to_dir, fail_picker](
                 uint64_t id, const std::string& src_path,
                 const std::string& suggested_name, const std::string& mime) {
+            bool dispatched = false;
             with_jni([&](JNIEnv* jenv) {
                 jstring js = new_jni_utf8_string(jenv, src_path);
                 jstring jn = new_jni_utf8_string(jenv, suggested_name);
                 jstring jm = new_jni_utf8_string(jenv, mime);
-                if (jenv->ExceptionCheck()) return;
-                jenv->CallStaticVoidMethod(g_platform_bridge_cls, export_file_to_dir,
-                                           static_cast<jlong>(id), js, jn, jm);
-                jenv->DeleteLocalRef(js);
-                jenv->DeleteLocalRef(jn);
-                jenv->DeleteLocalRef(jm);
+                if (!jenv->ExceptionCheck()) {
+                    jenv->CallStaticVoidMethod(g_platform_bridge_cls, export_file_to_dir,
+                                               static_cast<jlong>(id), js, jn, jm);
+                    dispatched = !jenv->ExceptionCheck();
+                }
+                if (js) jenv->DeleteLocalRef(js);
+                if (jn) jenv->DeleteLocalRef(jn);
+                if (jm) jenv->DeleteLocalRef(jm);
             });
+            if (!dispatched) fail_picker(id, "JNI exportFileToDirectoryAsync failed");
         };
     }
     if (show_toast) {

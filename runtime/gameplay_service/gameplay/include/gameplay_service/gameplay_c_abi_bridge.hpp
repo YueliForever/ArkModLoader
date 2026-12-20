@@ -7,10 +7,12 @@
 #include <vector>
 
 #include "ark/core/activation.hpp"
+#include "ark/core/core_facets.hpp"
 #include "ark/core/mod_bus.hpp"
 #include "ark/core/trampoline_slot_pool.hpp"
 #include "ark_gameplay_api.h"
 #include "ark_geometry_api.h"
+#include "host/main_thread_dispatcher.hpp"
 
 namespace ark::runtime {
 
@@ -31,6 +33,8 @@ struct GameplayCAbiBridgeConfig {
     IUiBridgePort* cocos_bridge = nullptr;
     ISandboxIsolationPort* isolator = nullptr;
     const CapabilitySnapshot* capabilities = nullptr;
+    core::IModBusFacet* mod_bus_facet = nullptr;
+    MainThreadDispatcher* dispatcher = nullptr;
 
     /* Optional overrides (used by lightweight unit tests; default delegates to bound ports) */
     std::function<bool(ArkGameplaySnapshot*)> custom_get_snapshot;

@@ -723,6 +723,9 @@ void NativeLuaBridgeAdapter::unregister_owner(LuaScriptHost& host, const core::O
             if (L && it->second.lua_ref != LUA_NOREF && it->second.lua_ref != LUA_REFNIL) {
                 luaL_unref(L, LUA_REGISTRYINDEX, it->second.lua_ref);
             }
+            if (auto* ledger = owner->budget_if_allocated()) {
+                ledger->release(core::BudgetBucket::CallbackRefs, 1);
+            }
             it = native_lua_callbacks_.erase(it);
         } else {
             ++it;
@@ -746,6 +749,11 @@ void NativeLuaBridgeAdapter::prune_callbacks_for_caller_locked(lua_State* L,
             if (L && it->second.lua_ref != LUA_NOREF && it->second.lua_ref != LUA_REFNIL) {
                 luaL_unref(L, LUA_REGISTRYINDEX, it->second.lua_ref);
             }
+            if (it->second.owner) {
+                if (auto* ledger = it->second.owner->budget_if_allocated()) {
+                    ledger->release(core::BudgetBucket::CallbackRefs, 1);
+                }
+            }
             it = native_lua_callbacks_.erase(it);
         } else {
             ++it;
@@ -754,6 +762,13 @@ void NativeLuaBridgeAdapter::prune_callbacks_for_caller_locked(lua_State* L,
 }
 
 void NativeLuaBridgeAdapter::clear_callbacks_on_vm_reset_locked() {
+    for (const auto& [_, cb] : native_lua_callbacks_) {
+        if (cb.owner) {
+            if (auto* ledger = cb.owner->budget_if_allocated()) {
+                ledger->release(core::BudgetBucket::CallbackRefs, 1);
+            }
+        }
+    }
     native_lua_callbacks_.clear();
 }
 
@@ -880,13 +895,19 @@ ArkLuaCallbackRef NativeLuaBridgeAdapter::retain_callback(LuaScriptHost& host,
         lua_pop(call->L, 1);
         return ARK_INVALID_LUA_CALLBACK_REF;
     }
+    if (owner->budget().try_reserve(core::BudgetBucket::CallbackRefs, 1) != core::BudgetRejectCode::Ok) {
+        lua_pop(call->L, 1);
+        return ARK_INVALID_LUA_CALLBACK_REF;
+    }
     const int lua_ref = luaL_ref(call->L, LUA_REGISTRYINDEX);
     if (lua_ref == LUA_NOREF || lua_ref == LUA_REFNIL) {
+        owner->budget().release(core::BudgetBucket::CallbackRefs, 1);
         return ARK_INVALID_LUA_CALLBACK_REF;
     }
 
     if (!track_owner(host, owner)) {
         luaL_unref(call->L, LUA_REGISTRYINDEX, lua_ref);
+        owner->budget().release(core::BudgetBucket::CallbackRefs, 1);
         return ARK_INVALID_LUA_CALLBACK_REF;
     }
     const ArkLuaCallbackRef handle = next_native_cb_handle_++;
@@ -1005,6 +1026,9 @@ void NativeLuaBridgeAdapter::release_callback(LuaScriptHost& host,
     lua_State* L = selected.state();
     if (L && it->second.lua_ref != LUA_NOREF && it->second.lua_ref != LUA_REFNIL) {
         luaL_unref(L, LUA_REGISTRYINDEX, it->second.lua_ref);
+    }
+    if (auto* ledger = owner->budget_if_allocated()) {
+        ledger->release(core::BudgetBucket::CallbackRefs, 1);
     }
     native_lua_callbacks_.erase(it);
 }

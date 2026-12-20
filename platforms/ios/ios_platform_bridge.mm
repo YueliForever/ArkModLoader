@@ -119,6 +119,7 @@ void bind_ios_platform_bridge(runtime::PlatformBridgeService& bridge,
     }
 
     runtime::PlatformBridgeService::JniDispatch dispatch{};
+    dispatch.platform_name = "ios";
     bind_ios_dialogs_and_ui_dispatch(dispatch, st);
     bind_ios_files_and_media_dispatch(dispatch, st);
 
