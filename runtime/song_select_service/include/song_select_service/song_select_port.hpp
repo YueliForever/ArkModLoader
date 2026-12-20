@@ -31,6 +31,7 @@ struct PlayLaunchOptions {
     std::optional<bool> suppress_finish;
     int32_t frozen_ms = -1;
 
+    bool operator==(const PlayLaunchOptions&) const = default;
     [[nodiscard]] bool has_offline_gameplay_overrides() const noexcept {
         return suppress_finish.has_value() || frozen_ms >= 0 ||
                !aff_override.empty() || scroll_speed.has_value() || side >= 0 ||

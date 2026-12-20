@@ -4,6 +4,8 @@
 #include "ark_live_catalog_api.h"
 #include "ark_replay_api.h"
 #include "ark_timing_api.h"
+#include "ark_scene_api.h"
+#include "ark_song_select_api.h"
 
 #include <math.h>
 #include <string.h>
@@ -302,7 +304,8 @@ bool ark_test_c_live_catalog_contract(const ArkHostAPI* host,
     ArkSongRef ref = {0};
     ref.struct_size = (uint32_t)sizeof(ref);
     ref.difficulty = 2;
-    strncpy(ref.song_id, song_id, sizeof(ref.song_id) - 1u);
+    if (strlen(song_id) >= sizeof(ref.song_id)) return false;
+    memcpy(ref.song_id, song_id, strlen(song_id) + 1);
     ArkResolvedSong resolved = {0};
     resolved.struct_size = (uint32_t)sizeof(resolved);
     if (cat->resolve_song_ref(&ref, &resolved) != ARK_CATALOG_OK || resolved.found == 0 ||
@@ -315,8 +318,10 @@ bool ark_test_c_live_catalog_contract(const ArkHostAPI* host,
     ArkSongPinRequest pin_req = {0};
     pin_req.struct_size = (uint32_t)sizeof(pin_req);
     pin_req.difficulty = 2;
-    strncpy(pin_req.owner_mod_id, owner_mod_id, sizeof(pin_req.owner_mod_id) - 1u);
-    strncpy(pin_req.song_id, song_id, sizeof(pin_req.song_id) - 1u);
+    if (strlen(owner_mod_id) >= sizeof(pin_req.owner_mod_id)) return false;
+    memcpy(pin_req.owner_mod_id, owner_mod_id, strlen(owner_mod_id) + 1);
+    if (strlen(song_id) >= sizeof(pin_req.song_id)) return false;
+    memcpy(pin_req.song_id, song_id, strlen(song_id) + 1);
     uint64_t pin_h = 0u;
     ArkResolvedSong pinned = {0};
     pinned.struct_size = (uint32_t)sizeof(pinned);
@@ -360,4 +365,101 @@ bool ark_test_c_short_table_safety(const ArkHostAPI* host) {
         return false;
     }
     return true;
+}
+
+_Static_assert(sizeof(void*) != 8 || sizeof(ArkSceneAPI) == 104, "scene ABI");
+_Static_assert(sizeof(void*) != 8 || sizeof(ArkSongSelectAPI) == 152, "song select ABI");
+
+static void observe_scene(const ArkSceneSnapshot* value, void* user) {
+    if (value && user) ++*(int*)user;
+}
+static void observe_selection(const ArkSongSelection* value, void* user) {
+    if (value && user) ++*(int*)user;
+}
+
+int ark_test_c_scene_selection(const ArkHostAPI* host, const ArkModContext* ctx,
+                               const ArkModContext* rival, const ArkModContext* denied) {
+    ArkModApiExport exp = {0};
+    if (!host->import_mod_api("ark", "scene", ARK_SCENE_API_VERSION, &exp) ||
+        exp.struct_size < sizeof(ArkSceneAPI)) return 1;
+    const ArkSceneAPI* scene = (const ArkSceneAPI*)exp.api_table;
+    if (!host->import_mod_api("ark", "song_select", ARK_SONG_SELECT_API_VERSION, &exp) ||
+        exp.struct_size < sizeof(ArkSongSelectAPI)) return 2;
+    const ArkSongSelectAPI* songs = (const ArkSongSelectAPI*)exp.api_table;
+    ArkSceneSnapshot snapshot = {0};
+    bool ready = false, interactive = false;
+    uint64_t generation = 0, token = 0;
+    if (scene->get_current_scene(ctx, &snapshot) != ARK_SCENE_INVALID_ARGUMENT) return 3;
+    snapshot.struct_size = sizeof(snapshot);
+    if (scene->get_current_scene(ctx, &snapshot) || !snapshot.ready || snapshot.interactive ||
+        scene->is_scene_ready(ctx, &ready) || !ready || scene->is_scene_interactive(ctx, &interactive) ||
+        interactive || scene->get_scene_generation(ctx, snapshot.main_root, &generation) ||
+        generation != snapshot.generation) return 4;
+    if (scene->subscribe_transition_begin(ctx, observe_scene, NULL, &token) || !token ||
+        !scene->unsubscribe(rival, token) || scene->unsubscribe(ctx, token) ||
+        scene->subscribe_transition_end(ctx, observe_scene, NULL, &token) || scene->unsubscribe(ctx, token) ||
+        scene->subscribe_interactivity_changed(ctx, observe_scene, NULL, &token) || scene->unsubscribe(ctx, token) ||
+        scene->subscribe_mount_lost(ctx, observe_scene, NULL, &token) || scene->unsubscribe(ctx, token)) return 5;
+    ArkSceneMount mount = {0};
+    mount.struct_size = sizeof(mount);
+    if (scene->resolve_mount(ctx, "pause", &mount) != ARK_SCENE_UNSUPPORTED ||
+        scene->resolve_mount(denied, "home", &mount) != ARK_SCENE_DENIED) return 6;
+    ArkSongSelection selection = {0};
+    selection.struct_size = sizeof(selection);
+    if (songs->get_selection(ctx, &selection) || !selection.catalog_loaded ||
+        songs->select_pack(denied, "base") != ARK_SONG_SELECT_DENIED ||
+        songs->select_pack(ctx, NULL) != ARK_SONG_SELECT_INVALID_ARGUMENT ||
+        songs->select_pack(ctx, "") != ARK_SONG_SELECT_INVALID_ARGUMENT ||
+        songs->select_song(ctx, "missing", 2, false) != ARK_SONG_SELECT_INVALID_ARGUMENT ||
+        songs->set_difficulty(ctx, 12) != ARK_SONG_SELECT_INVALID_ARGUMENT) return 7;
+    int events = 0;
+    if (songs->subscribe_selection_changed(ctx, observe_selection, &events, &token) ||
+        songs->select_pack(ctx, "base") || events != 1 ||
+        !songs->unsubscribe_selection_changed(rival, token) || songs->unsubscribe_selection_changed(ctx, token)) return 8;
+
+    ArkSelectionPage page = {0};
+    ArkPackRow pack = {0};
+    ArkSongRow song = {0};
+    pack.struct_size = sizeof(pack);
+    song.struct_size = sizeof(song);
+    page.struct_size = sizeof(page);
+    page.capacity = 1;
+    if (songs->get_visible_packs(ctx, &page, &pack) || page.count != 1 || !page.revision) return 9;
+    page.cursor = 0;
+    if (songs->get_visible_songs(ctx, &page, &song) || page.count != 1 || page.total != 2 || page.cursor != 1) return 10;
+    ArkSongSelectFilter filter = {0};
+    filter.struct_size = sizeof(filter);
+    filter.side = -1;
+    filter.difficulty = -1;
+    filter.max_rating = 15;
+    memcpy(filter.query, "Fairy", 6);
+    if (songs->set_filter(ctx, &filter) || songs->clear_filter(rival) != ARK_SONG_SELECT_BUSY ||
+        songs->get_filter(ctx, &filter) || strcmp(filter.query, "Fairy") ||
+        songs->get_visible_songs(ctx, &page, &song) != ARK_SONG_SELECT_STALE_REVISION ||
+        songs->get_visible_packs(ctx, &page, &pack) != ARK_SONG_SELECT_STALE_REVISION) return 11;
+    page.revision = page.cursor = 0;
+    if (songs->get_visible_songs(ctx, &page, &song) || page.total != 1 || strcmp(song.song_id, "fairytale") ||
+        songs->clear_filter(ctx)) return 12;
+    ArkSongSelectSort sort = {0};
+    sort.struct_size = sizeof(sort);
+    sort.key = ARK_SONG_SELECT_TITLE;
+    if (songs->set_sort(ctx, &sort) || songs->set_sort(rival, &sort) != ARK_SONG_SELECT_BUSY ||
+        songs->get_sort(ctx, &sort) || sort.key != ARK_SONG_SELECT_TITLE || songs->clear_sort(ctx)) return 13;
+    ArkSongLaunchSpec input = {0};
+    input.struct_size = sizeof(input);
+    input.song_id = "fairytale";
+    input.difficulty = 2;
+    input.expected_scene_generation = generation;
+    ArkSongLaunchStatus status = {0};
+    status.struct_size = sizeof(status);
+    uint64_t id = 0, other = 0;
+    if (songs->request_launch(denied, &input, &id) != ARK_SONG_SELECT_DENIED ||
+        songs->request_launch(ctx, &input, &id) || !id ||
+        songs->get_last_launch_id(ctx, &other) || other != id ||
+        songs->get_launch_status(ctx, id, &status) || status.phase != ARK_SONG_SELECT_PREPARING ||
+        songs->get_launch_status(rival, id, &status) != ARK_SONG_SELECT_NOT_FOUND ||
+        songs->request_launch(rival, &input, &other) != ARK_SONG_SELECT_BUSY ||
+        !songs->cancel_launch(rival, id) || songs->cancel_launch(ctx, id) ||
+        songs->get_launch_status(ctx, id, &status) || status.phase != ARK_SONG_SELECT_CANCELLED) return 14;
+    return 0;
 }

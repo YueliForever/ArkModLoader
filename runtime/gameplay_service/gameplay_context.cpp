@@ -69,18 +69,25 @@ void GameplayContext::ensure_run_snapshot_pinned(std::string_view song_id,
     req.chart_revision = chart_rev;
 
     ResolvedSongSnapshot snap;
+    // A synchronous mod launcher can enter while its caller is still selected.
+    // The run and its pin belong to the host even after that activation retires.
+    core::OwnerScope host({});
     const uint64_t pin_handle = live_catalog_->pin_song_snapshot(req, &snap);
     if (pin_handle == 0) return;
 
     bool stale = false;
     {
         std::lock_guard lock(mutex_);
-        if (!active_scene_ || scene_generation_ != generation || run_.snapshot_pin_handle != 0) {
+        if (!active_scene_ || scene_generation_ != generation || run_.snapshot_pin_handle != 0 ||
+            chart_identity_.song_id != req.song_id || chart_identity_.difficulty != req.difficulty ||
+            snap.song_id != req.song_id || snap.difficulty != req.difficulty) {
             stale = true;
         } else {
             run_.snapshot_pin_handle = pin_handle;
             run_.catalog_revision = snap.catalog_revision;
             run_.asset_revision = snap.asset_revision;
+            run_.asset_epoch = snap.asset_epoch;
+            run_.provider_mod_id = snap.provider_mod_id;
         }
     }
     if (stale) {
@@ -335,6 +342,7 @@ bool GameplayContext::mark_settled(uint64_t run) {
 void GameplayContext::refresh_run_facts() {
     if (!on_scene_thread()) return;
     std::string discovered;
+    int32_t discovered_difficulty = -1;
     void* scene;
     uint64_t generation;
     {
@@ -345,13 +353,14 @@ void GameplayContext::refresh_run_facts() {
         if (chart_identity_.song_id.empty()) {
             chart_identity_ = resolve_chart_identity_locked();
             discovered = chart_identity_.song_id;
+            discovered_difficulty = chart_identity_.difficulty;
         }
         if (run_.phase == RunPhase::Entered && !chart_identity_.song_id.empty() && chart_identity_.difficulty >= 0)
             run_.phase = RunPhase::Playing;
         run_.offline = sandbox_mode() == ARK_SANDBOX_OFFLINE;
     }
     if (!discovered.empty()) {
-        ensure_run_snapshot_pinned(discovered, chart_identity_.difficulty, generation);
+        ensure_run_snapshot_pinned(discovered, discovered_difficulty, generation);
     }
     if (!isolator_) return;
     if (!discovered.empty()) isolator_->begin_gameplay_session(discovered, scene);

@@ -6,6 +6,7 @@
 #include "gameplay_service/gameplay_events.hpp"
 #include "history_service/history_port.hpp"
 #include "song_select_service/song_select_service.hpp"
+#include "song_select_service/run_snapshot.hpp"
 #include "ui_service/ui_bridge_port.hpp"
 
 #include <string>
@@ -122,6 +123,120 @@ bool run_hook_replace(LuaScriptHost* host, int callback_ref, void* data, PushFn 
 }
 
 } // namespace
+
+int lua_song_select_off_selection_changed(lua_State* L) {
+    auto* songs = song_select_ports(lua_bind::get_host(L)).song_select_service;
+    const auto id = luaL_checkinteger(L, 1);
+    lua_pushboolean(L, songs && songs->remove_selection_listener(id));
+    return 1;
+}
+
+int lua_play_request_launch(lua_State* L) {
+    auto* songs = song_select_ports(lua_bind::get_host(L)).song_select_service;
+    const auto song = lua_bind::arg_sv(L, 1);
+    const auto diff = luaL_optinteger(L, 2, 2);
+    if (!songs || diff < 0 || diff > 4 || song.find('\0') != std::string_view::npos) {
+        lua_pushnil(L);
+        lua_pushliteral(L, "invalid_request");
+        return 2;
+    }
+    LaunchSpec spec;
+    spec.song_id = song;
+    spec.difficulty = static_cast<int32_t>(diff);
+    spec.options = decode_play_launch_options(L);
+    if (lua_istable(L, 3)) {
+        spec.provider = lua_bind::string_field(L, 3, "provider");
+        spec.asset_version = lua_bind::string_field(L, 3, "asset_revision");
+        spec.idempotency_key = lua_bind::string_field(L, 3, "idempotency_key");
+        spec.expected_scene_generation = lua_bind::integer_field<uint64_t>(L, 3, "expected_scene_generation", true).value_or(0);
+        spec.expected_catalog_revision = lua_bind::integer_field<uint64_t>(L, 3, "expected_catalog_revision", true).value_or(0);
+        spec.timeout_ms = lua_bind::integer_field<uint32_t>(L, 3, "timeout_ms", true).value_or(15000);
+    }
+    std::string error;
+    if (const auto id = songs->request_launch(std::move(spec), error)) {
+        lua_pushinteger(L, id);
+        return 1;
+    }
+    lua_pushnil(L);
+    lua_pushlstring(L, error.data(), error.size());
+    return 2;
+}
+
+int lua_play_cancel_launch(lua_State* L) {
+    auto* songs = song_select_ports(lua_bind::get_host(L)).song_select_service;
+    const auto id = luaL_checkinteger(L, 1);
+    auto result = songs ? songs->cancel_launch(id) : RequestCancel::Denied;
+    lua_pushboolean(L, result == RequestCancel::Cancelled);
+    if (result == RequestCancel::Cancelled) return 1;
+    lua_pushstring(L, result == RequestCancel::TooLate ? "too_late" :
+                      result == RequestCancel::Finished ? "finished" : "not_found");
+    return 2;
+}
+
+int lua_play_get_launch_status(lua_State* L) {
+    auto* songs = song_select_ports(lua_bind::get_host(L)).song_select_service;
+    const auto id = luaL_checkinteger(L, 1);
+    auto status = songs ? songs->launch_status(id) : std::nullopt;
+    if (!status) { lua_pushnil(L); return 1; }
+    static constexpr const char* phases[] = {"preparing", "committed", "awaiting_confirmation",
+        "succeeded", "failed", "cancelled", "timed_out", "unconfirmed"};
+    const auto& t = status->target;
+    lua_createtable(L, 0, 14);
+    lua_pushinteger(L, id);
+    lua_setfield(L, -2, "request_id");
+    lua_bind::set_string_field(L, "phase", phases[unsigned(status->phase)]);
+    lua_pushinteger(L, t.run_id);
+    lua_setfield(L, -2, "run_id");
+    lua_pushinteger(L, t.root_generation);
+    lua_setfield(L, -2, "scene_generation");
+    lua_pushinteger(L, t.scene_generation);
+    lua_setfield(L, -2, "game_generation");
+    lua_pushinteger(L, t.source_generation);
+    lua_setfield(L, -2, "source_generation");
+    lua_pushinteger(L, t.catalog_revision);
+    lua_setfield(L, -2, "catalog_revision");
+    lua_pushinteger(L, t.asset_revision);
+    lua_setfield(L, -2, "asset_epoch");
+    lua_bind::set_string_field(L, "asset_revision", t.asset_version);
+    lua_bind::set_string_field(L, "provider", t.provider);
+    lua_bind::set_string_field(L, "song_id", t.song_id);
+    lua_pushinteger(L, t.difficulty);
+    lua_setfield(L, -2, "difficulty");
+    lua_bind::set_string_field(L, "diagnostic", status->diagnostic);
+    lua_pushboolean(L, status->retryable);
+    lua_setfield(L, -2, "retryable");
+    return 1;
+}
+
+int lua_play_current_run(lua_State* L) {
+    auto* songs = song_select_ports(lua_bind::get_host(L)).song_select_service;
+    const auto session = songs ? songs->session_snapshot() : RunSnapshot{};
+    const auto& game = session.game;
+    if (!game.entered()) { lua_pushnil(L); return 1; }
+    lua_createtable(L, 0, 10);
+    const auto id = session.attributed() ? session.confirmed->request_id : 0;
+    lua_pushinteger(L, id);
+    lua_setfield(L, -2, "request_id");
+    lua_pushboolean(L, session.attributed());
+    lua_setfield(L, -2, "attributed");
+    lua_pushinteger(L, game.run_id);
+    lua_setfield(L, -2, "run_id");
+    lua_pushinteger(L, game.scene_generation);
+    lua_setfield(L, -2, "scene_generation");
+    lua_pushinteger(L, game.game_generation);
+    lua_setfield(L, -2, "game_generation");
+    lua_pushinteger(L, game.chart_revision);
+    lua_setfield(L, -2, "chart_revision");
+    lua_bind::set_string_field(L, "song_id", game.chart.song_id);
+    lua_pushinteger(L, game.chart.difficulty);
+    lua_setfield(L, -2, "difficulty");
+    lua_pushinteger(L, game.catalog_revision);
+    lua_setfield(L, -2, "catalog_revision");
+    lua_bind::set_string_field(L, "asset_revision", game.asset_revision);
+    lua_pushboolean(L, game.settled);
+    lua_setfield(L, -2, "settled");
+    return 1;
+}
 
 #include "generated/idl_song_select_lua_bind.generated.hpp"
 

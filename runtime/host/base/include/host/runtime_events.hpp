@@ -91,4 +91,10 @@ struct CatalogChangedEvent {
     bool song_select = false;
 };
 
+struct NativePackSelectionEvent {
+    static constexpr std::string_view change_source = "SongSelect";
+    std::string pack_id;
+    bool user_click = false;
+};
+
 } // namespace ark::runtime

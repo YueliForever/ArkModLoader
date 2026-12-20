@@ -138,6 +138,8 @@ struct ActiveCourseRun {
     int32_t total_lost = 0;
     std::string grade;
     uint64_t active_root = kInvalidNodeHandle;
+    uint64_t launch_request = 0;
+    uint64_t pending_root = kInvalidNodeHandle;
     std::vector<ResolvedCourseStage> resolved_stages;
     std::vector<CourseStageResult> stage_results;
 };
@@ -249,6 +251,7 @@ public:
     [[nodiscard]] std::optional<std::string> get_modifier_config(std::string_view modifier_id,
                                                                  std::string_view key) const;
 
+    void poll_course_entry();
     void on_gameplay_enter(uint64_t root, std::string_view song_id, int32_t difficulty);
     void on_gameplay_exit(uint64_t root, const PlayResultInfo* result);
 

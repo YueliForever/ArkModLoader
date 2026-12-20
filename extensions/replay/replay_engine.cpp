@@ -283,6 +283,7 @@ bool StandaloneReplayExtension::start_playback(std::string_view owner_mod_id,
     {
         std::lock_guard lock(mutex_);
         playback_active_ = true;
+        playback_request_ = 0;
         playback_free_camera_ = opts.free_camera;
         playback_applied_driver_ = true;
         playback_applied_modes_ = true;
@@ -358,9 +359,33 @@ bool StandaloneReplayExtension::start_playback(std::string_view owner_mod_id,
         }
     }
     if (opts.launch_song) {
-        if (!gameplay_ || !gameplay_->launch_song || !gameplay_->launch_song(song_id.c_str(), diff, 0)) {
+        uint64_t request = 0, generation = 0;
+        if (sdk_.song_select() && sdk_.scene() &&
+            sdk_.scene()->get_scene_generation(sdk_.ctx(), 0, &generation) == ARK_SCENE_OK) {
+            ArkSongLaunchSpec spec{};
+            spec.struct_size = sizeof(spec);
+            spec.song_id = song_id.c_str();
+            spec.difficulty = diff;
+            spec.expected_scene_generation = generation;
+            auto ticket = sdk_.request_launch(spec);
+            request = ticket.release();
+        } else if (gameplay_ && gameplay_->launch_song && gameplay_->launch_song(song_id.c_str(), diff, 0)) {
+            if (!sdk_.song_select() || !sdk_.scene()) return true;
+            request = sdk_.last_launch_id();
+        }
+        if (!request) {
             stop_playback();
             return fail(out_error, "failed to launch replay chart");
+        }
+        bool live;
+        {
+            std::lock_guard lock(mutex_);
+            live = playback_active_;
+            if (live) playback_request_ = request;
+        }
+        if (!live) {
+            (void)sdk_.song_select()->cancel_launch(sdk_.ctx(), request);
+            return false;
         }
     } else if (opts.start_ms > 0 && !seek_playback(opts.start_ms, out_error)) {
         stop_playback();
@@ -370,6 +395,7 @@ bool StandaloneReplayExtension::start_playback(std::string_view owner_mod_id,
 }
 
 void StandaloneReplayExtension::stop_playback() {
+    uint64_t request = 0;
     bool undo_driver = false;
     bool clear_gauge_ov = false;
     bool reset_cam = false;
@@ -378,6 +404,7 @@ void StandaloneReplayExtension::stop_playback() {
         std::lock_guard lock(mutex_);
         if (!playback_active_) return;
         playback_active_ = false;
+        request = std::exchange(playback_request_, 0);
         undo_driver = playback_applied_driver_;
         clear_gauge_ov = playback_applied_gauge_override_;
         reset_cam = playback_free_camera_;
@@ -397,6 +424,7 @@ void StandaloneReplayExtension::stop_playback() {
         playback_state_ = ReplayPlaybackState{};
         playback_snap_ = ArkReplayPlaybackSnapshot{};
     }
+    if (request && sdk_.song_select()) (void)sdk_.song_select()->cancel_launch(sdk_.ctx(), request);
     if (pause_timeline_button_ && services_ && services_->pause_remove_timeline_button) {
         services_->pause_remove_timeline_button(kMetadata.id, std::exchange(pause_timeline_button_, 0));
     }
@@ -644,7 +672,28 @@ void StandaloneReplayExtension::on_note_judged(const ArkGameplayNoteJudgedEvent&
     }
 }
 
+bool StandaloneReplayExtension::poll_playback_entry() {
+    uint64_t request, root;
+    {
+        std::lock_guard lock(mutex_);
+        request = playback_request_;
+        root = active_game_root_;
+    }
+    if (!request) return true;
+    const auto match = sdk_.match_launch(request, root);
+    if (match == ark::sdk::LaunchMatch::Waiting) return false;
+    if (match == ark::sdk::LaunchMatch::Rejected) {
+        stop_playback();
+        return false;
+    }
+    std::lock_guard lock(mutex_);
+    if (request != playback_request_ || root != active_game_root_) return false;
+    playback_request_ = 0;
+    return true;
+}
+
 void StandaloneReplayExtension::on_gameplay_frame(const ArkGameplaySnapshot& snap) {
+    if (!poll_playback_entry()) return;
     bool need_gauge_capture = false;
     int32_t pending_seek = 0;
     std::optional<ArkGhostPaceSnapshot> emit_pace;

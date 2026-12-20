@@ -24,6 +24,8 @@
 #include "extensions/first_party_extensions.hpp"
 #include "game/targets.hpp"
 #include "gameplay_service/gameplay_events.hpp"
+#include "gameplay_service/gameplay_context.hpp"
+#include "ui_service/scene_lifecycle_service.hpp"
 #include "gameplay_service/gameplay_timing_service.hpp"
 #include "hook_service/hook_arbitration_service.hpp"
 #include "host/runtime_host.hpp"
@@ -325,9 +327,22 @@ void test_courses_modifiers_and_real_binary_rtti() {
     const std::string st2_song(snap2.current_song_id);
     const int32_t st2_diff = snap2.current_difficulty;
 
-    // Stage 2 clear -> course cleared with badge & persisted progress
+    // Stage 2 uses an actual launch. ChartReady alone cannot bind a course
+    // stage. Drive the real GameplayContext through entry before settling.
+    auto* game = modules.service<GameplayContext>();
+    auto* scenes = modules.service<SceneLifecycleService>();
+    ARK_CHECK(game && scenes && launched_stage_song == st2_song && launched_stage_diff == st2_diff);
+    const auto generation = scenes->enter_root("GameScene", game_root, true);
+    alignas(16) std::array<char, 65536> memory{};
+    game->attach_game_scene(memory.data(), st2_song, st2_diff);
+    game->bind_scene_root(memory.data(), game_root, generation);
     modules.events().publish(ChartReadyEvent{
-        RuntimeChartEvent{fake_game_scene, game_root, st2_song, st2_diff, 3}});
+        RuntimeChartEvent{memory.data(), game_root, st2_song, st2_diff, 3}});
+    ARK_CHECK(song_select->launch_in_progress());
+    game->mark_gameplay_entered(memory.data());
+    song_select->observe_gameplay_entry(memory.data());
+    ARK_CHECK(song_select->confirmed_song_for_current_scene().first == st2_song);
+    modules.notify_frame_tick(0.016f);
     {
         PlayResultInfo r_stage2{};
         r_stage2.song_id = st2_song;
@@ -338,10 +353,12 @@ void test_courses_modifiers_and_real_binary_rtti() {
         r_stage2.max_pure = 550;
         r_stage2.pure = 90;
         r_stage2.cleared = true;
-        const RuntimeSceneEvent sc{"GameScene", fake_game_scene, game_root, true};
+        const RuntimeSceneEvent sc{"GameScene", memory.data(), game_root, true};
         RuntimeGameExitEvent exit_ev{sc, nullptr, nullptr, &r_stage2, {}, 2};
         modules.events().publish(SettleGameplayEvent{&exit_ev});
     }
+    game->detach_game_scene(memory.data());
+    scenes->leave_root(game_root);
 
     ARK_CHECK(run(R"LUA(
         assert(ark.modes.get_active_course() == nil)

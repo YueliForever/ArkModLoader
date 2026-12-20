@@ -20,6 +20,7 @@ namespace ark::runtime {
  */
 class HistoryService : public IHistoryPort {
 public:
+    [[nodiscard]] uint64_t score_revision() const noexcept override { return score_revision_.load(); }
     static constexpr size_t kMaxRecentRuns = 100u;
 
     explicit HistoryService(std::string storage_file_path = {},
@@ -71,6 +72,7 @@ private:
     bool update_partner(int32_t partner_id, std::optional<uint64_t> expected_version);
     void assign_partner_locked(int32_t partner_id);
 
+    std::atomic<uint64_t> score_revision_{1};
     static inline std::atomic<uint64_t> next_scope_{1};
     std::atomic<uint64_t> scope_{next_scope_.fetch_add(1)};
     std::function<bool()> result_guard_;

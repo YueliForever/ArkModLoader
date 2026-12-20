@@ -351,6 +351,9 @@ bool StandaloneModesExtension::init(const ArkModContext* ctx, const ArkHostAPI* 
                                   static_cast<uint32_t>(sizeof(ArkModesAPI)));
 
     subs_.add(sdk_.on_scene_enter(&StandaloneModesExtension::on_scene_enter_cb, this));
+    subs_.add(sdk_.on_frame_tick([](float, void* data) {
+        static_cast<StandaloneModesExtension*>(data)->poll_course_entry();
+    }, this));
     subs_.add(sdk_.on_scene_exit(&StandaloneModesExtension::on_scene_exit_cb, this));
     subs_.add(sdk_.on_binary_event(ARK_EVENT_TOPIC_SANDBOX_CHANGED,
                                    &StandaloneModesExtension::on_sandbox_changed_cb, this));

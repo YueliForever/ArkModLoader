@@ -3,7 +3,7 @@
 #pragma once
 
 [[maybe_unused]] inline void encode_completed_run(lua_State* L, const CompletedRunRecord& value) {
-    lua_createtable(L, 0, 19);
+    lua_createtable(L, 0, 24);
     lua_pushlstring(L, value.song_id.data(), value.song_id.size());
     lua_setfield(L, -2, "song_id");
     lua_pushlstring(L, value.pack_id.data(), value.pack_id.size());
@@ -42,4 +42,14 @@
     lua_setfield(L, -2, "is_custom_song");
     lua_pushinteger(L, static_cast<lua_Integer>(value.timestamp));
     lua_setfield(L, -2, "timestamp");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.run_id));
+    lua_setfield(L, -2, "run_id");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.request_id));
+    lua_setfield(L, -2, "request_id");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.scene_generation));
+    lua_setfield(L, -2, "scene_generation");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.catalog_revision));
+    lua_setfield(L, -2, "catalog_revision");
+    lua_pushlstring(L, value.asset_revision.data(), value.asset_revision.size());
+    lua_setfield(L, -2, "asset_revision");
 }

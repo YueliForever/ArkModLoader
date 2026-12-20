@@ -2,8 +2,14 @@
 // Source: runtime/lua_projection/song_select_lua_bind.cpp
 
 #include "idl_encode_completed_run.generated.hpp"
+int lua_song_select_off_selection_changed(lua_State* L);
+int lua_play_request_launch(lua_State* L);
+int lua_play_cancel_launch(lua_State* L);
+int lua_play_get_launch_status(lua_State* L);
+int lua_play_current_run(lua_State* L);
+
 [[maybe_unused]] inline void push_song_selection_table(lua_State* L, const SongSelectionState& value) {
-    lua_createtable(L, 0, 6);
+    lua_createtable(L, 0, 12);
     lua_pushboolean(L, static_cast<bool>(value.active));
     lua_setfield(L, -2, "active");
     lua_pushstring(L, value.song_id.c_str());
@@ -16,6 +22,18 @@
     lua_setfield(L, -2, "partner_id");
     lua_pushboolean(L, static_cast<bool>(value.native_ui_hidden));
     lua_setfield(L, -2, "native_ui_hidden");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.selection_seq));
+    lua_setfield(L, -2, "selection_seq");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.scene_generation));
+    lua_setfield(L, -2, "scene_generation");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.model_revision));
+    lua_setfield(L, -2, "model_revision");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.catalog_revision));
+    lua_setfield(L, -2, "catalog_revision");
+    lua_pushboolean(L, static_cast<bool>(value.catalog_loaded));
+    lua_setfield(L, -2, "catalog_loaded");
+    lua_pushboolean(L, static_cast<bool>(value.programmatic));
+    lua_setfield(L, -2, "programmatic");
 }
 
 [[maybe_unused]] inline void push_play_result_hook_table(lua_State* L, const PlayResultInfo& value) {
@@ -732,6 +750,7 @@ static void idl_register_song_select(ILuaBindingRegistrar& reg) {
         {"set_display_override", lua_song_select_set_display_override, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(song_id: string, display: ArkDisplayOverride) -> boolean", "0.1", nullptr, false, LuaApiStability::Stable},
         {"clear_display_override", lua_song_select_clear_display_override, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(song_id?: string) -> boolean", "0.1", "Empty ID clears caller overrides. True even without a service.", false, LuaApiStability::Stable},
         {"on_selection_changed", lua_song_select_on_selection_changed, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(callback: ArkSelectionCallback) -> integer", "0.1", "Subscription token, zero without a service. Removed with the instance.", false, LuaApiStability::Stable},
+        {"off_selection_changed", lua_song_select_off_selection_changed, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(token: integer) -> boolean", "3.2.1", nullptr, false, LuaApiStability::Experimental},
     };
     reg.register_namespace({"song_select", k_song_select_functions, std::size(k_song_select_functions), "0.1", "SongSelect view model, sorting, filtering, and presentation takeover", LuaApiStability::Stable});
 }
@@ -744,17 +763,21 @@ static void idl_register_play(ILuaBindingRegistrar& reg) {
         {"on_intro_cutscene", lua_play_on_intro_cutscene, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(callback: fun(intro: ArkIntro): boolean?) -> integer", "0.1", nullptr, false, LuaApiStability::Stable},
         {"on_result", lua_play_on_result, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(callback: fun(result: ArkPlayResult)) -> integer", "0.1", "Observes the result once. Does not write or confirm persistence.", false, LuaApiStability::Stable},
         {"get_last_session", lua_play_get_last_session, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkLastLaunch", "0.1", nullptr, false, LuaApiStability::Stable},
+        {"request_launch", lua_play_request_launch, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(song_id: string, difficulty?: integer, options?: ArkLaunchSpec) -> integer?, string?", "3.2.1", nullptr, false, LuaApiStability::Experimental},
+        {"cancel_launch", lua_play_cancel_launch, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(request_id: integer) -> boolean, string?", "3.2.1", nullptr, false, LuaApiStability::Experimental},
+        {"get_launch_status", lua_play_get_launch_status, ARK_CAP_SONG_SELECT, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(request_id: integer) -> ArkLaunchReceipt?", "3.2.1", nullptr, false, LuaApiStability::Experimental},
+        {"current_run", lua_play_current_run, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkRunSnapshot?", "3.2.1", nullptr, false, LuaApiStability::Experimental},
     };
     reg.register_namespace({"play", k_play_functions, std::size(k_play_functions), "0.1", "Programmatic play launch, intro cutscene hooks, and result listeners", LuaApiStability::Stable});
 }
 
 static void idl_register_results(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_results_functions[] = {
-        {"is_active", lua_results_is_active, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Experimental},
-        {"get_last_run", lua_results_get_last_run, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Experimental},
-        {"retry", lua_results_retry, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Experimental},
-        {"set_return_route", lua_results_set_return_route, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Experimental},
-        {"get_return_route", lua_results_get_return_route, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Experimental},
+        {"is_active", lua_results_is_active, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean", "0.2", nullptr, false, LuaApiStability::Experimental},
+        {"get_last_run", lua_results_get_last_run, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkCompletedRun?", "0.2", nullptr, false, LuaApiStability::Experimental},
+        {"retry", lua_results_retry, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean, string?", "0.2", nullptr, false, LuaApiStability::Experimental},
+        {"set_return_route", lua_results_set_return_route, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(route: string) -> boolean", "0.2", nullptr, false, LuaApiStability::Experimental},
+        {"get_return_route", lua_results_get_return_route, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> string", "0.2", nullptr, false, LuaApiStability::Experimental},
     };
     reg.register_namespace({"results", k_results_functions, std::size(k_results_functions), "0.2", "Independent Results scene snapshot and return routing", LuaApiStability::Stable});
 }

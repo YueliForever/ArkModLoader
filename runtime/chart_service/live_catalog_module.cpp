@@ -41,6 +41,9 @@ public:
                         .song_select = inv.song_select,
                     });
                 });
+                live_catalog_->set_native_pack_interaction_observer([events](std::string_view pack_id, bool user_click) {
+                    events->publish(NativePackSelectionEvent{std::string(pack_id), user_click});
+                });
             }
             if (deps().mod_bus_facet) {
                 (void)live_catalog_->export_to_mod_bus(deps().mod_bus_facet->mod_bus());
@@ -58,13 +61,22 @@ public:
                 this,
                 event_priority::kFrameModule);
             subs_.subscribe<SceneEnterEvent>(*ctx.events, [this](const SceneEnterEvent& ev) {
-                if (live_catalog_ && ev.scene.name == "SongSelectScene") {
-                    live_catalog_->on_song_select_enter(ev.scene.scene);
+                if (!live_catalog_) return;
+                if (ev.scene.name == "SongSelectScene") {
+                    live_catalog_->on_song_select_enter(ev.scene.scene, ev.scene.generation);
+                } else if (deps().scene_lifecycle &&
+                           deps().scene_lifecycle->scene_snapshot().main == ev.scene.root) {
+                    live_catalog_->on_song_select_exit(nullptr, 0);
                 }
             });
             subs_.subscribe<SceneExitPreEvent>(*ctx.events, [this](const SceneExitPreEvent& ev) {
                 if (live_catalog_ && ev.scene.name == "SongSelectScene") {
-                    live_catalog_->on_song_select_exit(ev.scene.scene);
+                    live_catalog_->on_song_select_exit(ev.scene.scene, ev.scene.generation);
+                }
+            });
+            subs_.subscribe<SceneExitEvent>(*ctx.events, [this](const SceneExitEvent& ev) {
+                if (live_catalog_ && ev.scene.name == "SongSelectScene") {
+                    live_catalog_->on_song_select_exit(ev.scene.scene, ev.scene.generation);
                 }
             });
         }
@@ -83,6 +95,7 @@ public:
             live_catalog_->bind_main_thread(nullptr);
             live_catalog_->set_pack_cover_invalidator({});
             live_catalog_->set_catalog_invalidator({});
+            live_catalog_->set_native_pack_interaction_observer({});
             live_catalog_->set_parser_extensions(nullptr);
             live_catalog_->set_asset_store(nullptr);
             live_catalog_->uninstall();

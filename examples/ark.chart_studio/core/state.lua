@@ -91,7 +91,7 @@ M.runtime = {
     native_passthrough = false,      -- true when user clicked "切回原生" inside Studio
     return_to_studio_scene = false,  -- auto-reopen after play/results
     pending_open_studio_at = 0,      -- ms timestamp for deferred pushScene after TransitionFade
-    pending_launch = nil,            -- { song_id, diff, delay_frames } deferred launch on SongSelect
+    pending_launch = nil,            -- value-only target awaiting the original scene
     active_modal = nil,              -- nil | "import" | "visibility" | "mod_settings" | "ext_*" | "conflicts" | "editor" | "confirm"
     editor_context = nil,            -- { kind="song"|"pack"|"incomplete", id=..., draft=... }
     toast_text = "",

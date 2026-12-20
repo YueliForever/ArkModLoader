@@ -1143,7 +1143,7 @@
 ---Main-thread completion for a live owner. Discard stale requests when changing songs.
 ---@alias ArkWaveCallback fun(result: ArkWaveResult)
 
----Copied model, not launch evidence. No service yields active=false, empty IDs and difficulty=2. No revision or sequence is exported here.
+---Copied model, not launch evidence. No service yields active=false, empty IDs and difficulty=2. Sequence and revisions are independent.
 ---@class ArkSongSelection
 ---@field active boolean
 ---@field song_id string Logical ID, never a visible row index.
@@ -1151,6 +1151,12 @@
 ---@field difficulty integer Rating class 0..4. Check active and song_id before interpreting it.
 ---@field partner_id integer
 ---@field native_ui_hidden boolean
+---@field selection_seq integer
+---@field scene_generation integer
+---@field model_revision integer
+---@field catalog_revision integer
+---@field catalog_loaded boolean
+---@field programmatic boolean
 
 ---Side and difficulty use -1 for any. Rating bounds default to 0 and 99.
 ---@class ArkSongFilter
@@ -1258,7 +1264,7 @@
 ---@field cleared_song_count integer
 ---@field name string
 
----Main/GL model notification. Owned by the registering instance. No public per-token unsubscribe for this entry.
+---Main/GL model notification. Owned by the registering instance. Use off_selection_changed when available.
 ---@alias ArkSelectionCallback fun(selection: ArkSongSelection)
 
 ---Mode defaults to 0. Gameplay overrides also require offline eligibility and timeline_control.
@@ -1274,6 +1280,26 @@
 ---@field artist? string
 ---@field difficulty_text? string
 ---@field jacket? string
+
+---Normal mode. Zero or omitted timeout uses 15000 ms. Reuse a key only with identical input.
+---@class ArkLaunchSpec
+---@field game_mode? integer
+---@field partner_id? integer
+---@field side? integer
+---@field scroll_speed? number
+---@field aff_override? string
+---@field track_texture? string
+---@field background? string
+---@field title? string
+---@field artist? string
+---@field difficulty_text? string
+---@field jacket? string
+---@field provider? string
+---@field asset_revision? string
+---@field expected_scene_generation? integer
+---@field expected_catalog_revision? integer
+---@field idempotency_key? string
+---@field timeout_ms? integer
 
 ---@class ArkLaunchRequest
 ---@field song_id string
@@ -1313,6 +1339,175 @@
 ---@field root ArkNode
 ---@field song_id string
 ---@field difficulty integer
+
+---@class ArkCompletedRun
+---@field song_id string
+---@field pack_id string
+---@field difficulty integer
+---@field game_mode integer
+---@field partner_id integer
+---@field score integer
+---@field max_pure integer
+---@field pure integer
+---@field far integer
+---@field lost integer
+---@field max_combo integer
+---@field hp number
+---@field clear_lamp string
+---@field grade string
+---@field is_new_best boolean
+---@field is_new_lamp boolean
+---@field not_saved boolean
+---@field is_custom_song boolean
+---@field timestamp integer
+---@field run_id integer
+---@field request_id integer
+---@field scene_generation integer
+---@field catalog_revision integer
+---@field asset_revision string
+
+---@class ArkHistoryBest
+---@field song_id string
+---@field difficulty integer
+---@field best_score integer
+---@field best_lamp string
+---@field best_grade string
+---@field max_pure integer
+---@field pure integer
+---@field far integer
+---@field lost integer
+---@field max_combo integer
+---@field play_count integer
+---@field clear_count integer
+---@field updated_epoch integer
+
+---@class ArkOfflineProfile
+---@field display_name string
+---@field selected_partner_id integer
+---@field total_plays integer
+---@field total_clears integer
+---@field total_full_recalls integer
+---@field total_pure_memories integer
+---@field unique_charts_played integer
+
+---@alias ArkSceneStateListener fun(snapshot: ArkSceneState)
+
+---@alias ArkReceiptPhase 'preparing'|'committed'|'awaiting_confirmation'|'succeeded'|'failed'|'cancelled'|'timed_out'|'unconfirmed'
+
+---@alias ArkTransitionState 'none'|'pending'|'completed'|'cancelled'|'superseded'
+
+---@class ArkSceneState
+---@field name string
+---@field top_name string
+---@field generation integer
+---@field top_generation integer
+---@field sequence integer
+---@field main_root integer
+---@field top_root integer
+---@field phase string
+---@field ready boolean
+---@field interactive boolean
+---@field paused boolean
+---@field blocked string
+---@field transition_id integer
+---@field transition_state ArkTransitionState
+---@field from_root integer
+---@field to_root integer
+
+---@class ArkBorrowedMount
+---@field token integer
+---@field root ArkNode
+---@field generation integer
+
+---@class ArkSceneTypeInfo
+---@field id string
+---@field owner_mod_id string
+---@field description string
+---@field objects string[]
+
+---@class ArkSceneTypeSpec
+---@field description? string
+---@field objects? table<string, table<string, unknown>>
+---@field on_create? fun(scene: ArkActiveScene, params: unknown)
+---@field on_enter? fun(scene: ArkActiveScene, params: unknown)
+---@field on_update? fun(scene: ArkActiveScene, dt: number)
+---@field on_exit? fun(scene: ArkActiveScene)
+
+---@class ArkHistoryInput
+---@field song_id string
+---@field pack_id? string
+---@field difficulty? integer
+---@field game_mode? integer
+---@field partner_id? integer
+---@field score? integer
+---@field max_pure? integer
+---@field pure? integer
+---@field far? integer
+---@field lost? integer
+---@field max_combo? integer
+---@field hp? number
+---@field clear_lamp? string
+---@field is_custom_song? boolean
+
+---@class ArkNativeBest
+---@field song_id string
+---@field difficulty integer
+---@field best_score integer
+---@field score integer
+---@field clear_type integer
+---@field best_lamp string
+---@field best_grade string
+---@field max_pure integer
+---@field pure integer
+---@field far integer
+---@field lost integer
+---@field updated_epoch integer
+
+---@class ArkMigrationOptions
+---@field dry_run? boolean
+---@field purge_st3? boolean
+---@field backup? boolean
+---@field song_ids? string[]
+
+---@class ArkMigrationResult
+---@field ok boolean
+---@field dry_run? boolean
+---@field purged? boolean
+---@field backup_path? string
+---@field error? string
+---@field song_ids? string[]
+---@field matched_records? integer
+---@field matched_songs? integer
+---@field merged_records? integer
+
+---@class ArkLaunchReceipt
+---@field request_id integer
+---@field phase ArkReceiptPhase
+---@field run_id integer
+---@field scene_generation integer
+---@field game_generation integer
+---@field source_generation integer
+---@field catalog_revision integer
+---@field asset_epoch integer
+---@field asset_revision string
+---@field provider string
+---@field song_id string
+---@field difficulty integer
+---@field diagnostic string
+---@field retryable boolean
+
+---@class ArkRunSnapshot
+---@field run_id integer
+---@field scene_generation integer
+---@field game_generation integer
+---@field chart_revision integer
+---@field song_id string
+---@field difficulty integer
+---@field catalog_revision integer
+---@field asset_revision string
+---@field request_id integer
+---@field attributed boolean
+---@field settled boolean
 
 ---@class ark
 ---@field JUDGE_MAX_PURE integer
@@ -2884,54 +3079,61 @@ function ark.gfx.set_ui_group_opacity(...) end
 ark.history = {}
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.history.get_best(...) end
+---@param song_id string
+---@param difficulty? integer
+---@return ArkHistoryBest?
+function ark.history.get_best(song_id, difficulty) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.history.list_bests(...) end
+---@param song_id? string
+---@return ArkHistoryBest[]
+function ark.history.list_bests(song_id) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.history.recent_runs(...) end
+---@param limit? integer
+---@return ArkCompletedRun[]
+function ark.history.recent_runs(limit) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.history.last_run(...) end
+---@return ArkCompletedRun?
+function ark.history.last_run() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.history.record_run(...) end
+---@param run ArkHistoryInput
+---@param gauge_type? integer
+---@return ArkCompletedRun?
+function ark.history.record_run(run, gauge_type) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.history.clear_chart(...) end
+---@param song_id string
+---@param difficulty? integer
+---@return boolean
+function ark.history.clear_chart(song_id, difficulty) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.history.compute_grade(...) end
+---@param score integer
+---@return string
+function ark.history.compute_grade(score) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.history.compute_clear_lamp(...) end
+---@param max_pure integer
+---@param pure integer
+---@param far integer
+---@param lost integer
+---@param hp number
+---@param gauge_type? integer
+---@return string
+function ark.history.compute_clear_lamp(max_pure, pure, far, lost, hp, gauge_type) end
 
 ---Read native Arcaea local best scores and clear types from ScoreManager SQLite storage
 ---[stability=stable, tier=standard, thread=main_gl, since=3.2]
----@return table[]
+---@return ArkNativeBest[]
 function ark.history.list_native_bests() end
 
 ---Inspect or migrate registered custom-song scores from native st3 into offline_history.dat with optional automatic st3 backup and cleanup
 ---[stability=stable, tier=standard, thread=main_gl, since=3.2.1]
----@param opts? table
----@return table
+---@param opts? ArkMigrationOptions
+---@return ArkMigrationResult
 function ark.history.migrate_custom_st3_to_offline(opts) end
 
 ---Observer, modifier, and exclusive replacement hook arbitration (since 0.2)
@@ -4497,29 +4699,50 @@ function ark.play.on_result(callback) end
 ---@return ArkLastLaunch
 function ark.play.get_last_session() end
 
+---[stability=experimental, tier=standard, thread=main_gl, since=3.2.1, cap=ARK_CAP_SONG_SELECT]
+---@param song_id string
+---@param difficulty? integer
+---@param options? ArkLaunchSpec
+---@return integer?
+---@return string?
+function ark.play.request_launch(song_id, difficulty, options) end
+
+---[stability=experimental, tier=standard, thread=main_gl, since=3.2.1, cap=ARK_CAP_SONG_SELECT]
+---@param request_id integer
+---@return boolean
+---@return string?
+function ark.play.cancel_launch(request_id) end
+
+---[stability=experimental, tier=standard, thread=main_gl, since=3.2.1, cap=ARK_CAP_SONG_SELECT]
+---@param request_id integer
+---@return ArkLaunchReceipt?
+function ark.play.get_launch_status(request_id) end
+
+---[stability=experimental, tier=standard, thread=main_gl, since=3.2.1]
+---@return ArkRunSnapshot?
+function ark.play.current_run() end
+
 ---Offline player profile display state (since 0.2)
 ---@class ark.profile
 ark.profile = {}
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.profile.get(...) end
+---@return ArkOfflineProfile
+function ark.profile.get() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.profile.set_display_name(...) end
+---@param name string
+---@return boolean
+function ark.profile.set_display_name(name) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.profile.get_partner(...) end
+---@return integer
+function ark.profile.get_partner() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.profile.set_partner(...) end
+---@param partner_id integer
+---@return boolean
+function ark.profile.set_partner(partner_id) end
 
 ---Whitelist-driven controlled engine reflection (ark.reflect). Read-only inspection requires engine_reflect; field writes, mutating calls, and virtual method hooks strictly require ARK_SANDBOX_OFFLINE + NOT SAVED + OnlineSyncIsolator isolation. (since 2.2)
 ---@class ark.reflect
@@ -4771,29 +4994,26 @@ function ark.replay.off_replay_recorded(...) end
 ark.results = {}
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.results.is_active(...) end
+---@return boolean
+function ark.results.is_active() end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.results.get_last_run(...) end
+---@return ArkCompletedRun?
+function ark.results.get_last_run() end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.results.retry(...) end
+---@return boolean
+---@return string?
+function ark.results.retry() end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.results.set_return_route(...) end
+---@param route string
+---@return boolean
+function ark.results.set_return_route(route) end
 
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.results.get_return_route(...) end
+---@return string
+function ark.results.get_return_route() end
 
 ---Active scene stack inspection, custom scene types, and scene/cache lifecycle controls (since 0.2)
 ---@class ark.scenes
@@ -4802,7 +5022,7 @@ ark.scenes = {}
 ---Inspect an active scene handle (returns lightweight scene metadata or custom scene proxy)
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
 ---@param root_handle integer
----@return table?
+---@return ArkActiveScene?
 function ark.scenes.of(root_handle) end
 
 ---Inspect the currently active top scene (returns scene info table or custom scene proxy)
@@ -4812,13 +5032,13 @@ function ark.scenes.current() end
 
 ---List active primary and custom scenes
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@return table[]
+---@return ArkActiveScene[]
 function ark.scenes.list() end
 
 ---Register a mod-owned custom scene type
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
 ---@param local_name string
----@param spec table
+---@param spec ArkSceneTypeSpec
 ---@return string?
 ---@return string?
 function ark.scenes.register_type(local_name, spec) end
@@ -4831,7 +5051,7 @@ function ark.scenes.unregister_type(type_id) end
 
 ---List all registered custom scene types
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@return table[]
+---@return ArkSceneTypeInfo[]
 function ark.scenes.list_types() end
 
 ---Instantiate and present a custom scene
@@ -4846,7 +5066,7 @@ function ark.scenes.open(type_id, params, mode) end
 
 ---Dismiss an active custom scene
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param scene_or_root? table | integer
+---@param scene_or_root? ArkActiveScene | integer
 ---@return boolean
 function ark.scenes.close(scene_or_root) end
 
@@ -4860,6 +5080,64 @@ function ark.scenes.return_to_start(purge_caches) end
 ---[stability=stable, tier=standard, thread=main_gl, since=2.1]
 ---@return boolean
 function ark.scenes.purge_caches() end
+
+---[stability=experimental, tier=standard, thread=main_gl, since=3.2.1]
+---@return ArkSceneState?
+function ark.scenes.snapshot() end
+
+---[stability=experimental, tier=standard, thread=main_gl, since=3.2.1]
+---@return boolean
+function ark.scenes.is_ready() end
+
+---[stability=experimental, tier=standard, thread=main_gl, since=3.2.1]
+---@return boolean
+function ark.scenes.is_interactive() end
+
+---[stability=experimental, tier=standard, thread=main_gl, since=3.2.1]
+---@param root? integer
+---@return integer
+function ark.scenes.generation(root) end
+
+---[stability=experimental, tier=standard, thread=main_gl, since=3.2.1]
+---@param cb ArkSceneStateListener
+---@return integer
+function ark.scenes.on_ready(cb) end
+
+---[stability=experimental, tier=standard, thread=main_gl, since=3.2.1]
+---@param cb ArkSceneStateListener
+---@return integer
+function ark.scenes.on_transition_begin(cb) end
+
+---[stability=experimental, tier=standard, thread=main_gl, since=3.2.1]
+---@param cb ArkSceneStateListener
+---@return integer
+function ark.scenes.on_transition_end(cb) end
+
+---[stability=experimental, tier=standard, thread=main_gl, since=3.2.1]
+---@param cb ArkSceneStateListener
+---@return integer
+function ark.scenes.on_interactivity_changed(cb) end
+
+---[stability=experimental, tier=standard, thread=main_gl, since=3.2.1]
+---@param cb ArkSceneStateListener
+---@return integer
+function ark.scenes.on_mount_lost(cb) end
+
+---[stability=experimental, tier=standard, thread=main_gl, since=3.2.1]
+---@param token integer
+---@return boolean
+function ark.scenes.unsubscribe(token) end
+
+---[stability=experimental, tier=standard, thread=main_gl, since=3.2.1, cap=ARK_CAP_HUD_OVERLAY]
+---@param slot 'home'|'song_select'|'pause'|'hud'|'results'
+---@return ArkBorrowedMount?
+---@return string?
+function ark.scenes.resolve_mount(slot) end
+
+---[stability=experimental, tier=standard, thread=main_gl, since=3.2.1, cap=ARK_CAP_HUD_OVERLAY]
+---@param token integer
+---@return boolean
+function ark.scenes.release_mount(token) end
 
 ---Unified per-mod declarative & imperative configuration API (replaces legacy dual settings/mod_settings) (since 0.1)
 ---@class ark.settings
@@ -5205,6 +5483,11 @@ function ark.song_select.clear_display_override(song_id) end
 ---@param callback ArkSelectionCallback
 ---@return integer
 function ark.song_select.on_selection_changed(callback) end
+
+---[stability=experimental, tier=standard, thread=main_gl, since=3.2.1]
+---@param token integer
+---@return boolean
+function ark.song_select.off_selection_changed(token) end
 
 ---Per-mod sandboxed persistent key-value storage (since 0.1)
 ---@class ark.storage

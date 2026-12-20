@@ -293,6 +293,7 @@ private:
     void on_chart_ready(const ArkGameplayChartReadyEvent& ev);
     void on_touch_sample(const ArkGameplayTouchSampleEvent& ev);
     void on_note_judged(const ArkGameplayNoteJudgedEvent& ev);
+    bool poll_playback_entry();
     void on_gameplay_frame(const ArkGameplaySnapshot& snap);
     void on_gameplay_exit(const ArkGameplayExitEvent& ev);
 
@@ -353,6 +354,7 @@ private:
     bool playback_applied_driver_ = false;
     bool playback_applied_gauge_override_ = false;
     bool playback_applied_modes_ = false;
+    uint64_t playback_request_ = 0;
     int32_t pending_playback_seek_ms_ = 0;
     FreeCameraPose free_camera_pose_{};
     std::string playback_owner_mod_;

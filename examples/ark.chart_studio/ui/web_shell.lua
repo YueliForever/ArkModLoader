@@ -9,6 +9,7 @@
 
 local utils = require("core.utils")
 local state = require("core.state")
+local launch = require("bridge.launch")
 local theme = require("core.theme")
 local store = require("catalog.store")
 local query = require("catalog.query")
@@ -683,37 +684,31 @@ local function launch_song_from_web(song_id, diff)
     audio_preview.stop()
     audio_preview.release_control()
 
-    if web.host_mode == "custom_scene"
-        and state.runtime.studio_origin_scene == "SongSelectScene"
+    if not is_chart_locally_playable(song, diff) then
+        return nil, "该官方曲目尚未下载至本地，请先切回原生选曲下载曲包"
+    end
+    if state.runtime.pending_launch then return nil, "正在等待返回原场景" end
+    local target, err = launch.capture(song.id, diff)
+    if not target then return nil, err end
+    local origin = state.runtime.studio_origin_scene
+    if web.host_mode == "custom_scene" and (origin == "SongSelectScene" or origin == "MainMenuScene")
         and web.close_custom_scene_cb then
-        state.runtime.pending_launch = { song_id = song.id, diff = diff }
+        target.origin = origin
+        state.runtime.pending_launch = target
         state.runtime.native_passthrough = false
         web.close_custom_scene_cb(false)
         return { ok = true, mode = "deferred" }
     end
 
-    if not is_chart_locally_playable(song, diff) then
-        return nil, "该官方曲目尚未下载至本地，请先切回原生选曲下载曲包"
-    end
-
-    if ark and ark.play and ark.play.launch then
-        state.runtime.launching_gameplay = true
-        state.runtime.return_to_studio_scene = true
-        state.runtime.open_initial_view = "songs"
-        state.runtime.auto_preview_on_open = true
-        local ok, res, err = pcall(ark.play.launch, song.id, diff)
-        if ok and res ~= false then
-            -- Keep Chart Studio covering MainMenuScene while vanilla Arcaea's ~0.5s shutter closes
-            -- underneath; M.on_frame() / MainMenuScene::onExit() will cleanly dismiss the WebView
-            -- once vanilla's shutter covers the screen so MainMenuScene NEVER flashes through!
-            return { ok = true, mode = "direct" }
-        end
-        state.runtime.launching_gameplay = false
-        state.runtime.return_to_studio_scene = false
-        state.runtime.auto_preview_on_open = false
-        return nil, "启动游玩失败: " .. tostring(err or res)
-    end
-    return nil, "当前运行时缺少 ark.play.launch"
+    local ok, reason, id = launch.submit(target)
+    if not ok then return nil, "启动游玩失败 " .. tostring(reason) end
+    state.runtime.launching_gameplay = true
+    state.runtime.return_to_studio_scene = true
+    state.runtime.open_initial_view = "songs"
+    state.runtime.auto_preview_on_open = true
+    -- Complete this RPC before dropping WebView focus on the next frame.
+    state.runtime.release_launch_focus = id ~= nil
+    return { ok = true, mode = "direct", request_id = id }
 end
 
 local function launch_replay_from_web(song_id, diff, replay_id)
@@ -745,13 +740,14 @@ local function launch_replay_from_web(song_id, diff, replay_id)
         state.runtime.return_to_studio_scene = true
         state.runtime.open_initial_view = "songs"
         state.runtime.auto_preview_on_open = true
-        local ok, err = pcall(ark.replay.start_playback, replay_id)
-        if not ok then
+        local ok, started, err = pcall(ark.replay.start_playback, replay_id)
+        if not ok or not started then
             state.runtime.launching_gameplay = false
             state.runtime.return_to_studio_scene = false
             state.runtime.auto_preview_on_open = false
-            return nil, "播放回放失败: " .. tostring(err)
+            return nil, "播放回放失败 " .. tostring(err or started)
         end
+        state.runtime.release_launch_focus = ark.play and ark.play.request_launch ~= nil
         return { ok = true }
     end
     return nil, "该曲目当前难度暂无本地回放记录"

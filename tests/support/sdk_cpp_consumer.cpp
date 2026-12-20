@@ -271,3 +271,53 @@ extern "C" bool ark_test_cpp_sdk_absent_live_catalog(const ArkHostAPI* host, con
            !client.on_catalog_revision_changed("test.mod", [](const ArkCatalogRevisionEvent*, void*) {}, nullptr) &&
            !client.pin_song_snapshot("test.mod", "absent", 2);
 }
+
+static_assert(!std::is_copy_constructible_v<ark::sdk::ScopedSceneSub>);
+static_assert(!std::is_copy_constructible_v<ark::sdk::ScopedSceneMount>);
+static_assert(!std::is_copy_constructible_v<ark::sdk::ScopedSelectionSub>);
+static_assert(!std::is_copy_constructible_v<ark::sdk::ScopedLaunchRequest>);
+
+extern "C" int ark_test_cpp_scene_selection(const ArkHostAPI* host, const ArkModContext* ctx, bool present,
+                                             uint64_t* submit) {
+    ark::sdk::HostClient client;
+    if (!client.bind(ctx, host)) return 1;
+    if (!present) return client.scene() || client.song_select() ? 2 : 0;
+    if (!client.scene() || !client.song_select()) return 3;
+    auto ready = client.on_scene_ready([](const ArkSceneSnapshot*, void*) {});
+    auto changed = client.on_selection_changed([](const ArkSongSelection*, void*) {});
+    if (!ready || !changed) return 4;
+    const auto a = ready.id(), b = changed.id();
+    auto moved = std::move(ready);
+    if (ready || moved.id() != a) return 5;
+    moved.reset();
+    changed.reset();
+    if (client.scene()->unsubscribe(ctx, a) == ARK_SCENE_OK ||
+        client.song_select()->unsubscribe_selection_changed(ctx, b) == ARK_SONG_SELECT_OK) return 6;
+    ArkSceneMount mount{};
+    if (client.resolve_mount("pause", mount)) return 7;
+    ArkSongLaunchSpec spec{};
+    spec.struct_size = sizeof(spec);
+    spec.song_id = "fairytale";
+    spec.difficulty = 2;
+    auto req = client.request_launch(spec);
+    if (!req || client.last_launch_id() != req.id()) return 8;
+    const auto id = req.id();
+    if (submit) {
+        *submit = req.release();
+        return client.match_launch(id, 0) == ark::sdk::LaunchMatch::Waiting ? 0 : 9;
+    }
+    req.reset();
+    ArkSongLaunchStatus result{};
+    result.struct_size = sizeof(result);
+    if (client.song_select()->get_launch_status(ctx, id, &result) || result.phase != ARK_SONG_SELECT_CANCELLED) return 10;
+    return 0;
+}
+
+extern "C" bool ark_test_cpp_scene_receipt(const ArkHostAPI* host, const ArkModContext* ctx, uint64_t id,
+                                            uint64_t root) {
+    ark::sdk::HostClient client;
+    if (!client.bind(ctx, host) || !client.song_select()) return false;
+    return client.match_launch(id, root) == ark::sdk::LaunchMatch::Confirmed &&
+           client.match_launch(id, root + 1) == ark::sdk::LaunchMatch::Rejected &&
+           client.song_select()->cancel_launch(ctx, id) == ARK_SONG_SELECT_TOO_LATE;
+}

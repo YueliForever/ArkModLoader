@@ -1,5 +1,6 @@
 #include "ui_service/scene_lifecycle_service.hpp"
 
+#include "ark/core/owned_callback.hpp"
 #include "ark/core/callback_route.hpp"
 #include <algorithm>
 #include <atomic>
@@ -52,6 +53,7 @@ struct SceneLifecycleState {
         ArkNodeHandle root;
         uint64_t generation;
         bool pause;
+        std::string name;
     };
     struct Presentation {
         SceneSnapshot view;
@@ -61,7 +63,35 @@ struct SceneLifecycleState {
         bool ready_sent = false;
         std::vector<Layer> layers;
 
-        void changed() {
+        struct Observer {
+            SceneSignal signal;
+            SceneObserver callback;
+            core::OwnerToken owner = core::current_owner();
+        };
+        struct Borrow {
+            SceneMount mount;
+            core::OwnerToken owner = core::current_owner();
+        };
+        struct Edge {
+            SceneSignal signal;
+            SceneSnapshot value;
+            uint64_t limit;
+            core::OwnerToken recipient{};
+        };
+        std::unordered_map<uint64_t, Observer> observers;
+        std::unordered_map<uint64_t, Borrow> borrows;
+        std::vector<Edge> edges;
+        uint64_t next_token = 1;
+        bool dispatching = false;
+
+        void signal(SceneSignal kind, const SceneSnapshot& snapshot) {
+            if (!observers.empty()) edges.push_back({kind, snapshot, next_token});
+        }
+
+        bool changed(bool defer_interactivity = false) {
+            const bool was_interactive = view.interactive;
+            view.top_name = layers.empty() ? view.name : layers.back().name;
+            view.top_generation = layers.empty() ? view.scene_generation : layers.back().generation;
             view.top = layers.empty() ? view.main : layers.back().root;
             view.paused = std::any_of(layers.begin(), layers.end(), [](const auto& layer) { return layer.pause; });
             view.blocked = focus.window < 0 ? FocusBlock::Unknown :
@@ -70,9 +100,25 @@ struct SceneLifecycleState {
                            web_views ? FocusBlock::WebView :
                            focus.modal ? FocusBlock::Modal :
                            !layers.empty() ? FocusBlock::Layer :
-                           view.phase != ScenePhase::Ready ? FocusBlock::NotReady : FocusBlock::None;
+                           !view.ready() || view.transition.state != TransitionState::Completed
+                               ? FocusBlock::NotReady : FocusBlock::None;
             view.interactive = view.blocked == FocusBlock::None;
             ++view.sequence;
+            const bool interactivity_changed = was_interactive != view.interactive;
+            if (interactivity_changed && !defer_interactivity) signal(SceneSignal::Interactivity, view);
+            if (!borrows.empty()) {
+                std::vector<core::OwnerToken> affected;
+                std::erase_if(borrows, [&](const auto& entry) {
+                    const auto& m = entry.second.mount;
+                    if (view.ready() && ((m.root == view.main && m.generation == view.scene_generation) ||
+                        (m.root == view.top && m.generation == view.top_generation))) return false;
+                    const auto& owner = entry.second.owner;
+                    if (std::find(affected.begin(), affected.end(), owner) == affected.end()) affected.push_back(owner);
+                    return true;
+                });
+                for (auto& owner : affected) edges.push_back({SceneSignal::MountLost, view, next_token, owner});
+            }
+            return interactivity_changed;
         }
     };
     Presentation presentation;
@@ -389,6 +435,122 @@ SceneSnapshot SceneLifecycleService::scene_snapshot() const {
     return state_->presentation.view;
 }
 
+uint64_t SceneLifecycleService::generation_of(ArkNodeHandle root) const {
+    std::lock_guard lock(state_->mutex);
+    const auto& p = state_->presentation;
+    if (!root || root == p.view.main) return p.view.main ? p.view.scene_generation : 0;
+    for (const auto& layer : p.layers) if (layer.root == root) return layer.generation;
+    auto* entry = state_->find_root(root);
+    return entry && entry->entered ? entry->generation : 0;
+}
+
+bool SceneLifecycleService::track_observer() {
+    const auto& owner = core::current_owner();
+    return !owner || ownership_.track(owner->mod_id, [this](std::string_view) { retire_observers(); }, 900);
+}
+
+void SceneLifecycleService::retire_observers() {
+    std::vector<SceneObserver> retired;
+    std::lock_guard lock(state_->mutex);
+    auto& p = state_->presentation;
+    std::erase_if(p.borrows, [](const auto& row) { return row.second.owner == core::current_owner(); });
+    for (auto& [_, sub] : p.observers) {
+        if (sub.owner == core::current_owner()) retired.push_back(std::move(sub.callback));
+    }
+    std::erase_if(p.observers, [](const auto& row) { return !row.second.callback; });
+}
+
+uint64_t SceneLifecycleService::subscribe_scene(SceneSignal signal, SceneObserver cb) {
+    if (!cb || !track_observer()) return 0;
+    std::lock_guard lock(state_->mutex);
+    auto& p = state_->presentation;
+    if (p.observers.size() >= 512) return 0;
+    const auto token = p.next_token++;
+    p.observers.emplace(token, SceneLifecycleState::Presentation::Observer{signal, core::owned_callback(std::move(cb))});
+    return token;
+}
+
+bool SceneLifecycleService::unsubscribe_scene(uint64_t token) {
+    SceneObserver retired;
+    std::lock_guard lock(state_->mutex);
+    auto& subs = state_->presentation.observers;
+    auto it = subs.find(token);
+    if (it == subs.end() || !core::same_owner(it->second.owner)) return false;
+    retired.swap(it->second.callback);
+    subs.erase(it);
+    return true;
+}
+
+// Keep every logical transition, even when several roots are replaced before
+// the next draw. Only copied values leave the lock. Reentry queues a new batch.
+void SceneLifecycleService::flush_observers() {
+    auto& p = state_->presentation;
+    std::vector<SceneLifecycleState::Presentation::Edge> edges;
+    {
+        std::lock_guard lock(state_->mutex);
+        if (p.dispatching || p.edges.empty()) return;
+        p.dispatching = true;
+        edges.swap(p.edges);
+    }
+    for (const auto& edge : edges) {
+        std::vector<uint64_t> ids;
+        {
+            std::lock_guard lock(state_->mutex);
+            for (const auto& [id, sub] : p.observers) {
+                if (id < edge.limit && sub.signal == edge.signal &&
+                    (edge.signal != SceneSignal::MountLost || edge.recipient == sub.owner)) ids.push_back(id);
+            }
+        }
+        std::sort(ids.begin(), ids.end());
+        for (auto id : ids) {
+            SceneObserver cb;
+            {
+                std::lock_guard lock(state_->mutex);
+                if (edge.signal == SceneSignal::Ready &&
+                    (!p.view.ready() || p.view.scene_generation != edge.value.scene_generation)) break;
+                if (auto it = p.observers.find(id); it != p.observers.end()) cb = it->second.callback;
+            }
+            if (cb) {
+                try { cb(edge.value); }
+                catch (...) { /* A throwing observer cannot strand the dispatch queue. */ }
+            }
+        }
+    }
+    std::lock_guard lock(state_->mutex);
+    p.dispatching = false;
+}
+
+SceneMount SceneLifecycleService::resolve_mount(std::string_view slot) {
+    const auto& owner = core::current_owner();
+    if ((owner && !owner->permits(ARK_CAP_HUD_OVERLAY)) || !track_observer()) return {};
+    auto view = scene_snapshot();
+    if (!view.ready()) return {};
+    const auto& name = view.name;
+    const bool pause = slot == "pause" && view.top_name == "PauseLayer";
+    if (!pause && !(slot == "home" && (name == "MainMenuScene" || name == "StartScene")) &&
+        !(slot == "song_select" && name == "SongSelectScene") &&
+        !(slot == "hud" && name == "GameScene") &&
+        !(slot == "results" && (name == "NormalGameResultScene" || name == "CourseGameResultScene" ||
+                               name == "WorldGameResultScene" || name == "ParallelGameResultScene"))) return {};
+    const auto root = pause ? view.top : view.main;
+    if (!bridge_.is_valid(root)) return {};
+    std::lock_guard lock(state_->mutex);
+    auto& p = state_->presentation;
+    if (view.sequence != p.view.sequence || p.borrows.size() >= 256) return {};
+    SceneMount mount{p.next_token++, root, pause ? view.top_generation : view.scene_generation};
+    p.borrows.emplace(mount.token, SceneLifecycleState::Presentation::Borrow{mount});
+    return mount;
+}
+
+bool SceneLifecycleService::release_mount(uint64_t token) {
+    std::lock_guard lock(state_->mutex);
+    auto& borrows = state_->presentation.borrows;
+    auto it = borrows.find(token);
+    if (it == borrows.end() || !core::same_owner(it->second.owner)) return false;
+    borrows.erase(it);
+    return true;
+}
+
 uint64_t SceneLifecycleService::init_root(ArkNodeHandle root) {
     std::lock_guard lock(state_->mutex);
     auto& p = state_->presentation;
@@ -421,14 +583,18 @@ uint64_t SceneLifecycleService::enter_root(std::string_view name, ArkNodeHandle 
         name == Names::kFinaleSongIntroLayer || name == "KonzetsuChallengeHubLayer" ||
         name == "KonzetsuSongIntroLayer" || name == "KonzetsuChallengeDialog") {
         for (const auto& layer : p.layers) if (layer.root == root) return layer.generation;
-        p.layers.push_back({root, id, name == bindings::CoreTargetNames::kPauseLayer});
+        p.layers.push_back({root, id, name == bindings::CoreTargetNames::kPauseLayer, std::string(name)});
         p.changed();
         return id;
     }
     if (root == v.main) return v.scene_generation;
     p.layers.clear();
+    if (v.transition.state == TransitionState::Pending) {
+        v.transition.state = TransitionState::Superseded;
+        p.signal(SceneSignal::End, v);
+    }
     v.previous = v.transition;
-    if (v.previous.state == TransitionState::Pending) v.previous.state = TransitionState::Superseded;
+    v.name = name;
     const auto from = v.main ? v.main : v.previous.to;
     v.scene_generation = id;
     v.transition = {v.scene_generation, from, root, TransitionState::Pending};
@@ -437,6 +603,7 @@ uint64_t SceneLifecycleService::enter_root(std::string_view name, ArkNodeHandle 
     v.visible = v.mounted = p.ready_sent = false;
     v.phase = ScenePhase::Entered;
     p.changed();
+    p.signal(SceneSignal::Begin, v);
     return v.scene_generation;
 }
 
@@ -456,7 +623,11 @@ uint64_t SceneLifecycleService::leave_root(ArkNodeHandle root) {
     auto* active = state_->find_root(root);
     const auto known = active ? std::exchange(active->generation, 0) : 0;
     if (v.main == root) {
-        if (v.transition.state == TransitionState::Pending) v.transition.state = TransitionState::Cancelled;
+        if (v.transition.state == TransitionState::Pending) {
+            v.transition.state = TransitionState::Cancelled;
+            p.signal(SceneSignal::End, v);
+        }
+        v.name.clear();
         v.main = 0;
         v.phase = ScenePhase::Exited;
         v.visible = v.mounted = false;
@@ -502,9 +673,14 @@ bool SceneLifecycleService::observe_running(ArkNodeHandle root, bool visible, bo
     v.visible = shown;
     v.mounted = mounted;
     v.phase = phase;
-    if (shown) v.transition.state = TransitionState::Completed;
-    p.changed();
-    return mounted && !std::exchange(p.ready_sent, true);
+    const bool completed = shown && v.transition.state == TransitionState::Pending;
+    if (completed) v.transition.state = TransitionState::Completed;
+    const bool interactivity_changed = p.changed(true);
+    if (completed) p.signal(SceneSignal::End, v);
+    const bool newly_ready = mounted && !std::exchange(p.ready_sent, true);
+    if (newly_ready) p.signal(SceneSignal::Ready, v);
+    if (interactivity_changed) p.signal(SceneSignal::Interactivity, v);
+    return newly_ready;
 }
 
 bool SceneLifecycleService::sample_running() {
@@ -705,10 +881,11 @@ void SceneLifecycleService::uninstall() {
     auto& st = *state_;
     st.bridge.store(nullptr, std::memory_order_release);
     st.tweens.store(nullptr, std::memory_order_release);
+    SceneLifecycleState::Presentation retired;
     std::lock_guard lock(st.mutex);
     st.vptr_map.clear();
     st.active_roots.clear();
-    st.presentation = {};
+    std::swap(retired, st.presentation);
     st.custom_scenes.clear();
     st.director_get_instance = nullptr;
     st.pre_init_subs.clear();

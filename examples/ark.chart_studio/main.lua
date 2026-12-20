@@ -11,6 +11,7 @@
 
 local utils = require("core.utils")
 local state = require("core.state")
+local launch = require("bridge.launch")
 local store = require("catalog.store")
 local query = require("catalog.query")
 local pipeline = require("importer.pipeline")
@@ -178,6 +179,8 @@ local function sync_dynamic_settings()
 
     if prev_mode ~= state.settings.entry_mode then
         if state.settings.entry_mode == state.ENTRY_MODE.DISABLED then
+            launch.cancel()
+            state.runtime.pending_launch = nil
             state.runtime.pending_open_studio_at = 0
             if state.runtime.studio_open then
                 if state.runtime.studio_host_mode == "custom_scene" then
@@ -320,6 +323,20 @@ if events and events.on_scene_enter then
         bootstrap_once()
         state.runtime.current_scene = tostring(scene_name or "")
         state.runtime.current_scene_root = root or 0
+        local target = state.runtime.pending_launch
+        if target and (scene_name == "MainMenuScene" or scene_name == "SongSelectScene" or scene_name == "GameScene") then
+            state.runtime.pending_launch = nil
+            if target.origin == scene_name then
+                state.runtime.pending_open_studio_at = 0
+                local ok, err = launch.submit(target)
+                if ok then
+                    state.runtime.return_to_studio_scene = true
+                    state.runtime.launching_gameplay = true
+                    return
+                end
+                state.notify("启动游玩失败 " .. tostring(err), 3.0)
+            end
+        end
 
         if scene_name == "MainMenuScene" then
             state.runtime.launching_gameplay = false
@@ -329,7 +346,6 @@ if events and events.on_scene_enter then
             state.runtime.pending_second_back_at = 0
             state.runtime.native_passthrough = false
             state.runtime.pending_open_studio_at = 0
-            state.runtime.pending_launch = nil
             reopen_retry_count = 0
             if not web_shell.is_open() then
                 state.runtime.studio_open = false
@@ -377,25 +393,6 @@ if events and events.on_scene_enter then
                     shell.unmount(false)
                 end
                 shell.mount_passthrough_pill(root)
-                return
-            end
-
-            -- 1. Deferred song launch popped from standalone Studio scene
-            local pl = state.runtime.pending_launch
-            if type(pl) == "table" and pl.song_id then
-                state.runtime.pending_launch = nil
-                state.runtime.pending_open_studio_at = 0
-                local target_song = pl.song_id
-                local target_diff = pl.diff
-                if ark and ark.song_select and ark.song_select.select_song then
-                    pcall(ark.song_select.select_song, target_song, target_diff, false)
-                end
-                if ark and ark.play and ark.play.launch then
-                    local ok, res, err = pcall(ark.play.launch, target_song, target_diff)
-                    if not ok or res == false then
-                        state.notify("启动游玩失败: " .. tostring(err or res), 3.0)
-                    end
-                end
                 return
             end
 
@@ -499,6 +496,22 @@ if events and events.on_frame then
     events.on_frame(function(dt)
         -- Advance monotonic ms clock every frame (sandbox strips os.clock!)
         utils.tick_clock(dt)
+        if state.runtime.release_launch_focus then
+            state.runtime.release_launch_focus = false
+            if web_shell.is_open() then shell.unmount(false) end
+        end
+        local receipt = launch.poll()
+        if receipt and receipt.phase ~= "succeeded" then
+            state.runtime.launching_gameplay = false
+            state.runtime.return_to_studio_scene = false
+            state.runtime.auto_preview_on_open = false
+            if receipt.phase ~= "cancelled" then
+                state.notify("开局未确认 " .. tostring(receipt.diagnostic or receipt.phase), 3.0)
+                if receipt.phase == "failed" and receipt.source_generation == ark.scenes.generation() then
+                    state.runtime.pending_open_studio_at = utils.now_ms() + 100
+                end
+            end
+        end
         store.pump_startup_restore()
         if state.runtime.current_scene == "" then
             sync_active_scene_if_needed()

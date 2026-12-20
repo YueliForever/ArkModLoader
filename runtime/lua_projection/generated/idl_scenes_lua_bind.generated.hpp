@@ -3,16 +3,28 @@
 
 static void idl_register_scenes(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_scenes_functions[] = {
-        {"of", lua_scenes_of, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(root_handle: integer) -> table?", "0.2", "Inspect an active scene handle (returns lightweight scene metadata or custom scene proxy)", false, LuaApiStability::Stable},
+        {"of", lua_scenes_of, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(root_handle: integer) -> ArkActiveScene?", "0.2", "Inspect an active scene handle (returns lightweight scene metadata or custom scene proxy)", false, LuaApiStability::Stable},
         {"current", lua_scenes_current, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkActiveScene?", "0.2", "Inspect the currently active top scene (returns scene info table or custom scene proxy)", false, LuaApiStability::Stable},
-        {"list", lua_scenes_list, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> table[]", "0.2", "List active primary and custom scenes", false, LuaApiStability::Stable},
-        {"register_type", lua_scenes_register_type, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(local_name: string, spec: table) -> string?, string?", "0.2", "Register a mod-owned custom scene type", false, LuaApiStability::Stable},
+        {"list", lua_scenes_list, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkActiveScene[]", "0.2", "List active primary and custom scenes", false, LuaApiStability::Stable},
+        {"register_type", lua_scenes_register_type, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(local_name: string, spec: ArkSceneTypeSpec) -> string?, string?", "0.2", "Register a mod-owned custom scene type", false, LuaApiStability::Stable},
         {"unregister_type", lua_scenes_unregister_type, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(type_id: string) -> boolean", "0.2", "Unregister a mod-owned custom scene type", false, LuaApiStability::Stable},
-        {"list_types", lua_scenes_list_types, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> table[]", "0.2", "List all registered custom scene types", false, LuaApiStability::Stable},
+        {"list_types", lua_scenes_list_types, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkSceneTypeInfo[]", "0.2", "List all registered custom scene types", false, LuaApiStability::Stable},
         {"open", lua_scenes_open, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(type_id: string, params?: any, mode?: 'push' | 'replace') -> table?, string?", "0.2", "Instantiate and present a custom scene", false, LuaApiStability::Stable},
-        {"close", lua_scenes_close, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(scene_or_root?: table | integer) -> boolean", "0.2", "Dismiss an active custom scene", false, LuaApiStability::Stable},
+        {"close", lua_scenes_close, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(scene_or_root?: ArkActiveScene | integer) -> boolean", "0.2", "Dismiss an active custom scene", false, LuaApiStability::Stable},
         {"return_to_start", lua_scenes_return_to_start, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(purge_caches?: boolean) -> boolean", "2.1", "Safely transition to StartScene via verified Director::replaceScene", false, LuaApiStability::Stable},
         {"purge_caches", lua_scenes_purge_caches, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean", "2.1", "Purge FileUtils VFS path cache and unused Cocos2d-x GPU textures", false, LuaApiStability::Stable},
+        {"snapshot", lua_scenes_snapshot, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkSceneState?", "3.2.1", nullptr, false, LuaApiStability::Experimental},
+        {"is_ready", lua_scenes_is_ready, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean", "3.2.1", nullptr, false, LuaApiStability::Experimental},
+        {"is_interactive", lua_scenes_is_interactive, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean", "3.2.1", nullptr, false, LuaApiStability::Experimental},
+        {"generation", lua_scenes_generation, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(root?: integer) -> integer", "3.2.1", nullptr, false, LuaApiStability::Experimental},
+        {"on_ready", lua_scenes_on_ready, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(cb: ArkSceneStateListener) -> integer", "3.2.1", nullptr, false, LuaApiStability::Experimental},
+        {"on_transition_begin", lua_scenes_on_transition_begin, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(cb: ArkSceneStateListener) -> integer", "3.2.1", nullptr, false, LuaApiStability::Experimental},
+        {"on_transition_end", lua_scenes_on_transition_end, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(cb: ArkSceneStateListener) -> integer", "3.2.1", nullptr, false, LuaApiStability::Experimental},
+        {"on_interactivity_changed", lua_scenes_on_interactivity_changed, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(cb: ArkSceneStateListener) -> integer", "3.2.1", nullptr, false, LuaApiStability::Experimental},
+        {"on_mount_lost", lua_scenes_on_mount_lost, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(cb: ArkSceneStateListener) -> integer", "3.2.1", nullptr, false, LuaApiStability::Experimental},
+        {"unsubscribe", lua_scenes_unsubscribe, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(token: integer) -> boolean", "3.2.1", nullptr, false, LuaApiStability::Experimental},
+        {"resolve_mount", lua_scenes_resolve_mount, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(slot: 'home'|'song_select'|'pause'|'hud'|'results') -> ArkBorrowedMount?, string?", "3.2.1", nullptr, false, LuaApiStability::Experimental},
+        {"release_mount", lua_scenes_release_mount, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(token: integer) -> boolean", "3.2.1", nullptr, false, LuaApiStability::Experimental},
     };
     reg.register_namespace({"scenes", k_scenes_functions, std::size(k_scenes_functions), "0.2", "Active scene stack inspection, custom scene types, and scene/cache lifecycle controls", LuaApiStability::Stable});
 }

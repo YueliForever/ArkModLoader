@@ -67,7 +67,7 @@ lua:
       doc: "Main-thread completion for a live owner. Discard stale requests when changing songs."
     - name: ArkSongSelection
       encoder: push_song_selection_table
-      doc: "Copied model, not launch evidence. No service yields active=false, empty IDs and difficulty=2. No revision or sequence is exported here."
+      doc: "Copied model, not launch evidence. No service yields active=false, empty IDs and difficulty=2. Sequence and revisions are independent."
       notes:
         song_id: Logical ID, never a visible row index.
         difficulty: Rating class 0..4. Check active and song_id before interpreting it.
@@ -108,7 +108,7 @@ lua:
         - [name, string]
     - name: ArkSelectionCallback
       alias: "fun(selection: ArkSongSelection)"
-      doc: "Main/GL model notification. Owned by the registering instance. No public per-token unsubscribe for this entry."
+      doc: "Main/GL model notification. Owned by the registering instance. Use off_selection_changed when available."
     - name: ArkLaunchOptions
       fields:
         - ["game_mode?", integer]
@@ -123,6 +123,26 @@ lua:
         - ["difficulty_text?", string]
         - ["jacket?", string]
       doc: "Mode defaults to 0. Gameplay overrides also require offline eligibility and timeline_control."
+    - name: ArkLaunchSpec
+      fields:
+        - ["game_mode?", integer]
+        - ["partner_id?", integer]
+        - ["side?", integer]
+        - ["scroll_speed?", number]
+        - ["aff_override?", string]
+        - ["track_texture?", string]
+        - ["background?", string]
+        - ["title?", string]
+        - ["artist?", string]
+        - ["difficulty_text?", string]
+        - ["jacket?", string]
+        - ["provider?", string]
+        - ["asset_revision?", string]
+        - ["expected_scene_generation?", integer]
+        - ["expected_catalog_revision?", integer]
+        - ["idempotency_key?", string]
+        - ["timeout_ms?", integer]
+      doc: "Normal mode. Zero or omitted timeout uses 15000 ms. Reuse a key only with identical input."
     - name: ArkLaunchRequest
       encoder: encode_play_launch_request
     - name: ArkLastLaunch
@@ -137,6 +157,131 @@ lua:
         - [root, ArkNode]
         - [song_id, string]
         - [difficulty, integer]
+    - name: ArkCompletedRun
+      encoder: encode_completed_run
+    - name: ArkHistoryBest
+      encoder: encode_history_best
+    - name: ArkOfflineProfile
+      result: ark.profile.get
+    - name: ArkSceneStateListener
+      alias: "fun(snapshot: ArkSceneState)"
+    - name: ArkReceiptPhase
+      alias: "'preparing'|'committed'|'awaiting_confirmation'|'succeeded'|'failed'|'cancelled'|'timed_out'|'unconfirmed'"
+    - name: ArkTransitionState
+      alias: "'none'|'pending'|'completed'|'cancelled'|'superseded'"
+    - name: ArkSceneState
+      fields:
+        - ["name", "string"]
+        - ["top_name", "string"]
+        - ["generation", "integer"]
+        - ["top_generation", "integer"]
+        - ["sequence", "integer"]
+        - ["main_root", "integer"]
+        - ["top_root", "integer"]
+        - ["phase", "string"]
+        - ["ready", "boolean"]
+        - ["interactive", "boolean"]
+        - ["paused", "boolean"]
+        - ["blocked", "string"]
+        - ["transition_id", "integer"]
+        - ["transition_state", "ArkTransitionState"]
+        - ["from_root", "integer"]
+        - ["to_root", "integer"]
+    - name: ArkBorrowedMount
+      fields:
+        - ["token", "integer"]
+        - ["root", "ArkNode"]
+        - ["generation", "integer"]
+    - name: ArkSceneTypeInfo
+      fields:
+        - ["id", "string"]
+        - ["owner_mod_id", "string"]
+        - ["description", "string"]
+        - ["objects", "string[]"]
+    - name: ArkSceneTypeSpec
+      fields:
+        - ["description?", "string"]
+        - ["objects?", "table<string, table<string, unknown>>"]
+        - ["on_create?", "fun(scene: ArkActiveScene, params: unknown)"]
+        - ["on_enter?", "fun(scene: ArkActiveScene, params: unknown)"]
+        - ["on_update?", "fun(scene: ArkActiveScene, dt: number)"]
+        - ["on_exit?", "fun(scene: ArkActiveScene)"]
+    - name: ArkHistoryInput
+      fields:
+        - ["song_id", "string"]
+        - ["pack_id?", "string"]
+        - ["difficulty?", "integer"]
+        - ["game_mode?", "integer"]
+        - ["partner_id?", "integer"]
+        - ["score?", "integer"]
+        - ["max_pure?", "integer"]
+        - ["pure?", "integer"]
+        - ["far?", "integer"]
+        - ["lost?", "integer"]
+        - ["max_combo?", "integer"]
+        - ["hp?", "number"]
+        - ["clear_lamp?", "string"]
+        - ["is_custom_song?", "boolean"]
+    - name: ArkNativeBest
+      fields:
+        - ["song_id", "string"]
+        - ["difficulty", "integer"]
+        - ["best_score", "integer"]
+        - ["score", "integer"]
+        - ["clear_type", "integer"]
+        - ["best_lamp", "string"]
+        - ["best_grade", "string"]
+        - ["max_pure", "integer"]
+        - ["pure", "integer"]
+        - ["far", "integer"]
+        - ["lost", "integer"]
+        - ["updated_epoch", "integer"]
+    - name: ArkMigrationOptions
+      fields:
+        - ["dry_run?", "boolean"]
+        - ["purge_st3?", "boolean"]
+        - ["backup?", "boolean"]
+        - ["song_ids?", "string[]"]
+    - name: ArkMigrationResult
+      fields:
+        - ["ok", "boolean"]
+        - ["dry_run?", "boolean"]
+        - ["purged?", "boolean"]
+        - ["backup_path?", "string"]
+        - ["error?", "string"]
+        - ["song_ids?", "string[]"]
+        - ["matched_records?", "integer"]
+        - ["matched_songs?", "integer"]
+        - ["merged_records?", "integer"]
+    - name: ArkLaunchReceipt
+      fields:
+        - ["request_id", "integer"]
+        - ["phase", "ArkReceiptPhase"]
+        - ["run_id", "integer"]
+        - ["scene_generation", "integer"]
+        - ["game_generation", "integer"]
+        - ["source_generation", "integer"]
+        - ["catalog_revision", "integer"]
+        - ["asset_epoch", "integer"]
+        - ["asset_revision", "string"]
+        - ["provider", "string"]
+        - ["song_id", "string"]
+        - ["difficulty", "integer"]
+        - ["diagnostic", "string"]
+        - ["retryable", "boolean"]
+    - name: ArkRunSnapshot
+      fields:
+        - ["run_id", "integer"]
+        - ["scene_generation", "integer"]
+        - ["game_generation", "integer"]
+        - ["chart_revision", "integer"]
+        - ["song_id", "string"]
+        - ["difficulty", "integer"]
+        - ["catalog_revision", "integer"]
+        - ["asset_revision", "string"]
+        - ["request_id", "integer"]
+        - ["attributed", "boolean"]
+        - ["settled", "boolean"]
   codecs:
     encoders:
       - name: encode_completed_run
@@ -163,6 +308,11 @@ lua:
           - [bool, not_saved, not_saved]
           - [bool, is_custom_song, is_custom_song]
           - [integer, timestamp, timestamp]
+          - [integer, run_id, run_id]
+          - [integer, request_id, request_id]
+          - [integer, scene_generation, scene_generation]
+          - [integer, catalog_revision, catalog_revision]
+          - [string, asset_revision, asset_revision]
       - name: encode_history_best
         source: runtime/lua_projection/history_lua_bind.cpp
         cpp_type: HistoryBestRecord
@@ -190,6 +340,12 @@ lua:
           - [integer, difficulty, difficulty]
           - [integer, partner_id, partner_id]
           - [bool, native_ui_hidden, native_ui_hidden]
+          - [integer, selection_seq, selection_seq]
+          - [integer, scene_generation, scene_generation]
+          - [integer, model_revision, model_revision]
+          - [integer, catalog_revision, catalog_revision]
+          - [bool, catalog_loaded, catalog_loaded]
+          - [bool, programmatic, programmatic]
       - name: push_play_result_hook_table
         source: runtime/lua_projection/song_select_lua_bind.cpp
         cpp_type: PlayResultInfo
@@ -1653,6 +1809,15 @@ lua:
           auto_gate: false
           signature: "(callback: ArkSelectionCallback) -> integer"
           doc: "Subscription token, zero without a service. Removed with the instance."
+        - name: off_selection_changed
+          c_fn: lua_song_select_off_selection_changed
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.2.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(token: integer) -> boolean"
     - path: play
       since: "0.1"
       doc: "Programmatic play launch, intro cutscene hooks, and result listeners"
@@ -1799,6 +1964,42 @@ lua:
           stability: stable
           auto_gate: false
           signature: "() -> ArkLastLaunch"
+        - name: request_launch
+          c_fn: lua_play_request_launch
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "3.2.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(song_id: string, difficulty?: integer, options?: ArkLaunchSpec) -> integer?, string?"
+        - name: cancel_launch
+          c_fn: lua_play_cancel_launch
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "3.2.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(request_id: integer) -> boolean, string?"
+        - name: get_launch_status
+          c_fn: lua_play_get_launch_status
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "3.2.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(request_id: integer) -> ArkLaunchReceipt?"
+        - name: current_run
+          c_fn: lua_play_current_run
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.2.1"
+          stability: experimental
+          auto_gate: false
+          signature: "() -> ArkRunSnapshot?"
     - path: results
       since: "0.2"
       doc: "Independent Results scene snapshot and return routing"
@@ -1823,6 +2024,7 @@ lua:
           since: "0.2"
           stability: experimental
           auto_gate: false
+          signature: "() -> boolean"
         - name: get_last_run
           bind:
             function: get_last_completed_run_lua
@@ -1837,6 +2039,7 @@ lua:
           since: "0.2"
           stability: experimental
           auto_gate: false
+          signature: "() -> ArkCompletedRun?"
         - name: retry
           bind:
             service: SongSelectService
@@ -1850,6 +2053,7 @@ lua:
           since: "0.2"
           stability: experimental
           auto_gate: false
+          signature: "() -> boolean, string?"
         - name: set_return_route
           bind:
             service: "SongSelectService"
@@ -1865,6 +2069,7 @@ lua:
           since: "0.2"
           stability: experimental
           auto_gate: false
+          signature: "(route: string) -> boolean"
         - name: get_return_route
           bind:
             service: SongSelectService
@@ -1878,6 +2083,7 @@ lua:
           since: "0.2"
           stability: experimental
           auto_gate: false
+          signature: "() -> string"
     - path: scenes
       since: "0.2"
       doc: "Active scene stack inspection, custom scene types, and scene/cache lifecycle controls"
@@ -1896,7 +2102,7 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
-          signature: "(root_handle: integer) -> table?"
+          signature: "(root_handle: integer) -> ArkActiveScene?"
           doc: "Inspect an active scene handle (returns lightweight scene metadata or custom scene proxy)"
         - name: current
           c_fn: lua_scenes_current
@@ -1916,7 +2122,7 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
-          signature: "() -> table[]"
+          signature: "() -> ArkActiveScene[]"
           doc: "List active primary and custom scenes"
         - name: register_type
           c_fn: lua_scenes_register_type
@@ -1926,7 +2132,7 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
-          signature: "(local_name: string, spec: table) -> string?, string?"
+          signature: "(local_name: string, spec: ArkSceneTypeSpec) -> string?, string?"
           doc: "Register a mod-owned custom scene type"
         - name: unregister_type
           c_fn: lua_scenes_unregister_type
@@ -1946,7 +2152,7 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
-          signature: "() -> table[]"
+          signature: "() -> ArkSceneTypeInfo[]"
           doc: "List all registered custom scene types"
         - name: open
           c_fn: lua_scenes_open
@@ -1967,7 +2173,7 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
-          signature: "(scene_or_root?: table | integer) -> boolean"
+          signature: "(scene_or_root?: ArkActiveScene | integer) -> boolean"
           doc: "Dismiss an active custom scene"
         - name: return_to_start
           c_fn: lua_scenes_return_to_start
@@ -1991,6 +2197,114 @@ lua:
           signature: "() -> boolean"
           doc: "Purge FileUtils VFS path cache and unused Cocos2d-x GPU textures"
           c_equiv: ArkRuntimeServicesAPI.lifecycle_purge_caches
+        - name: snapshot
+          c_fn: lua_scenes_snapshot
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.2.1"
+          stability: experimental
+          auto_gate: false
+          signature: "() -> ArkSceneState?"
+        - name: is_ready
+          c_fn: lua_scenes_is_ready
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.2.1"
+          stability: experimental
+          auto_gate: false
+          signature: "() -> boolean"
+        - name: is_interactive
+          c_fn: lua_scenes_is_interactive
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.2.1"
+          stability: experimental
+          auto_gate: false
+          signature: "() -> boolean"
+        - name: generation
+          c_fn: lua_scenes_generation
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.2.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(root?: integer) -> integer"
+        - name: on_ready
+          c_fn: lua_scenes_on_ready
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.2.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(cb: ArkSceneStateListener) -> integer"
+        - name: on_transition_begin
+          c_fn: lua_scenes_on_transition_begin
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.2.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(cb: ArkSceneStateListener) -> integer"
+        - name: on_transition_end
+          c_fn: lua_scenes_on_transition_end
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.2.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(cb: ArkSceneStateListener) -> integer"
+        - name: on_interactivity_changed
+          c_fn: lua_scenes_on_interactivity_changed
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.2.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(cb: ArkSceneStateListener) -> integer"
+        - name: on_mount_lost
+          c_fn: lua_scenes_on_mount_lost
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.2.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(cb: ArkSceneStateListener) -> integer"
+        - name: unsubscribe
+          c_fn: lua_scenes_unsubscribe
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.2.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(token: integer) -> boolean"
+        - name: resolve_mount
+          c_fn: lua_scenes_resolve_mount
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "3.2.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(slot: 'home'|'song_select'|'pause'|'hud'|'results') -> ArkBorrowedMount?, string?"
+        - name: release_mount
+          c_fn: lua_scenes_release_mount
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "3.2.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(token: integer) -> boolean"
     - path: history
       since: "0.2"
       doc: "Offline play history, best scores, and clear lamps"
@@ -2018,6 +2332,7 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(song_id: string, difficulty?: integer) -> ArkHistoryBest?"
         - name: list_bests
           bind:
             service: "IHistoryPort"
@@ -2034,6 +2349,7 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(song_id?: string) -> ArkHistoryBest[]"
         - name: recent_runs
           bind:
             service: IHistoryPort
@@ -2050,6 +2366,7 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(limit?: integer) -> ArkCompletedRun[]"
         - name: last_run
           bind:
             service: "IHistoryPort"
@@ -2063,6 +2380,7 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkCompletedRun?"
         - name: record_run
           bind:
             service: IHistoryPort
@@ -2099,6 +2417,7 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(run: ArkHistoryInput, gauge_type?: integer) -> ArkCompletedRun?"
         - name: clear_chart
           bind:
             service: IHistoryPort
@@ -2115,6 +2434,7 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(song_id: string, difficulty?: integer) -> boolean"
         - name: compute_grade
           bind:
             function: HistoryService::compute_grade
@@ -2128,6 +2448,7 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(score: integer) -> string"
         - name: compute_clear_lamp
           bind:
             function: "HistoryService::compute_clear_lamp"
@@ -2147,6 +2468,7 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(max_pure: integer, pure: integer, far: integer, lost: integer, hp: number, gauge_type?: integer) -> string"
         - name: list_native_bests
           c_fn: lua_history_list_native_bests
           capability: ARK_CAP_NONE
@@ -2155,7 +2477,7 @@ lua:
           since: "3.2"
           stability: stable
           auto_gate: false
-          signature: "() -> table[]"
+          signature: "() -> ArkNativeBest[]"
           doc: "Read native Arcaea local best scores and clear types from ScoreManager SQLite storage"
         - name: migrate_custom_st3_to_offline
           c_fn: lua_history_migrate_custom_st3_to_offline
@@ -2165,7 +2487,7 @@ lua:
           since: "3.2.1"
           stability: stable
           auto_gate: false
-          signature: "(opts?: table) -> table"
+          signature: "(opts?: ArkMigrationOptions) -> ArkMigrationResult"
           doc: "Inspect or migrate registered custom-song scores from native st3 into offline_history.dat with optional automatic st3 backup and cleanup"
     - path: profile
       since: "0.2"
@@ -2198,6 +2520,7 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkOfflineProfile"
         - name: set_display_name
           bind:
             service: "IHistoryPort"
@@ -2213,6 +2536,7 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(name: string) -> boolean"
         - name: get_partner
           bind:
             service: IHistoryPort
@@ -2225,6 +2549,7 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "() -> integer"
         - name: set_partner
           bind:
             service: IHistoryPort
@@ -2240,6 +2565,7 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(partner_id: integer) -> boolean"
 
 wasm_imports:
   - name: storage_get

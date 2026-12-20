@@ -85,6 +85,9 @@ bool StandaloneReplayExtension::init(const ArkModContext* ctx, const ArkHostAPI*
     const bool ok_scene = static_cast<bool>(se_sub) && static_cast<bool>(sx_sub);
     subs_.add(std::move(se_sub));
     subs_.add(std::move(sx_sub));
+    subs_.add(sdk_.on_frame_tick([](float, void* data) {
+        (void)static_cast<StandaloneReplayExtension*>(data)->poll_playback_entry();
+    }, this));
 
     const bool ok_subs =
         ok_scene &&

@@ -1,0 +1,371 @@
+# ArkModLoader SDK Contract IDL — Domain: song_select
+# Authoritative source for C-ABI header (ArkSongSelectAPI), API docs & parity checks.
+
+domain: song_select
+summary: "ArkSongSelectAPI v1.0"
+stability: stable
+c_api:
+  header: ark_song_select_api.h
+  guard: ARK_SONG_SELECT_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  local_includes:
+    - ark_api.h
+  mod_id: ark
+  api_name: song_select
+  version: "1.0"
+  doc: |-
+    Pass a live context on Main/GL. Initialize struct_size for inputs and outputs.
+    Strings are NUL terminated UTF-8. Callback arguments are borrowed until return.
+    Tokens belong to one activation and expire on unload.
+    Authenticated observers can read. Writes require song_select. Side and
+    difficulty -1 mean any. Start paging at revision=cursor=0 and return the
+    updated cursor unchanged. Initialize each caller-owned row size.
+    Launch difficulty is 0..4. Mode 0 only. Optional strings can be null.
+    Zero timeout defaults to 15000 ms. Overrides also require timeline_control
+    and offline mode. OK admits work. Poll until a terminal phase.
+    Too late never promises rollback. Unconfirmed does not authorize replay.
+  declarations:
+    - kind: macro
+      name: ARK_SONG_SELECT_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_SONG_SELECT_API_NAME
+      value: "\"song_select\""
+    - kind: macro
+      name: ARK_SONG_SELECT_API_VERSION
+      value: "0x00010000u"
+    - kind: enum
+      name: ArkSongSelectStatusCode
+      values:
+        - name: ARK_SONG_SELECT_OK
+          value: 0
+        - name: ARK_SONG_SELECT_INVALID_ARGUMENT
+          value: 1
+        - name: ARK_SONG_SELECT_UNAUTHORIZED
+          value: 2
+        - name: ARK_SONG_SELECT_WRONG_THREAD
+          value: 3
+        - name: ARK_SONG_SELECT_UNAVAILABLE
+          value: 4
+        - name: ARK_SONG_SELECT_DENIED
+          value: 5
+        - name: ARK_SONG_SELECT_BUSY
+          value: 6
+        - name: ARK_SONG_SELECT_UNSUPPORTED
+          value: 7
+        - name: ARK_SONG_SELECT_STALE_REVISION
+          value: 8
+        - name: ARK_SONG_SELECT_TOO_LATE
+          value: 9
+        - name: ARK_SONG_SELECT_NOT_FOUND
+          value: 10
+        - name: ARK_SONG_SELECT_REJECTED
+          value: 11
+    - kind: enum
+      name: ArkSongSelectSortKey
+      values:
+        - name: ARK_SONG_SELECT_DEFAULT
+          value: 0
+        - name: ARK_SONG_SELECT_TITLE
+          value: 1
+        - name: ARK_SONG_SELECT_ARTIST
+          value: 2
+        - name: ARK_SONG_SELECT_RATING
+          value: 3
+        - name: ARK_SONG_SELECT_DATE
+          value: 4
+        - name: ARK_SONG_SELECT_SCORE
+          value: 5
+        - name: ARK_SONG_SELECT_CLEAR_LAMP
+          value: 6
+    - kind: enum
+      name: ArkSongLaunchPhase
+      values:
+        - name: ARK_SONG_SELECT_PREPARING
+          value: 0
+        - name: ARK_SONG_SELECT_COMMITTED
+          value: 1
+        - name: ARK_SONG_SELECT_AWAITING_CONFIRMATION
+          value: 2
+        - name: ARK_SONG_SELECT_SUCCEEDED
+          value: 3
+        - name: ARK_SONG_SELECT_FAILED
+          value: 4
+        - name: ARK_SONG_SELECT_CANCELLED
+          value: 5
+        - name: ARK_SONG_SELECT_TIMED_OUT
+          value: 6
+        - name: ARK_SONG_SELECT_UNCONFIRMED
+          value: 7
+    - kind: struct
+      name: ArkSongSelection
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: scene_generation
+          type: uint64_t
+        - name: selection_seq
+          type: uint64_t
+        - name: catalog_revision
+          type: uint64_t
+        - name: model_revision
+          type: uint64_t
+        - name: difficulty
+          type: int32_t
+        - name: partner_id
+          type: int32_t
+        - name: active
+          type: uint8_t
+        - name: catalog_loaded
+          type: uint8_t
+        - name: programmatic
+          type: uint8_t
+        - name: song_id
+          type: char
+          array: "129"
+        - name: pack_id
+          type: char
+          array: "129"
+    - kind: struct
+      name: ArkSongSelectFilter
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: pack_id
+          type: char
+          array: "129"
+        - name: query
+          type: char
+          array: "256"
+        - name: side
+          type: int32_t
+        - name: min_rating
+          type: int32_t
+        - name: max_rating
+          type: int32_t
+        - name: difficulty
+          type: int32_t
+        - name: custom_only
+          type: uint8_t
+        - name: cleared_only
+          type: uint8_t
+        - name: uncleared_only
+          type: uint8_t
+    - kind: struct
+      name: ArkSongSelectSort
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: key
+          type: uint32_t
+        - name: ascending
+          type: uint8_t
+    - kind: struct
+      name: ArkSelectionPage
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: revision
+          type: uint64_t
+        - name: cursor
+          type: uint64_t
+        - name: total
+          type: uint64_t
+        - name: capacity
+          type: uint32_t
+        - name: count
+          type: uint32_t
+    - kind: struct
+      name: ArkSongRow
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: song_id
+          type: char
+          array: "129"
+        - name: pack_id
+          type: char
+          array: "129"
+        - name: title
+          type: char
+          array: "256"
+        - name: artist
+          type: char
+          array: "256"
+        - name: jacket
+          type: char
+          array: "512"
+        - name: difficulty_mask
+          type: uint32_t
+        - name: best_score
+          type: int32_t
+        - name: unlocked
+          type: uint8_t
+    - kind: struct
+      name: ArkPackRow
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: pack_id
+          type: char
+          array: "129"
+        - name: name
+          type: char
+          array: "256"
+        - name: visible_song_count
+          type: uint64_t
+        - name: cleared_song_count
+          type: uint64_t
+    - kind: struct
+      name: ArkSongLaunchSpec
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: song_id
+          type: const char*
+        - name: difficulty
+          type: int32_t
+        - name: provider
+          type: const char*
+        - name: asset_revision
+          type: const char*
+        - name: idempotency_key
+          type: const char*
+        - name: expected_catalog_revision
+          type: uint64_t
+        - name: expected_scene_generation
+          type: uint64_t
+        - name: timeout_ms
+          type: uint32_t
+        - name: game_mode
+          type: int32_t
+        - name: has_partner
+          type: uint8_t
+        - name: partner_id
+          type: int32_t
+        - name: has_scroll_speed
+          type: uint8_t
+        - name: scroll_speed
+          type: float
+        - name: aff_override
+          type: const char*
+        - name: title
+          type: const char*
+    - kind: struct
+      name: ArkSongLaunchStatus
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: request_id
+          type: uint64_t
+        - name: run_id
+          type: uint64_t
+        - name: scene_generation
+          type: uint64_t
+        - name: game_generation
+          type: uint64_t
+        - name: source_generation
+          type: uint64_t
+        - name: catalog_revision
+          type: uint64_t
+        - name: asset_epoch
+          type: uint64_t
+        - name: difficulty
+          type: int32_t
+        - name: phase
+          type: uint32_t
+        - name: retryable
+          type: uint8_t
+        - name: song_id
+          type: char
+          array: "129"
+        - name: provider
+          type: char
+          array: "129"
+        - name: asset_revision
+          type: char
+          array: "129"
+        - name: diagnostic
+          type: char
+          array: "128"
+    - kind: callback
+      name: ArkSelectionObserver
+      return_type: void
+      params: "const ArkSongSelection* value, void* user_data"
+    - kind: api_table
+      name: ArkSongSelectAPI
+      runtime_export: ARK_SONG_SELECT_API
+      methods:
+        - name: get_selection
+          return_type: int32_t
+          params: "const ArkModContext* ctx, ArkSongSelection* out"
+          lua_equiv: ark.song_select.get_selection
+        - name: select_song
+          return_type: int32_t
+          params: "const ArkModContext* ctx, const char* song_id, int32_t difficulty, bool preview"
+          lua_equiv: ark.song_select.select_song
+        - name: select_pack
+          return_type: int32_t
+          params: "const ArkModContext* ctx, const char* pack_id"
+          lua_equiv: ark.song_select.select_pack
+        - name: set_difficulty
+          return_type: int32_t
+          params: "const ArkModContext* ctx, int32_t difficulty"
+          lua_equiv: ark.song_select.set_difficulty
+        - name: get_visible_songs
+          return_type: int32_t
+          params: "const ArkModContext* ctx, ArkSelectionPage* page, ArkSongRow* rows"
+          lua_equiv: ark.song_select.get_visible_songs
+        - name: get_visible_packs
+          return_type: int32_t
+          params: "const ArkModContext* ctx, ArkSelectionPage* page, ArkPackRow* rows"
+          lua_equiv: ark.song_select.get_visible_packs
+        - name: set_filter
+          return_type: int32_t
+          params: "const ArkModContext* ctx, const ArkSongSelectFilter* filter"
+          lua_equiv: ark.song_select.set_filter
+        - name: set_sort
+          return_type: int32_t
+          params: "const ArkModContext* ctx, const ArkSongSelectSort* sort"
+          lua_equiv: ark.song_select.set_sort
+        - name: subscribe_selection_changed
+          return_type: int32_t
+          params: "const ArkModContext* ctx, ArkSelectionObserver cb, void* user_data, uint64_t* token"
+          lua_equiv: ark.song_select.on_selection_changed
+        - name: request_launch
+          return_type: int32_t
+          params: "const ArkModContext* ctx, const ArkSongLaunchSpec* spec, uint64_t* request_id"
+          lua_equiv: ark.play.request_launch
+        - name: cancel_launch
+          return_type: int32_t
+          params: "const ArkModContext* ctx, uint64_t request_id"
+          lua_equiv: ark.play.cancel_launch
+        - name: get_launch_status
+          return_type: int32_t
+          params: "const ArkModContext* ctx, uint64_t request_id, ArkSongLaunchStatus* out"
+          lua_equiv: ark.play.get_launch_status
+        - name: get_filter
+          return_type: int32_t
+          params: "const ArkModContext* ctx, ArkSongSelectFilter* out"
+          lua_equiv: ark.song_select.get_filter
+        - name: clear_filter
+          return_type: int32_t
+          params: "const ArkModContext* ctx"
+          lua_equiv: ark.song_select.clear_filter
+        - name: get_sort
+          return_type: int32_t
+          params: "const ArkModContext* ctx, ArkSongSelectSort* out"
+          lua_equiv: ark.song_select.get_sort
+        - name: unsubscribe_selection_changed
+          return_type: int32_t
+          params: "const ArkModContext* ctx, uint64_t token"
+          lua_equiv: ark.song_select.off_selection_changed
+        - name: clear_sort
+          return_type: int32_t
+          params: "const ArkModContext* ctx"
+        - name: get_last_launch_id
+          return_type: int32_t
+          params: "const ArkModContext* ctx, uint64_t* request_id"

@@ -118,7 +118,7 @@ public:
     [[nodiscard]] AsyncRequest accept_request(std::string_view owner_mod_id, std::string_view domain,
         std::chrono::milliseconds timeout = std::chrono::seconds(60),
         std::shared_ptr<std::atomic<bool>> cancel_before_commit = {});
-    [[nodiscard]] AsyncRequest find_request(uint64_t id) const;
+    [[nodiscard]] AsyncRequest find_request(uint64_t id, std::string_view domain = {}) const;
     size_t retire_requests(std::string_view domain, std::string_view owner_mod_id = {});
 
     MainThreadDispatcher(const MainThreadDispatcher&) = delete;

@@ -918,6 +918,9 @@ def audit_domain_layering_and_di(errors: List[str]) -> None:
             fail(errors, f"{path.relative_to(ROOT).as_posix()} leaked runtime service global(s): {', '.join(leaked)}")
 
     allowed_slot_files = {
+        # Shared exporter for the scene and song selection tables. Slot access
+        # stays inside the authenticated C boundary, never in domain services.
+        "runtime/host/base/include/host/owned_domain_c_abi.hpp",
         "runtime/audio_service/audio_c_abi.cpp",
         "runtime/audio_service/include/audio_service/audio_c_abi.hpp",
         "runtime/c_abi_bridge/c_abi_bridge_module.cpp",

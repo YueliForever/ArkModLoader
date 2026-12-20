@@ -49,3 +49,17 @@ ark.catalog.delete_song(true) -- expect param-type-mismatch
 ark.catalog.validate_changes("bad") -- expect param-type-mismatch
 ark.vfs.resolve_host_path(123) -- expect param-type-mismatch
 ark.platform.store_delete(123, "id") -- expect param-type-mismatch
+ark.scenes.on_ready(42) -- expect param-type-mismatch
+ark.scenes.resolve_mount("typo") -- expect param-type-mismatch
+ark.scenes.register_type("demo", false) -- expect param-type-mismatch
+ark.results.set_return_route(5) -- expect param-type-mismatch
+ark.history.compute_grade("high") -- expect param-type-mismatch
+ark.history.record_run(false) -- expect param-type-mismatch
+ark.profile.set_partner("zero") -- expect param-type-mismatch
+ark.play.request_launch(123) -- expect param-type-mismatch
+ark.play.cancel_launch("other") -- expect param-type-mismatch
+ark.song_select.off_selection_changed(true) -- expect param-type-mismatch
+local receipt = ark.play.get_launch_status(1)
+print(receipt.run_id) -- expect need-check-nil
+local recent = ark.results.get_last_run()
+print(recent.score) -- expect need-check-nil

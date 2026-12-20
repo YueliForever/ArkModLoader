@@ -159,6 +159,7 @@ bool HistoryService::merge_best_records_batch(const std::vector<HistoryBestRecor
             if (rec.song_id.empty() || rec.difficulty < 0 || rec.difficulty > 4) continue;
             const std::string key = make_key(rec.song_id, rec.difficulty);
             auto& cur = bests_[key];
+            ++score_revision_;
             bool updated = false;
             if (cur.song_id.empty()) {
                 cur.song_id = rec.song_id;
@@ -251,6 +252,7 @@ CompletedRunRecord HistoryService::record_run(CompletedRunRecord run, int32_t ga
         if (!run.song_id.empty() && !run.skip_best_update) {
             const std::string key = make_key(run.song_id, run.difficulty);
             auto& best = bests_[key];
+            ++score_revision_;
             if (best.song_id.empty()) {
                 best.song_id = run.song_id;
                 best.difficulty = run.difficulty;
@@ -351,6 +353,7 @@ bool HistoryService::clear_chart_record(std::string_view song_id, int32_t diffic
     {
         std::lock_guard lock(mutex_);
         if (!bests_.erase(make_key(song_id, difficulty))) return false;
+        ++score_revision_;
         scope = scope_;
         cb = change_cb_;
     }
@@ -477,6 +480,7 @@ bool HistoryService::load() {
     if (doc.ok() && doc.payload.is_obj()) {
         std::lock_guard lock(mutex_);
         bests_.clear();
+        ++score_revision_;
         recent_.clear();
         last_run_.reset();
         scope_.store(next_scope_.fetch_add(1));
@@ -524,6 +528,7 @@ bool HistoryService::load() {
 
     std::lock_guard lock(mutex_);
     bests_.clear();
+    ++score_revision_;
     recent_.clear();
     last_run_.reset();
     scope_.store(next_scope_.fetch_add(1));

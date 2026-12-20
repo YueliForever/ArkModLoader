@@ -1,0 +1,216 @@
+# ArkModLoader SDK Contract IDL — Domain: scene
+# Authoritative source for C-ABI header (ArkSceneAPI), API docs & parity checks.
+
+domain: scene
+summary: "ArkSceneAPI v1.0"
+stability: stable
+c_api:
+  header: ark_scene_api.h
+  guard: ARK_SCENE_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  local_includes:
+    - ark_api.h
+  mod_id: ark
+  api_name: scene
+  version: "1.0"
+  doc: |-
+    Pass a live context on Main/GL. Initialize struct_size for inputs and outputs.
+    Strings are NUL terminated UTF-8. Callback arguments are borrowed until return.
+    Tokens belong to one activation and expire on unload.
+    Root zero selects main. Events describe logical changes, with no animation
+    timing guarantee. Mount slots home, song_select, pause, hud and results
+    require hud_overlay. Borrow only while the generation is live. Release
+    never destroys a node. Never delete a borrowed root.
+  declarations:
+    - kind: macro
+      name: ARK_SCENE_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_SCENE_API_NAME
+      value: "\"scene\""
+    - kind: macro
+      name: ARK_SCENE_API_VERSION
+      value: "0x00010000u"
+    - kind: enum
+      name: ArkSceneStatusCode
+      values:
+        - name: ARK_SCENE_OK
+          value: 0
+        - name: ARK_SCENE_INVALID_ARGUMENT
+          value: 1
+        - name: ARK_SCENE_UNAUTHORIZED
+          value: 2
+        - name: ARK_SCENE_WRONG_THREAD
+          value: 3
+        - name: ARK_SCENE_UNAVAILABLE
+          value: 4
+        - name: ARK_SCENE_DENIED
+          value: 5
+        - name: ARK_SCENE_BUSY
+          value: 6
+        - name: ARK_SCENE_UNSUPPORTED
+          value: 7
+        - name: ARK_SCENE_STALE_REVISION
+          value: 8
+        - name: ARK_SCENE_TOO_LATE
+          value: 9
+        - name: ARK_SCENE_NOT_FOUND
+          value: 10
+        - name: ARK_SCENE_REJECTED
+          value: 11
+    - kind: enum
+      name: ArkScenePhase
+      values:
+        - name: ARK_SCENE_ABSENT
+          value: 0
+        - name: ARK_SCENE_ENTERED
+          value: 1
+        - name: ARK_SCENE_POSTED
+          value: 2
+        - name: ARK_SCENE_VISIBLE
+          value: 3
+        - name: ARK_SCENE_READY
+          value: 4
+        - name: ARK_SCENE_EXITED
+          value: 5
+    - kind: enum
+      name: ArkSceneTransitionState
+      values:
+        - name: ARK_SCENE_NONE
+          value: 0
+        - name: ARK_SCENE_PENDING
+          value: 1
+        - name: ARK_SCENE_COMPLETED
+          value: 2
+        - name: ARK_SCENE_CANCELLED
+          value: 3
+        - name: ARK_SCENE_SUPERSEDED
+          value: 4
+    - kind: enum
+      name: ArkSceneFocusBlock
+      values:
+        - name: ARK_SCENE_FOCUS_NONE
+          value: 0
+        - name: ARK_SCENE_FOCUS_UNKNOWN
+          value: 1
+        - name: ARK_SCENE_BACKGROUND
+          value: 2
+        - name: ARK_SCENE_PICKER
+          value: 3
+        - name: ARK_SCENE_WEBVIEW
+          value: 4
+        - name: ARK_SCENE_MODAL
+          value: 5
+        - name: ARK_SCENE_LAYER
+          value: 6
+        - name: ARK_SCENE_NOT_READY
+          value: 7
+    - kind: struct
+      name: ArkSceneSnapshot
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: sequence
+          type: uint64_t
+        - name: generation
+          type: uint64_t
+        - name: top_generation
+          type: uint64_t
+        - name: main_root
+          type: uint64_t
+        - name: top_root
+          type: uint64_t
+        - name: transition_id
+          type: uint64_t
+        - name: from_root
+          type: uint64_t
+        - name: to_root
+          type: uint64_t
+        - name: phase
+          type: uint32_t
+        - name: transition_state
+          type: uint32_t
+        - name: blocked
+          type: uint32_t
+        - name: ready
+          type: uint8_t
+        - name: interactive
+          type: uint8_t
+        - name: paused
+          type: uint8_t
+        - name: name
+          type: char
+          array: "160"
+        - name: top_name
+          type: char
+          array: "160"
+    - kind: struct
+      name: ArkSceneMount
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: token
+          type: uint64_t
+        - name: root
+          type: uint64_t
+        - name: generation
+          type: uint64_t
+    - kind: callback
+      name: ArkSceneObserver
+      return_type: void
+      params: "const ArkSceneSnapshot* value, void* user_data"
+    - kind: api_table
+      name: ArkSceneAPI
+      runtime_export: ARK_SCENE_API
+      methods:
+        - name: get_current_scene
+          return_type: int32_t
+          params: "const ArkModContext* ctx, ArkSceneSnapshot* out"
+          lua_equiv: ark.scenes.snapshot
+        - name: is_scene_ready
+          return_type: int32_t
+          params: "const ArkModContext* ctx, bool* out"
+          lua_equiv: ark.scenes.is_ready
+        - name: is_scene_interactive
+          return_type: int32_t
+          params: "const ArkModContext* ctx, bool* out"
+          lua_equiv: ark.scenes.is_interactive
+        - name: subscribe_scene_ready
+          return_type: int32_t
+          params: "const ArkModContext* ctx, ArkSceneObserver cb, void* user_data, uint64_t* token"
+          lua_equiv: ark.scenes.on_ready
+        - name: subscribe_transition_begin
+          return_type: int32_t
+          params: "const ArkModContext* ctx, ArkSceneObserver cb, void* user_data, uint64_t* token"
+          lua_equiv: ark.scenes.on_transition_begin
+        - name: subscribe_transition_end
+          return_type: int32_t
+          params: "const ArkModContext* ctx, ArkSceneObserver cb, void* user_data, uint64_t* token"
+          lua_equiv: ark.scenes.on_transition_end
+        - name: get_scene_generation
+          return_type: int32_t
+          params: "const ArkModContext* ctx, uint64_t root, uint64_t* generation"
+          lua_equiv: ark.scenes.generation
+        - name: subscribe_interactivity_changed
+          return_type: int32_t
+          params: "const ArkModContext* ctx, ArkSceneObserver cb, void* user_data, uint64_t* token"
+          lua_equiv: ark.scenes.on_interactivity_changed
+        - name: unsubscribe
+          return_type: int32_t
+          params: "const ArkModContext* ctx, uint64_t token"
+          lua_equiv: ark.scenes.unsubscribe
+        - name: resolve_mount
+          return_type: int32_t
+          params: "const ArkModContext* ctx, const char* slot, ArkSceneMount* out"
+          lua_equiv: ark.scenes.resolve_mount
+        - name: release_mount
+          return_type: int32_t
+          params: "const ArkModContext* ctx, uint64_t token"
+          lua_equiv: ark.scenes.release_mount
+        - name: subscribe_mount_lost
+          return_type: int32_t
+          params: "const ArkModContext* ctx, ArkSceneObserver cb, void* user_data, uint64_t* token"
+          lua_equiv: ark.scenes.on_mount_lost

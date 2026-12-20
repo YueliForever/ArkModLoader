@@ -41,6 +41,11 @@ struct SceneSnapshot {
     bool initialized = false, mounted = false, visible = false, paused = false;
     bool interactive = false;
     FocusBlock blocked = FocusBlock::Unknown;
+    std::string name, top_name;
+    uint64_t top_generation = 0;
+    [[nodiscard]] bool ready() const {
+        return main && mounted && visible && initialized && phase == ScenePhase::Ready;
+    }
 };
 struct SceneReadyEvent { SceneSnapshot scene; };
 struct SceneChangedEvent { SceneSnapshot scene; };

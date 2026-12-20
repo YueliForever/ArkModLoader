@@ -282,6 +282,7 @@ function(ark_define_kernel_modules)
         KIND KERNEL
         INCLUDES runtime/ui_service/scene_lifecycle/include
         SOURCES
+            runtime/ui_service/scene_c_abi.cpp
             runtime/ui_service/scene_lifecycle_service.cpp
             runtime/ui_service/scene_lifecycle_module.cpp
         PUBLIC_DEPENDS ui_bridge
@@ -422,11 +423,17 @@ function(ark_define_kernel_modules)
         KIND KERNEL
         INCLUDES runtime/song_select_service/include
         SOURCES
+            runtime/song_select_service/song_select_c_abi.cpp
             runtime/song_select_service/song_select_service.cpp
+            runtime/song_select_service/selection_model.cpp
+            runtime/song_select_service/display_override.cpp
+            runtime/song_select_service/native_object_resolver.cpp
+            runtime/song_select_service/result_projection.cpp
+            runtime/song_select_service/launch_coordinator.cpp
             runtime/song_select_service/song_launch.cpp
             runtime/song_select_service/song_select_module.cpp
         PUBLIC_DEPENDS catalog storage
-        DEPENDS gameplay isolation live_catalog registry ui_bridge
+        DEPENDS gameplay isolation live_catalog registry ui_bridge scene_lifecycle
         EXTRA_LINKS ark_arcaea_bindings
     )
 

@@ -665,6 +665,106 @@ int lua_scenes_return_to_start(lua_State* L) {
     return push_b(L, scenes->return_to_start_scene());
 }
 
+static void push_scene_state(lua_State* L, const SceneSnapshot& v) {
+    static constexpr const char* states[] = {"none", "pending", "completed", "cancelled", "superseded"};
+    static constexpr const char* phases[] = {"absent", "entered", "posted", "visible", "ready", "exited"};
+    static constexpr const char* reasons[] = {"none", "unknown", "background", "picker", "webview",
+                                               "modal", "layer", "not_ready"};
+    lua_createtable(L, 0, 17);
+    lua_bind::set_string_field(L, "name", v.name);
+    lua_bind::set_string_field(L, "top_name", v.top_name);
+    lua_pushinteger(L, v.scene_generation);
+    lua_setfield(L, -2, "generation");
+    lua_pushinteger(L, v.top_generation);
+    lua_setfield(L, -2, "top_generation");
+    lua_pushinteger(L, v.sequence);
+    lua_setfield(L, -2, "sequence");
+    lua_pushinteger(L, v.main);
+    lua_setfield(L, -2, "main_root");
+    lua_pushinteger(L, v.top);
+    lua_setfield(L, -2, "top_root");
+    lua_bind::set_string_field(L, "phase", phases[unsigned(v.phase)]);
+    lua_pushboolean(L, v.ready());
+    lua_setfield(L, -2, "ready");
+    lua_pushboolean(L, v.interactive);
+    lua_setfield(L, -2, "interactive");
+    lua_pushboolean(L, v.paused);
+    lua_setfield(L, -2, "paused");
+    lua_bind::set_string_field(L, "blocked", reasons[unsigned(v.blocked)]);
+    lua_pushinteger(L, v.transition.id);
+    lua_setfield(L, -2, "transition_id");
+    lua_bind::set_string_field(L, "transition_state", states[unsigned(v.transition.state)]);
+    lua_pushinteger(L, v.transition.from);
+    lua_setfield(L, -2, "from_root");
+    lua_pushinteger(L, v.transition.to);
+    lua_setfield(L, -2, "to_root");
+}
+
+int lua_scenes_snapshot(lua_State* L) {
+    auto* service = scenes_ports(get_host(L)).scene_lifecycle;
+    if (!service) { lua_pushnil(L); return 1; }
+    push_scene_state(L, service->scene_snapshot());
+    return 1;
+}
+
+int lua_scenes_is_ready(lua_State* L) {
+    auto* service = scenes_ports(get_host(L)).scene_lifecycle;
+    return push_b(L, service && service->scene_snapshot().ready());
+}
+
+int lua_scenes_is_interactive(lua_State* L) {
+    auto* service = scenes_ports(get_host(L)).scene_lifecycle;
+    return push_b(L, service && service->scene_snapshot().interactive);
+}
+
+int lua_scenes_generation(lua_State* L) {
+    auto* service = scenes_ports(get_host(L)).scene_lifecycle;
+    return push_i(L, service ? service->generation_of(luaL_optinteger(L, 1, 0)) : 0);
+}
+
+static int observe_scene(lua_State* L, SceneSignal signal) {
+    luaL_checktype(L, 1, LUA_TFUNCTION);
+    auto* host = get_host(L);
+    auto* service = scenes_ports(host).scene_lifecycle;
+    if (!service) return push_i(L, 0);
+    auto ref = lua_bind::retain_lua_ref(L, host, 1);
+    const std::string owner = caller_mod_id(L);
+    return push_i(L, service->subscribe_scene(signal, [host, ref, owner](const SceneSnapshot& v) {
+        lua_bind::invoke_lua_callback(host, ref, owner, "scenes.observe", 1,
+            [&](lua_State* vm) { push_scene_state(vm, v); });
+    }));
+}
+
+int lua_scenes_on_ready(lua_State* L) { return observe_scene(L, SceneSignal::Ready); }
+int lua_scenes_on_transition_begin(lua_State* L) { return observe_scene(L, SceneSignal::Begin); }
+int lua_scenes_on_transition_end(lua_State* L) { return observe_scene(L, SceneSignal::End); }
+int lua_scenes_on_interactivity_changed(lua_State* L) { return observe_scene(L, SceneSignal::Interactivity); }
+int lua_scenes_on_mount_lost(lua_State* L) { return observe_scene(L, SceneSignal::MountLost); }
+
+int lua_scenes_unsubscribe(lua_State* L) {
+    auto* service = scenes_ports(get_host(L)).scene_lifecycle;
+    return push_b(L, service && service->unsubscribe_scene(luaL_checkinteger(L, 1)));
+}
+
+int lua_scenes_resolve_mount(lua_State* L) {
+    auto* service = scenes_ports(get_host(L)).scene_lifecycle;
+    auto mount = service ? service->resolve_mount(luaL_checkstring(L, 1)) : SceneMount{};
+    if (!mount.token) return fail_nil(L, "unsupported");
+    lua_createtable(L, 0, 3);
+    lua_pushinteger(L, mount.token);
+    lua_setfield(L, -2, "token");
+    lua_pushinteger(L, mount.root);
+    lua_setfield(L, -2, "root");
+    lua_pushinteger(L, mount.generation);
+    lua_setfield(L, -2, "generation");
+    return 1;
+}
+
+int lua_scenes_release_mount(lua_State* L) {
+    auto* service = scenes_ports(get_host(L)).scene_lifecycle;
+    return push_b(L, service && service->release_mount(luaL_checkinteger(L, 1)));
+}
+
 #include "generated/idl_scenes_lua_bind.generated.hpp"
 
 namespace lua_bind {

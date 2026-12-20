@@ -10,6 +10,7 @@ boot_phase: 0
 includes:
   - runtime/ui_service/scene_lifecycle/include
 sources:
+  - runtime/ui_service/scene_c_abi.cpp
   - runtime/ui_service/scene_lifecycle_service.cpp
   - runtime/ui_service/scene_lifecycle_module.cpp
 public_depends:
@@ -58,5 +59,6 @@ provided_capabilities:
   - scenes
   - custom_scenes
 core_facets:
+  - mod_bus
   - hook
   - rtti

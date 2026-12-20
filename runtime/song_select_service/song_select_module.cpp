@@ -1,3 +1,5 @@
+#include "song_select_service/song_select_c_abi.hpp"
+#include "host/generated/ark_song_select_api.generated.hpp"
 #include <memory>
 #include <string>
 #include <string_view>
@@ -6,6 +8,7 @@
 #include "game/resolved_bindings.hpp"
 #include "gameplay_service/gameplay_events.hpp"
 #include "generated/song_select_deps.generated.hpp"
+#include "ui_service/scene_lifecycle_port.hpp"
 #include "song_select_service/song_select_service.hpp"
 
 namespace ark::runtime {
@@ -76,6 +79,7 @@ public:
             song_select_service_->bind_isolation(deps().sandbox_isolation);
             song_select_service_->bind_history(deps().history);
             song_select_service_->bind_gameplay(gameplay_ctx_);
+            song_select_service_->bind_scenes(deps().scene_lifecycle);
             song_select_service_->bind_live_catalog(deps().live_catalog);
         }
         if (gameplay_ctx_ && !gameplay_ctx_->launch_binding().bind(*this)) {
@@ -95,20 +99,33 @@ public:
                 });
             sandbox_bound_ = true;
         }
+        domain_.publish(song_select_service_.get(), deps().mod_bus_facet, ctx.main_thread, song_select_api(),
+            [](auto& bus, const auto& api) { return idl::export_api(bus, api); },
+            [](auto& bus, const auto& api) { idl::unexport_api(bus, api); });
         ctx.publish->provide_service(song_select_service_.get());
         ctx.publish->provide_port<ISongSelectPort>(song_select_service_.get());
         ctx.publish->provide_port<IGameplayLaunchSourcePort>(this);
         if (ctx.events) {
             subs_.subscribe<SceneInitEvent>(*ctx.events, [this](const SceneInitEvent& ev) {
                 if (!song_select_service_ || !ev.scene.scene) return;
-                if (ev.scene.name == "SongSelectScene") {
+                // init can precede presentation. Never replace a live root with an upcoming one.
+                const auto current = deps().scene_lifecycle ? deps().scene_lifecycle->scene_snapshot() : SceneSnapshot{};
+                if (current.main == ev.scene.root && current.scene_generation == ev.scene.generation &&
+                    ev.scene.name == "SongSelectScene")
                     song_select_service_->attach_scene(ev.scene.scene, ev.scene.root, true, ev.scene.generation);
-                } else if (is_result_scene(ev.scene.name)) {
-                    song_select_service_->attach_results_scene(ev.scene.scene, ev.scene.root);
-                }
             });
             subs_.subscribe<SceneEnterEvent>(*ctx.events, [this](const SceneEnterEvent& ev) {
                 if (!song_select_service_) return;
+                const auto current = deps().scene_lifecycle ? deps().scene_lifecycle->scene_snapshot() : SceneSnapshot{};
+                if ((ev.scene.name == "SongSelectScene" || is_result_scene(ev.scene.name)) &&
+                    ev.scene.generation && (current.main != ev.scene.root ||
+                    current.scene_generation != ev.scene.generation)) return;
+                if (current.main == ev.scene.root) {
+                    if (ev.scene.name != "SongSelectScene" && song_select_service_->is_scene_active())
+                        song_select_service_->detach_scene(nullptr);
+                    if (!is_result_scene(ev.scene.name) && song_select_service_->is_results_active())
+                        song_select_service_->detach_results_scene(nullptr);
+                }
                 if (ev.scene.name == "SongSelectScene" || ev.scene.name == "MainMenuScene" ||
                     ev.scene.name == "StartScene") {
                     song_select_service_->cancel_pending_launch(LaunchInterruption::Navigation);
@@ -116,7 +133,7 @@ public:
                 if (ev.scene.name == "SongSelectScene" && ev.scene.scene) {
                     song_select_service_->attach_scene(ev.scene.scene, ev.scene.root, ev.scene.initialized, ev.scene.generation);
                 } else if (is_result_scene(ev.scene.name) && ev.scene.scene) {
-                    song_select_service_->attach_results_scene(ev.scene.scene, ev.scene.root);
+                    song_select_service_->attach_results_scene(ev.scene.scene, ev.scene.root, ev.scene.generation);
                 } else if (ev.scene.name == "HiddenSongIntroLayer" || ev.scene.name == "FinaleSongIntroLayer") {
                     (void)song_select_service_->notify_intro_cutscene(ev.scene.name, ev.scene.root);
                 }
@@ -146,15 +163,20 @@ public:
                     run.chart.difficulty != ev.exit->result->difficulty) return;
                 song_select_service_->notify_play_result(*ev.exit->result, ev.exit->result->gauge_type);
             });
+            subs_.subscribe<SceneExitPreEvent>(*ctx.events, [this](const SceneExitPreEvent& ev) {
+                if (!song_select_service_) return;
+                if (ev.scene.name == "SongSelectScene") song_select_service_->detach_scene(ev.scene.scene, ev.scene.generation);
+                if (is_result_scene(ev.scene.name)) song_select_service_->detach_results_scene(ev.scene.scene, ev.scene.generation);
+            });
             subs_.subscribe<SceneExitEvent>(*ctx.events, [this](const SceneExitEvent& ev) {
                 if (!song_select_service_) return;
                 if (ev.scene.name == "SongSelectScene") {
-                    song_select_service_->detach_scene(ev.scene.scene);
+                    song_select_service_->detach_scene(ev.scene.scene, ev.scene.generation);
                 } else if (ev.scene.name == "GameScene" && ev.scene.active_game &&
                            (!gameplay_ctx_ || !gameplay_ctx_->is_active())) {
                     song_select_service_->cancel_pending_launch(LaunchInterruption::GameExit);
                 } else if (is_result_scene(ev.scene.name)) {
-                    song_select_service_->detach_results_scene(ev.scene.scene);
+                    song_select_service_->detach_results_scene(ev.scene.scene, ev.scene.generation);
                 }
             });
             subs_.subscribe<FrameTickEvent>(*ctx.events, [this](const FrameTickEvent&) {
@@ -165,6 +187,9 @@ public:
                     song_select_service_->poll_live_selection();
                 }
             });
+            subs_.subscribe<PostFrameEvent>(*ctx.events, [this](const PostFrameEvent&) {
+                if (song_select_service_) song_select_service_->advance_launch();
+            });
             subs_.subscribe<SandboxChangedEvent>(*ctx.events, [this](const SandboxChangedEvent& ev) {
                 if (song_select_service_ && ev.mode != ARK_SANDBOX_OFFLINE) {
                     song_select_service_->cancel_pending_launch(LaunchInterruption::OfflineRevoked);
@@ -173,6 +198,11 @@ public:
             subs_.subscribe<CatalogChangedEvent>(*ctx.events, [this](const CatalogChangedEvent& ev) {
                 if (song_select_service_ && ev.song_select) {
                     song_select_service_->invalidate_song_cache(ev.song_ids);
+                }
+            });
+            subs_.subscribe<NativePackSelectionEvent>(*ctx.events, [this](const NativePackSelectionEvent& ev) {
+                if (song_select_service_) {
+                    song_select_service_->observe_native_pack_change(ev.pack_id, ev.user_click);
                 }
             });
         }
@@ -187,6 +217,7 @@ public:
     }
 
     void shutdown() override {
+        domain_.reset();
         subs_.clear();
         if (gameplay_ctx_ && gameplay_ctx_->launch_binding().unbind(*this) && sandbox_bound_) {
             gameplay_ctx_->set_sandbox_launcher({});
@@ -197,6 +228,7 @@ public:
             song_select_service_->bind_hook_arbitration(nullptr);
             song_select_service_->uninstall();
             song_select_service_->bind_gameplay(nullptr);
+            song_select_service_->bind_scenes(nullptr);
             song_select_service_->bind_live_catalog(nullptr);
             song_select_service_->bind_history(nullptr);
             song_select_service_->bind_isolation(nullptr);
@@ -212,6 +244,7 @@ public:
     }
 
 private:
+    SongSelectDomain domain_;
     EventSubscriptionScope subs_;
     IGameplayPort* gameplay_ctx_ = nullptr;
     std::unique_ptr<SongSelectService> song_select_service_;

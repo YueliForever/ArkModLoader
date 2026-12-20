@@ -537,8 +537,25 @@ bool StandaloneModesExtension::launch_stage_unlocked(const ResolvedCourseStage& 
     opts.title_override = title.empty() ? nullptr : title.c_str();
 
     char err_buf[256]{};
+    const bool observe = sdk_.scene() && sdk_.song_select();
+    if (observe) {
+        std::lock_guard lock(mutex_);
+        if (!active_run_ || active_run_->run_id != run.run_id) return false;
+        // Chart ready can be reentrant during the synchronous submission.
+        active_run_->launch_request = UINT64_MAX;
+        active_run_->pending_root = kInvalidNodeHandle;
+    }
     if (!gameplay_->launch_song_ex(stage.song_id.c_str(), stage.difficulty, &opts, err_buf, sizeof(err_buf))) {
+        std::lock_guard lock(mutex_);
+        if (active_run_ && active_run_->run_id == run.run_id) active_run_->launch_request = 0;
         return fail(out_error, err_buf[0] ? std::string_view(err_buf) : "failed to launch course stage song");
+    }
+    if (observe) {
+        const auto id = sdk_.last_launch_id();
+        std::lock_guard lock(mutex_);
+        if (!active_run_ || active_run_->run_id != run.run_id) return false;
+        active_run_->launch_request = id;
+        if (!id) return fail(out_error, "missing stage launch receipt");
     }
     return true;
 }
@@ -663,6 +680,34 @@ std::optional<ActiveCourseRun> StandaloneModesExtension::last_course_run() const
 // Composable Modifier Registry
 // ============================================================================
 
+void StandaloneModesExtension::poll_course_entry() {
+    uint64_t request, root;
+    {
+        std::lock_guard lock(mutex_);
+        if (!active_run_ || !active_run_->launch_request || active_run_->launch_request == UINT64_MAX) return;
+        request = active_run_->launch_request;
+        root = active_run_->pending_root;
+    }
+    const auto match = sdk_.match_launch(request, root);
+    if (match == ark::sdk::LaunchMatch::Waiting) return;
+    float hp = -1.0f;
+    {
+        std::lock_guard lock(mutex_);
+        if (!active_run_ || request != active_run_->launch_request || root != active_run_->pending_root) return;
+        active_run_->launch_request = 0;
+        active_run_->pending_root = kInvalidNodeHandle;
+        if (match == ark::sdk::LaunchMatch::Rejected || active_gameplay_root_ != root) {
+            active_run_->awaiting_next_stage = true;
+            return;
+        }
+        active_run_->active_root = root;
+        active_run_->awaiting_next_stage = false;
+        if (active_run_->carryover_hp) hp = active_run_->current_hp;
+    }
+    if (gameplay_ && gameplay_->latch_chart_not_saved) (void)gameplay_->latch_chart_not_saved("modes:custom_course");
+    if (hp >= 0 && gameplay_ && gameplay_->set_hp) (void)gameplay_->set_hp(hp);
+}
+
 void StandaloneModesExtension::on_gameplay_enter(uint64_t root, std::string_view song_id, int32_t difficulty) {
     // Always clear any prior gameplay modifier registrations before entering a new GameScene
     // (e.g. practice relaunch / retry where a new GameScene enters before the previous exits),
@@ -688,10 +733,14 @@ void StandaloneModesExtension::on_gameplay_enter(uint64_t root, std::string_view
             static_cast<size_t>(active_run_->stage_index) < active_run_->resolved_stages.size()) {
             const auto& st = active_run_->resolved_stages[static_cast<size_t>(active_run_->stage_index)];
             if (st.song_id == song_id && st.difficulty == difficulty) {
-                active_run_->active_root = root;
-                active_run_->awaiting_next_stage = false;
-                course_bound = true;
-                if (active_run_->carryover_hp) apply_hp = active_run_->current_hp;
+                if (active_run_->launch_request) {
+                    active_run_->pending_root = root;
+                } else {
+                    active_run_->active_root = root;
+                    active_run_->awaiting_next_stage = false;
+                    course_bound = true;
+                    if (active_run_->carryover_hp) apply_hp = active_run_->current_hp;
+                }
             }
         }
     }

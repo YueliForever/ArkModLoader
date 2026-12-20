@@ -20,6 +20,7 @@
 #include "chart_service/parser_extension_port.hpp"
 #include "history_service/history_port.hpp"
 #include "host/node_handle.hpp"
+#include "host/async_request.hpp"
 #include "host/runtime_module.hpp"
 #include "song_select_service/song_select_port.hpp"
 
@@ -32,6 +33,7 @@ class IUiBridgePort;
 struct PlayResultInfo;
 struct SongSelectRuntimeState;
 struct SongLaunchCandidate;
+struct LaunchRecord;
 struct SandboxLaunchOptions;
 
 enum class SongSortKey : uint8_t {
@@ -88,6 +90,8 @@ struct SongSelectionState {
     uint64_t selection_seq = 0;
     uint64_t catalog_revision = 0;
     uint64_t asset_revision = 0; // Host invalidation epoch, not a native file version.
+    uint64_t model_revision = 0;
+    bool programmatic = false;
     bool catalog_loaded = false;
     size_t catalog_size = 0;
     int32_t partner_id = 0;
@@ -114,6 +118,24 @@ struct LaunchEntry {
     uint64_t request_id = 0;
     uint64_t selection_seq = 0;
     uint64_t asset_revision = 0;
+    std::string provider, asset_version;
+    uint64_t source_generation = 0, root_generation = 0;
+};
+
+struct LaunchSpec {
+    std::string song_id, provider, asset_version, idempotency_key;
+    int32_t difficulty = 2;
+    uint32_t timeout_ms = 15000;
+    uint64_t expected_catalog_revision = 0, expected_scene_generation = 0;
+    PlayLaunchOptions options;
+    bool operator==(const LaunchSpec&) const = default;
+};
+
+struct LaunchStatus {
+    LaunchEntry target{};
+    RequestPhase phase = RequestPhase::Preparing;
+    std::string diagnostic;
+    bool retryable = false;
 };
 
 struct PlayLaunchHookPayload {
@@ -178,6 +200,7 @@ public:
     [[nodiscard]] bool installed() const noexcept override { return installed_; }
 
     /* Optional companion service bindings */
+    void bind_scenes(class ISceneLifecyclePort* scenes) noexcept { scenes_ = scenes; }
     void bind_history(IHistoryPort* history) noexcept { history_ = history; }
     void bind_gameplay(IGameplayPort* gameplay) noexcept { gameplay_ = gameplay; }
     void bind_live_catalog(class ILiveCatalogPort* live_catalog) noexcept { live_catalog_ = live_catalog; }
@@ -185,12 +208,12 @@ public:
 
     /* Lifecycle hooks invoked from SceneLifecycleService */
     void attach_scene(void* scene_ptr, ArkNodeHandle root_handle, bool initialized = false, uint64_t generation = 0);
-    void detach_scene(void* scene_ptr);
+    void detach_scene(void* scene_ptr, uint64_t generation = 0);
     [[nodiscard]] bool is_scene_active() const override;
 
     /* Independent Results scene lifecycle (NormalGameResultScene / Course / World) */
-    void attach_results_scene(void* scene_ptr, ArkNodeHandle root_handle);
-    void detach_results_scene(void* scene_ptr);
+    void attach_results_scene(void* scene_ptr, ArkNodeHandle root_handle, uint64_t generation = 0);
+    void detach_results_scene(void* scene_ptr, uint64_t generation = 0);
     [[nodiscard]] bool is_results_active() const;
     [[nodiscard]] ArkNodeHandle results_root_handle() const;
     void set_results_return_route(std::string route);
@@ -209,7 +232,10 @@ public:
     /* Selection inspection & programmatic control */
     void poll_live_selection();
     [[nodiscard]] SongSelectionState current_selection() const;
+    bool chart_available(std::string_view song, int32_t difficulty) const;
+    bool remove_selection_listener(uint64_t id);
     bool select_pack(std::string_view pack_id);
+    void observe_native_pack_change(std::string_view pack_id, bool user_click);
     [[nodiscard]] std::string selected_pack() const override;
     bool select_song(std::string_view song_id, int32_t difficulty, bool play_preview = true) override;
     bool set_difficulty(int32_t difficulty) override;
@@ -245,6 +271,10 @@ public:
                                   int32_t difficulty,
                                   const PlayLaunchOptions& options,
                                   std::string* out_error = nullptr) override;
+    uint64_t request_launch(LaunchSpec spec, std::string& error);
+    RequestCancel cancel_launch(uint64_t id);
+    std::optional<LaunchStatus> launch_status(uint64_t id) const;
+    void advance_launch();
     bool retry_last_song(std::string* out_error = nullptr);
     bool launch_sandbox(const SandboxLaunchOptions& sandbox, std::string* out_error);
     [[nodiscard]] RunSnapshot session_snapshot() const;
@@ -253,7 +283,7 @@ public:
 
     // A new GameScene can enter before its chart is readable, or vice versa.
     void observe_gameplay_entry(void* scene);
-    enum class LaunchInterruption { Navigation, Selection, GameExit, OfflineRevoked, Catalog, Restart, Expired, Shutdown };
+    enum class LaunchInterruption { Navigation, Selection, GameExit, OfflineRevoked, Catalog, Restart, Expired, Retired, Shutdown };
     void cancel_pending_launch(LaunchInterruption reason);
     [[nodiscard]] std::pair<std::string, int32_t> confirmed_song_for_current_scene() const;
 
@@ -296,7 +326,9 @@ private:
     static void hooked_song_selected(void* self, void* song, int32_t difficulty, int32_t game_mode,
                                      void* map_step, bool confirm_play, bool arg6);
     bool execute_launch(std::string_view song_id, int32_t difficulty, PlayLaunchOptions options,
-                        const NativeLaunch* native, std::string* out_error);
+                        const NativeLaunch* native, std::string* out_error, LaunchRecord* queued = nullptr);
+    bool pin_target(LaunchRecord& record, const LaunchSpec* spec, std::string& error);
+    void discard_queued(std::string_view reason, bool owner_only = false);
     bool prepare_launch(SongLaunchCandidate& candidate, std::string& error);
     bool submit_launch(SongLaunchCandidate& candidate, const NativeLaunch* native, std::string& error);
     void publish_accepted_launch(SongLaunchCandidate& candidate);
@@ -307,7 +339,7 @@ private:
     std::shared_ptr<SongSelectRuntimeState> state_;
     std::unique_ptr<MainThreadDispatcher> local_dispatcher_;
     MainThreadDispatcher* dispatcher_;
-    void discover_native_layers_locked(void* scene_ptr, ArkNodeHandle root_handle);
+    void discover_native_layers(void* scene_ptr, ArkNodeHandle root_handle);
 
     const core::IBinaryImage& image_;
     const core::RttiResolver& resolver_;
@@ -315,6 +347,7 @@ private:
     IUiBridgePort* bridge_ = nullptr;
     ICatalogPort* catalog_ = nullptr;
     class ILiveCatalogPort* live_catalog_ = nullptr;
+    class ISceneLifecyclePort* scenes_ = nullptr;
     IHistoryPort* history_ = nullptr;
     IGameplayPort* gameplay_ = nullptr;
     IHookArbitrationPort* hook_arb_ = nullptr;

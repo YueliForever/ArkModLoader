@@ -45,6 +45,10 @@
 #include "audio_service/fmod_audio_service.hpp"
 #include "chart_pipeline/chart_compilation_service.hpp"
 #include "chart_service/catalog_port.hpp"
+#include "chart_service/catalog_service.hpp"
+#include "song_select_service/song_select_service.hpp"
+#include "ark_scene_api.h"
+#include "ark_song_select_api.h"
 #include "chart_service/live_catalog_service.hpp"
 #include "cocos312/game_string.hpp"
 #include "cocos312/node_abi.hpp"
@@ -2428,6 +2432,78 @@ void test_domain_api_withdrawal_preserves_replacement() {
     ARK_CHECK(!platform.export_to_mod_bus(bus));
 }
 
+extern "C" int ark_test_c_scene_selection(const ArkHostAPI*, const ArkModContext*, const ArkModContext*,
+                                           const ArkModContext*);
+extern "C" int ark_test_cpp_scene_selection(const ArkHostAPI*, const ArkModContext*, bool, uint64_t*);
+extern "C" bool ark_test_cpp_scene_receipt(const ArkHostAPI*, const ArkModContext*, uint64_t, uint64_t);
+
+void test_a13_standalone_c11_cpp20_scene_selection() {
+    using namespace ark::runtime;
+    files::ScopedTempDir tmp("a13_sdk");
+    RuntimeHost host;
+    ARK_CHECK(host.start(make_test_runtime_config(tmp.path())).error.empty() && host.is_started());
+    host.main_thread()->bind_current_thread_as_main();
+    auto* loader = host.loader();
+    auto* scenes = host.module_registry().service<SceneLifecycleService>();
+    auto* songs = host.module_registry().service<SongSelectService>();
+    auto* catalog = host.module_registry().service<CatalogService>();
+    auto* game = host.module_registry().service<GameplayContext>();
+    ARK_CHECK(loader && scenes && songs && catalog && game);
+    catalog->set_asset_reader([](std::string_view path) -> std::optional<std::string> {
+        if (path == "songs/packlist") return R"({"packs":[{"id":"base","name_localized":{"en":"Arcaea"}}]})";
+        if (path == "songs/songlist") return R"({"songs":[
+            {"id":"fairytale","title_localized":{"en":"Fairytale"},"set":"base","difficulties":[{"ratingClass":2,"rating":7}]},
+            {"id":"second","title_localized":{"en":"Second"},"set":"base","difficulties":[{"ratingClass":2,"rating":9}]}]})";
+        return {};
+    });
+    ARK_CHECK(catalog->reload());
+    auto gen = scenes->enter_root("MainMenuScene", 310, true);
+    scenes->post_enter(gen);
+    ARK_CHECK(scenes->observe_running(310, true, true));
+    scenes->set_focus({1, false, true});
+    const auto* api = &loader->host_api();
+    const auto caps = ARK_CAP_SONG_SELECT | ARK_CAP_HUD_OVERLAY;
+    const auto* owner = loader->issue_test_mod_context("a13.sdk", caps);
+    const auto* rival = loader->issue_test_mod_context("a13.other", caps);
+    const auto* denied = loader->issue_test_mod_context("a13.denied", 0);
+    ARK_CHECK(owner && rival && denied);
+    const auto c = ark_test_c_scene_selection(api, owner, rival, denied);
+    if (c) std::cerr << "C stage " << c << '\n';
+    ARK_CHECK(c == 0);
+    ARK_CHECK(!ark_test_cpp_scene_selection(api, owner, true, nullptr));
+    auto& bus = loader->mod_bus();
+    ArkModApiExport a{}, b{};
+    ARK_CHECK(bus.import_native_api("ark", "scene", ARK_SCENE_API_VERSION, &a));
+    ARK_CHECK(bus.import_native_api("ark", "song_select", ARK_SONG_SELECT_API_VERSION, &b));
+    bus.unexport_native_api("ark", "scene");
+    bus.unexport_native_api("ark", "song_select");
+    ARK_CHECK(!ark_test_cpp_scene_selection(api, owner, false, nullptr));
+    ARK_CHECK(bus.export_native_api("ark", "scene", a.api_version, a.api_table, a.struct_size));
+    ARK_CHECK(bus.export_native_api("ark", "song_select", b.api_version, b.api_table, b.struct_size));
+    uint64_t request{};
+    ARK_CHECK(!ark_test_cpp_scene_selection(api, owner, true, &request) && request);
+    songs->set_retry_launcher([](auto, auto, auto, auto) { return true; });
+    scenes->set_focus({1, false, false});
+    songs->advance_launch();
+    alignas(16) std::array<char, 65536> memory{};
+    gen = scenes->enter_root("GameScene", 311, true);
+    game->attach_game_scene(memory.data(), "fairytale", 2);
+    game->bind_scene_root(memory.data(), 311, gen);
+    game->mark_gameplay_entered(memory.data());
+    songs->observe_gameplay_entry(memory.data());
+    ARK_CHECK(ark_test_cpp_scene_receipt(api, owner, request, 311));
+    game->detach_game_scene(memory.data());
+    const auto* table = static_cast<const ArkSongSelectAPI*>(b.api_table);
+    ArkSongSelectSort sort{sizeof(sort), ARK_SONG_SELECT_DATE, 0};
+    ARK_CHECK(table->set_sort(owner, &sort) == ARK_SONG_SELECT_OK);
+    loader->revoke_mod_context(owner);
+    ARK_CHECK(table->get_sort(owner, &sort) == ARK_SONG_SELECT_UNAUTHORIZED);
+    ARK_CHECK(table->get_sort(rival, &sort) == ARK_SONG_SELECT_OK && sort.key == ARK_SONG_SELECT_DEFAULT);
+    loader->revoke_mod_context(rival);
+    loader->revoke_mod_context(denied);
+    host.shutdown();
+}
+
 void test_a11_standalone_c11_and_cpp20_audio_timing_consumers() {
     using namespace ark::core;
     using namespace ark::runtime;
@@ -2560,6 +2636,7 @@ void test_a12_standalone_c11_and_cpp20_live_catalog_consumers() {
     host.shutdown();
 }
 
+ARK_REGISTER_TEST(sdk_contracts, test_a13_standalone_c11_cpp20_scene_selection);
 ARK_REGISTER_TEST(sdk_contracts, test_a11_standalone_c11_and_cpp20_audio_timing_consumers);
 ARK_REGISTER_TEST(sdk_contracts, test_a12_standalone_c11_and_cpp20_live_catalog_consumers);
 ARK_REGISTER_TEST(sdk_contracts, test_domain_api_withdrawal_preserves_replacement);

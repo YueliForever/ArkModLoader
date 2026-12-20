@@ -254,9 +254,10 @@ public:
     /* Per-frame GL maintenance: score purge flush & native SongDatabase rebuild/restore check */
     void on_gl_frame_tick();
 
-    void on_song_select_enter(void* scene);
-    void on_song_select_exit(void* scene);
+    void on_song_select_enter(void* scene, uint64_t generation = 0);
+    void on_song_select_exit(void* scene, uint64_t generation = 0);
     [[nodiscard]] void* active_song_select_scene() const;
+    [[nodiscard]] uint64_t active_song_select_generation() const;
 
     /* GL-thread-safe hot pack & song registration (runs inline if already on GL thread, or blocks up to 10s) */
     bool hot_register_pack(const LivePackSpec& spec, std::string* out_error = nullptr);
@@ -372,6 +373,10 @@ public:
         std::lock_guard lock(listeners_mutex_);
         invalidate_pack_cover_cache_ = std::move(fn);
     }
+    void set_native_pack_interaction_observer(std::function<void(std::string_view, bool)> fn) {
+        std::lock_guard lock(listeners_mutex_);
+        native_pack_interaction_observer_ = std::move(fn);
+    }
     void set_catalog_invalidator(std::function<void(const CatalogInvalidation&)> fn) {
         std::lock_guard lock(listeners_mutex_);
         catalog_invalidator_ = std::move(fn);
@@ -396,11 +401,13 @@ public:
         int32_t reserved = 0;
     };
 
-    void handle_list_update_pre(void* self);
+    void handle_pack_click();
+    [[nodiscard]] uint64_t handle_list_update_pre(void* self);
     bool clamp_list_rows_to_cell_pool(void* self, const void* songs, std::vector<ListRow>& out_rows) const;
     void handle_list_update_post(void* self, void* songs, uint32_t rc, int32_t filter,
                                  uint32_t group, uint32_t sort, int32_t special,
-                                 void* pack, bool flag, int32_t order);
+                                 void* pack, bool flag, int32_t order,
+                                 uint64_t expected_view_epoch = 0);
     void handle_list_destroy(void* self);
 
 private:
@@ -667,11 +674,14 @@ private:
     std::unique_ptr<DetourSlots> slots_;
     std::function<void()> invalidate_pack_cover_cache_;
     std::function<void(const CatalogInvalidation&)> catalog_invalidator_;
+    std::function<void(std::string_view, bool)> native_pack_interaction_observer_;
 
     std::atomic<uint64_t> frame_counter_{0};
 
     mutable std::mutex view_mutex_;
     void* active_song_select_scene_ = nullptr;
+    uint64_t active_song_select_generation_ = 0;
+    uint64_t song_select_view_epoch_ = 0;
     LastListView last_view_{};
     void* selected_pack_ = nullptr;
 

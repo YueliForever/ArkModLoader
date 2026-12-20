@@ -84,19 +84,30 @@ bool LiveCatalogService::is_reserved_official_pack_id(std::string_view pack_id) 
     return official_pack_ids_.contains(std::string(pack_id));
 }
 
-void LiveCatalogService::on_song_select_enter(void* scene) {
+void LiveCatalogService::on_song_select_enter(void* scene, uint64_t generation) {
     if (!scene) return;
     std::lock_guard lock(view_mutex_);
-    if (active_song_select_scene_ == scene) return;
+    if (active_song_select_scene_ == scene &&
+        (generation == 0 || generation == active_song_select_generation_)) {
+        return;
+    }
     active_song_select_scene_ = scene;
+    active_song_select_generation_ = generation;
+    ++song_select_view_epoch_;
     last_view_ = {};
     selected_pack_ = nullptr;
 }
 
-void LiveCatalogService::on_song_select_exit(void* scene) {
+void LiveCatalogService::on_song_select_exit(void* scene, uint64_t generation) {
     std::lock_guard lock(view_mutex_);
-    if (active_song_select_scene_ != scene) return;
+    if (generation != 0 && active_song_select_generation_ != 0 &&
+        generation != active_song_select_generation_) {
+        return;
+    }
+    if (scene && active_song_select_scene_ != scene) return;
     active_song_select_scene_ = nullptr;
+    active_song_select_generation_ = 0;
+    ++song_select_view_epoch_;
     last_view_ = {};
     selected_pack_ = nullptr;
 }
@@ -104,6 +115,11 @@ void LiveCatalogService::on_song_select_exit(void* scene) {
 void* LiveCatalogService::active_song_select_scene() const {
     std::lock_guard lock(view_mutex_);
     return active_song_select_scene_;
+}
+
+uint64_t LiveCatalogService::active_song_select_generation() const {
+    std::lock_guard lock(view_mutex_);
+    return active_song_select_generation_;
 }
 
 bool LiveCatalogService::run_on_gl_thread(std::function<bool(std::string*)> fn, std::string* out_error) {
@@ -365,13 +381,15 @@ bool LiveCatalogService::refresh_song_list() {
 bool LiveCatalogService::refresh_song_list_gl() {
     if (host_base_ == 0) return false;
     LastListView view;
+    uint64_t view_epoch = 0;
     {
         std::lock_guard lock(view_mutex_);
         // Navigation can retain the list node after the screen has exited.
         if (!active_song_select_scene_) return false;
         view = last_view_;
+        view_epoch = song_select_view_epoch_;
     }
-    if (!view.self) return false;
+    if (!view.self || view_epoch == 0) return false;
     const uint64_t now = frame_counter_.load(std::memory_order_relaxed);
     if (now > view.frame && (now - view.frame) > 3600) return false;
 
@@ -441,6 +459,12 @@ bool LiveCatalogService::refresh_song_list_gl() {
         row_vec.begin = rows.data();
         row_vec.end = rows.data() + rows.size();
         row_vec.capacity = rows.data() + rows.size();
+    }
+    {
+        std::lock_guard lock(view_mutex_);
+        if (!active_song_select_scene_ || song_select_view_epoch_ != view_epoch || last_view_.self != view.self) {
+            return false;
+        }
     }
     ScopedGameString empty_query("");
     invoke_list_update_hook(view.self, &row_vec, view.rc, view.filter, view.group, view.sort,
@@ -1048,12 +1072,25 @@ void LiveCatalogService::handle_cell_update_post(void* cell, void* song, int32_t
     }
 }
 
-void LiveCatalogService::handle_list_update_pre(void* self) {
-    if (!self) return;
-    std::lock_guard lock(view_mutex_);
-    if (active_song_select_scene_) {
-        selected_pack_ = bindings::SongListLayerView(self, bindings_.get()).selected_pack().raw();
+void LiveCatalogService::handle_pack_click() {
+    {
+        std::lock_guard lock(view_mutex_);
+        if (!active_song_select_scene_) return;
     }
+    std::function<void(std::string_view, bool)> cb;
+    {
+        std::lock_guard lock(listeners_mutex_);
+        cb = native_pack_interaction_observer_;
+    }
+    if (cb) cb({}, true);
+}
+
+uint64_t LiveCatalogService::handle_list_update_pre(void* self) {
+    if (!self) return 0;
+    std::lock_guard lock(view_mutex_);
+    if (!active_song_select_scene_) return 0;
+    selected_pack_ = bindings::SongListLayerView(self, bindings_.get()).selected_pack().raw();
+    return song_select_view_epoch_;
 }
 
 bool LiveCatalogService::clamp_list_rows_to_cell_pool(void* self,
@@ -1103,43 +1140,72 @@ bool LiveCatalogService::clamp_list_rows_to_cell_pool(void* self,
 
 void LiveCatalogService::handle_list_update_post(void* self, void* songs, uint32_t rc, int32_t filter,
                                                  uint32_t group, uint32_t sort, int32_t special,
-                                                 void* /*pack*/, bool flag, int32_t order) {
+                                                 void* /*pack*/, bool flag, int32_t order,
+                                                 uint64_t expected_view_epoch) {
     if (!self) return;
-    std::lock_guard lock(view_mutex_);
-    if (!active_song_select_scene_) return;
-    void* sel_pack = bindings::SongListLayerView(self, bindings_.get()).selected_pack().raw();
-    selected_pack_ = sel_pack;
-    last_view_.self = self;
-    last_view_.rc = rc;
-    last_view_.filter = filter;
-    last_view_.group = group;
-    last_view_.sort = sort;
-    last_view_.special = special;
-    last_view_.flag = flag;
-    last_view_.order = order;
-    last_view_.pack = sel_pack;
-    last_view_.frame = frame_counter_.load(std::memory_order_relaxed);
-    last_view_.rating_class_by_song.clear();
-
-    if (songs) {
-        const auto& v = CatalogTreeAdapter::raw_vector_at_zero(songs);
-        size_t words = 0;
-        if (CatalogTreeAdapter::safe_vector_size(v, 65536, &words)) {
-            const size_t rows = words / 2;
-            for (size_t i = 0; i < rows; ++i) {
-                void* song = v.begin[2 * i];
-                if (song) {
-                    const int32_t row_rc = *reinterpret_cast<const int32_t*>(&v.begin[2 * i + 1]);
-                    last_view_.rating_class_by_song[song] = row_rc;
+    bool pack_changed = false;
+    std::string pack_id;
+    {
+        std::lock_guard lock(view_mutex_);
+        if (!active_song_select_scene_) return;
+        if (expected_view_epoch != 0 && song_select_view_epoch_ != expected_view_epoch) return;
+        void* const prev_pack = last_view_.self ? last_view_.pack : selected_pack_;
+        const auto pack_view = bindings::SongListLayerView(self, bindings_.get()).selected_pack();
+        void* sel_pack = pack_view.raw();
+        if (prev_pack != nullptr && sel_pack != prev_pack) {
+            pack_changed = true;
+            if (sel_pack && bindings_.get().verified_layout) {
+                if (const auto id = pack_view.id_view(); id && !id->empty() && id->size() <= 128) {
+                    bool printable = true;
+                    for (unsigned char c : *id) {
+                        if (c < 0x20 || c > 0x7E) { printable = false; break; }
+                    }
+                    if (printable) pack_id.assign(*id);
                 }
             }
         }
+        selected_pack_ = sel_pack;
+        last_view_.self = self;
+        last_view_.rc = rc;
+        last_view_.filter = filter;
+        last_view_.group = group;
+        last_view_.sort = sort;
+        last_view_.special = special;
+        last_view_.flag = flag;
+        last_view_.order = order;
+        last_view_.pack = sel_pack;
+        last_view_.frame = frame_counter_.load(std::memory_order_relaxed);
+        last_view_.rating_class_by_song.clear();
+
+        if (songs) {
+            const auto& v = CatalogTreeAdapter::raw_vector_at_zero(songs);
+            size_t words = 0;
+            if (CatalogTreeAdapter::safe_vector_size(v, 65536, &words)) {
+                const size_t rows = words / 2;
+                for (size_t i = 0; i < rows; ++i) {
+                    void* song = v.begin[2 * i];
+                    if (song) {
+                        const int32_t row_rc = *reinterpret_cast<const int32_t*>(&v.begin[2 * i + 1]);
+                        last_view_.rating_class_by_song[song] = row_rc;
+                    }
+                }
+            }
+        }
+    }
+    if (pack_changed) {
+        std::function<void(std::string_view, bool)> cb;
+        {
+            std::lock_guard lock(listeners_mutex_);
+            cb = native_pack_interaction_observer_;
+        }
+        if (cb) cb(pack_id, false);
     }
 }
 
 void LiveCatalogService::handle_list_destroy(void* self) {
     std::lock_guard lock(view_mutex_);
-    if (last_view_.self == self) {
+    ++song_select_view_epoch_;
+    if (!self || last_view_.self == self) {
         last_view_ = LastListView{};
         selected_pack_ = nullptr;
     }

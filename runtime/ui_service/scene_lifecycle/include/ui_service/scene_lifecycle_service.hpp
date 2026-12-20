@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include "ark/core/activation.hpp"
 #include "ark/core/native_hook_registry.hpp"
 #include "ark/core/rtti_resolver.hpp"
 #include "game/views/memory_view.hpp"
@@ -40,6 +41,12 @@ public:
     SceneLifecycleService& operator=(const SceneLifecycleService&) = delete;
 
     [[nodiscard]] SceneSnapshot scene_snapshot() const override;
+    uint64_t generation_of(ArkNodeHandle) const override;
+    uint64_t subscribe_scene(SceneSignal signal, SceneObserver cb) override;
+    bool unsubscribe_scene(uint64_t token) override;
+    SceneMount resolve_mount(std::string_view slot) override;
+    bool release_mount(uint64_t token) override;
+    void flush_observers();
     uint64_t init_root(ArkNodeHandle root);
     uint64_t enter_root(std::string_view name, ArkNodeHandle root, bool initialized);
     void post_enter(uint64_t generation);
@@ -76,6 +83,9 @@ public:
     bool purge_texture_cache() override;
 
 private:
+    bool track_observer();
+    void retire_observers();
+    core::ResourceDomain ownership_;
     std::shared_ptr<SceneLifecycleState> state_;
     const core::RttiResolver& resolver_;
     core::NativeHookRegistry& hook_registry_;

@@ -256,26 +256,26 @@ static int lua_profile_set_partner(lua_State* L) {
 
 static void idl_register_history(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_history_functions[] = {
-        {"get_best", lua_history_get_best, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"list_bests", lua_history_list_bests, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"recent_runs", lua_history_recent_runs, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"last_run", lua_history_last_run, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"record_run", lua_history_record_run, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"clear_chart", lua_history_clear_chart, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"compute_grade", lua_history_compute_grade, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"compute_clear_lamp", lua_history_compute_clear_lamp, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"list_native_bests", lua_history_list_native_bests, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> table[]", "3.2", "Read native Arcaea local best scores and clear types from ScoreManager SQLite storage", false, LuaApiStability::Stable},
-        {"migrate_custom_st3_to_offline", lua_history_migrate_custom_st3_to_offline, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(opts?: table) -> table", "3.2.1", "Inspect or migrate registered custom-song scores from native st3 into offline_history.dat with optional automatic st3 backup and cleanup", false, LuaApiStability::Stable},
+        {"get_best", lua_history_get_best, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(song_id: string, difficulty?: integer) -> ArkHistoryBest?", "0.2", nullptr, false, LuaApiStability::Stable},
+        {"list_bests", lua_history_list_bests, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(song_id?: string) -> ArkHistoryBest[]", "0.2", nullptr, false, LuaApiStability::Stable},
+        {"recent_runs", lua_history_recent_runs, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(limit?: integer) -> ArkCompletedRun[]", "0.2", nullptr, false, LuaApiStability::Stable},
+        {"last_run", lua_history_last_run, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkCompletedRun?", "0.2", nullptr, false, LuaApiStability::Stable},
+        {"record_run", lua_history_record_run, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(run: ArkHistoryInput, gauge_type?: integer) -> ArkCompletedRun?", "0.2", nullptr, false, LuaApiStability::Stable},
+        {"clear_chart", lua_history_clear_chart, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(song_id: string, difficulty?: integer) -> boolean", "0.2", nullptr, false, LuaApiStability::Stable},
+        {"compute_grade", lua_history_compute_grade, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(score: integer) -> string", "0.2", nullptr, false, LuaApiStability::Stable},
+        {"compute_clear_lamp", lua_history_compute_clear_lamp, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(max_pure: integer, pure: integer, far: integer, lost: integer, hp: number, gauge_type?: integer) -> string", "0.2", nullptr, false, LuaApiStability::Stable},
+        {"list_native_bests", lua_history_list_native_bests, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkNativeBest[]", "3.2", "Read native Arcaea local best scores and clear types from ScoreManager SQLite storage", false, LuaApiStability::Stable},
+        {"migrate_custom_st3_to_offline", lua_history_migrate_custom_st3_to_offline, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(opts?: ArkMigrationOptions) -> ArkMigrationResult", "3.2.1", "Inspect or migrate registered custom-song scores from native st3 into offline_history.dat with optional automatic st3 backup and cleanup", false, LuaApiStability::Stable},
     };
     reg.register_namespace({"history", k_history_functions, std::size(k_history_functions), "0.2", "Offline play history, best scores, and clear lamps", LuaApiStability::Stable});
 }
 
 static void idl_register_profile(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_profile_functions[] = {
-        {"get", lua_profile_get, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"set_display_name", lua_profile_set_display_name, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"get_partner", lua_profile_get_partner, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"set_partner", lua_profile_set_partner, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
+        {"get", lua_profile_get, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkOfflineProfile", "0.2", nullptr, false, LuaApiStability::Stable},
+        {"set_display_name", lua_profile_set_display_name, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(name: string) -> boolean", "0.2", nullptr, false, LuaApiStability::Stable},
+        {"get_partner", lua_profile_get_partner, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> integer", "0.2", nullptr, false, LuaApiStability::Stable},
+        {"set_partner", lua_profile_set_partner, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(partner_id: integer) -> boolean", "0.2", nullptr, false, LuaApiStability::Stable},
     };
     reg.register_namespace({"profile", k_profile_functions, std::size(k_profile_functions), "0.2", "Offline player profile display state", LuaApiStability::Stable});
 }

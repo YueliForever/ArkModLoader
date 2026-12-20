@@ -19,6 +19,7 @@ struct SceneLifecycleDeps {
     IRuntimeServicesRegistryPort* runtime_services_registry = nullptr;
     core::IHookFacet* hook_facet = nullptr;
     const core::IRttiFacet* rtti_facet = nullptr;
+    core::IModBusFacet* mod_bus_facet = nullptr;
 };
 
 class SceneLifecycleModuleBase : public ManifestRuntimeModule {
@@ -34,6 +35,7 @@ public:
         deps_.runtime_services_registry = services.get<IRuntimeServicesRegistryPort>();
         deps_.hook_facet = facets.hook;
         deps_.rtti_facet = facets.rtti;
+        deps_.mod_bus_facet = facets.mod_bus;
     }
 
 protected:

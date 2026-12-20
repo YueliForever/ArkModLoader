@@ -29,6 +29,14 @@ public:
 /**
  * Narrow Pure-Virtual Service Port for Custom Scene Presentation (`scene_lifecycle`).
  */
+enum class SceneSignal : uint8_t { Ready, Begin, End, Interactivity, MountLost };
+using SceneObserver = std::function<void(const SceneSnapshot&)>;
+struct SceneMount {
+    uint64_t token = 0;
+    ArkNodeHandle root = 0;
+    uint64_t generation = 0;
+};
+
 class ISceneLifecyclePort {
 public:
     static constexpr std::string_view kPortName = "ISceneLifecyclePort";
@@ -36,6 +44,15 @@ public:
     virtual ~ISceneLifecyclePort() = default;
     [[nodiscard]] virtual SceneSnapshot scene_snapshot() const { return {}; }
 
+    [[nodiscard]] virtual uint64_t generation_of(ArkNodeHandle root) const {
+        const auto view = scene_snapshot();
+        if (!root || root == view.main) return view.scene_generation;
+        return root == view.top ? view.top_generation : 0;
+    }
+    virtual uint64_t subscribe_scene(SceneSignal, SceneObserver) { return 0; }
+    virtual bool unsubscribe_scene(uint64_t) { return false; }
+    virtual SceneMount resolve_mount(std::string_view) { return {}; }
+    virtual bool release_mount(uint64_t) { return false; }
     virtual ArkNodeHandle create_and_present_custom_scene(std::string_view scene_id,
                                                           bool push_mode = true,
                                                           void** out_native_scene = nullptr) = 0;

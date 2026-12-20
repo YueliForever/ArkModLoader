@@ -271,13 +271,13 @@ AsyncRequest MainThreadDispatcher::accept_request(std::string_view mod, std::str
     return AsyncRequest(std::move(r));
 }
 
-AsyncRequest MainThreadDispatcher::find_request(uint64_t id) const {
+AsyncRequest MainThreadDispatcher::find_request(uint64_t id, std::string_view domain) const {
     std::lock_guard lock(requests_->mutex);
     if (!accepting()) return {};
     auto it = requests_->entries.find(id);
     if (it == requests_->entries.end()) return {};
     const auto& r = it->second;
-    if (!core::same_owner(r->owner) || !r->valid() || r->released ||
+    if ((!domain.empty() && r->domain != domain) || !core::same_owner(r->owner) || !r->valid() || r->released ||
         (r->outcome && r->expires <= Clock::now() && !r->task)) return {};
     return AsyncRequest(r);
 }

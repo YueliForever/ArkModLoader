@@ -49,6 +49,9 @@
 #include "song_select_service/run_snapshot.hpp"
 #include "storage_service/mod_storage_service.hpp"
 #include "ui_service/cocos_bridge.hpp"
+#include "ui_service/scene_lifecycle_service.hpp"
+#include "ui_service/tween_engine.hpp"
+#include "support/result_isolation.hpp"
 
 namespace ark::tests {
 
@@ -2503,6 +2506,370 @@ void test_live_catalog_atomic_transactions_patch_validation_and_undo() {
     fs::remove_all(tmp, ec);
 }
 
+void test_a13_scene_edges_mount_and_native_generation() {
+    using namespace ark::runtime;
+    SongSelectResultsFixture fx("a13_scene");
+    TweenEngine tweens(fx.bridge);
+    SceneLifecycleService scenes(fx.resolver, fx.hook_reg, fx.bridge, tweens);
+    std::vector<TransitionState> ends;
+    int began = 0, ready = 0, focus = 0, lost = 0;
+    auto id = scenes.subscribe_scene(SceneSignal::Begin, [&](const auto&) { ++began; });
+    ARK_CHECK(id);
+    ARK_CHECK(scenes.subscribe_scene(SceneSignal::End, [&](const auto& v) { ends.push_back(v.transition.state); }));
+    uint64_t once = 0;
+    once = scenes.subscribe_scene(SceneSignal::Ready, [&](const auto& v) {
+        ++ready;
+        ARK_EXPECT(scenes.scene_snapshot().scene_generation == v.scene_generation);
+        ARK_EXPECT(scenes.unsubscribe_scene(once));
+        scenes.flush_observers();
+    });
+    ARK_CHECK(scenes.subscribe_scene(SceneSignal::Interactivity, [&](const auto&) { ++focus; }));
+    ARK_CHECK(scenes.subscribe_scene(SceneSignal::MountLost, [&](const auto&) { ++lost; }));
+    scenes.enter_root("MainMenuScene", 100, true);
+    auto b = scenes.enter_root("GameScene", 101, true);
+    ARK_CHECK(scenes.leave_root(101) == b);
+    auto c = scenes.enter_root("SongSelectScene", fx.ss_root, true);
+    scenes.post_enter(c);
+    ARK_CHECK(!scenes.observe_running(fx.ss_root, true, false));
+    ARK_CHECK(!scenes.resolve_mount("song_select").token);
+    scenes.set_web_focus(1);
+    scenes.set_focus({1, false, false});
+    ARK_CHECK(scenes.observe_running(fx.ss_root, true, true));
+    ARK_CHECK(scenes.scene_snapshot().ready() && !scenes.scene_snapshot().interactive);
+    // Repeated cleanup must return both bounded pools even after invalidate().
+    for (int i = 0; i < 513; ++i) {
+        core::ModManifest manifest;
+        manifest.id = "a13.retire";
+        manifest.capabilities = ARK_CAP_HUD_OVERLAY;
+        auto owner = core::issue_owner(manifest, core::Backend::Lua);
+        {
+            core::OwnerScope scope(owner);
+            ARK_CHECK(scenes.resolve_mount("song_select").token);
+            ARK_CHECK(scenes.subscribe_scene(SceneSignal::Ready, [](const auto&) {}));
+        }
+        owner->revoke();
+    }
+    const auto mount = scenes.resolve_mount("song_select");
+    ARK_CHECK(mount.token && mount.root == fx.ss_root && mount.generation == c);
+    ARK_CHECK(!scenes.resolve_mount("hud").token);
+    scenes.set_web_focus(0);
+    ARK_CHECK(scenes.scene_snapshot().interactive);
+    scenes.set_focus({1, false, true});
+    ARK_CHECK(scenes.scene_snapshot().ready() && !scenes.scene_snapshot().interactive);
+    scenes.flush_observers();
+    ARK_CHECK(began == 3 && ready == 1 && focus == 2 && !lost);
+    ARK_CHECK((ends == std::vector{TransitionState::Superseded, TransitionState::Cancelled, TransitionState::Completed}));
+    ARK_CHECK(scenes.unsubscribe_scene(id));
+    ARK_CHECK(scenes.leave_root(fx.ss_root) == c);
+    scenes.flush_observers();
+    ARK_CHECK(lost == 1 && !scenes.release_mount(mount.token) && fx.bridge.is_valid(fx.ss_root));
+
+    auto& s = fx.ss_svc;
+    s.attach_scene(fx.ss_node, fx.ss_root, true, 10);
+    s.set_song_lookup_override([&](auto) -> void* {
+        s.detach_scene(fx.ss_node, 10);
+        s.attach_scene(fx.ss_node, fx.ss_root, true, 11);
+        return &fx.song_objs.at("fairytale");
+    });
+    ARK_CHECK(!s.resolve_native_song("fairytale"));
+    s.detach_scene(fx.ss_node, 10);
+    ARK_CHECK(s.is_scene_active() && s.current_selection().scene_generation == 11);
+
+    // Causal order on single-tick ready+interactive: End(Completed) -> Ready -> Interactivity
+    std::vector<const char*> order;
+    const auto o_end = scenes.subscribe_scene(SceneSignal::End, [&](const auto&) { order.push_back("end"); });
+    const auto o_rdy = scenes.subscribe_scene(SceneSignal::Ready, [&](const auto&) { order.push_back("ready"); });
+    const auto o_int = scenes.subscribe_scene(SceneSignal::Interactivity, [&](const auto&) { order.push_back("interactive"); });
+    scenes.set_focus({1, false, false});
+    const auto d = scenes.enter_root("MainMenuScene", 102, true);
+    scenes.post_enter(d);
+    ARK_CHECK(scenes.observe_running(102, true, true));
+    scenes.flush_observers();
+    ARK_CHECK(order.size() == 3 && std::string_view(order[0]) == "end" &&
+              std::string_view(order[1]) == "ready" && std::string_view(order[2]) == "interactive");
+    ARK_CHECK(scenes.unsubscribe_scene(o_end) && scenes.unsubscribe_scene(o_rdy) && scenes.unsubscribe_scene(o_int));
+
+    // LiveCatalogService cross-transition SongListLayer protection (same-address rebuild + destroy)
+    LiveCatalogService live(nullptr, &fx.catalog);
+    alignas(8) uint8_t fake_list[4096]{};
+    live.on_song_select_enter(fx.ss_node, 10);
+    const auto ep1 = live.handle_list_update_pre(fake_list);
+    ARK_CHECK(ep1 != 0);
+    // Simulate synchronous same-address SongSelectScene rebuild (gen 10 -> 11) during updateSongList
+    live.on_song_select_enter(fx.ss_node, 11);
+    live.handle_list_update_post(fake_list, nullptr, 2, 0, 0, 0, 0, nullptr, false, 0, ep1);
+    ARK_CHECK(!live.status().has_active_list_view && live.active_song_select_generation() == 11);
+    // Stale exit for gen 10 must not clear gen 11
+    live.on_song_select_exit(fx.ss_node, 10);
+    ARK_CHECK(live.active_song_select_scene() == fx.ss_node && live.active_song_select_generation() == 11);
+    // Synchronous SongListLayer destruction during updateSongList must also block post-update write
+    const auto ep2 = live.handle_list_update_pre(fake_list);
+    ARK_CHECK(ep2 > ep1);
+    live.handle_list_destroy(fake_list);
+    live.handle_list_update_post(fake_list, nullptr, 2, 0, 0, 0, 0, nullptr, false, 0, ep2);
+    ARK_CHECK(!live.status().has_active_list_view);
+}
+
+void test_a13_launch_priority_cancel_and_attribution() {
+    using namespace ark::runtime;
+    SongSelectResultsFixture fx("a13_queued");
+    TweenEngine tweens(fx.bridge);
+    SceneLifecycleService scenes(fx.resolver, fx.hook_reg, fx.bridge, tweens);
+    LiveCatalogService live(nullptr, &fx.catalog);
+    auto& s = fx.ss_svc;
+    auto& g = fx.gctx;
+    s.bind_scenes(&scenes);
+    s.bind_live_catalog(&live);
+    g.bind_live_catalog(&live);
+    fx.catalog.sync_catalog_revision(17);
+    s.invalidate_song_cache();
+    s.invalidate_song_cache();
+    const auto gen = scenes.enter_root("SongSelectScene", fx.ss_root, true);
+    s.attach_scene(fx.ss_node, fx.ss_root, true, gen);
+    scenes.post_enter(gen);
+    ARK_CHECK(scenes.observe_running(fx.ss_root, true, true));
+    scenes.set_focus({1, false, true});
+    LaunchSpec spec;
+    spec.song_id = "fairytale";
+    spec.expected_scene_generation = gen;
+    core::ModManifest manifest;
+    manifest.id = "a13.queued";
+    manifest.capabilities = ARK_CAP_SONG_SELECT;
+    auto owner = core::issue_owner(manifest, core::Backend::Lua);
+    {
+        core::OwnerScope scope(owner);
+        std::string explanation;
+        ARK_CHECK(s.request_launch(spec, explanation));
+        ARK_CHECK(s.set_filter({.query = "Fairy"}));
+    }
+    owner->revoke();
+    ARK_CHECK(s.get_filter().query.empty() && !s.launch_in_progress());
+    ARK_CHECK(!live.resolve_song_ref({"fairytale"}).pinned_count);
+    spec.idempotency_key = "first";
+    std::string error;
+    auto first = s.request_launch(spec, error);
+    ARK_CHECK(first && s.request_launch(spec, error) == first);
+    spec.difficulty = 0;
+    ARK_CHECK(!s.request_launch(spec, error) && error == "idempotency_conflict");
+    spec.difficulty = 2;
+    spec.idempotency_key.clear();
+    ARK_CHECK(!s.request_launch(spec, error) && error == "busy");
+    s.advance_launch();
+    ARK_CHECK(s.launch_status(first)->phase == RequestPhase::Preparing && fx.g_launched == 0);
+    ARK_CHECK(s.select_pack("custom_pack"));
+    ARK_CHECK(s.launch_status(first)->diagnostic == "superseded");
+    ARK_CHECK(live.resolve_song_ref({"fairytale"}).pinned_count == 0);
+    // Native onPackClick must also preempt queued background launches with user priority
+    live.on_song_select_enter(fx.ss_node, gen);
+    live.set_native_pack_interaction_observer([&](std::string_view pack_id, bool user_click) {
+        s.observe_native_pack_change(pack_id, user_click);
+    });
+    const auto native_preempted = s.request_launch(spec, error);
+    ARK_CHECK(native_preempted && live.resolve_song_ref({"fairytale"}).pinned_count == 1);
+    live.handle_pack_click();
+    ARK_CHECK(s.launch_status(native_preempted)->phase == RequestPhase::Cancelled &&
+              s.launch_status(native_preempted)->diagnostic == "superseded" &&
+              !s.current_selection().programmatic &&
+              live.resolve_song_ref({"fairytale"}).pinned_count == 0);
+    // Native list update changing selected_pack must also preempt queued background launches
+    {
+        const auto& base_b = ark::bindings::ResolvedBindings::baseline();
+        alignas(8) uint8_t fake_list[4096]{};
+        alignas(8) uint8_t fake_inner[1024]{};
+        void* inner_ptr = fake_inner;
+        int pack_a = 1, pack_b = 2;
+        void* pack_ptr = &pack_a;
+        void* handle_ptr = &inner_ptr;
+        std::memcpy(fake_list + base_b.live_catalog.song_list_state_handle_offset, &handle_ptr, sizeof(handle_ptr));
+        std::memcpy(fake_inner + base_b.live_catalog.song_list_selected_pack_offset, &pack_ptr, sizeof(pack_ptr));
+        const auto ep_a = live.handle_list_update_pre(fake_list);
+        live.handle_list_update_post(fake_list, nullptr, 2, 0, 0, 0, 0, nullptr, false, 0, ep_a);
+        const auto list_preempted = s.request_launch(spec, error);
+        ARK_CHECK(list_preempted);
+        const auto ep_b = live.handle_list_update_pre(fake_list);
+        pack_ptr = &pack_b;
+        std::memcpy(fake_inner + base_b.live_catalog.song_list_selected_pack_offset, &pack_ptr, sizeof(pack_ptr));
+        live.handle_list_update_post(fake_list, nullptr, 2, 0, 0, 0, 0, nullptr, false, 0, ep_b);
+        ARK_CHECK(s.launch_status(list_preempted)->phase == RequestPhase::Cancelled &&
+                  s.launch_status(list_preempted)->diagnostic == "superseded");
+    }
+    live.set_native_pack_interaction_observer({});
+    auto second = s.request_launch(spec, error);
+    ARK_CHECK(s.cancel_launch(second) == RequestCancel::Cancelled);
+    ARK_CHECK(s.launch_status(second)->phase == RequestPhase::Cancelled);
+    auto third = s.request_launch(spec, error);
+    ARK_CHECK(s.set_difficulty(0));
+    scenes.set_focus({1, false, false});
+    s.advance_launch();
+    ARK_CHECK(s.launch_status(third)->phase == RequestPhase::Cancelled && fx.g_launched == 0);
+    auto fourth = s.request_launch(spec, error);
+    const auto home = scenes.enter_root("MainMenuScene", 155, true);
+    s.detach_scene(fx.ss_node);
+    s.advance_launch();
+    ARK_CHECK(s.launch_status(fourth)->phase == RequestPhase::Cancelled);
+    auto stale = s.request_launch(spec, error);
+    ARK_CHECK(stale && s.launch_status(stale)->phase == RequestPhase::Failed);
+    spec.expected_scene_generation = home;
+    scenes.post_enter(home);
+    ARK_CHECK(scenes.observe_running(155, true, true));
+    spec.asset_version = "retired";
+    auto invalid = s.request_launch(spec, error);
+    ARK_CHECK(s.launch_status(invalid)->diagnostic == "stale_revision");
+    spec.asset_version = "official";
+    auto revoked = core::issue_owner(manifest, core::Backend::Lua);
+    {
+        core::OwnerScope scope(revoked);
+        LaunchSpec other = spec;
+        other.song_id = "grievouslady";
+        ARK_CHECK(s.request_launch(other, error));
+    }
+    s.advance_launch();
+    ARK_CHECK(s.launch_in_progress() && fx.retry_fallback_calls == 1);
+    revoked->revoke();
+    ARK_CHECK(!s.launch_in_progress() && !live.resolve_song_ref({"grievouslady"}).pinned_count);
+    const auto submitted = s.request_launch(spec, error);
+    s.advance_launch();
+    ARK_CHECK(fx.retry_fallback_calls == 2 && !g.run_snapshot().run_id);
+    ARK_CHECK(s.launch_status(submitted)->phase == RequestPhase::AwaitingConfirmation);
+    ARK_CHECK(s.cancel_launch(submitted) == RequestCancel::TooLate);
+    ARK_CHECK(!s.request_launch(spec, error) && !s.launch_song("fairytale", 2));
+    alignas(16) std::array<char, 65536> game{};
+    auto generation = scenes.enter_root("GameScene", 156, true);
+    g.attach_game_scene(game.data(), "fairytale", 2);
+    g.mark_gameplay_entered(game.data());
+    s.observe_gameplay_entry(game.data());
+    ARK_CHECK(s.launch_status(submitted)->phase == RequestPhase::AwaitingConfirmation);
+    g.bind_scene_root(game.data(), 156, generation);
+    s.observe_gameplay_entry(game.data());
+    const auto status = s.launch_status(submitted);
+    ARK_CHECK(status && status->phase == RequestPhase::Succeeded && s.session_snapshot().attributed());
+    ARK_CHECK(status->target.root_generation == generation && status->target.run_id == g.run_snapshot().run_id);
+    ARK_CHECK(status->target.catalog_revision == 17 && status->target.asset_version == "official");
+    ARK_CHECK(status->target.asset_revision == 17 && status->target.provider == "official");
+    g.detach_game_scene(game.data());
+    ARK_CHECK(!live.resolve_song_ref({"fairytale"}).pinned_count);
+    const auto result = scenes.enter_root("NormalGameResultScene", 157, true);
+    scenes.post_enter(result);
+    ARK_CHECK(scenes.observe_running(157, true, true));
+    ARK_CHECK(s.retry_last_song() && fx.retry_fallback_calls == 3);
+    const auto retry = s.last_launch_request_id();
+    ARK_CHECK(retry && retry != submitted);
+    g.attach_game_scene(game.data(), "sayonarahatsukoi", 2);
+    g.mark_gameplay_entered(game.data());
+    s.observe_gameplay_entry(game.data());
+    ARK_CHECK(s.launch_status(retry)->phase == RequestPhase::Unconfirmed && !s.session_snapshot().attributed());
+    g.detach_game_scene(game.data());
+    g.bind_live_catalog(nullptr);
+    s.bind_live_catalog(nullptr);
+    s.bind_scenes(nullptr);
+}
+
+void test_a13_chart_studio_lua_and_isolation() {
+    using namespace ark::runtime;
+    SongSelectResultsFixture fx("a13_studio");
+    TweenEngine tweens(fx.bridge);
+    SceneLifecycleService scenes(fx.resolver, fx.hook_reg, fx.bridge, tweens);
+    ProtectedRunIsolation isolation;
+    // Simulate only the game's custom SongDatabase publication. Pin, policy,
+    // Lua bindings, dispatcher, submit, entry and retry all use the real services.
+    struct HostCatalog : LiveCatalogService {
+        using LiveCatalogService::LiveCatalogService;
+        bool applied = false;
+        std::string revision = "v1";
+        ResolvedSongSnapshot resolve_song_ref(const LogicalSongRef& ref) const override {
+            auto snap = LiveCatalogService::resolve_song_ref(ref);
+            if (snap.found) {
+                snap.origin = CatalogSongOrigin::Custom;
+                snap.provider_mod_id = "ark.chart_studio";
+                snap.asset_revision = revision;
+                snap.native_state = applied ? CatalogNativeApplyState::Applied : CatalogNativeApplyState::Pending;
+                snap.playable = applied;
+            }
+            return snap;
+        }
+    } live(nullptr, &fx.catalog);
+    auto& s = fx.ss_svc;
+    auto& g = fx.gctx;
+    s.detach_scene(fx.ss_node);
+    s.bind_scenes(&scenes);
+    s.bind_live_catalog(&live);
+    s.bind_isolation(&isolation);
+    g.bind_live_catalog(&live);
+    const auto home = scenes.enter_root("MainMenuScene", fx.ss_root, true);
+    scenes.post_enter(home);
+    scenes.set_focus({1, false, false});
+    ARK_CHECK(scenes.observe_running(fx.ss_root, true, true));
+    TestLuaBindings sb;
+    sb.live_catalog = &live;
+    sb.catalog = &fx.catalog;
+    sb.gameplay = &g;
+    sb.song_select = &s;
+    sb.scenes = &scenes;
+    sb.isolator = &isolation;
+    sb.sandbox_mode = ARK_SANDBOX_OFFLINE;
+    TestLuaHost lua(std::move(sb));
+    const char* owner = "ark.chart_studio";
+    lua.set_mod_capabilities(owner, ARK_CAP_SONG_SELECT | ARK_CAP_CUSTOM_CHART | ARK_CAP_HUD_OVERLAY);
+    lua.set_mod_experimental_apis(owner, true);
+    auto script = [&](std::string code) {
+        std::string error;
+        const bool ok = lua.execute_script(owner, 0, code, &error);
+        if (!ok) std::cerr << error << '\n';
+        return ok;
+    };
+    const auto source = files::read_text_file(std::filesystem::path(__FILE__).parent_path().parent_path() /
+                                                "examples/ark.chart_studio/bridge/launch.lua");
+    ARK_CHECK(!source.empty() && script("studio = (function()\n" + source + "\nend)()\n"
+            "assert(ark.scenes.is_ready() and ark.scenes.is_interactive())\n"
+            "assert(not studio.capture('fairytale', 2))\n"));
+    live.applied = true;
+    ARK_CHECK(script("target = assert(studio.capture('fairytale', 2)); assert(studio.submit(target)); "
+                     "assert(studio.cancel()); assert(studio.poll().phase == 'cancelled')"));
+    isolation.available = false;
+    ARK_CHECK(script("assert(studio.submit(target))"));
+    s.advance_launch();
+    ARK_CHECK(script("local r = assert(studio.poll()); assert(r.phase == 'failed' and r.song_id == 'fairytale' and "
+                     "r.provider == 'ark.chart_studio' and r.asset_revision == 'v1' and "
+                     "r.source_generation == ark.scenes.generation())") && fx.retry_fallback_calls == 0);
+    isolation.available = true;
+    ARK_CHECK(script("assert(studio.submit(target))"));
+    s.advance_launch();
+    ARK_CHECK(script("local ok, e = studio.cancel(); assert(not ok and e == 'too_late'); assert(not studio.poll())"));
+    alignas(16) std::array<char, 65536> game{};
+    auto generation = scenes.enter_root("GameScene", 200, true);
+    g.attach_game_scene(game.data(), "fairytale", 2);
+    g.bind_scene_root(game.data(), 200, generation);
+    g.mark_gameplay_entered(game.data());
+    s.observe_gameplay_entry(game.data());
+    ARK_CHECK(script(R"(
+        local receipt = assert(studio.poll())
+        local run = assert(ark.play.current_run())
+        assert(receipt.phase == "succeeded" and run.attributed and run.run_id == receipt.run_id)
+        assert(run.request_id == receipt.request_id and receipt.scene_generation == ark.scenes.generation())
+        assert(run.asset_revision == "v1" and receipt.asset_revision == "v1")
+    )"));
+    g.detach_game_scene(game.data());
+    const auto result = scenes.enter_root("NormalGameResultScene", 201, true);
+    scenes.post_enter(result);
+    ARK_CHECK(scenes.observe_running(201, true, true));
+    ARK_CHECK(s.retry_last_song());
+    const auto retry = s.last_launch_request_id();
+    live.revision = "v2";
+    g.attach_game_scene(game.data(), "fairytale", 2);
+    g.mark_gameplay_entered(game.data());
+    s.observe_gameplay_entry(game.data());
+    ARK_CHECK(s.launch_status(retry)->phase == RequestPhase::Unconfirmed);
+    ARK_CHECK(s.launch_status(retry)->diagnostic == "asset_changed");
+    g.detach_game_scene(game.data());
+    s.bind_live_catalog(nullptr);
+    s.bind_scenes(nullptr);
+    s.bind_isolation(nullptr);
+    g.bind_live_catalog(nullptr);
+}
+
+ARK_REGISTER_TEST(audio_catalog, test_a13_scene_edges_mount_and_native_generation);
+ARK_REGISTER_TEST(audio_catalog, test_a13_launch_priority_cancel_and_attribution);
+ARK_REGISTER_TEST(audio_catalog, test_a13_chart_studio_lua_and_isolation);
 ARK_REGISTER_TEST(audio_catalog, test_custom_chart_service_merge_and_sandbox);
 ARK_REGISTER_TEST(audio_catalog, test_aff_document_parse_and_roundtrip_serialize);
 ARK_REGISTER_TEST(audio_catalog, test_catalog_service_unlocks_and_lua_sdk);

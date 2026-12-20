@@ -4,8 +4,8 @@
 > Runtime reflection is also available directly inside Lua via `ark.registry.api_metadata([namespace], [stability])`.
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
-- **C-ABI Version**: `v2.2` (frozen) — `33` versioned tables, `566` C functions
-- **Lua SDK**: `49` namespaces (including root `ark`), `875` functions (`767` stable / `108` experimental / `0` deprecated), `17` root constants
+- **C-ABI Version**: `v2.2` (frozen) — `35` versioned tables, `596` C functions
+- **Lua SDK**: `49` namespaces (including root `ark`), `892` functions (`767` stable / `125` experimental / `0` deprecated), `17` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
 
@@ -26,6 +26,8 @@
 | `ArkAudioAPI` | [`ark_audio_api.h`](../sdk/c_api/ark_audio_api.h) | `ark:audio` | `1.0` | 16 |
 | `ArkTimingAPI` | [`ark_timing_api.h`](../sdk/c_api/ark_timing_api.h) | `ark:timing` | `1.0` | 12 |
 | `ArkGameplayAPI` | [`ark_gameplay_api.h`](../sdk/c_api/ark_gameplay_api.h) | `ark:gameplay` | `1.6` | 32 |
+| `ArkSceneAPI` | [`ark_scene_api.h`](../sdk/c_api/ark_scene_api.h) | `ark:scene` | `1.0` | 12 |
+| `ArkSongSelectAPI` | [`ark_song_select_api.h`](../sdk/c_api/ark_song_select_api.h) | `ark:song_select` | `1.0` | 18 |
 | `ArkGeometryAPI` | [`ark_geometry_api.h`](../sdk/c_api/ark_geometry_api.h) | `ark:geometry` | `1.0` | 16 |
 | `ArkChartPipelineAPI` | [`ark_chart_pipeline_api.h`](../sdk/c_api/ark_chart_pipeline_api.h) | `ark:chart_pipeline` | `1.1` | 24 |
 | `ArkLiveCatalogAPI` | [`ark_live_catalog_api.h`](../sdk/c_api/ark_live_catalog_api.h) | `ark:live_catalog` | `1.3` | 28 |
@@ -105,15 +107,15 @@
 | [`ark.parser`](#arkparser) | 24 | `1.3` | Universal parser takeover (observe/transform/extend/replace), Unified IR, extension fields, validators & diagnostics |
 | [`ark.partners`](#arkpartners) | 19 | `0.6` | Custom partners, stat overrides, and polymorphic CharacterAbility hooks |
 | [`ark.platform`](#arkplatform) | 33 | `0.5` | Capability-gated native dialogs, SAF file pickers, ZIP, and asset store |
-| [`ark.play`](#arkplay) | 6 | `0.1` | Programmatic play launch, intro cutscene hooks, and result listeners |
+| [`ark.play`](#arkplay) | 10 | `0.1` | Programmatic play launch, intro cutscene hooks, and result listeners |
 | [`ark.profile`](#arkprofile) | 4 | `0.2` | Offline player profile display state |
 | [`ark.reflect`](#arkreflect) | 5 | `2.2` | Whitelist-driven controlled engine reflection (ark.reflect). Read-only inspection requires engine_reflect; field writes, mutating calls, and virtual method hooks strictly require ARK_SANDBOX_OFFLINE + NOT SAVED + OnlineSyncIsolator isolation. |
 | [`ark.registry`](#arkregistry) | 9 | `0.2` | Typed descriptor registry, HostProfile, and API metadata introspection |
 | [`ark.replay`](#arkreplay) | 30 | `0.6` | Replay recording, playback, rewind, and ghost pace comparison |
 | [`ark.results`](#arkresults) | 5 | `0.2` | Independent Results scene snapshot and return routing |
-| [`ark.scenes`](#arkscenes) | 10 | `0.2` | Active scene stack inspection, custom scene types, and scene/cache lifecycle controls |
+| [`ark.scenes`](#arkscenes) | 22 | `0.2` | Active scene stack inspection, custom scene types, and scene/cache lifecycle controls |
 | [`ark.settings`](#arksettings) | 30 | `0.1` | Unified per-mod declarative & imperative configuration API (replaces legacy dual settings/mod_settings) |
-| [`ark.song_select`](#arksong_select) | 23 | `0.1` | SongSelect view model, sorting, filtering, and presentation takeover |
+| [`ark.song_select`](#arksong_select) | 24 | `0.1` | SongSelect view model, sorting, filtering, and presentation takeover |
 | [`ark.storage`](#arkstorage) | 15 | `0.1` | Per-mod sandboxed persistent key-value storage |
 | [`ark.story`](#arkstory) | 44 | `0.3` | Custom story routes, VN playback, and native VN asset hooks |
 | [`ark.theme`](#arktheme) | 10 | `0.6` | Multi-mod UI theme tokens and asset overrides |
@@ -1655,7 +1657,7 @@ Main-thread completion for a live owner. Discard stale requests when changing so
 
 ### `ArkSongSelection`
 
-Copied model, not launch evidence. No service yields active=false, empty IDs and difficulty=2. No revision or sequence is exported here.
+Copied model, not launch evidence. No service yields active=false, empty IDs and difficulty=2. Sequence and revisions are independent.
 
 - `active` (`boolean`)
 - `song_id` (`string`) Logical ID, never a visible row index.
@@ -1663,6 +1665,12 @@ Copied model, not launch evidence. No service yields active=false, empty IDs and
 - `difficulty` (`integer`) Rating class 0..4. Check active and song_id before interpreting it.
 - `partner_id` (`integer`)
 - `native_ui_hidden` (`boolean`)
+- `selection_seq` (`integer`)
+- `scene_generation` (`integer`)
+- `model_revision` (`integer`)
+- `catalog_revision` (`integer`)
+- `catalog_loaded` (`boolean`)
+- `programmatic` (`boolean`)
 
 ### `ArkSongFilter`
 
@@ -1795,7 +1803,7 @@ Omitted fields use new filter defaults. Invalid integer fields are ignored.
 
 ### `ArkSelectionCallback`
 
-Main/GL model notification. Owned by the registering instance. No public per-token unsubscribe for this entry.
+Main/GL model notification. Owned by the registering instance. Use off_selection_changed when available.
 
 `fun(selection: ArkSongSelection)`
 
@@ -1814,6 +1822,28 @@ Mode defaults to 0. Gameplay overrides also require offline eligibility and time
 - `artist?` (`string`)
 - `difficulty_text?` (`string`)
 - `jacket?` (`string`)
+
+### `ArkLaunchSpec`
+
+Normal mode. Zero or omitted timeout uses 15000 ms. Reuse a key only with identical input.
+
+- `game_mode?` (`integer`)
+- `partner_id?` (`integer`)
+- `side?` (`integer`)
+- `scroll_speed?` (`number`)
+- `aff_override?` (`string`)
+- `track_texture?` (`string`)
+- `background?` (`string`)
+- `title?` (`string`)
+- `artist?` (`string`)
+- `difficulty_text?` (`string`)
+- `jacket?` (`string`)
+- `provider?` (`string`)
+- `asset_revision?` (`string`)
+- `expected_scene_generation?` (`integer`)
+- `expected_catalog_revision?` (`integer`)
+- `idempotency_key?` (`string`)
+- `timeout_ms?` (`integer`)
 
 ### `ArkLaunchRequest`
 
@@ -1863,6 +1893,226 @@ Generated play result, without confirmation of saving or delivery.
 - `root` (`ArkNode`)
 - `song_id` (`string`)
 - `difficulty` (`integer`)
+
+### `ArkCompletedRun`
+
+
+
+- `song_id` (`string`)
+- `pack_id` (`string`)
+- `difficulty` (`integer`)
+- `game_mode` (`integer`)
+- `partner_id` (`integer`)
+- `score` (`integer`)
+- `max_pure` (`integer`)
+- `pure` (`integer`)
+- `far` (`integer`)
+- `lost` (`integer`)
+- `max_combo` (`integer`)
+- `hp` (`number`)
+- `clear_lamp` (`string`)
+- `grade` (`string`)
+- `is_new_best` (`boolean`)
+- `is_new_lamp` (`boolean`)
+- `not_saved` (`boolean`)
+- `is_custom_song` (`boolean`)
+- `timestamp` (`integer`)
+- `run_id` (`integer`)
+- `request_id` (`integer`)
+- `scene_generation` (`integer`)
+- `catalog_revision` (`integer`)
+- `asset_revision` (`string`)
+
+### `ArkHistoryBest`
+
+
+
+- `song_id` (`string`)
+- `difficulty` (`integer`)
+- `best_score` (`integer`)
+- `best_lamp` (`string`)
+- `best_grade` (`string`)
+- `max_pure` (`integer`)
+- `pure` (`integer`)
+- `far` (`integer`)
+- `lost` (`integer`)
+- `max_combo` (`integer`)
+- `play_count` (`integer`)
+- `clear_count` (`integer`)
+- `updated_epoch` (`integer`)
+
+### `ArkOfflineProfile`
+
+
+
+- `display_name` (`string`)
+- `selected_partner_id` (`integer`)
+- `total_plays` (`integer`)
+- `total_clears` (`integer`)
+- `total_full_recalls` (`integer`)
+- `total_pure_memories` (`integer`)
+- `unique_charts_played` (`integer`)
+
+### `ArkSceneStateListener`
+
+
+
+`fun(snapshot: ArkSceneState)`
+
+### `ArkReceiptPhase`
+
+
+
+`'preparing'|'committed'|'awaiting_confirmation'|'succeeded'|'failed'|'cancelled'|'timed_out'|'unconfirmed'`
+
+### `ArkTransitionState`
+
+
+
+`'none'|'pending'|'completed'|'cancelled'|'superseded'`
+
+### `ArkSceneState`
+
+
+
+- `name` (`string`)
+- `top_name` (`string`)
+- `generation` (`integer`)
+- `top_generation` (`integer`)
+- `sequence` (`integer`)
+- `main_root` (`integer`)
+- `top_root` (`integer`)
+- `phase` (`string`)
+- `ready` (`boolean`)
+- `interactive` (`boolean`)
+- `paused` (`boolean`)
+- `blocked` (`string`)
+- `transition_id` (`integer`)
+- `transition_state` (`ArkTransitionState`)
+- `from_root` (`integer`)
+- `to_root` (`integer`)
+
+### `ArkBorrowedMount`
+
+
+
+- `token` (`integer`)
+- `root` (`ArkNode`)
+- `generation` (`integer`)
+
+### `ArkSceneTypeInfo`
+
+
+
+- `id` (`string`)
+- `owner_mod_id` (`string`)
+- `description` (`string`)
+- `objects` (`string[]`)
+
+### `ArkSceneTypeSpec`
+
+
+
+- `description?` (`string`)
+- `objects?` (`table<string, table<string, unknown>>`)
+- `on_create?` (`fun(scene: ArkActiveScene, params: unknown)`)
+- `on_enter?` (`fun(scene: ArkActiveScene, params: unknown)`)
+- `on_update?` (`fun(scene: ArkActiveScene, dt: number)`)
+- `on_exit?` (`fun(scene: ArkActiveScene)`)
+
+### `ArkHistoryInput`
+
+
+
+- `song_id` (`string`)
+- `pack_id?` (`string`)
+- `difficulty?` (`integer`)
+- `game_mode?` (`integer`)
+- `partner_id?` (`integer`)
+- `score?` (`integer`)
+- `max_pure?` (`integer`)
+- `pure?` (`integer`)
+- `far?` (`integer`)
+- `lost?` (`integer`)
+- `max_combo?` (`integer`)
+- `hp?` (`number`)
+- `clear_lamp?` (`string`)
+- `is_custom_song?` (`boolean`)
+
+### `ArkNativeBest`
+
+
+
+- `song_id` (`string`)
+- `difficulty` (`integer`)
+- `best_score` (`integer`)
+- `score` (`integer`)
+- `clear_type` (`integer`)
+- `best_lamp` (`string`)
+- `best_grade` (`string`)
+- `max_pure` (`integer`)
+- `pure` (`integer`)
+- `far` (`integer`)
+- `lost` (`integer`)
+- `updated_epoch` (`integer`)
+
+### `ArkMigrationOptions`
+
+
+
+- `dry_run?` (`boolean`)
+- `purge_st3?` (`boolean`)
+- `backup?` (`boolean`)
+- `song_ids?` (`string[]`)
+
+### `ArkMigrationResult`
+
+
+
+- `ok` (`boolean`)
+- `dry_run?` (`boolean`)
+- `purged?` (`boolean`)
+- `backup_path?` (`string`)
+- `error?` (`string`)
+- `song_ids?` (`string[]`)
+- `matched_records?` (`integer`)
+- `matched_songs?` (`integer`)
+- `merged_records?` (`integer`)
+
+### `ArkLaunchReceipt`
+
+
+
+- `request_id` (`integer`)
+- `phase` (`ArkReceiptPhase`)
+- `run_id` (`integer`)
+- `scene_generation` (`integer`)
+- `game_generation` (`integer`)
+- `source_generation` (`integer`)
+- `catalog_revision` (`integer`)
+- `asset_epoch` (`integer`)
+- `asset_revision` (`string`)
+- `provider` (`string`)
+- `song_id` (`string`)
+- `difficulty` (`integer`)
+- `diagnostic` (`string`)
+- `retryable` (`boolean`)
+
+### `ArkRunSnapshot`
+
+
+
+- `run_id` (`integer`)
+- `scene_generation` (`integer`)
+- `game_generation` (`integer`)
+- `chart_revision` (`integer`)
+- `song_id` (`string`)
+- `difficulty` (`integer`)
+- `catalog_revision` (`integer`)
+- `asset_revision` (`string`)
+- `request_id` (`integer`)
+- `attributed` (`boolean`)
+- `settled` (`boolean`)
 
 ## `ark`
 
@@ -2209,16 +2459,16 @@ Offline play history, best scores, and clear lamps *(since `0.2`)*
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.history.get_best` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.history.list_bests` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.history.recent_runs` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.history.last_run` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.history.record_run` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.history.clear_chart` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.history.compute_grade` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.history.compute_clear_lamp` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.history.list_native_bests` | `stable` | `standard` | - | `main_gl` | `3.2` | - | `() -> table[]` — Read native Arcaea local best scores and clear types from ScoreManager SQLite storage |
-| `ark.history.migrate_custom_st3_to_offline` | `stable` | `standard` | - | `main_gl` | `3.2.1` | - | `(opts?: table) -> table` — Inspect or migrate registered custom-song scores from native st3 into offline_history.dat with optional automatic st3 backup and cleanup |
+| `ark.history.get_best` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(song_id: string, difficulty?: integer) -> ArkHistoryBest?` |
+| `ark.history.list_bests` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(song_id?: string) -> ArkHistoryBest[]` |
+| `ark.history.recent_runs` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(limit?: integer) -> ArkCompletedRun[]` |
+| `ark.history.last_run` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `() -> ArkCompletedRun?` |
+| `ark.history.record_run` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(run: ArkHistoryInput, gauge_type?: integer) -> ArkCompletedRun?` |
+| `ark.history.clear_chart` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(song_id: string, difficulty?: integer) -> boolean` |
+| `ark.history.compute_grade` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(score: integer) -> string` |
+| `ark.history.compute_clear_lamp` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(max_pure: integer, pure: integer, far: integer, lost: integer, hp: number, gauge_type?: integer) -> string` |
+| `ark.history.list_native_bests` | `stable` | `standard` | - | `main_gl` | `3.2` | - | `() -> ArkNativeBest[]` — Read native Arcaea local best scores and clear types from ScoreManager SQLite storage |
+| `ark.history.migrate_custom_st3_to_offline` | `stable` | `standard` | - | `main_gl` | `3.2.1` | - | `(opts?: ArkMigrationOptions) -> ArkMigrationResult` — Inspect or migrate registered custom-song scores from native st3 into offline_history.dat with optional automatic st3 backup and cleanup |
 
 ## `ark.hooks`
 
@@ -2587,6 +2837,10 @@ Programmatic play launch, intro cutscene hooks, and result listeners *(since `0.
 | `ark.play.on_intro_cutscene` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `(callback: fun(intro: ArkIntro): boolean?) -> integer` |
 | `ark.play.on_result` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `(callback: fun(result: ArkPlayResult)) -> integer` — Observes the result once. Does not write or confirm persistence. |
 | `ark.play.get_last_session` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `() -> ArkLastLaunch` |
+| `ark.play.request_launch` | `experimental` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `3.2.1` | - | `(song_id: string, difficulty?: integer, options?: ArkLaunchSpec) -> integer?, string?` |
+| `ark.play.cancel_launch` | `experimental` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `3.2.1` | - | `(request_id: integer) -> boolean, string?` |
+| `ark.play.get_launch_status` | `experimental` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `3.2.1` | - | `(request_id: integer) -> ArkLaunchReceipt?` |
+| `ark.play.current_run` | `experimental` | `standard` | - | `main_gl` | `3.2.1` | - | `() -> ArkRunSnapshot?` |
 
 ## `ark.profile`
 
@@ -2594,10 +2848,10 @@ Offline player profile display state *(since `0.2`)*
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.profile.get` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.profile.set_display_name` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.profile.get_partner` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.profile.set_partner` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
+| `ark.profile.get` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `() -> ArkOfflineProfile` |
+| `ark.profile.set_display_name` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(name: string) -> boolean` |
+| `ark.profile.get_partner` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `() -> integer` |
+| `ark.profile.set_partner` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(partner_id: integer) -> boolean` |
 
 ## `ark.reflect`
 
@@ -2672,11 +2926,11 @@ Independent Results scene snapshot and return routing *(since `0.2`)*
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.results.is_active` | `experimental` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.results.get_last_run` | `experimental` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.results.retry` | `experimental` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.results.set_return_route` | `experimental` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.results.get_return_route` | `experimental` | `standard` | - | `main_gl` | `0.2` | - |  |
+| `ark.results.is_active` | `experimental` | `standard` | - | `main_gl` | `0.2` | - | `() -> boolean` |
+| `ark.results.get_last_run` | `experimental` | `standard` | - | `main_gl` | `0.2` | - | `() -> ArkCompletedRun?` |
+| `ark.results.retry` | `experimental` | `standard` | - | `main_gl` | `0.2` | - | `() -> boolean, string?` |
+| `ark.results.set_return_route` | `experimental` | `standard` | - | `main_gl` | `0.2` | - | `(route: string) -> boolean` |
+| `ark.results.get_return_route` | `experimental` | `standard` | - | `main_gl` | `0.2` | - | `() -> string` |
 
 ## `ark.scenes`
 
@@ -2684,16 +2938,28 @@ Active scene stack inspection, custom scene types, and scene/cache lifecycle con
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.scenes.of` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(root_handle: integer) -> table?` — Inspect an active scene handle (returns lightweight scene metadata or custom scene proxy) |
+| `ark.scenes.of` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(root_handle: integer) -> ArkActiveScene?` — Inspect an active scene handle (returns lightweight scene metadata or custom scene proxy) |
 | `ark.scenes.current` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `() -> ArkActiveScene?` — Inspect the currently active top scene (returns scene info table or custom scene proxy) |
-| `ark.scenes.list` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `() -> table[]` — List active primary and custom scenes |
-| `ark.scenes.register_type` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(local_name: string, spec: table) -> string?, string?` — Register a mod-owned custom scene type |
+| `ark.scenes.list` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `() -> ArkActiveScene[]` — List active primary and custom scenes |
+| `ark.scenes.register_type` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(local_name: string, spec: ArkSceneTypeSpec) -> string?, string?` — Register a mod-owned custom scene type |
 | `ark.scenes.unregister_type` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(type_id: string) -> boolean` — Unregister a mod-owned custom scene type |
-| `ark.scenes.list_types` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `() -> table[]` — List all registered custom scene types |
+| `ark.scenes.list_types` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `() -> ArkSceneTypeInfo[]` — List all registered custom scene types |
 | `ark.scenes.open` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(type_id: string, params?: any, mode?: 'push' \| 'replace') -> table?, string?` — Instantiate and present a custom scene — The registered scene type defines its initialization data. |
-| `ark.scenes.close` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(scene_or_root?: table \| integer) -> boolean` — Dismiss an active custom scene |
+| `ark.scenes.close` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(scene_or_root?: ArkActiveScene \| integer) -> boolean` — Dismiss an active custom scene |
 | `ark.scenes.return_to_start` | `stable` | `standard` | - | `main_gl` | `2.1` | `ArkRuntimeServicesAPI.lifecycle_return_to_start_scene` | `(purge_caches?: boolean) -> boolean` — Safely transition to StartScene via verified Director::replaceScene |
 | `ark.scenes.purge_caches` | `stable` | `standard` | - | `main_gl` | `2.1` | `ArkRuntimeServicesAPI.lifecycle_purge_caches` | `() -> boolean` — Purge FileUtils VFS path cache and unused Cocos2d-x GPU textures |
+| `ark.scenes.snapshot` | `experimental` | `standard` | - | `main_gl` | `3.2.1` | - | `() -> ArkSceneState?` |
+| `ark.scenes.is_ready` | `experimental` | `standard` | - | `main_gl` | `3.2.1` | - | `() -> boolean` |
+| `ark.scenes.is_interactive` | `experimental` | `standard` | - | `main_gl` | `3.2.1` | - | `() -> boolean` |
+| `ark.scenes.generation` | `experimental` | `standard` | - | `main_gl` | `3.2.1` | - | `(root?: integer) -> integer` |
+| `ark.scenes.on_ready` | `experimental` | `standard` | - | `main_gl` | `3.2.1` | - | `(cb: ArkSceneStateListener) -> integer` |
+| `ark.scenes.on_transition_begin` | `experimental` | `standard` | - | `main_gl` | `3.2.1` | - | `(cb: ArkSceneStateListener) -> integer` |
+| `ark.scenes.on_transition_end` | `experimental` | `standard` | - | `main_gl` | `3.2.1` | - | `(cb: ArkSceneStateListener) -> integer` |
+| `ark.scenes.on_interactivity_changed` | `experimental` | `standard` | - | `main_gl` | `3.2.1` | - | `(cb: ArkSceneStateListener) -> integer` |
+| `ark.scenes.on_mount_lost` | `experimental` | `standard` | - | `main_gl` | `3.2.1` | - | `(cb: ArkSceneStateListener) -> integer` |
+| `ark.scenes.unsubscribe` | `experimental` | `standard` | - | `main_gl` | `3.2.1` | - | `(token: integer) -> boolean` |
+| `ark.scenes.resolve_mount` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `3.2.1` | - | `(slot: 'home'\|'song_select'\|'pause'\|'hud'\|'results') -> ArkBorrowedMount?, string?` |
+| `ark.scenes.release_mount` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `3.2.1` | - | `(token: integer) -> boolean` |
 
 ## `ark.settings`
 
@@ -2761,6 +3027,7 @@ SongSelect view model, sorting, filtering, and presentation takeover *(since `0.
 | `ark.song_select.set_display_override` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `(song_id: string, display: ArkDisplayOverride) -> boolean` |
 | `ark.song_select.clear_display_override` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `(song_id?: string) -> boolean` — Empty ID clears caller overrides. True even without a service. |
 | `ark.song_select.on_selection_changed` | `stable` | `standard` | `ARK_CAP_SONG_SELECT` | `main_gl` | `0.1` | - | `(callback: ArkSelectionCallback) -> integer` — Subscription token, zero without a service. Removed with the instance. |
+| `ark.song_select.off_selection_changed` | `experimental` | `standard` | - | `main_gl` | `3.2.1` | - | `(token: integer) -> boolean` |
 
 ## `ark.storage`
 

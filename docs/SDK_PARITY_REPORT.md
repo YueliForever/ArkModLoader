@@ -6,8 +6,8 @@
 ## Summary
 
 - **C-ABI Contract Version**: `v2.2` (FROZEN)
-- **Total C-ABI Table Methods**: `566` (`266` mapped to Lua = **47.0%**; `300` native-only ABI/hook/binary-event primitives)
-- **Total Lua SDK Functions**: `875` (`219` mapped directly to C-ABI = **25.0%**; `656` Lua-only ergonomics & kernel services)
+- **Total C-ABI Table Methods**: `596` (`294` mapped to Lua = **49.3%**; `302` native-only ABI/hook/binary-event primitives)
+- **Total Lua SDK Functions**: `892` (`219` mapped directly to C-ABI = **24.6%**; `673` Lua-only ergonomics & kernel services)
 
 ## Per-Domain Parity Matrix
 
@@ -25,6 +25,8 @@
 | [`audio`](../sdk/idl/audio.yaml) | `ArkAudioAPI` | 16 | 15 | 0 | 0 |
 | [`timing`](../sdk/idl/timing.yaml) | `ArkTimingAPI` | 12 | 10 | 0 | 0 |
 | [`gameplay`](../sdk/idl/gameplay.yaml) | `ArkGameplayAPI` | 32 | 23 | 93 | 25 |
+| [`scene`](../sdk/idl/scene.yaml) | `ArkSceneAPI` | 12 | 12 | 0 | 0 |
+| [`song_select`](../sdk/idl/song_select.yaml) | `ArkSongSelectAPI` | 18 | 16 | 0 | 0 |
 | [`geometry`](../sdk/idl/geometry.yaml) | `ArkGeometryAPI` | 16 | 8 | 0 | 0 |
 | [`chart_pipeline`](../sdk/idl/chart_pipeline.yaml) | `ArkChartPipelineAPI` | 24 | 5 | 54 | 3 |
 | [`live_catalog`](../sdk/idl/live_catalog.yaml) | `ArkLiveCatalogAPI` | 28 | 20 | 57 | 20 |
@@ -44,7 +46,7 @@
 | [`diagnostics`](../sdk/idl/diagnostics.yaml) | `ArkDiagnosticsAPI` | 9 | 9 | 9 | 8 |
 | [`updater`](../sdk/idl/updater.yaml) | `ArkUpdaterAPI` | 7 | 7 | 7 | 7 |
 | [`reflect`](../sdk/idl/reflect.yaml) | - | 0 | 0 | 5 | 0 |
-| [`lua_services`](../sdk/idl/lua_services.yaml) | - | 0 | 0 | 108 | 10 |
+| [`lua_services`](../sdk/idl/lua_services.yaml) | - | 0 | 0 | 125 | 10 |
 
 ## Domain Breakdown
 
@@ -109,6 +111,15 @@
 - **C-ABI Table**: `ArkGameplayAPI` (23/32 methods mapped to Lua)
   - Native/C-only (9): `unsubscribe_note_judged`, `latch_chart_not_saved`, `get_telemetry_elapsed_ms`, `is_isolation_inline_hooks_installed`, `launch_song_ex`, `get_selected_partner`, `get_gauge_context`, `set_next_launch_gauge_override`, `clear_gauge_override`
 - **Lua Functions**: 25/93 mapped directly to C-ABI methods
+
+### Domain: `scene` — ArkSceneAPI v1.0
+
+- **C-ABI Table**: `ArkSceneAPI` (12/12 methods mapped to Lua)
+
+### Domain: `song_select` — ArkSongSelectAPI v1.0
+
+- **C-ABI Table**: `ArkSongSelectAPI` (16/18 methods mapped to Lua)
+  - Native/C-only (2): `clear_sort`, `get_last_launch_id`
 
 ### Domain: `geometry` — 3D Camera Projection, Tilted Track Lanes, Meshes & Custom Note Types
 
@@ -222,4 +233,4 @@
 ### Domain: `lua_services` — Lua-Primary Kernel Services (Audio, IPC, Song Select, Scenes, History)
 
 - **C-ABI Table**: *(Lua-primary kernel services — no C-ABI ModBus table yet)*
-- **Lua Functions**: 10/108 mapped directly to C-ABI methods
+- **Lua Functions**: 10/125 mapped directly to C-ABI methods

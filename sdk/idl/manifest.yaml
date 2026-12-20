@@ -20,6 +20,8 @@ modules:
   - audio.yaml
   - timing.yaml
   - gameplay.yaml
+  - scene.yaml
+  - song_select.yaml
   - geometry.yaml
   - chart_pipeline.yaml
   - live_catalog.yaml

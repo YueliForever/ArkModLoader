@@ -60,6 +60,8 @@ struct CompletedRunRecord {
     int64_t timestamp = 0;
     uint64_t run_id = 0;
     uint64_t profile_scope = 0;
+    uint64_t request_id = 0, scene_generation = 0, catalog_revision = 0;
+    std::string asset_revision;
     BestCommit best_commit = BestCommit::None;
 };
 
@@ -91,6 +93,7 @@ public:
 
     // Process-local storage instance. Names and partner choices are not identities.
     [[nodiscard]] virtual uint64_t profile_scope() const noexcept { return 0; }
+    [[nodiscard]] virtual uint64_t score_revision() const noexcept { return 0; }
     virtual CompletedRunRecord record_run(CompletedRunRecord run, int32_t gauge_type = 0) = 0;
     [[nodiscard]] virtual std::optional<HistoryBestRecord> get_best(std::string_view song_id,
                                                                     int32_t difficulty) const = 0;

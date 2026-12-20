@@ -119,7 +119,8 @@ thread_local bool probing_pack_click = false;
 
 struct PackClickTag {
     using Service = LiveCatalogService;
-    static void invoke(LiveCatalogService*, PackClickFn next, void* callback) {
+    static void invoke(LiveCatalogService* svc, PackClickFn next, void* callback) {
+        if (svc) svc->handle_pack_click();
         if (!next) return;
         struct Scope {
             bool previous = std::exchange(probing_pack_click, true);
@@ -269,11 +270,11 @@ struct ListUpdateTag {
                        void* self, void* songs, uint32_t rc, int32_t filter,
                        uint32_t group, uint32_t sort, void* tags, int32_t special,
                        void* pack, void* query, bool flag, int32_t order) {
-        if (svc) svc->handle_list_update_pre(self);
+        const uint64_t view_epoch = svc ? svc->handle_list_update_pre(self) : 0;
         std::vector<ListRow> clamped_rows;
         RowVector clamped_vec{};
         void* effective_songs = songs;
-        if (svc && svc->clamp_list_rows_to_cell_pool(self, songs, clamped_rows)) {
+        if (svc && view_epoch != 0 && svc->clamp_list_rows_to_cell_pool(self, songs, clamped_rows)) {
             if (!clamped_rows.empty()) {
                 clamped_vec.begin = clamped_rows.data();
                 clamped_vec.end = clamped_rows.data() + clamped_rows.size();
@@ -282,7 +283,10 @@ struct ListUpdateTag {
             effective_songs = &clamped_vec;
         }
         if (next) next(self, effective_songs, rc, filter, group, sort, tags, special, pack, query, flag, order);
-        if (svc) svc->handle_list_update_post(self, effective_songs, rc, filter, group, sort, special, pack, flag, order);
+        if (svc && view_epoch != 0) {
+            svc->handle_list_update_post(self, effective_songs, rc, filter, group, sort, special, pack, flag, order,
+                                         view_epoch);
+        }
     }
 };
 
@@ -1223,6 +1227,14 @@ void LiveCatalogService::uninstall() {
     host_base_ = 0;
 
     if (slots_) slots_->bus_guard.reset();
+    {
+        std::lock_guard lock(view_mutex_);
+        active_song_select_scene_ = nullptr;
+        active_song_select_generation_ = 0;
+        ++song_select_view_epoch_;
+        last_view_ = {};
+        selected_pack_ = nullptr;
+    }
 }
 
 

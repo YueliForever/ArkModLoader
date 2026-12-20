@@ -1,3 +1,5 @@
+#include "ui_service/scene_c_abi.hpp"
+#include "host/generated/ark_scene_api.generated.hpp"
 #include <memory>
 #include <mutex>
 #include <string>
@@ -45,6 +47,9 @@ public:
                 deps().rtti_facet->rtti_resolver(), deps().hook_facet->hook_registry(),
                 *cocos_bridge_, *deps().tween, ctx.logger);
         }
+        domain_.publish(scene_lifecycle_.get(), deps().mod_bus_facet, ctx.main_thread, scene_api(),
+            [](auto& bus, const auto& api) { return idl::export_api(bus, api); },
+            [](auto& bus, const auto& api) { idl::unexport_api(bus, api); });
         ctx.publish->provide_service(scene_lifecycle_.get());
         ctx.publish->provide_port<ISceneLifecyclePort>(scene_lifecycle_.get());
         ctx.publish->provide_port<ISceneDelegateRegistryPort>(this);
@@ -129,6 +134,7 @@ public:
         });
         subs_.subscribe<PostFrameEvent>(*events_, [this](const PostFrameEvent&) {
             const bool ready = scene_lifecycle_->sample_running();
+            scene_lifecycle_->flush_observers();
             const auto view = scene_lifecycle_->scene_snapshot();
             if (view.sequence == last_sequence_) return;
             last_sequence_ = view.sequence;
@@ -155,6 +161,7 @@ public:
     }
 
     void shutdown() override {
+        domain_.reset();
         subs_.clear();
         if (auto* rs = deps().runtime_services_registry) rs->withdraw(scene_lifecycle_.get());
         if (cocos_bridge_) cocos_bridge_->set_texture_purge_callback({});
@@ -188,6 +195,7 @@ private:
     }
 
     uint64_t last_sequence_ = 0;
+    SceneDomain domain_;
     EventSubscriptionScope subs_;
     TypedEventBus* events_ = nullptr;
     IUiBridgePort* cocos_bridge_ = nullptr;

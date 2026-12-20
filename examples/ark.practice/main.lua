@@ -48,6 +48,7 @@ local preview_last_ms = -1
 local preview_last_t = -1
 local preview_seq = 0
 local active_scene_gen = 0
+local active_root_generation, active_run_id = 0, 0
 local ui_clock_s = 0.0
 local prior_pitch_preserve
 local MODAL_ID = "ark.practice.panel"
@@ -902,6 +903,7 @@ local function teardown_practice_session()
     end
     close_panel(false)
     root = 0
+    active_root_generation, active_scene_gen, active_run_id = 0, 0, 0
     if pause_button ~= 0 then
         ark.ui.remove_pause_button(pause_button)
         pause_button = 0
@@ -951,6 +953,8 @@ local function activate_game_scene(node, from_init)
     end
 
     root = node
+    active_root_generation = ark.scenes and ark.scenes.generation and ark.scenes.generation(node) or 0
+    active_run_id = 0
     length_ms = 0
     if active_scene_gen == 0 and ark.game.get_scene_generation then
         active_scene_gen = ark.game.get_scene_generation() or 0
@@ -1023,6 +1027,14 @@ end
 ark.events.on_frame(function(dt, run)
     ui_clock_s = ui_clock_s + (dt or 0.016)
     if root == 0 or not ark.game.timeline_ready() then return end
+    if active_root_generation ~= 0 and ark.play and ark.play.current_run then
+        local current = ark.play.current_run()
+        if not current or current.scene_generation ~= active_root_generation
+            or ark.scenes.generation() ~= active_root_generation
+            or (active_scene_gen ~= 0 and current.game_generation ~= active_scene_gen)
+            or (active_run_id ~= 0 and active_run_id ~= current.run_id) then return end
+        active_run_id = current.run_id
+    end
     if panel_node ~= 0 and run and not run.paused then
         close_panel(true)
     end
@@ -1061,6 +1073,7 @@ ark.events.on_scene_exit(function(name, node)
     end
     close_panel(false)
     root = 0
+    active_root_generation, active_scene_gen, active_run_id = 0, 0, 0
     if pause_button ~= 0 then
         ark.ui.remove_pause_button(pause_button)
         pause_button = 0

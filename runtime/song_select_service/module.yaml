@@ -10,7 +10,13 @@ boot_phase: 1
 includes:
   - runtime/song_select_service/include
 sources:
+  - runtime/song_select_service/song_select_c_abi.cpp
   - runtime/song_select_service/song_select_service.cpp
+  - runtime/song_select_service/selection_model.cpp
+  - runtime/song_select_service/display_override.cpp
+  - runtime/song_select_service/native_object_resolver.cpp
+  - runtime/song_select_service/result_projection.cpp
+  - runtime/song_select_service/launch_coordinator.cpp
   - runtime/song_select_service/song_launch.cpp
   - runtime/song_select_service/song_select_module.cpp
 public_depends:
@@ -22,6 +28,7 @@ depends:
   - live_catalog
   - registry
   - ui_bridge
+  - scene_lifecycle
 extra_links:
   - ark_arcaea_bindings
 provides_ports:
@@ -40,6 +47,7 @@ provided_capabilities:
   - results
 optional_ports:
   - IUiBridgePort
+  - ISceneLifecyclePort
   - IGameplayPort
   - IHistoryPort
   - IHookArbitrationPort
@@ -47,6 +55,7 @@ optional_ports:
   - IParserExtensionPort
   - ISandboxIsolationPort
 core_facets:
+  - mod_bus
   - hook
   - rtti
 lua_registrars:

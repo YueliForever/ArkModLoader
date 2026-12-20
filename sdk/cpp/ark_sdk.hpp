@@ -31,6 +31,8 @@
 #include "ark_host_vfs_api.h"
 #include "ark_live_catalog_api.h"
 #include "ark_net_api.h"
+#include "ark_scene_api.h"
+#include "ark_song_select_api.h"
 #include "ark_timing_api.h"
 #include "ark_ui_tree_api.h"
 
@@ -107,6 +109,22 @@ struct ApiTraits<ArkNetAPI> {
     static constexpr const char* kModId = ARK_NET_API_MOD_ID;
     static constexpr const char* kName = ARK_NET_API_NAME;
     static constexpr uint32_t kMinVersion = ARK_NET_API_VERSION;
+};
+
+template <>
+struct ApiTraits<ArkSceneAPI> {
+    static constexpr const char* kModId = ARK_SCENE_API_MOD_ID;
+    static constexpr const char* kName = ARK_SCENE_API_NAME;
+    static constexpr uint32_t kMinVersion = ARK_SCENE_API_VERSION;
+    static constexpr size_t kMinSize = sizeof(ArkSceneAPI);
+};
+
+template <>
+struct ApiTraits<ArkSongSelectAPI> {
+    static constexpr const char* kModId = ARK_SONG_SELECT_API_MOD_ID;
+    static constexpr const char* kName = ARK_SONG_SELECT_API_NAME;
+    static constexpr uint32_t kMinVersion = ARK_SONG_SELECT_API_VERSION;
+    static constexpr size_t kMinSize = sizeof(ArkSongSelectAPI);
 };
 
 template <>
@@ -1346,6 +1364,49 @@ private:
     std::vector<ScopedBinaryEventSub> binary_events_;
 };
 
+// Each token is scoped to its original activation. Cancelling a submitted
+// launch can return TOO_LATE. Destruction never sends a navigation command.
+template<class Table, auto Release>
+class ScopedDomainToken {
+public:
+    ScopedDomainToken() = default;
+    ScopedDomainToken(const ArkModContext* ctx, const Table* api, uint64_t token) noexcept
+        : ctx_(ctx), api_(api), token_(token) {}
+    ScopedDomainToken(const ScopedDomainToken&) = delete;
+    ScopedDomainToken& operator=(const ScopedDomainToken&) = delete;
+    ScopedDomainToken(ScopedDomainToken&& other) noexcept { *this = std::move(other); }
+    ScopedDomainToken& operator=(ScopedDomainToken&& other) noexcept {
+        if (&other != this) {
+            reset();
+            ctx_ = other.ctx_;
+            api_ = other.api_;
+            token_ = std::exchange(other.token_, 0);
+        }
+        return *this;
+    }
+    ~ScopedDomainToken() { reset(); }
+    [[nodiscard]] bool active() const noexcept { return ctx_ && api_ && token_; }
+    explicit operator bool() const noexcept { return active(); }
+    [[nodiscard]] uint64_t id() const noexcept { return token_; }
+    uint64_t release() noexcept { return std::exchange(token_, 0); }
+    void reset() noexcept {
+        if (active() && api_->struct_size >= sizeof(Table) && api_->*Release)
+            (void)(api_->*Release)(ctx_, release());
+        token_ = 0;
+    }
+private:
+    const ArkModContext* ctx_ = nullptr;
+    const Table* api_ = nullptr;
+    uint64_t token_ = 0;
+};
+
+using ScopedSceneSub = ScopedDomainToken<ArkSceneAPI, &ArkSceneAPI::unsubscribe>;
+using ScopedSceneMount = ScopedDomainToken<ArkSceneAPI, &ArkSceneAPI::release_mount>;
+using ScopedSelectionSub = ScopedDomainToken<ArkSongSelectAPI, &ArkSongSelectAPI::unsubscribe_selection_changed>;
+using ScopedLaunchRequest = ScopedDomainToken<ArkSongSelectAPI, &ArkSongSelectAPI::cancel_launch>;
+
+enum class LaunchMatch { Waiting, Confirmed, Rejected };
+
 class HostClient {
 public:
     HostClient() = default;
@@ -1369,6 +1430,8 @@ public:
         json_ = ark::sdk::import_api<ArkHostJsonAPI>(host_);
         capabilities_ = ark::sdk::import_api<ArkCapabilitiesAPI>(host_);
         shadow_vtable_ = ark::sdk::import_api<ArkShadowVTableAPI>(host_);
+        scene_ = ark::sdk::import_api<ArkSceneAPI>(host_);
+        songs_ = ark::sdk::import_api<ArkSongSelectAPI>(host_);
         audio_ = ark::sdk::import_api<ArkAudioAPI>(host_);
         timing_ = ark::sdk::import_api<ArkTimingAPI>(host_);
         live_catalog_ = ark::sdk::import_api<ArkLiveCatalogAPI>(host_);
@@ -1388,6 +1451,8 @@ public:
         shadow_vtable_ = nullptr;
         audio_ = nullptr;
         timing_ = nullptr;
+        scene_ = nullptr;
+        songs_ = nullptr;
         live_catalog_ = nullptr;
     }
 
@@ -1404,6 +1469,53 @@ public:
     [[nodiscard]] const ArkHostJsonAPI* json() const noexcept { return json_; }
     [[nodiscard]] const ArkCapabilitiesAPI* capabilities() const noexcept { return capabilities_; }
     [[nodiscard]] const ArkShadowVTableAPI* shadow_vtable() const noexcept { return shadow_vtable_; }
+    [[nodiscard]] const ArkSceneAPI* scene() const noexcept { return scene_; }
+    [[nodiscard]] const ArkSongSelectAPI* song_select() const noexcept { return songs_; }
+    // Read immediately after a successful legacy launch in the same activation.
+    [[nodiscard]] uint64_t last_launch_id() const noexcept {
+        uint64_t id{};
+        return songs_ && songs_->get_last_launch_id(ctx_, &id) == ARK_SONG_SELECT_OK ? id : 0;
+    }
+
+    [[nodiscard]] LaunchMatch match_launch(uint64_t id, uint64_t root) const noexcept {
+        ArkSongLaunchStatus status{};
+        status.struct_size = sizeof(status);
+        if (!id || !songs_ || !scene_ || songs_->get_launch_status(ctx_, id, &status) != ARK_SONG_SELECT_OK)
+            return LaunchMatch::Rejected;
+        if (status.phase <= ARK_SONG_SELECT_AWAITING_CONFIRMATION) return LaunchMatch::Waiting;
+        if (status.phase == ARK_SONG_SELECT_SUCCEEDED && !root) return LaunchMatch::Waiting;
+        uint64_t generation{}, current{};
+        if (status.phase != ARK_SONG_SELECT_SUCCEEDED || !status.run_id || !status.scene_generation ||
+            !root || scene_->get_scene_generation(ctx_, root, &generation) != ARK_SCENE_OK ||
+            scene_->get_scene_generation(ctx_, 0, &current) != ARK_SCENE_OK ||
+            generation != current || generation != status.scene_generation) return LaunchMatch::Rejected;
+        return LaunchMatch::Confirmed;
+    }
+
+    [[nodiscard]] ScopedSceneSub on_scene_ready(ArkSceneObserver cb, void* data = nullptr) const noexcept {
+        uint64_t id = 0;
+        if (!scene_ || !scene_->subscribe_scene_ready ||
+            scene_->subscribe_scene_ready(ctx_, cb, data, &id) != ARK_SCENE_OK) return {};
+        return {ctx_, scene_, id};
+    }
+    [[nodiscard]] ScopedSceneMount resolve_mount(const char* slot, ArkSceneMount& out) const noexcept {
+        out = {};
+        out.struct_size = sizeof(out);
+        if (!scene_ || !scene_->resolve_mount || scene_->resolve_mount(ctx_, slot, &out) != ARK_SCENE_OK) return {};
+        return {ctx_, scene_, out.token};
+    }
+    [[nodiscard]] ScopedSelectionSub on_selection_changed(ArkSelectionObserver cb, void* data = nullptr) const noexcept {
+        uint64_t id = 0;
+        if (!songs_ || !songs_->subscribe_selection_changed ||
+            songs_->subscribe_selection_changed(ctx_, cb, data, &id) != ARK_SONG_SELECT_OK) return {};
+        return {ctx_, songs_, id};
+    }
+    [[nodiscard]] ScopedLaunchRequest request_launch(const ArkSongLaunchSpec& spec) const noexcept {
+        uint64_t id = 0;
+        if (!songs_ || !songs_->request_launch ||
+            songs_->request_launch(ctx_, &spec, &id) != ARK_SONG_SELECT_OK) return {};
+        return {ctx_, songs_, id};
+    }
     [[nodiscard]] const ArkAudioAPI* audio() const noexcept { return audio_; }
     [[nodiscard]] const ArkTimingAPI* timing() const noexcept { return timing_; }
     [[nodiscard]] const ArkLiveCatalogAPI* live_catalog() const noexcept { return live_catalog_; }
@@ -1755,6 +1867,8 @@ private:
     const ArkShadowVTableAPI* shadow_vtable_ = nullptr;
     const ArkAudioAPI* audio_ = nullptr;
     const ArkTimingAPI* timing_ = nullptr;
+    const ArkSceneAPI* scene_ = nullptr;
+    const ArkSongSelectAPI* songs_ = nullptr;
     const ArkLiveCatalogAPI* live_catalog_ = nullptr;
 };
 
