@@ -98,7 +98,9 @@ public:
             void* scene_ptr = cocos_bridge_ ? cocos_bridge_->owner_scene_of(root) : nullptr;
             const auto delegate = lookup_delegate(name);
             const RuntimeSceneEvent ev{name, scene_ptr, root,
-                                       scene_ptr != nullptr && static_cast<bool>(delegate.on_exit_fn), true, scene_lifecycle_->init_root(root)};
+                                       scene_ptr != nullptr && static_cast<bool>(delegate.on_exit_fn), true,
+                                       scene_lifecycle_->init_root(root), false,
+                                       SceneLifecycleService::classify_role(name)};
             if (events_) events_->publish(SceneInitEvent{ev});
         });
 
@@ -108,7 +110,8 @@ public:
             const bool active_game = scene_ptr != nullptr && static_cast<bool>(delegate.on_exit_fn);
             const bool initialized = scene_lifecycle_->is_scene_initialized(scene_ptr);
             const auto generation = scene_lifecycle_->enter_root(name, root, initialized);
-            const RuntimeSceneEvent ev{name, scene_ptr, root, active_game, initialized, generation};
+            const RuntimeSceneEvent ev{name, scene_ptr, root, active_game, initialized, generation, false,
+                                       SceneLifecycleService::classify_role(name)};
             if (events_) {
                 events_->publish(SceneEnterEvent{ev});
                 if (!cocos_bridge_->is_valid(root)) return;
@@ -130,7 +133,7 @@ public:
             scene_lifecycle_->set_focus(ev);
         });
         subs_.subscribe<WebFocusEvent>(*events_, [this](const WebFocusEvent& ev) {
-            scene_lifecycle_->set_web_focus(ev.visible);
+            scene_lifecycle_->set_web_focus(ev.visible, ev.exclusive_gameplay_curtain_owner);
         });
         subs_.subscribe<PostFrameEvent>(*events_, [this](const PostFrameEvent&) {
             const bool ready = scene_lifecycle_->sample_running();
@@ -151,7 +154,8 @@ public:
         const auto generation = scene_lifecycle_->leave_root(root);
         const auto delegate = lookup_delegate(name);
         const bool active_game = delegate.is_active_fn && delegate.is_active_fn(scene_ptr);
-        const RuntimeSceneEvent ev{name, scene_ptr, root, active_game, false, generation, lost};
+        const RuntimeSceneEvent ev{name, scene_ptr, root, active_game, false, generation, lost,
+                                   SceneLifecycleService::classify_role(name)};
         // On destructor notification the address is an identity only. Disarm
         // readers before any script or overlay can query the old model.
         if (lost && delegate.on_exit_fn) delegate.on_exit_fn(ev);

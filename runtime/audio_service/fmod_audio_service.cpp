@@ -973,7 +973,7 @@ void* FmodAudioService::resolve_channel(void* channel_or_group) {
     }
 
     const bool rebuilt = (prev_cached != nullptr && prev_cached != resolved);
-    if (prev_cached != resolved) invalidate_channel();
+    if (rebuilt) invalidate_channel();
     cached_group_.store(channel_or_group, std::memory_order_release);
     cached_channel_.store(resolved, std::memory_order_release);
     if (rebuilt) {

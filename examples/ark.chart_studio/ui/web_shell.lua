@@ -440,6 +440,18 @@ local function build_dock_items()
     return out
 end
 
+local function build_ext_summary()
+    local ext_summary = {}
+    for k, v in pairs(state.runtime.extensions or {}) do
+        ext_summary[k] = {
+            installed = v.installed == true,
+            summary = tostring(v.summary or ""),
+            action_label = v.action_label,
+        }
+    end
+    return ext_summary
+end
+
 local function snapshot_checkpoint()
     if coroutine.isyieldable() then coroutine.yield() end
 end
@@ -587,14 +599,7 @@ local function build_snapshot()
     local dz_path = state.runtime.dropzone_path ~= "" and state.runtime.dropzone_path or pipeline.ensure_dropzone()
 
     local live_st = (ark and ark.catalog and ark.catalog.live_status and ark.catalog.live_status()) or {}
-    local ext_summary = {}
-    for k, v in pairs(state.runtime.extensions or {}) do
-        ext_summary[k] = {
-            installed = v.installed == true,
-            summary = tostring(v.summary or ""),
-            action_label = v.action_label,
-        }
-    end
+    local ext_summary = build_ext_summary()
 
     local initial_view = state.runtime.open_initial_view or "packs"
     state.runtime.open_initial_view = nil
@@ -706,8 +711,10 @@ local function launch_song_from_web(song_id, diff)
     state.runtime.return_to_studio_scene = true
     state.runtime.open_initial_view = "songs"
     state.runtime.auto_preview_on_open = true
-    -- Complete this RPC before dropping WebView focus on the next frame.
-    state.runtime.release_launch_focus = id ~= nil
+    -- Keep the close_on_gameplay WebView curtain covering MainMenuScene / SongSelectScene while
+    -- vanilla Arcaea's transition shutter closes underneath; WebViewService dismisses it once
+    -- GameScene reports ready (ark:gameplay_enter) so the underlying scene never flashes through.
+    state.runtime.release_launch_focus = false
     return { ok = true, mode = "direct", request_id = id }
 end
 
@@ -952,6 +959,7 @@ local function handle_ext_action(payload)
                 disabled_conflicts = disabled_conflicts,
                 panel = build_ext_panel("ext_modes"),
                 dock_items = build_dock_items(),
+                extensions = build_ext_summary(),
             }
         elseif action == "clear_modifiers" and ark.modes.get_active_modifiers and ark.modes.set_modifier_enabled then
             local ok, a = pcall(ark.modes.get_active_modifiers)
@@ -961,7 +969,13 @@ local function handle_ext_action(payload)
                     if id then pcall(ark.modes.set_modifier_enabled, id, false, true) end
                 end
             end
-            return { ok = true, message = "已清空全部游玩玩法", panel = build_ext_panel("ext_modes"), dock_items = build_dock_items() }
+            return {
+                ok = true,
+                message = "已清空全部游玩玩法",
+                panel = build_ext_panel("ext_modes"),
+                dock_items = build_dock_items(),
+                extensions = build_ext_summary(),
+            }
         elseif action == "start_course" and ark.modes.start_course then
             if web.unmount_cb then web.unmount_cb(web.host_mode == "song_select_takeover") else M.close("course") end
             local ok, res = pcall(ark.modes.start_course, tostring(payload.id or ""))

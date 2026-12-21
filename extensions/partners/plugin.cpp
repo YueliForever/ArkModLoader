@@ -548,6 +548,13 @@ void StandalonePartnersExtension::on_scene_exit_cb(const ArkSceneEventInfo* ev, 
     auto* self = static_cast<StandalonePartnersExtension*>(ud);
     if (!self || !ev || !ev->scene_name) return;
     if (!is_partner_display_scene(ev->scene_name)) return;
+    if (ev->root_node_handle != kInvalidNodeHandle) {
+        std::lock_guard lock(self->display_mutex_);
+        if (self->patched_display_root_ != kInvalidNodeHandle &&
+            self->patched_display_root_ != ev->root_node_handle) {
+            return;
+        }
+    }
     (void)self->restore_native_display();
 }
 

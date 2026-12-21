@@ -1,0 +1,12 @@
+{
+  "manifest_version": 2,
+  "id": "ark.f01_device",
+  "name": "F01 Device Verification",
+  "version": "1.0.0",
+  "loader_api": "^1.2.0",
+  "enabled": true,
+  "experimental_apis": true,
+  "description": "Opt-in on-device callback and consistency checks. Disable after testing.",
+  "entry_script": "main.lua",
+  "permissions": ["hud_overlay"]
+}

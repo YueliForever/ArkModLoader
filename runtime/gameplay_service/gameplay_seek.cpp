@@ -1063,6 +1063,7 @@ PreviewSeekResult GameplayContext::execute_preview_transaction(const PreviewSeek
             preview_return_ms_ = prior_settled_ms;
             preview_last_settled_ms_ = prior_settled_ms;
             preview_was_frozen_ = is_time_frozen();
+            preview_was_finish_suppressed_ = telemetry_ && telemetry_->is_finish_suppressed(active_scene_);
         } else {
             prior_settled_ms = preview_last_settled_ms_;
         }
@@ -1074,9 +1075,13 @@ PreviewSeekResult GameplayContext::execute_preview_transaction(const PreviewSeek
     res.preview_id = effective_preview_id;
     if (timing_) timing_->set_previewing_notes(true);
 
-    // Ensure GameModel stays paused and audio stays paused throughout preview.
+    // Ensure GameModel stays paused, audio stays paused, and dragging near chart end
+    // can never prematurely trigger GameScene::finish() throughout preview.
     const auto& b = bindings_.get();
     void* scene = active_scene();
+    if (telemetry_ && scene) {
+        (void)telemetry_->set_finish_suppressed(scene, true);
+    }
     const bindings::GameSceneView sv(scene, b);
     const auto gm = sv ? sv.game_model() : bindings::GameModelView(nullptr, b);
     const bool keep_paused = req.keep_audio_paused;
@@ -1129,6 +1134,7 @@ PreviewSeekResult GameplayContext::cancel_preview(std::optional<int32_t> restore
 
     auto target_restore = restore_ms;
     bool was_frozen = false;
+    bool was_finish_suppressed = false;
     bool previewing = false;
     {
         std::lock_guard lock(mutex_);
@@ -1141,16 +1147,27 @@ PreviewSeekResult GameplayContext::cancel_preview(std::optional<int32_t> restore
         previewing = preview_active_;
         if (previewing && !target_restore) target_restore = preview_return_ms_;
         was_frozen = preview_was_frozen_;
+        was_finish_suppressed = preview_was_finish_suppressed_;
         res.preview_id = preview_latest_id_;
         preview_active_ = false;
         preview_latest_id_ = 0;
         preview_return_ms_ = 0;
         preview_last_settled_ms_ = 0;
         preview_was_frozen_ = false;
+        preview_was_finish_suppressed_ = false;
     }
     if (timing_) timing_->set_previewing_notes(false);
 
+    void* scene = active_scene();
+    const auto restore_finish_suppression = [&]() {
+        if (previewing && telemetry_ && scene && !is_blank_sandbox_mode() &&
+            !was_finish_suppressed && !finish_owner_) {
+            (void)telemetry_->set_finish_suppressed(scene, false);
+        }
+    };
+
     if (!target_restore) {
+        restore_finish_suppression();
         res.ok = true;
         res.settled_ms = current_time_ms();
         res.audio_paused = true;
@@ -1159,7 +1176,6 @@ PreviewSeekResult GameplayContext::cancel_preview(std::optional<int32_t> restore
     }
 
     const auto& b = bindings_.get();
-    void* scene = active_scene();
     const bindings::GameSceneView sv(scene, b);
     const auto gm = sv ? sv.game_model() : bindings::GameModelView(nullptr, b);
     const bool keep_paused = sv && sv.is_paused();
@@ -1179,6 +1195,7 @@ PreviewSeekResult GameplayContext::cancel_preview(std::optional<int32_t> restore
     const auto timeline = gm.timeline();
     const bool pause_audio = was_frozen || keep_paused || (timeline && !timeline.audio_started());
     if (audio_) (void)audio_->set_bgm_paused(pause_audio, 0);
+    restore_finish_suppression();
 
     // Irreversible NOT SAVED remains latched even after cancelling preview!
     res.ok = ok;
@@ -1244,7 +1261,12 @@ bool GameplayContext::set_finish_suppressed(bool suppressed) {
     }
     const auto owner = core::current_owner();
     if (finish_owner_ && owner && finish_owner_ != owner) return false;
-    if (!telemetry_ || (!suppressed && is_blank_sandbox_mode()) ||
+    bool previewing = false;
+    {
+        std::lock_guard lock(mutex_);
+        previewing = preview_active_;
+    }
+    if (!telemetry_ || (!suppressed && (is_blank_sandbox_mode() || previewing)) ||
         (suppressed && !protect_write("finish_suppressed")) ||
         !telemetry_->set_finish_suppressed(active_scene(), suppressed)) return false;
     finish_owner_ = suppressed ? owner : nullptr;

@@ -154,7 +154,9 @@ bool SongSelectService::launch_still_current(const SongLaunchCandidate& c, std::
     }
     if (c.record.source_generation && scenes_) {
         const auto view = scenes_->scene_snapshot();
-        if (view.scene_generation != c.record.source_generation || !view.interactive || !view.ready() ||
+        const auto owner_id = c.owner ? std::string_view(c.owner->mod_id) : std::string_view{};
+        const bool launch_interactive = scenes_->is_launch_interactive_for(owner_id);
+        if (view.scene_generation != c.record.source_generation || !launch_interactive || !view.ready() ||
             view.transition.state != TransitionState::Completed)
             return fail(error, "scene_not_interactive");
     }

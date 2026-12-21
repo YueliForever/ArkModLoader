@@ -158,6 +158,10 @@ public:
         (void)scene_generation;
         set_active_scene(scene_name);
     }
+    virtual void register_child_layer_context(void* layer_ptr, uint64_t layer_generation) {
+        (void)layer_ptr;
+        (void)layer_generation;
+    }
     virtual void on_viewport_changed(const FrameGeometrySnapshot& snap) { (void)snap; }
     [[nodiscard]] virtual uint64_t current_geometry_revision() const noexcept { return 0; }
     virtual bool simulate_native_tap_node(ArkNodeHandle node_handle) {

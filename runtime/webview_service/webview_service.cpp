@@ -409,6 +409,7 @@ void WebViewService::shutdown() {
         backend_ = {};
         publish_backend_change(lock, static_cast<bool>(backend_copy.open));
     }
+    notify_visible_count();
 
     for (auto& inst : closing) {
         if (mt_copy && !inst->dispatch_owner_key.empty()) {
@@ -1045,6 +1046,7 @@ WebViewOpenResult WebViewService::open(WebViewOpenSpec spec, WebViewCallbacks ca
 
     result.handle = handle;
     result.scene_root = inst->host_scene_root;
+    notify_visible_count();
     return result;
 }
 
@@ -1110,6 +1112,7 @@ bool WebViewService::close_internal(uint64_t handle,
         inst->host_scene_root = kInvalidNodeHandle;
         inst->dismiss_host_scene(root, inst->push_scene);
     }
+    notify_visible_count();
     if (retired_cbs.on_close && (!inst->token || inst->token->active())) {
         core::OwnerScope scope(inst->token);
         if (scope.entered()) retired_cbs.on_close(handle, std::string(reason));
@@ -1254,6 +1257,7 @@ bool WebViewService::set_visible(uint64_t handle, bool visible) {
     if (backend_copy.set_visible) {
         backend_copy.set_visible(handle, visible);
     }
+    notify_visible_count();
     return true;
 }
 
@@ -1414,6 +1418,7 @@ void WebViewService::on_scene_enter(std::string_view, bool active_game, ArkNodeH
         if (backend_copy.set_visible) backend_copy.set_visible(h, false);
         if (backend_copy.set_paused) backend_copy.set_paused(h, true);
     }
+    if (!to_pause.empty()) notify_visible_count();
 }
 
 void WebViewService::on_gameplay_ready(ArkNodeHandle root, uint64_t generation) {
@@ -1432,6 +1437,50 @@ void WebViewService::on_gameplay_ready(ArkNodeHandle root, uint64_t generation) 
         const std::string payload = "{\"grace_ms\":" + std::to_string(grace_ms) + "}";
         (void)post_message(h, "ark:gameplay_enter", payload);
     }
+}
+
+void WebViewService::set_focus_listener(std::function<void(const WebFocusEvent&)> listener) {
+    std::lock_guard lock(mutex_);
+    focus_listener_ = std::move(listener);
+}
+
+WebFocusEvent WebViewService::focus_state_locked() const {
+    WebFocusEvent out;
+    std::string owner;
+    bool single_curtain_owner = true;
+    for (const auto& [_, inst] : views_) {
+        if (!inst || !inst->visible || inst->paused_for_gameplay) continue;
+        ++out.visible;
+        // Only a mod's own close_on_gameplay curtain (never a host-rendered settings sheet or
+        // multi-mod stack) may keep launch interactivity open for that same owning mod.
+        if (!inst->close_on_gameplay || inst->requester || inst->owner_mod_id.empty()) {
+            single_curtain_owner = false;
+        } else if (owner.empty()) {
+            owner = inst->owner_mod_id;
+        } else if (owner != inst->owner_mod_id) {
+            single_curtain_owner = false;
+        }
+    }
+    if (out.visible > 0 && single_curtain_owner) {
+        out.exclusive_gameplay_curtain_owner = std::move(owner);
+    }
+    return out;
+}
+
+WebFocusEvent WebViewService::focus_state() const {
+    std::lock_guard lock(mutex_);
+    return focus_state_locked();
+}
+
+void WebViewService::notify_visible_count() {
+    std::function<void(const WebFocusEvent&)> listener;
+    WebFocusEvent focus;
+    {
+        std::lock_guard lock(mutex_);
+        listener = focus_listener_;
+        focus = focus_state_locked();
+    }
+    if (listener) listener(focus);
 }
 
 uint32_t WebViewService::on_frame() {
@@ -1454,27 +1503,36 @@ uint32_t WebViewService::on_frame() {
 
 void WebViewService::on_scene_exit(std::string_view /*scene_name*/, bool active_game,
                                    ArkNodeHandle root, uint64_t generation) {
-    if (active_game) {
+    {
         std::vector<std::pair<uint64_t, bool>> to_resume;
         WebViewBackend backend_copy;
+        bool cleared_gameplay = false;
         {
             std::lock_guard lock(mutex_);
-            if (gameplay_root_ != root) return;
-            gameplay_root_ = 0;
-            gameplay_generation_ = 0;
-            in_gameplay_.store(false, std::memory_order_release);
-            backend_copy = backend_;
-            for (auto& [h, inst] : views_) {
-                inst->gameplay_grace_armed = inst->waiting_gameplay_ready = false;
-                if (inst->paused_for_gameplay) {
-                    inst->paused_for_gameplay = false;
-                    to_resume.emplace_back(h, inst->visible);
+            const bool matches_tracked_game =
+                gameplay_root_ != 0 && root != kInvalidNodeHandle && gameplay_root_ == root;
+            if (active_game && gameplay_root_ != root) return;
+            if (active_game || matches_tracked_game) {
+                gameplay_root_ = 0;
+                gameplay_generation_ = 0;
+                in_gameplay_.store(false, std::memory_order_release);
+                cleared_gameplay = true;
+                backend_copy = backend_;
+                for (auto& [h, inst] : views_) {
+                    inst->gameplay_grace_armed = inst->waiting_gameplay_ready = false;
+                    if (inst->paused_for_gameplay) {
+                        inst->paused_for_gameplay = false;
+                        to_resume.emplace_back(h, inst->visible);
+                    }
                 }
             }
         }
-        for (const auto& [h, was_visible] : to_resume) {
-            if (backend_copy.set_paused) backend_copy.set_paused(h, false);
-            if (was_visible && backend_copy.set_visible) backend_copy.set_visible(h, true);
+        if (cleared_gameplay) {
+            for (const auto& [h, was_visible] : to_resume) {
+                if (backend_copy.set_paused) backend_copy.set_paused(h, false);
+                if (was_visible && backend_copy.set_visible) backend_copy.set_visible(h, true);
+            }
+            if (!to_resume.empty()) notify_visible_count();
         }
     }
 
@@ -1490,6 +1548,12 @@ void WebViewService::on_scene_exit(std::string_view /*scene_name*/, bool active_
             }
             for (const auto& [h, inst] : views_) {
                 const bool host_match = (root != kInvalidNodeHandle && inst->host_scene_root == root);
+                // When a close_on_gameplay curtain has already entered its GameScene handoff grace
+                // window, let on_gameplay_ready / grace deadline dismiss it instead of tearing down
+                // early when the outgoing MainMenuScene / SongSelectScene finishes onExit.
+                if (!host_match && inst->gameplay_grace_armed) {
+                    continue;
+                }
                 const bool gen_match = (!inst->persist_across_scenes && generation != 0 &&
                                         inst->bound_scene_generation != 0 && inst->bound_scene_generation == generation);
                 const bool root_match = (!inst->persist_across_scenes && root != kInvalidNodeHandle &&

@@ -31,7 +31,7 @@ public:
         ctx.publish->provide_service(i18n_theme_.get());
         if (ctx.events) {
             subs_.subscribe<PostSceneEnterEvent>(*ctx.events, [this](const PostSceneEnterEvent& ev) {
-                if (!i18n_theme_ || ev.scene.name == "GameScene") return;
+                if (!i18n_theme_ || !ev.scene.is_main_scene() || ev.scene.name == "GameScene") return;
                 auto* song_select = deps().song_select;
                 const std::string pack_id = (ev.scene.name == "SongSelectScene" && song_select)
                     ? song_select->selected_pack()

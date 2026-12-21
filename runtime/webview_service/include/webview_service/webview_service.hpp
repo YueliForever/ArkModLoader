@@ -20,6 +20,7 @@
 #include "host/frame_geometry.hpp"
 #include "host/main_thread_dispatcher.hpp"
 #include "host/node_handle.hpp"
+#include "host/scene_events.hpp"
 #include "webview_service/webview_port.hpp"
 
 namespace ark::core {
@@ -68,6 +69,8 @@ public:
     void set_vfs_facet(core::IVfsFacet* vfs) noexcept;
     void set_safe_mode(bool safe_mode) noexcept;
     void set_max_concurrent(uint32_t max_concurrent) noexcept;
+    void set_focus_listener(std::function<void(const WebFocusEvent&)> listener);
+    [[nodiscard]] WebFocusEvent focus_state() const;
 
     bool export_to_mod_bus(core::ModBus& bus);
 
@@ -195,6 +198,8 @@ private:
                         bool notify_backend,
                         bool dismiss_host_scene);
     void dispatch_js_message_on_main(uint64_t handle, const std::string& raw_json, int64_t deadline_ms);
+    WebFocusEvent focus_state_locked() const;
+    void notify_visible_count();
 
     static bool normalize_relative_asset_path(std::string_view raw, std::string& out_clean) noexcept;
     static bool parse_virtual_url(std::string_view raw_url,
@@ -223,6 +228,7 @@ private:
 
     mutable std::mutex mutex_;
     WebViewBackend backend_{};
+    std::function<void(const WebFocusEvent&)> focus_listener_;
     const std::function<void(bool)> backend_readiness_;
     bool publishing_backend_ = false;
     std::unordered_map<uint64_t, std::shared_ptr<ViewInstance>> views_;

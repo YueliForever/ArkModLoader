@@ -353,7 +353,7 @@ ark.events.on_scene_enter(function(scene_name, root)
         create_main_menu_entry(root, false)
     elseif scene_name == "SettingsLayerV2" then
         create_settings_entry(root)
-    elseif web_panel and web_panel.is_open and web_panel.is_open() then
+    elseif scene_name ~= "TopBar" and web_panel and web_panel.is_open and web_panel.is_open() then
         -- Close WebView Mod Manager when entering any non-menu scene (e.g., Chart Studio, SongSelect).
         web_panel.close()
     end

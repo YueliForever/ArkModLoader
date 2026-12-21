@@ -41,6 +41,7 @@ public:
     SceneLifecycleService& operator=(const SceneLifecycleService&) = delete;
 
     [[nodiscard]] SceneSnapshot scene_snapshot() const override;
+    [[nodiscard]] bool is_launch_interactive_for(std::string_view owner_mod_id) const override;
     uint64_t generation_of(ArkNodeHandle) const override;
     uint64_t subscribe_scene(SceneSignal signal, SceneObserver cb) override;
     bool unsubscribe_scene(uint64_t token) override;
@@ -52,7 +53,7 @@ public:
     void post_enter(uint64_t generation);
     uint64_t leave_root(ArkNodeHandle root);
     void set_focus(InputFocusEvent focus);
-    void set_web_focus(uint32_t count);
+    void set_web_focus(uint32_t count, std::string exclusive_curtain_owner = {});
     bool observe_running(ArkNodeHandle root, bool visible, bool layout_valid);
     bool sample_running();
     std::string forget_root(void* identity, ArkNodeHandle handle);
@@ -69,6 +70,7 @@ public:
 
     [[nodiscard]] size_t hooked_scene_count() const;
     [[nodiscard]] bool is_scene_initialized(void* scene) const;
+    [[nodiscard]] static SceneRole classify_role(std::string_view name) noexcept;
 
     [[nodiscard]] static void* current_init_scene() noexcept;
 

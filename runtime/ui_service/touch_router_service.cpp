@@ -225,11 +225,39 @@ void TouchRouterService::set_focus_changed_callback(std::function<void()> cb) {
     on_focus_changed_ = std::move(cb);
 }
 
+const TouchRouterService::ActiveChildLayer* TouchRouterService::find_child_layer_locked(void* ptr) const noexcept {
+    if (!ptr) return nullptr;
+    for (const auto& layer : active_child_layers_) {
+        if (layer.ptr == ptr) return &layer;
+    }
+    return nullptr;
+}
+
+bool TouchRouterService::is_owner_scene_active_locked(void* owner_scene, void* running_scene) const noexcept {
+    if (!owner_scene) return true;
+    if (find_child_layer_locked(owner_scene) != nullptr) {
+        return !running_scene || !active_scene_ptr_ || active_scene_ptr_ == running_scene;
+    }
+    if (running_scene && owner_scene != running_scene) return false;
+    if (active_scene_ptr_ && owner_scene != active_scene_ptr_) return false;
+    return true;
+}
+
 bool TouchRouterService::is_modal_entry_valid_locked(const ModalEntry& m, void* running_scene) const noexcept {
     if (m.owner && !m.owner->active()) return false;
     if (!m.persistent) {
-        if (running_scene && m.owner_scene && m.owner_scene != running_scene) return false;
-        if (active_scene_ptr_ && m.owner_scene && m.owner_scene != active_scene_ptr_) return false;
+        if (m.owner_scene) {
+            if (const auto* layer = find_child_layer_locked(m.owner_scene)) {
+                if (running_scene && active_scene_ptr_ && active_scene_ptr_ != running_scene) return false;
+                if (layer->generation != 0 && m.scene_generation != 0 &&
+                    m.scene_generation != layer->generation) {
+                    return false;
+                }
+                return true;
+            }
+            if (running_scene && m.owner_scene != running_scene) return false;
+            if (active_scene_ptr_ && m.owner_scene != active_scene_ptr_) return false;
+        }
         if (active_scene_generation_ != 0 && m.scene_generation != 0 &&
             m.scene_generation != active_scene_generation_) {
             return false;
@@ -646,10 +674,24 @@ size_t TouchRouterService::unregister_mod(std::string_view mod_id) {
 
 size_t TouchRouterService::cleanup_scene(void* scene_ptr) {
     if (!scene_ptr) return 0;
-    // Cancel all in-flight UI & native touches before tearing down scene registrations so
-    // persistent overlays & gameplay never retain stuck pressed states after scene replacement.
-    (void)dispatch_design_touch(3, 0.0f, 0.0f);
-    cancel_native_touches();
+    // Cancel in-flight touches only when exiting the active main scene or tearing down
+    // UI registrations owned by this scene/layer (never let an exiting background child
+    // layer such as an outgoing TopBar cancel touches on a newly entered scene).
+    bool should_cancel = false;
+    {
+        std::lock_guard lock(mutex_);
+        should_cancel = (active_scene_ptr_ == nullptr || active_scene_ptr_ == scene_ptr) ||
+            std::any_of(buttons_.begin(), buttons_.end(),
+                        [scene_ptr](const ButtonEntry& b) { return b.owner_scene == scene_ptr; }) ||
+            std::any_of(scroll_areas_.begin(), scroll_areas_.end(),
+                        [scene_ptr](const ScrollAreaEntry& s) { return s.owner_scene == scene_ptr; }) ||
+            std::any_of(modals_.begin(), modals_.end(),
+                        [scene_ptr](const ModalEntry& m) { return m.owner_scene == scene_ptr; });
+    }
+    if (should_cancel) {
+        (void)dispatch_design_touch(3, 0.0f, 0.0f);
+        cancel_native_touches();
+    }
 
     IPlatformInputPort* pi = nullptr;
     bool win_touch = false, win_back = false, win_kbd = false;
@@ -657,6 +699,7 @@ size_t TouchRouterService::cleanup_scene(void* scene_ptr) {
     size_t removed_buttons = 0;
     {
         std::lock_guard lock(mutex_);
+        const bool is_active_main = (active_scene_ptr_ == nullptr || active_scene_ptr_ == scene_ptr);
         const size_t before = buttons_.size();
         const size_t modals_before = modals_.size();
         buttons_.erase(std::remove_if(buttons_.begin(), buttons_.end(),
@@ -677,11 +720,15 @@ size_t TouchRouterService::cleanup_scene(void* scene_ptr) {
                                                return false;
                                            }),
                             scroll_areas_.end());
+        active_child_layers_.erase(
+            std::remove_if(active_child_layers_.begin(), active_child_layers_.end(),
+                           [scene_ptr](const ActiveChildLayer& l) { return l.ptr == scene_ptr; }),
+            active_child_layers_.end());
         modals_.erase(std::remove_if(modals_.begin(), modals_.end(),
                                      [&](const ModalEntry& m) {
                                          if (m.owner && !m.owner->active()) return true;
                                          if (m.owner_scene == scene_ptr) return true;
-                                         if (m.owner_scene == nullptr && !m.persistent) return true;
+                                         if (is_active_main && m.owner_scene == nullptr && !m.persistent) return true;
                                          return false;
                                      }),
                       modals_.end());
@@ -690,8 +737,13 @@ size_t TouchRouterService::cleanup_scene(void* scene_ptr) {
                                                return b.owner && !b.owner->active();
                                            }),
                             input_blocks_.end());
-        native_touch_count_ = 0;
-        if (active_scene_ptr_ == scene_ptr) active_scene_ptr_ = nullptr;
+        if (is_active_main) {
+            native_touch_count_ = 0;
+            if (active_scene_ptr_ == scene_ptr) {
+                active_scene_ptr_ = nullptr;
+                active_child_layers_.clear();
+            }
+        }
         prune_gestures_locked();
         removed_buttons = before - buttons_.size();
         modal_changed = (modals_.size() != modals_before);
@@ -727,8 +779,14 @@ void TouchRouterService::push_modal_ex(std::string modal_id, ModalOptions opts) 
         if (!resolved_scene && !opts.persistent) {
             resolved_scene = active_scene_ptr_ ? active_scene_ptr_ : running_scene_raw();
         }
-        const uint64_t resolved_gen =
-            opts.scene_generation != 0 ? opts.scene_generation : (!opts.persistent ? active_scene_generation_ : 0);
+        uint64_t resolved_gen = opts.scene_generation;
+        if (resolved_gen == 0 && !opts.persistent) {
+            if (const auto* layer = find_child_layer_locked(resolved_scene)) {
+                resolved_gen = layer->generation;
+            } else {
+                resolved_gen = active_scene_generation_;
+            }
+        }
 
         for (auto it = modals_.begin(); it != modals_.end(); ++it) {
             if (it->id == modal_id && core::same_owner(it->owner)) {
@@ -982,6 +1040,7 @@ void TouchRouterService::set_active_scene_context(std::string_view scene_name,
         if (scene_ptr) active_scene_ptr_ = scene_ptr;
         if (scene_generation != 0) active_scene_generation_ = scene_generation;
         if (scene_replaced) {
+            active_child_layers_.clear();
             modal_changed = prune_invalid_modals_locked(scene_ptr ? scene_ptr : running_scene_raw());
             pi = platform_input_;
             compute_window_block_state_locked(win_touch, win_back, win_kbd);
@@ -993,6 +1052,29 @@ void TouchRouterService::set_active_scene_context(std::string_view scene_name,
         push_window_block_state(pi, win_touch, win_back, win_kbd);
         if (modal_changed) notify_focus_changed();
     }
+}
+
+void TouchRouterService::register_child_layer_context(void* layer_ptr, uint64_t layer_generation) {
+    if (!layer_ptr) return;
+    std::lock_guard lock(mutex_);
+    if (layer_ptr == active_scene_ptr_) return;
+    for (auto& layer : active_child_layers_) {
+        if (layer.ptr == layer_ptr) {
+            if (layer_generation != 0) layer.generation = layer_generation;
+            return;
+        }
+    }
+    active_child_layers_.push_back(ActiveChildLayer{layer_ptr, layer_generation});
+}
+
+void TouchRouterService::set_running_scene_for_test(void* running_scene) noexcept {
+    test_running_scene_.store(running_scene, std::memory_order_release);
+    has_test_running_scene_.store(true, std::memory_order_release);
+}
+
+void TouchRouterService::clear_running_scene_for_test() noexcept {
+    has_test_running_scene_.store(false, std::memory_order_release);
+    test_running_scene_.store(nullptr, std::memory_order_release);
 }
 
 void TouchRouterService::on_viewport_changed(const FrameGeometrySnapshot& snap) {
@@ -1195,6 +1277,9 @@ bool TouchRouterService::is_handle_interactive(ArkNodeHandle h) const {
 }
 
 void* TouchRouterService::running_scene_raw() const noexcept {
+    if (has_test_running_scene_.load(std::memory_order_acquire)) {
+        return test_running_scene_.load(std::memory_order_acquire);
+    }
     if (!native_director_get_instance_) return nullptr;
     void* director = native_director_get_instance_();
     if (!director) return nullptr;
@@ -1259,8 +1344,8 @@ bool TouchRouterService::dispatch_design_touch_ex(int phase, int64_t pointer_id,
             effective_phase = 3;
         }
 
-        auto is_owner_scene_active = [running_scene](void* owner_scene) noexcept -> bool {
-            return !running_scene || !owner_scene || owner_scene == running_scene;
+        auto is_owner_scene_active = [this, running_scene](void* owner_scene) noexcept -> bool {
+            return is_owner_scene_active_locked(owner_scene, running_scene);
         };
 
         if (effective_phase == 0) {

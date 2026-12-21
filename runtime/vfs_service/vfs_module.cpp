@@ -33,7 +33,9 @@ public:
         ctx.publish->provide_port<IVfsCachePort>(this);
         if (ctx.events) {
             subs_.subscribe<SceneEnterEvent>(*ctx.events, [this](const SceneEnterEvent& ev) {
-                if (deps().vfs_facet) deps().vfs_facet->vfs().set_active_scene(ev.scene.name);
+                if (ev.scene.is_main_scene() && deps().vfs_facet) {
+                    deps().vfs_facet->vfs().set_active_scene(ev.scene.name);
+                }
             });
         }
         return true;

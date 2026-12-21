@@ -819,6 +819,26 @@ void test_seek_rewind_freeze_blank_sandbox_and_side_meta_switch() {
     ARK_CHECK(g_m22_finish_calls == 2);
 
     ARK_CHECK(practice.request_pause_for_scene(scene_buf.data(), true, true));
+    // Preview seek near the end of the song must suppress GameScene::finish until cancel_preview restores!
+    {
+        gctx.mark_gameplay_entered(scene_buf.data());
+        PreviewSeekRequest preq{};
+        preq.preview_id = 1;
+        preq.target_ms = 5500;
+        preq.keep_audio_paused = true;
+        preq.reset_notes = true;
+        const auto pres = gctx.execute_preview_transaction(preq);
+        ARK_CHECK(pres.ok && gctx.is_finish_suppressed());
+        ARK_CHECK(!gctx.set_finish_suppressed(false));
+        const int finishes_before = g_m22_finish_calls;
+        ARK_CHECK(!gctx.end_game(false));
+        reinterpret_cast<void (*)(void*, bool)>(gs_vt[GameplaySeams::kGameSceneFinishSlot])(scene_buf.data(), false);
+        ARK_CHECK(g_m22_finish_calls == finishes_before);
+        const auto cres = gctx.cancel_preview(2000);
+        ARK_CHECK(cres.ok && !gctx.is_finish_suppressed());
+        ARK_CHECK(gctx.end_game(false));
+        ARK_CHECK(g_m22_finish_calls == finishes_before + 1);
+    }
     ARK_CHECK(gctx.set_time_frozen(true));
     ARK_CHECK(gctx.set_time_frozen(false));
     ARK_CHECK(gctx.read_state().paused);
@@ -2220,6 +2240,121 @@ void test_a11_async_restart_confirmation_races_and_legacy_equivalence() {
     t_owner->revoke();
 }
 
+void test_practice_rate_survives_audio_channel_rebuild_and_out_of_order_relaunch() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+
+    MainThreadDispatcher disp;
+    disp.bind_current_thread_as_main();
+    ProtectedRunIsolation isolator;
+    isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+
+    MockFmodChannel ch1{};
+    MockFmodGroup grp{&ch1};
+    FmodAudioService audio(nullptr, &disp, nullptr);
+    audio.bind_isolation(&isolator);
+    audio.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    audio.bind_api_table(make_mock_fmod_api());
+
+    struct SpeedScenePort final : ITimingScenePort {
+        RestartScene cur{30, "practice_speed_song", 2, false, 300};
+        RestartScene entered_chart(void*) const override { return cur; }
+        void interrupt_launch() override {}
+        void timeline_changed() override {}
+    } scene_port;
+
+    struct SpeedSceneObj {
+        std::vector<uint8_t> scene = std::vector<uint8_t>(0x600, 0);
+        std::vector<uint8_t> model = std::vector<uint8_t>(0x400, 0);
+        std::vector<uint8_t> clock = std::vector<uint8_t>(0x200, 0);
+        SpeedSceneObj() {
+            const auto b = ark::bindings::ResolvedBindings::baseline();
+            void* m = model.data();
+            void* c = clock.data();
+            std::memcpy(scene.data() + b.gameplay.game_scene_game_model_offset, &m, sizeof(m));
+            std::memcpy(model.data() + b.gameplay.game_timeline_offset, &c, sizeof(c));
+            uint8_t arrived = 1;
+            std::memcpy(clock.data() + b.gameplay.clock_arrived_offset, &arrived, sizeof(arrived));
+        }
+        void* ptr() { return scene.data(); }
+        void* clk() { return clock.data(); }
+    };
+
+    static int s_relaunch_count = 0;
+    s_relaunch_count = 0;
+
+    GameplayTimingService timing(&audio, &isolator, nullptr, &disp);
+    timing.bind_timing_scene(&scene_port);
+    timing.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    timing.set_relaunch_fn_for_test(+[](void*, int32_t) { ++s_relaunch_count; });
+
+    ModManifest mf;
+    mf.id = "ark.practice";
+    mf.capabilities = ARK_CAP_TIMELINE_CONTROL | ARK_CAP_AUDIO_CONTROL;
+    auto owner = issue_owner(mf, Backend::Lua);
+
+    SpeedSceneObj s1, s2;
+    isolator.begin_gameplay_session("practice_speed_song", s1.ptr());
+    isolator.bind_result_run(s1.ptr(), 300, 30, 2, 1);
+    timing.attach_scene(s1.ptr());
+    timing.bind_run(s1.ptr(), 300);
+
+    // 1. Setting rate + audio source_generation bump (playBGM/forget_song/channel resolve) must NOT reset clock_rate!
+    {
+        OwnerScope scope(owner);
+        ARK_CHECK(timing.set_clock_rate(0.75f));
+        ARK_CHECK(audio.resolve_channel(&grp) == &ch1);
+        audio.forget_song(); // Simulates playBGM / loadBGM bumping source_generation_
+        ARK_CHECK(timing.set_preserve_scroll_speed(true));
+    }
+    timing.handle_clock_update_post(s1.clk());
+    ARK_CHECK(std::fabs(timing.clock_rate() - 0.75f) < 1e-4f);
+    ARK_CHECK(timing.preserve_scroll_speed());
+    ARK_CHECK(std::fabs(timing.adjust_chart_scroll_speed(6.0f) - 8.0f) < 1e-3f);
+
+    // 2. Unified playback plan Restart + out-of-order TransitionScene (attach S2 BEFORE detach S1)
+    //    must preserve rate & scroll-speed hold across relaunch!
+    {
+        OwnerScope scope(owner);
+        PlaybackPlanSpec spec{};
+        spec.rate_op = PlaybackFieldOp::Set;
+        spec.rate_value = 1.50f;
+        spec.preserve_scroll_op = PlaybackFieldOp::Set;
+        spec.preserve_scroll_value = true;
+        spec.action = PlaybackAction::Restart;
+        spec.target_ms = -3000;
+        const auto rec = timing.apply_playback_plan(spec);
+        ARK_CHECK(rec.ok && rec.state == PlaybackPlanState::Accepted && s_relaunch_count == 1);
+    }
+    // New GameScene::init() builds LogicChart before S1 exits
+    ARK_CHECK(std::fabs(timing.clock_rate() - 1.50f) < 1e-4f);
+    ARK_CHECK(timing.preserve_scroll_speed());
+    ARK_CHECK(std::fabs(timing.adjust_chart_scroll_speed(6.0f) - 4.0f) < 1e-3f);
+
+    // New GameScene::onEnter() runs BEFORE old GameScene::onExit() (Cocos2d-x TransitionScene)
+    audio.forget_song();
+    ++scene_port.cur.generation;
+    ++scene_port.cur.run_id;
+    isolator.begin_gameplay_session("practice_speed_song", s2.ptr());
+    isolator.bind_result_run(s2.ptr(), scene_port.cur.run_id, scene_port.cur.generation, 2, 1);
+    timing.attach_scene(s2.ptr());
+    timing.bind_run(s2.ptr(), scene_port.cur.run_id);
+    timing.detach_scene(s1.ptr());
+    timing.handle_clock_update_post(s2.clk());
+
+    ARK_CHECK(std::fabs(timing.clock_rate() - 1.50f) < 1e-4f);
+    ARK_CHECK(timing.preserve_scroll_speed());
+    ARK_CHECK(std::fabs(audio.rate_status().requested_rate - 1.50f) < 1e-4f);
+
+    // 3. Permanent GameScene exit (not relaunching) must reset BOTH chart clock rate AND audio desired rate to 1.0x
+    timing.detach_scene(s2.ptr());
+    ARK_CHECK(std::fabs(timing.clock_rate() - 1.0f) < 1e-4f);
+    ARK_CHECK(!timing.preserve_scroll_speed());
+    ARK_CHECK(std::fabs(audio.rate_status().requested_rate - 1.0f) < 1e-4f);
+    owner->revoke();
+}
+
+ARK_REGISTER_TEST(gameplay_charts, test_practice_rate_survives_audio_channel_rebuild_and_out_of_order_relaunch);
 ARK_REGISTER_TEST(gameplay_charts, test_a11_playback_plan_fault_injection_and_recovery);
 ARK_REGISTER_TEST(gameplay_charts, test_a11_async_restart_confirmation_races_and_legacy_equivalence);
 ARK_REGISTER_TEST(gameplay_charts, test_gameplay_availability_rechecks_caller_scene_and_provider);

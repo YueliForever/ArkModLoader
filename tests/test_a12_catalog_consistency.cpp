@@ -763,6 +763,29 @@ void test_a12_lua_experimental_apis_reentrancy_and_chart_studio_consumers() {
     if (!studio_ok2) std::cerr << "Chart Studio A12 integration (v3) error: " << err << '\n';
     ARK_CHECK(studio_ok2);
 
+    // Custom song without a separate preview.ogg: LiveCatalogService sets preview_audio_path == audio_path
+    // (base.ogg), so audio_preview must mark it dedicated=false and seek to song.audio_preview instead of 0:00!
+    const std::string pub_no_preview =
+        "local r4 = ark.catalog.publish_batch({{\n"
+        "    song_id = 'studio_s1_fullonly', pack_id = 'studio_pack',\n"
+        "    directory = '" + d3_lua + "', aff_filename = '2.aff',\n"
+        "    audio_filename = 'base.ogg',\n"
+        "    jacket_filename = 'base.jpg', small_jacket_filename = 'base_256.jpg',\n"
+        "    revision = 'v1', rating_class = 2, declared_class_mask = 4,\n"
+        "    song_json = '" + make_song_json("studio_s1_fullonly", "studio_pack", "Studio Full Only") + "',\n"
+        "}}, { atomic = true, verify_assets = true, stage_files = false })\n"
+        "assert(r4.ok == true)\n";
+    err.clear();
+    ARK_CHECK(lua->execute_script("a12.lua.consumer", 0, pub_no_preview, &err));
+    const std::string studio_check_no_preview =
+        "local cands4 = _G._a12_studio_ap.resolve_preview_candidates({ id = 'studio_s1_fullonly' }, 2)\n"
+        "assert(#cands4 == 1, 'expected single full-track candidate, got ' .. tostring(#cands4))\n"
+        "assert(cands4[1].dedicated == false, 'base.ogg fallback must NOT be marked dedicated preview')\n";
+    err.clear();
+    const bool studio_ok3 = lua->execute_script("ark.chart_studio", 0, studio_check_no_preview, &err);
+    if (!studio_ok3) std::cerr << "Chart Studio A12 integration (full-only) error: " << err << '\n';
+    ARK_CHECK(studio_ok3);
+
     host.shutdown();
 }
 

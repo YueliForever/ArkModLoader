@@ -41,7 +41,7 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **361** across **26** suites
+- **Per-test CTest registrations**: **363** across **26** suites
 - **Python tooling tests (`tools/test_tools_suite.py`)**: **39**
 - **libFuzzer untrusted-input targets**: **7** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest, fuzz_wasm_module`)
 
@@ -67,7 +67,7 @@
 | `runtime_contracts` | 42 |
 | `sdk_audit` | 8 |
 | `sdk_contracts` | 15 |
-| `ui_ipc` | 19 |
+| `ui_ipc` | 21 |
 | `wasm_host` | 7 |
 | `webview` | 11 |
 | `wp210` | 6 |

@@ -1,5 +1,7 @@
 # Android 模拟器 / iOS 模拟器自动化测试流程
 
+需要核对 Android 与 iOS 真机的原生场景回调顺序、转场和跨端功能一致性时，使用 [F01 真机测试套件](F01_DEVICE_TESTING.md)。
+
 本文说明如何使用模块化测试 Mod（`tests/fixtures/sdk_310_emulator_test_mod`）与跨平台调度脚本（`tools/run_emulator_test_suite.py`）在 **Android 模拟器/真机** 和 **iOS 模拟器/设备** 上验证 ArkModLoader 3.1.0 能力与自选目录日志导出修复。
 
 ## 一、覆盖范围

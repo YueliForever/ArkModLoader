@@ -98,24 +98,32 @@ local function resolve_preview_candidates(song, diff)
     if ark and ark.catalog and ark.catalog.resolve_song then
         local ok, resolved = pcall(ark.catalog.resolve_song, sid, rc)
         if ok and type(resolved) == "table" and resolved.found then
-            local function add_resolved(p, vpath, dedicated)
-                if type(p) ~= "string" or p == "" then return end
+            local function resolve_entry(p, vpath)
+                if type(p) ~= "string" or p == "" then return nil end
                 if p:sub(1, 1) == "/" or p:match("^[A-Za-z]:[\\/]") or p:sub(1, 7) == "file://" then
-                    add(p, dedicated)
-                    return
+                    return p
                 end
                 local probed = probe_virtual_asset(vpath or p)
-                if probed then
-                    add(probed, dedicated)
-                else
-                    add("file:///android_asset/" .. p, dedicated)
-                end
+                if probed then return probed end
+                return "file:///android_asset/" .. p
             end
-            if type(resolved.preview_audio_path) == "string" and resolved.preview_audio_path ~= "" then
-                add_resolved(resolved.preview_audio_path, resolved.preview_audio_vfs_path, true)
+            local function same_audio_path(a, b)
+                if type(a) ~= "string" or type(b) ~= "string" or a == "" or b == "" then return false end
+                local na = a:gsub("\\", "/"):gsub("/+", "/"):gsub("/$", "")
+                local nb = b:gsub("\\", "/"):gsub("/+", "/"):gsub("/$", "")
+                return na == nb
             end
-            if type(resolved.audio_path) == "string" and resolved.audio_path ~= "" then
-                add_resolved(resolved.audio_path, resolved.audio_vfs_path, false)
+            local full_path = resolve_entry(resolved.audio_path, resolved.audio_vfs_path)
+            local prev_path = resolve_entry(resolved.preview_audio_path, resolved.preview_audio_vfs_path)
+            -- LiveCatalogService falls back preview_audio_path to audio_path (e.g. base.ogg) when a
+            -- custom chart has no separate preview file; only treat distinct files as dedicated previews
+            -- so full tracks still seek to [song.audio_preview, song.audio_preview_end].
+            if prev_path and prev_path ~= "" then
+                local is_dedicated = (not full_path) or (not same_audio_path(prev_path, full_path))
+                add(prev_path, is_dedicated)
+            end
+            if full_path and full_path ~= "" then
+                add(full_path, false)
             end
             if #out > 0 and resolved.origin == "custom" then
                 return out

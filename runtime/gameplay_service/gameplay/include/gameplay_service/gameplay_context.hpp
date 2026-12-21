@@ -467,6 +467,7 @@ private:
     int32_t preview_last_settled_ms_ = 0;
     uint64_t preview_latest_id_ = 0;
     bool preview_was_frozen_ = false;
+    bool preview_was_finish_suppressed_ = false;
     std::thread::id gameplay_thread_;
     struct TrackLane {
         uint64_t handle;

@@ -1360,7 +1360,7 @@
       dockShortcuts = working.slice();
       schedulePrefSync();
       renderPackModDock();
-      if (currentView === 'songs') renderDetail();
+      if (currentView === 'songs') renderSongModDock();
     }
 
     function draw() {
@@ -1501,7 +1501,7 @@
       working = getDefaultDockShortcuts();
       schedulePrefSync();
       renderPackModDock();
-      if (currentView === 'songs') renderDetail();
+      if (currentView === 'songs') renderSongModDock();
       draw();
     };
     var doneBtn = document.createElement('button');
@@ -1694,6 +1694,35 @@
     if (!snap || !snap.settings || snap.settings.enable_mod_dock !== false) {
       wrap.appendChild(buildDockConfigureBtn());
     }
+  }
+
+  function renderSongModDock() {
+    var wrap = $('detailContent');
+    if (!wrap || !wrap.querySelector('.pedestal-top')) return;
+    var existing = document.getElementById('songModDock');
+    var shouldShow = topbarPrefs.song_mod_dock !== false &&
+      (!snap || !snap.settings || snap.settings.enable_mod_dock !== false);
+    if (!shouldShow) {
+      if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+      return;
+    }
+    var dockBar = existing;
+    if (!dockBar) {
+      dockBar = document.createElement('div');
+      dockBar.id = 'songModDock';
+      dockBar.className = 'mod-dock-strip';
+      wrap.appendChild(dockBar);
+    }
+    dockBar.innerHTML = '';
+    var lbl = document.createElement('span');
+    lbl.className = 'dock-strip-label';
+    lbl.textContent = t('dockLabel');
+    dockBar.appendChild(lbl);
+    var dockItems = getVisibleDockItems();
+    dockItems.forEach(function (it) {
+      dockBar.appendChild(buildDockChip(it));
+    });
+    dockBar.appendChild(buildDockConfigureBtn());
   }
 
   /* ==========================================================================
@@ -2981,6 +3010,7 @@
       populateTelemetryChips(document.getElementById('teleChips'), d);
       populateTelemetryBody(document.getElementById('teleBody'), d);
       syncAudioUi();
+      renderSongModDock();
       return;
     }
 
@@ -3320,20 +3350,7 @@
     wrap.appendChild(lp);
 
     // 5. Streamlined, User-Configurable Quick Dock (Gameplay / Replay + user-pinned Mod Configs with aliases)
-    if (topbarPrefs.song_mod_dock !== false && (!snap || !snap.settings || snap.settings.enable_mod_dock !== false)) {
-      var dockItems = getVisibleDockItems();
-      var dockBar = document.createElement('div');
-      dockBar.className = 'mod-dock-strip';
-      var lbl = document.createElement('span');
-      lbl.className = 'dock-strip-label';
-      lbl.textContent = t('dockLabel');
-      dockBar.appendChild(lbl);
-      dockItems.forEach(function (it) {
-        dockBar.appendChild(buildDockChip(it));
-      });
-      dockBar.appendChild(buildDockConfigureBtn());
-      wrap.appendChild(dockBar);
-    }
+    renderSongModDock();
   }
 
   /* ==========================================================================
@@ -4716,10 +4733,15 @@
     tabDefs.push({ id: 'status', label: t('tabStatus') });
 
     function syncDockFromExtResp(r) {
-      if (snap && r && Array.isArray(r.dock_items)) {
-        snap.dock_items = r.dock_items;
-        renderPackModDock();
-        if (currentView === 'songs') renderDetail();
+      if (snap && r) {
+        if (r.extensions && typeof r.extensions === 'object') {
+          snap.extensions = r.extensions;
+        }
+        if (Array.isArray(r.dock_items)) {
+          snap.dock_items = r.dock_items;
+          renderPackModDock();
+          if (currentView === 'songs') renderSongModDock();
+        }
       }
     }
 
@@ -5187,7 +5209,7 @@
             tile.classList.toggle('on', topbarPrefs[item.key] !== false);
             applyTopbarPrefs();
             renderPackModDock();
-            if (currentView === 'songs') renderDetail(true);
+            if (currentView === 'songs') renderSongModDock();
             schedulePrefSync();
           };
           tbGrid.appendChild(tile);

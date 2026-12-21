@@ -43,6 +43,10 @@ public:
 
     virtual ~ISceneLifecyclePort() = default;
     [[nodiscard]] virtual SceneSnapshot scene_snapshot() const { return {}; }
+    [[nodiscard]] virtual bool is_launch_interactive_for(std::string_view /*owner_mod_id*/) const {
+        const auto view = scene_snapshot();
+        return view.interactive && view.ready() && view.transition.state == TransitionState::Completed;
+    }
 
     [[nodiscard]] virtual uint64_t generation_of(ArkNodeHandle root) const {
         const auto view = scene_snapshot();

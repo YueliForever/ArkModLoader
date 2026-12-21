@@ -2861,6 +2861,28 @@ void test_a13_chart_studio_lua_and_isolation() {
     ARK_CHECK(s.launch_status(retry)->phase == RequestPhase::Unconfirmed);
     ARK_CHECK(s.launch_status(retry)->diagnostic == "asset_changed");
     g.detach_game_scene(game.data());
+
+    // Owning mod holding exclusive close_on_gameplay WebView curtain may launch while
+    // SceneSnapshot remains blocked=WebView; other mods and modal/background blocks stay blocked.
+    const auto menu2 = scenes.enter_root("MainMenuScene", fx.ss_root, true);
+    scenes.post_enter(menu2);
+    scenes.set_focus({1, false, false});
+    ARK_CHECK(scenes.observe_running(fx.ss_root, true, true));
+    scenes.set_web_focus(1, "ark.chart_studio");
+    ARK_CHECK(!scenes.scene_snapshot().interactive && scenes.scene_snapshot().blocked == FocusBlock::WebView);
+    ARK_CHECK(scenes.is_launch_interactive_for("ark.chart_studio"));
+    ARK_CHECK(!scenes.is_launch_interactive_for("other.mod"));
+    ARK_CHECK(!scenes.is_launch_interactive_for(""));
+    scenes.set_focus({1, false, true}); // native modal still blocks even the curtain owner
+    ARK_CHECK(!scenes.is_launch_interactive_for("ark.chart_studio"));
+    scenes.set_focus({1, false, false});
+    live.revision = "v1";
+    ARK_CHECK(script("target = assert(studio.capture('fairytale', 2)); assert(studio.submit(target))"));
+    const int before_curtain_calls = fx.retry_fallback_calls;
+    s.advance_launch();
+    ARK_CHECK(fx.retry_fallback_calls == before_curtain_calls + 1);
+    scenes.set_web_focus(0);
+
     s.bind_live_catalog(nullptr);
     s.bind_scenes(nullptr);
     s.bind_isolation(nullptr);

@@ -1002,6 +1002,52 @@ void test_webview_limits_error_reply_and_settings_close() {
         ARK_CHECK(svc.close(reopen.handle));
     }
 
+    // 7. Close-on-gameplay curtain reports exclusive owner, survives outgoing menu onExit while
+    //    gameplay_grace_armed, and clears in_gameplay_ when tracked gameplay root exits even if active_game=false.
+    {
+        svc.on_scene_enter("MainMenuScene", false, 300, true, 30);
+        runtime::WebViewOpenSpec curtain;
+        curtain.owner_mod_id = "ark.chart_studio";
+        curtain.inline_html = "<div>studio</div>";
+        curtain.close_on_gameplay = true;
+        curtain.gameplay_exit_grace_ms = 650;
+        const auto ch = svc.open(curtain, {});
+        ARK_CHECK(ch.handle != 0);
+        const auto f1 = svc.focus_state();
+        ARK_CHECK(f1.visible == 1 && f1.exclusive_gameplay_curtain_owner == "ark.chart_studio");
+
+        // Opening a second non-curtain WebView (e.g. Settings modal) revokes exclusive curtain owner.
+        runtime::WebViewOpenSpec modal;
+        modal.owner_mod_id = "other.mod";
+        modal.inline_html = "<div>settings</div>";
+        modal.close_on_gameplay = false;
+        const auto mh = svc.open(modal, {});
+        ARK_CHECK(mh.handle != 0);
+        const auto f2 = svc.focus_state();
+        ARK_CHECK(f2.visible == 2 && f2.exclusive_gameplay_curtain_owner.empty());
+        ARK_CHECK(svc.close(mh.handle));
+        ARK_CHECK(svc.focus_state().exclusive_gameplay_curtain_owner == "ark.chart_studio");
+
+        // GameScene enters before MainMenuScene exits (Cocos2d-x TransitionScene order):
+        // MainMenuScene::onExit must NOT prematurely close the armed gameplay curtain.
+        rec.evals.clear();
+        svc.on_scene_enter("GameScene", true, 301, false, 31);
+        svc.on_scene_exit("MainMenuScene", false, 300, 30);
+        ARK_CHECK(svc.is_open(ch.handle));
+        svc.on_gameplay_ready(301, 31);
+        bool got_enter = false;
+        for (const auto& [eh, js] : rec.evals) {
+            if (eh == ch.handle && js.find("ark:gameplay_enter") != std::string::npos) got_enter = true;
+        }
+        ARK_CHECK(got_enter);
+        ARK_CHECK(svc.close(ch.handle, "gameplay_entered"));
+        ARK_CHECK(svc.status().in_gameplay);
+
+        // Even if active_game=false on teardown, exiting the tracked gameplay_root_ clears in_gameplay_.
+        svc.on_scene_exit("GameScene", false, 301, 31);
+        ARK_CHECK(!svc.status().in_gameplay);
+    }
+
     svc.shutdown();
 }
 

@@ -100,6 +100,8 @@ void SongSelectService::advance_launch() {
         ticket = state_->launch.queued->ticket;
     }
     const auto view = scenes_ ? scenes_->scene_snapshot() : SceneSnapshot{};
+    const auto owner_id = ticket.owner() ? std::string_view(ticket.owner()->mod_id) : std::string_view{};
+    const bool launch_interactive = scenes_ ? scenes_->is_launch_interactive_for(owner_id) : view.interactive;
     const auto partner = partner_selection().version;
     const auto catalog = catalog_ ? catalog_->catalog_revision() : 0;
     const bool live = ticket.live();
@@ -112,7 +114,7 @@ void SongSelectService::advance_launch() {
         obsolete = !live || !view.main || view.scene_generation != queued->source_generation ||
                    state_->model.selection_seq != queued->selection_seq || partner != queued->partner_version ||
                    catalog != queued->catalog_revision;
-        if (!obsolete && (!view.ready() || !view.interactive || view.transition.state != TransitionState::Completed))
+        if (!obsolete && (!view.ready() || !launch_interactive || view.transition.state != TransitionState::Completed))
             return;
         work = std::move(*queued);
         queued.reset();

@@ -47,6 +47,7 @@ local preview_return_ms = nil
 local preview_last_ms = -1
 local preview_last_t = -1
 local preview_seq = 0
+local preview_held_finish_suppress = false
 local active_scene_gen = 0
 local active_root_generation, active_run_id = 0, 0
 local ui_clock_s = 0.0
@@ -130,7 +131,26 @@ end
 local function refresh_length()
     if ark.audio and ark.audio.get_length_ms then
         local length = ark.audio.get_length_ms()
-        if length and length > 0 then length_ms = length end
+        if length and length > 0 then
+            length_ms = length
+            return
+        end
+    end
+    if length_ms <= 0 and ark.game and ark.game.get_notes then
+        local ok_n, notes = pcall(ark.game.get_notes)
+        if ok_n and type(notes) == "table" then
+            local max_t = 0
+            for i = 1, #notes do
+                local n = notes[i]
+                if type(n) == "table" then
+                    local t = tonumber(n.end_time_ms) or tonumber(n.time_ms) or 0
+                    if t > max_t then max_t = t end
+                end
+            end
+            if max_t > 0 then
+                length_ms = max_t + end_guard_ms
+            end
+        end
     end
 end
 
@@ -157,6 +177,8 @@ end
 
 local function end_preview()
     local back = preview_return_ms
+    local release_suppress = preview_held_finish_suppress
+    preview_held_finish_suppress = false
     discard_preview()
     if back ~= nil and ark.game then
         if ark.game.cancel_preview then
@@ -164,6 +186,9 @@ local function end_preview()
         elseif ark.game.seek_to then
             ark.game.seek_to(back, true)
         end
+    end
+    if release_suppress and ark.game and ark.game.set_finish_suppressed then
+        pcall(ark.game.set_finish_suppressed, false)
     end
 end
 
@@ -684,26 +709,33 @@ local function open_native_panel()
     local function preview_chart(target_ms, force)
         if not draft.loop then return end
         if not ark.game then return end
+        local clamped_target = math.max(0, math.min(max_ms, target_ms))
         if preview_return_ms == nil then
             preview_return_ms = cur_ms
         end
         if not force then
-            if preview_last_ms >= 0 and math.abs(target_ms - preview_last_ms) < 150 then return end
+            if preview_last_ms >= 0 and math.abs(clamped_target - preview_last_ms) < 150 then return end
             if preview_last_t >= 0 and (ui_clock_s - preview_last_t) < 0.045 then return end
         end
-        preview_last_ms = target_ms
+        preview_last_ms = clamped_target
         preview_last_t = ui_clock_s
         if ark.game.preview_seek then
             preview_seq = preview_seq + 1
             ark.game.preview_seek({
                 preview_id = preview_seq,
-                target_ms = target_ms,
+                target_ms = clamped_target,
                 scene_generation = active_scene_gen,
                 keep_audio_paused = true,
                 reset_notes = true,
             })
         elseif ark.game.seek_to then
-            ark.game.seek_to(target_ms, true)
+            if not preview_held_finish_suppress and ark.game.set_finish_suppressed then
+                local was_sup = ark.game.is_finish_suppressed and ark.game.is_finish_suppressed() == true
+                if not was_sup and pcall(ark.game.set_finish_suppressed, true) then
+                    preview_held_finish_suppress = true
+                end
+            end
+            ark.game.seek_to(clamped_target, true)
         end
     end
 

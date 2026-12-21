@@ -15,6 +15,12 @@ namespace ark::runtime {
  * modules (`isolation`, `ui_bridge`, `scene_lifecycle`, `touch`) and higher-level
  * services can communicate over `TypedEventBus` without bloating `IRuntimeModule`.
  */
+enum class SceneRole : uint8_t {
+    Main = 0,          // Top-level Director running scene (e.g. MainMenuScene, SongSelectScene, GameScene)
+    OverlayLayer = 1,  // Modal/dialog/pause child layer inside a Main scene (e.g. PauseLayer, SettingsLayerV2)
+    Embedded = 2,      // Structural child element inside a Main scene (e.g. TopBar)
+};
+
 struct RuntimeSceneEvent {
     std::string_view name;
     void* scene = nullptr;
@@ -23,6 +29,9 @@ struct RuntimeSceneEvent {
     bool initialized = false;
     uint64_t generation = 0;  // Lifecycle identity, distinct from the GameScene sequence.
     bool destroyed = false;   // No native reads during destructor notification.
+    SceneRole role = SceneRole::Main;
+
+    [[nodiscard]] constexpr bool is_main_scene() const noexcept { return role == SceneRole::Main; }
 };
 
 // Value-only edge. Subscribers can compare run_id after reading the current snapshot.
@@ -56,7 +65,14 @@ struct InputFocusEvent {
     int window = -1;
     bool picker = false, modal = false;
 };
-struct WebFocusEvent { uint32_t visible; };
+struct WebFocusEvent {
+    uint32_t visible = 0;
+    // Non-empty iff every currently visible WebView belongs to a single mod with
+    // close_on_gameplay=true (e.g., Chart Studio acting as a pre-gameplay curtain).
+    std::string exclusive_gameplay_curtain_owner;
+
+    bool operator==(const WebFocusEvent&) const = default;
+};
 
 struct ViewportChangedEvent {
     FrameGeometrySnapshot snapshot;

@@ -259,7 +259,7 @@ void GameplayTimingService::bind_run(void* scene, uint64_t run) {
     if (!scene || !run) return;
     if (active_scene_.load() != scene) attach_scene(scene);
     const auto prior = run_id_.exchange(run);
-    if (prior && prior != run) {
+    if (prior && prior != run && !is_relaunching()) {
         reset_controls();
     }
     {
@@ -272,7 +272,8 @@ void GameplayTimingService::bind_run(void* scene, uint64_t run) {
 void GameplayTimingService::attach_scene(void* scene) {
     const auto previous = active_scene_.exchange(scene);
     if (previous == scene) return;
-    if (previous && controller_) reset_controls();
+    const bool relaunching_now = is_relaunching();
+    if (previous && controller_ && !relaunching_now) reset_controls();
     run_id_ = 0;
     {
         std::lock_guard lock(mutex_);
@@ -290,17 +291,32 @@ void GameplayTimingService::attach_scene(void* scene) {
                   note_hide_after_ms() != INT32_MAX || preserve_scroll_speed()) &&
         !require_offline_and_latch("timeline_control")) reset_controls();
     if (audio_ && clock_rate() != 1.0f) {
+        core::OwnerToken sync_owner;
         bool allow_sync = false;
         {
             std::lock_guard lock(mutex_);
             allow_sync = !audio_->song_busy(controller_) &&
                          (owns_song_ || (!controller_ && timing_wrote_audio_rate_));
+            if (allow_sync) sync_owner = controller_;
         }
         if (allow_sync) {
-            audio_->set_desired_song_rate(clock_rate());
-            std::lock_guard lock(mutex_);
-            last_timing_audio_source_gen_ = audio_->source_generation();
-            last_timing_audio_write_version_ = audio_->rate_write_version();
+            const float desired = clock_rate();
+            const auto st = audio_->rate_status();
+            const bool needs_sync =
+                !st.interrupted && !st.fallback_active &&
+                (std::fabs(st.requested_rate - desired) > 1e-4f ||
+                 !st.has_applied_rate || std::fabs(st.applied_rate - desired) > 1e-4f);
+            if (needs_sync) {
+                if (sync_owner) {
+                    core::OwnerScope scope(sync_owner);
+                    if (scope.entered()) audio_->set_desired_song_rate(desired);
+                } else {
+                    audio_->set_desired_song_rate(desired);
+                }
+                std::lock_guard lock(mutex_);
+                last_timing_audio_source_gen_ = audio_->source_generation();
+                last_timing_audio_write_version_ = audio_->rate_write_version();
+            }
         }
     }
 }
@@ -309,17 +325,22 @@ void GameplayTimingService::detach_scene(void* scene) {
     if (!scene || !active_scene_.compare_exchange_strong(scene, nullptr)) return;
     const bool relaunching_now = is_relaunching();
     bool owned = false;
+    bool restore_owned_audio = false;
     bool restore_unowned_audio = false;
     uint64_t expected_src_gen = 0;
     uint64_t expected_audio_ver = 0;
     {
         std::lock_guard lock(mutex_);
         owned = static_cast<bool>(controller_);
-        if (!owned && !relaunching_now && timing_wrote_audio_rate_) {
-            restore_unowned_audio = true;
-            expected_src_gen = last_timing_audio_source_gen_;
-            expected_audio_ver = last_timing_audio_write_version_;
-            timing_wrote_audio_rate_ = false;
+        if (!relaunching_now && timing_wrote_audio_rate_) {
+            if (owned) {
+                restore_owned_audio = true;
+            } else {
+                restore_unowned_audio = true;
+                expected_src_gen = last_timing_audio_source_gen_;
+                expected_audio_ver = last_timing_audio_write_version_;
+                timing_wrote_audio_rate_ = false;
+            }
         }
         if (!relaunching_now) {
             held_failure_ = false;
@@ -333,7 +354,12 @@ void GameplayTimingService::detach_scene(void* scene) {
     set_previewing_notes(false);
     reset_clock_history(true);
     chart_time_ms_.store(-3000, std::memory_order_release);
-    if (restore_unowned_audio && audio_ && !audio_->song_busy(nullptr)) {
+    if (restore_owned_audio && audio_ && !audio_->song_busy(nullptr)) {
+        const auto st = audio_->rate_status();
+        if (std::fabs(st.requested_rate - 1.0f) > 1e-4f) {
+            audio_->set_desired_song_rate(1.0f);
+        }
+    } else if (restore_unowned_audio && audio_ && !audio_->song_busy(nullptr)) {
         (void)audio_->restore_song_rate_if_matching(
             nullptr, expected_src_gen, expected_audio_ver, 1.0f, audio_->is_pitch_preserve(), false);
     }
@@ -428,8 +454,6 @@ bool GameplayTimingService::reserve_control(std::string_view reason, bool with_a
     const auto owner = core::current_owner();
     if (owner && !owner->permits(ARK_CAP_TIMELINE_CONTROL)) return false;
     if (isolator_ && isolator_->is_playfield_controlled()) return false;
-    if (owner && controller_ == owner && owns_song_ && audio_ &&
-        controlled_source_ != audio_->source_generation()) reset_controls();
     // Main-thread writers always visit timeline then audio. No callbacks, stop,
     // device operations or latch until both checks and registration succeed.
     {
@@ -744,8 +768,9 @@ void GameplayTimingService::handle_clock_update_post(void* clock_obj) {
 
     const bindings::GameTimelineView tl(chart_clk, b);
     const bool offline = sandbox_mode_.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE;
-    if (controller_ && (!controller_->permits(ARK_CAP_TIMELINE_CONTROL) ||
-        (owns_song_ && audio_ && controlled_source_ != audio_->source_generation()))) reset_controls();
+    if (controller_ && (!controller_->active() || !controller_->permits(ARK_CAP_TIMELINE_CONTROL))) {
+        reset_controls();
+    }
     const float rate = offline ? clock_rate() : 1.0f;
     const bool arrived = tl.clock_arrived() != 0;
     const bool frozen = tl.clock_frozen() != 0;
@@ -793,17 +818,31 @@ void GameplayTimingService::handle_clock_update_post(void* clock_obj) {
     }
 
     if (audio_ && rate != 1.0f) {
+        core::OwnerToken sync_owner;
         bool allow_sync = false;
         {
             std::lock_guard lock(mutex_);
             allow_sync = !audio_->song_busy(controller_) &&
                          (owns_song_ || (!controller_ && timing_wrote_audio_rate_));
+            if (allow_sync) sync_owner = controller_;
         }
         if (allow_sync) {
-            audio_->set_desired_song_rate(rate);
-            std::lock_guard lock(mutex_);
-            last_timing_audio_source_gen_ = audio_->source_generation();
-            last_timing_audio_write_version_ = audio_->rate_write_version();
+            const auto st = audio_->rate_status();
+            const bool needs_sync =
+                !st.interrupted && !st.fallback_active &&
+                (std::fabs(st.requested_rate - rate) > 1e-4f ||
+                 !st.has_applied_rate || std::fabs(st.applied_rate - rate) > 1e-4f);
+            if (needs_sync) {
+                if (sync_owner) {
+                    core::OwnerScope scope(sync_owner);
+                    if (scope.entered()) audio_->set_desired_song_rate(rate);
+                } else {
+                    audio_->set_desired_song_rate(rate);
+                }
+                std::lock_guard lock(mutex_);
+                last_timing_audio_source_gen_ = audio_->source_generation();
+                last_timing_audio_write_version_ = audio_->rate_write_version();
+            }
         }
     }
 

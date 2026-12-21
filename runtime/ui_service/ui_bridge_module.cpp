@@ -94,16 +94,18 @@ public:
                 if (cocos_bridge_ && !ev.scene.destroyed) cocos_bridge_->on_scene_will_exit(ev.scene.scene);
             }, event_priority::kSceneExitPreModule);
             subs_.subscribe<SceneEnterEvent>(*ctx.events, [this, track_roots](const SceneEnterEvent& ev) {
-                if (ev.scene.generation != 0) scene_generation_ = ev.scene.generation;
                 if (track_roots && !ev.scene.initialized && cocos_bridge_->is_valid(ev.scene.root))
                     (void)ui_tree_->track_node_lifetime(ev.scene.scene);
-                if (cocos_bridge_) {
-                    cocos_bridge_->on_scene_entered(ev.scene.scene, ev.scene.root, ev.scene.name);
-                    FrameGeometrySnapshot changed{};
-                    uint64_t prev_vp_gen = 0;
-                    if (cocos_bridge_->refresh_frame_geometry(last_frame_id_, scene_generation_, &changed, &prev_vp_gen)) {
-                        if (layout_engine_) layout_engine_->on_viewport_changed();
-                        if (events_) events_->publish(ViewportChangedEvent{changed, prev_vp_gen});
+                if (ev.scene.is_main_scene()) {
+                    if (ev.scene.generation != 0) scene_generation_ = ev.scene.generation;
+                    if (cocos_bridge_) {
+                        cocos_bridge_->on_scene_entered(ev.scene.scene, ev.scene.root, ev.scene.name);
+                        FrameGeometrySnapshot changed{};
+                        uint64_t prev_vp_gen = 0;
+                        if (cocos_bridge_->refresh_frame_geometry(last_frame_id_, scene_generation_, &changed, &prev_vp_gen)) {
+                            if (layout_engine_) layout_engine_->on_viewport_changed();
+                            if (events_) events_->publish(ViewportChangedEvent{changed, prev_vp_gen});
+                        }
                     }
                 }
                 if (ui_tree_) ui_tree_->inject_scene_node_ids(ev.scene.name, ev.scene.root);

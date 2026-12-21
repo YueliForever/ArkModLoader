@@ -116,6 +116,7 @@ void GameplayContext::set_sandbox_mode(ArkSandboxMode mode) {
         preview_return_ms_ = 0;
         preview_last_settled_ms_ = 0;
         preview_was_frozen_ = false;
+        preview_was_finish_suppressed_ = false;
     }
     sandbox_mode_.store(mode, std::memory_order_release);
 }
@@ -150,6 +151,7 @@ void GameplayContext::attach_game_scene(void* game_scene, std::string_view song_
             preview_last_settled_ms_ = 0;
             preview_latest_id_ = 0;
             preview_was_frozen_ = false;
+            preview_was_finish_suppressed_ = false;
             live_aff_loaded_ = false;
             live_aff_doc_ = {};
             live_aff_text_.clear();
@@ -219,6 +221,7 @@ void GameplayContext::detach_game_scene(void* game_scene) {
             preview_last_settled_ms_ = 0;
             preview_latest_id_ = 0;
             preview_was_frozen_ = false;
+            preview_was_finish_suppressed_ = false;
             live_aff_loaded_ = false;
             live_aff_doc_ = {};
             live_aff_text_.clear();
@@ -530,10 +533,16 @@ void GameplayContext::release_controls() {
         no_fail_owner_.reset();
     }
     if (preview_owner_ == owner) {
+        const bool was_preview = preview_active_;
+        const bool was_finish_suppressed = preview_was_finish_suppressed_;
         preview_active_ = false;
         preview_latest_id_ = 0;
+        preview_was_finish_suppressed_ = false;
         preview_owner_.reset();
         if (timing_) timing_->set_previewing_notes(false);
+        if (was_preview && telemetry_ && !is_blank_sandbox_mode() && !was_finish_suppressed && !finish_owner_) {
+            (void)telemetry_->set_finish_suppressed(active_scene(), false);
+        }
     }
     if (blank_owner_ == owner) (void)set_blank_sandbox_mode(false);
     if (pause_owner_ == owner) (void)set_time_frozen(false);

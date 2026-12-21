@@ -29,6 +29,23 @@ local settings_poll_accum = 0
 local last_watch_dropzone = nil
 local last_score_policy = nil
 local reopen_retry_count = 0
+local reopen_wait_gameplay_until = 0
+
+local function is_webview_blocked_by_gameplay()
+    if ark and ark.webview and type(ark.webview.status) == "function" then
+        local ok, st = pcall(ark.webview.status)
+        if ok and type(st) == "table" then
+            return st.in_gameplay == true
+        end
+    end
+    return false
+end
+
+local function schedule_studio_reopen(delay_ms, retries)
+    state.runtime.pending_open_studio_at = utils.now_ms() + (tonumber(delay_ms) or 240)
+    reopen_retry_count = tonumber(retries) or 6
+    reopen_wait_gameplay_until = utils.now_ms() + 4500
+end
 
 local function normalize_scene_name(nm)
     local s = tostring(nm or "")
@@ -39,7 +56,7 @@ local function normalize_scene_name(nm)
     return s
 end
 
-local function open_standalone_studio_scene()
+local function open_standalone_studio_scene(silent_fail)
     if state.runtime.studio_open and web_shell.is_open() then return true end
     state.runtime.studio_open = false
     local origin = normalize_scene_name(state.runtime.current_scene)
@@ -81,7 +98,9 @@ local function open_standalone_studio_scene()
         return true
     end
 
-    state.notify("打开星曜曲库失败，请稍后重试", 3.0)
+    if silent_fail ~= true then
+        state.notify("打开星曜曲库失败，请稍后重试", 3.0)
+    end
     return false
 end
 
@@ -377,8 +396,7 @@ if events and events.on_scene_enter then
                     state.runtime.auto_preview_on_open = true
                 end
                 query.invalidate()
-                state.runtime.pending_open_studio_at = utils.now_ms() + 240
-                reopen_retry_count = 5
+                schedule_studio_reopen(240, 6)
             end
         elseif scene_name == "SongSelectScene" then
             state.runtime.launching_gameplay = false
@@ -407,8 +425,7 @@ if events and events.on_scene_enter then
                     state.runtime.auto_preview_on_open = true
                 end
                 query.invalidate()
-                state.runtime.pending_open_studio_at = utils.now_ms() + 240
-                reopen_retry_count = 5
+                schedule_studio_reopen(240, 6)
             elseif state.runtime.returning_to_main_menu then
                 shell.clear_passthrough_pill()
             elseif state.settings.entry_mode == state.ENTRY_MODE.HIJACK_PLAY then
@@ -417,8 +434,7 @@ if events and events.on_scene_enter then
                     shell.mount_passthrough_pill(root)
                 else
                     -- Defer briefly so SongSelectScene finishes enter transition before crystal curtain
-                    state.runtime.pending_open_studio_at = utils.now_ms() + 180
-                    reopen_retry_count = 4
+                    schedule_studio_reopen(180, 5)
                 end
             else
                 shell.clear_passthrough_pill()
@@ -484,9 +500,20 @@ if events and events.on_scene_exit then
             state.runtime.pending_second_back_at = 0
             state.runtime.returning_to_main_menu = false
             shell.clear_passthrough_pill()
+            if state.runtime.launching_gameplay and web_shell.is_open() then
+                return
+            end
             if state.runtime.studio_host_mode == "song_select_takeover"
                 or state.runtime.studio_host_mode == "song_select_overlay" then
                 shell.unmount(true)
+            end
+        elseif scene_name == "GameScene" then
+            -- Cocos2d-x TransitionScene fires the target scene's onEnter ~750ms before GameScene::onExit.
+            -- As soon as GameScene finishes exiting, open Studio promptly instead of waiting for a retry tick.
+            if state.runtime.pending_open_studio_at > 0
+                and (state.runtime.current_scene == "SongSelectScene" or state.runtime.current_scene == "MainMenuScene")
+                and not state.runtime.studio_open then
+                state.runtime.pending_open_studio_at = utils.now_ms() + 32
             end
         end
     end)
@@ -507,8 +534,9 @@ if events and events.on_frame then
             state.runtime.auto_preview_on_open = false
             if receipt.phase ~= "cancelled" then
                 state.notify("开局未确认 " .. tostring(receipt.diagnostic or receipt.phase), 3.0)
-                if receipt.phase == "failed" and receipt.source_generation == ark.scenes.generation() then
-                    state.runtime.pending_open_studio_at = utils.now_ms() + 100
+                if receipt.phase == "failed" and receipt.source_generation == ark.scenes.generation()
+                    and not web_shell.is_open() then
+                    schedule_studio_reopen(100, 4)
                 end
             end
         end
@@ -543,12 +571,20 @@ if events and events.on_frame then
                 and not state.runtime.native_passthrough
                 and not state.runtime.returning_to_main_menu
                 and state.settings.entry_mode ~= state.ENTRY_MODE.DISABLED then
-                local ok_open = open_standalone_studio_scene()
-                if not ok_open and reopen_retry_count > 0 then
-                    reopen_retry_count = reopen_retry_count - 1
-                    state.runtime.pending_open_studio_at = utils.now_ms() + 260
+                if is_webview_blocked_by_gameplay() and utils.now_ms() < reopen_wait_gameplay_until then
+                    -- Wait for outgoing GameScene::onExit() to finish releasing WebView gameplay lock
+                    -- without consuming retry budget or displaying a premature failure toast.
+                    state.runtime.pending_open_studio_at = utils.now_ms() + 50
                 else
-                    reopen_retry_count = 0
+                    local has_more_retries = reopen_retry_count > 0
+                    local ok_open = open_standalone_studio_scene(has_more_retries)
+                    if not ok_open and has_more_retries then
+                        reopen_retry_count = reopen_retry_count - 1
+                        state.runtime.pending_open_studio_at = utils.now_ms() + 260
+                    else
+                        reopen_retry_count = 0
+                        reopen_wait_gameplay_until = 0
+                    end
                 end
             end
         end

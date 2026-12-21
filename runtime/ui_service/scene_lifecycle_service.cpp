@@ -4,6 +4,9 @@
 #include "ark/core/callback_route.hpp"
 #include <algorithm>
 #include <atomic>
+#if defined(ARK_F01_NATIVE_TRACE)
+#include <chrono>
+#endif
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
@@ -37,6 +40,23 @@ struct HookedSceneEntry {
 } // namespace
 
 struct SceneLifecycleState {
+#if defined(ARK_F01_NATIVE_TRACE)
+    // Test-only log, outside the scene lock. Pair calls even when onEnter nests
+    // inside init. Never log self, vtable addresses, paths or player data.
+    core::ILogger* trace_logger = nullptr;
+    std::atomic<unsigned> trace_sequence{0};
+    unsigned trace(const std::string& name, const char* event, unsigned call = 0, ArkNodeHandle root = 0) {
+        if (!trace_logger) return 0;
+        const auto sequence = trace_sequence.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (sequence > 2048) return 0;
+        const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        trace_logger->log(ARK_LOG_INFO, "F01Native",
+            "F01N|" + std::to_string(sequence) + "|" + std::to_string(call ? call : sequence) +
+            "|" + event + "|" + name + "|" + std::to_string(root) + "|" + std::to_string(us));
+        return sequence;
+    }
+#endif
     std::atomic<IUiBridgePort*> bridge{nullptr};
     std::atomic<ITweenPort*> tweens{nullptr};
 
@@ -59,6 +79,7 @@ struct SceneLifecycleState {
         SceneSnapshot view;
         InputFocusEvent focus;
         uint32_t web_views = 0;
+        std::string web_curtain_owner;
         uint64_t next = 0;
         bool ready_sent = false;
         std::vector<Layer> layers;
@@ -268,11 +289,20 @@ bool hooked_scene_init(void* self) {
     // bind their owner_scene to the incoming scene rather than Director::_runningScene.
     void* prev_init = ui_current_init_scene();
     ui_set_current_init_scene(self);
+#if defined(ARK_F01_NATIVE_TRACE)
+    const auto call = st.trace(scene_name, "init.begin");
+#endif
     const bool ok = orig ? orig(self) : true;
     ui_set_current_init_scene(prev_init);
+#if defined(ARK_F01_NATIVE_TRACE)
+    st.trace(scene_name, ok ? "init.return" : "init.failed", call);
+#endif
     if (!ok) return false;
 
     const ArkNodeHandle root = get_or_register_root(st, self, scene_name, true);
+#if defined(ARK_F01_NATIVE_TRACE)
+    st.trace(scene_name, "init.emit", call, root);
+#endif
     for (const auto& cb : listeners) {
         cb(scene_name, root);
     }
@@ -304,8 +334,13 @@ void hooked_scene_on_enter(void* self) {
         }
     }
 
+#if defined(ARK_F01_NATIVE_TRACE)
+    const auto call = st.trace(scene_name, "enter.begin");
+#endif
     if (orig) orig(self);
-
+#if defined(ARK_F01_NATIVE_TRACE)
+    st.trace(scene_name, "enter.return", call);
+#endif
     const ArkNodeHandle root = get_or_register_root(st, self, scene_name);
     {
         std::lock_guard lock(st.mutex);
@@ -313,6 +348,9 @@ void hooked_scene_on_enter(void* self) {
         if (!root || it == st.active_roots.end() || std::exchange(it->second.entered, true)) return;
         it->second.name = scene_name;
     }
+#if defined(ARK_F01_NATIVE_TRACE)
+    st.trace(scene_name, "enter.emit", call, root);
+#endif
     for (const auto& cb : listeners) {
         cb(scene_name, root);
     }
@@ -340,9 +378,11 @@ void hooked_scene_on_exit(void* self) {
         has_cleanup_hook = it->second.has_cleanup_hook;
         scene_name = it->second.scene_name;
         if (auto rit = st.active_roots.find(self); rit != st.active_roots.end()) {
-            root = rit->second.handle;
-            rit->second.entered = false;
-            rit->second.name.clear();
+            if (rit->second.entered || !rit->second.name.empty()) {
+                root = rit->second.handle;
+                rit->second.entered = false;
+                rit->second.name.clear();
+            }
             if (!has_cleanup_hook) {
                 st.active_roots.erase(rit);
             }
@@ -353,6 +393,9 @@ void hooked_scene_on_exit(void* self) {
         }
     }
 
+#if defined(ARK_F01_NATIVE_TRACE)
+    const auto call = root ? st.trace(scene_name, "exit.begin", 0, root) : 0;
+#endif
     if (root) {
         for (const auto& cb : listeners) cb(scene_name, root);
     }
@@ -372,6 +415,9 @@ void hooked_scene_on_exit(void* self) {
     }
 
     if (orig) orig(self);
+#if defined(ARK_F01_NATIVE_TRACE)
+    if (call) st.trace(scene_name, "exit.return", call, root);
+#endif
 }
 
 void hooked_scene_cleanup(void* self) {
@@ -400,6 +446,9 @@ void hooked_scene_cleanup(void* self) {
             st.active_roots.erase(rit);
         }
     }
+#if defined(ARK_F01_NATIVE_TRACE)
+    if (root) st.trace(name, "cleanup.exit", 0, root);
+#endif
     for (const auto& cb : listeners) cb(name, root);
 
     // Invalidate all managed handles & native click callbacks BEFORE Cocos ~Node() frees children!
@@ -423,6 +472,9 @@ SceneLifecycleService::SceneLifecycleService(const core::RttiResolver& resolver,
                                              core::ILogger* logger)
     : state_(std::make_shared<SceneLifecycleState>()),
       resolver_(resolver), hook_registry_(hook_registry), bridge_(bridge), tweens_(tweens), logger_(logger) {
+#if defined(ARK_F01_NATIVE_TRACE)
+    state_->trace_logger = logger;
+#endif
     bindings_.set_from_image(resolver_.image());
 }
 
@@ -433,6 +485,19 @@ SceneLifecycleService::~SceneLifecycleService() {
 SceneSnapshot SceneLifecycleService::scene_snapshot() const {
     std::lock_guard lock(state_->mutex);
     return state_->presentation.view;
+}
+
+bool SceneLifecycleService::is_launch_interactive_for(std::string_view owner_mod_id) const {
+    std::lock_guard lock(state_->mutex);
+    const auto& p = state_->presentation;
+    if (!p.view.ready() || p.view.transition.state != TransitionState::Completed) return false;
+    if (p.view.interactive) return true;
+    // Allow a mod that exclusively owns the sole visible close_on_gameplay WebView curtain
+    // to launch gameplay while keeping its curtain over the underlying scene, provided no
+    // background/picker/modal/layer block is also active.
+    return p.view.blocked == FocusBlock::WebView &&
+           p.focus.window > 0 && !p.focus.picker && !p.focus.modal && p.layers.empty() &&
+           !owner_mod_id.empty() && p.web_curtain_owner == owner_mod_id;
 }
 
 uint64_t SceneLifecycleService::generation_of(ArkNodeHandle root) const {
@@ -568,6 +633,18 @@ uint64_t SceneLifecycleService::init_root(ArkNodeHandle root) {
     return p.view.scene_generation;
 }
 
+SceneRole SceneLifecycleService::classify_role(std::string_view name) noexcept {
+    using Names = bindings::CoreTargetNames;
+    if (name == Names::kTopBar) return SceneRole::Embedded;
+    if (name == Names::kPauseLayer || name == Names::kSettingsLayerV2 ||
+        name == Names::kPartnerSelectDialog || name == Names::kHiddenSongIntroLayer ||
+        name == Names::kFinaleSongIntroLayer || name == "KonzetsuChallengeHubLayer" ||
+        name == "KonzetsuSongIntroLayer" || name == "KonzetsuChallengeDialog") {
+        return SceneRole::OverlayLayer;
+    }
+    return SceneRole::Main;
+}
+
 uint64_t SceneLifecycleService::enter_root(std::string_view name, ArkNodeHandle root, bool initialized) {
     if (!root) return 0;
     std::lock_guard lock(state_->mutex);
@@ -576,12 +653,9 @@ uint64_t SceneLifecycleService::enter_root(std::string_view name, ArkNodeHandle 
     auto* active = state_->find_root(root);
     const auto id = active && active->generation ? active->generation : ++p.next;
     if (active) active->generation = id;
-    if (name == bindings::CoreTargetNames::kTopBar) return id;
-    using Names = bindings::CoreTargetNames;
-    if (name == Names::kPauseLayer || name == Names::kSettingsLayerV2 ||
-        name == Names::kPartnerSelectDialog || name == Names::kHiddenSongIntroLayer ||
-        name == Names::kFinaleSongIntroLayer || name == "KonzetsuChallengeHubLayer" ||
-        name == "KonzetsuSongIntroLayer" || name == "KonzetsuChallengeDialog") {
+    const SceneRole role = classify_role(name);
+    if (role == SceneRole::Embedded) return id;
+    if (role == SceneRole::OverlayLayer) {
         for (const auto& layer : p.layers) if (layer.root == root) return layer.generation;
         p.layers.push_back({root, id, name == bindings::CoreTargetNames::kPauseLayer, std::string(name)});
         p.changed();
@@ -653,12 +727,15 @@ void SceneLifecycleService::set_focus(InputFocusEvent focus) {
     p.changed();
 }
 
-void SceneLifecycleService::set_web_focus(uint32_t count) {
+void SceneLifecycleService::set_web_focus(uint32_t count, std::string exclusive_curtain_owner) {
     std::lock_guard lock(state_->mutex);
     auto& p = state_->presentation;
-    if (p.web_views == count) return;
+    std::string next_owner = count > 0 ? std::move(exclusive_curtain_owner) : std::string{};
+    const bool count_changed = (p.web_views != count);
+    if (!count_changed && p.web_curtain_owner == next_owner) return;
     p.web_views = count;
-    p.changed();
+    p.web_curtain_owner = std::move(next_owner);
+    if (count_changed) p.changed();
 }
 
 bool SceneLifecycleService::observe_running(ArkNodeHandle root, bool visible, bool layout_valid) {

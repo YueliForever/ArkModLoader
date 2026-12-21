@@ -10,6 +10,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(ARK_BUILD_TESTS "Build host unit tests" ON)
+option(ARK_F01_NATIVE_TRACE "Test builds only: log native scene callback order for the F01 device suite" OFF)
+if(ARK_F01_NATIVE_TRACE)
+    set_property(SOURCE runtime/ui_service/scene_lifecycle_service.cpp APPEND PROPERTY
+        COMPILE_DEFINITIONS ARK_F01_NATIVE_TRACE=1)
+endif()
 option(ARK_DEBUG_ALLOW_DYNAMIC_TEXT_PATCH "Enable developer-only mobile text patch fallback" OFF)
 if(ARK_DEBUG_ALLOW_DYNAMIC_TEXT_PATCH)
     add_compile_definitions(ARK_DEBUG_ALLOW_DYNAMIC_TEXT_PATCH=1)
@@ -720,6 +725,7 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
     ark_add_test_suite(ark_test_ui_ipc
         tests/test_ui.cpp
         tests/test_ipc.cpp
+        tests/test_f01_device.cpp
         tests/test_a14_unified_ui_budget.cpp
     )
     ark_add_test_suite(ark_test_mods_sandbox

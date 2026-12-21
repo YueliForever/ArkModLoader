@@ -111,6 +111,9 @@ public:
     [[nodiscard]] bool external_focus() const noexcept { return external_focus_.load(); }
     void set_active_scene(std::string_view scene_name) override;
     void set_active_scene_context(std::string_view scene_name, void* scene_ptr, uint64_t scene_generation) override;
+    void register_child_layer_context(void* layer_ptr, uint64_t layer_generation) override;
+    void set_running_scene_for_test(void* running_scene) noexcept;
+    void clear_running_scene_for_test() noexcept;
     void on_viewport_changed(const FrameGeometrySnapshot& snap) override;
     [[nodiscard]] uint64_t current_geometry_revision() const noexcept override {
         return geometry_revision_.load(std::memory_order_acquire);
@@ -196,9 +199,16 @@ private:
         bool budget_reserved = false;
     };
 
+    struct ActiveChildLayer {
+        void* ptr = nullptr;
+        uint64_t generation = 0;
+    };
+
     [[nodiscard]] DesignRect resolve_rect(ArkNodeHandle h, const DesignRect& fallback) const;
     [[nodiscard]] bool is_handle_interactive(ArkNodeHandle h) const;
     [[nodiscard]] void* running_scene_raw() const noexcept;
+    [[nodiscard]] const ActiveChildLayer* find_child_layer_locked(void* ptr) const noexcept;
+    [[nodiscard]] bool is_owner_scene_active_locked(void* owner_scene, void* running_scene) const noexcept;
     [[nodiscard]] bool is_modal_entry_valid_locked(const ModalEntry& m, void* running_scene) const noexcept;
     bool prune_invalid_modals_locked(void* running_scene);
     void release_entry_budget(const core::OwnerToken& owner, bool reserved) noexcept;
@@ -242,6 +252,9 @@ private:
     std::string active_scene_name_;
     void* active_scene_ptr_ = nullptr;
     uint64_t active_scene_generation_ = 0;
+    std::vector<ActiveChildLayer> active_child_layers_;
+    std::atomic<bool> has_test_running_scene_{false};
+    std::atomic<void*> test_running_scene_{nullptr};
     std::atomic<uint64_t> viewport_generation_{0};
     std::atomic<uint64_t> geometry_revision_{0};
     std::function<void()> on_focus_changed_;

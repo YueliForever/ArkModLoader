@@ -31,13 +31,19 @@ public:
         ctx.publish->provide_port<IWebViewPort>(service_.get());
 
         if (ctx.events) {
+            service_->set_focus_listener([this, events = ctx.events](const WebFocusEvent& next) {
+                if (web_focus_ != next) {
+                    web_focus_ = next;
+                    events->publish(web_focus_);
+                }
+            });
             subs_.subscribe<RunChangedEvent>(*ctx.events, [this](const RunChangedEvent& ev) {
                 if (service_ && ev.entered && ev.chart_ready) service_->on_gameplay_ready(ev.root, ev.generation);
             });
             subs_.subscribe<SceneEnterEvent>(
                 *ctx.events,
                 [this](const SceneEnterEvent& ev) {
-                    if (service_) {
+                    if (service_ && ev.scene.is_main_scene()) {
                         service_->on_scene_enter(ev.scene.name, ev.scene.active_game, ev.scene.root,
                                                  false, ev.scene.generation);
                     }
@@ -65,8 +71,12 @@ public:
                 *ctx.events,
                 [this, events = ctx.events](const FrameTickEvent&) {
                     if (service_) {
-                        const auto visible = service_->on_frame();
-                        if (std::exchange(visible_, visible) != visible) events->publish(WebFocusEvent{visible});
+                        (void)service_->on_frame();
+                        const auto next = service_->focus_state();
+                        if (web_focus_ != next) {
+                            web_focus_ = next;
+                            events->publish(web_focus_);
+                        }
                     }
                 });
 
@@ -76,7 +86,10 @@ public:
 
     void shutdown() override {
         subs_.clear();
-        if (service_) service_->shutdown();
+        if (service_) {
+            service_->set_focus_listener({});
+            service_->shutdown();
+        }
     }
 
     std::vector<std::string> provided_capabilities() const override {
@@ -89,7 +102,7 @@ public:
     }
 
 private:
-    uint32_t visible_ = 0;
+    WebFocusEvent web_focus_;
     EventSubscriptionScope subs_;
     std::unique_ptr<WebViewService> service_;
 };

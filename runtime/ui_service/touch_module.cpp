@@ -47,7 +47,11 @@ public:
             subs_.subscribe<SceneEnterEvent>(*ctx.events, [this](const SceneEnterEvent& ev) {
                 if (!touch_router_) return;
                 if (ev.scene.active_game) touch_router_->set_scene_interactive(false);
-                touch_router_->set_active_scene_context(ev.scene.name, ev.scene.scene, ev.scene.generation);
+                if (ev.scene.is_main_scene()) {
+                    touch_router_->set_active_scene_context(ev.scene.name, ev.scene.scene, ev.scene.generation);
+                } else if (ev.scene.scene) {
+                    touch_router_->register_child_layer_context(ev.scene.scene, ev.scene.generation);
+                }
             }, event_priority::kSceneEnterModule);
             subs_.subscribe<SceneExitEvent>(*ctx.events, [this](const SceneExitEvent& ev) {
                 if (touch_router_ && ev.scene.scene) touch_router_->cleanup_scene(ev.scene.scene);
