@@ -233,6 +233,8 @@ private:
     uint64_t active_lease_id_ = 0;
     uint64_t next_plan_id_ = 1;
     uint64_t active_plan_id_ = 0;
+    // A later apply-only plan can become active before the restart gets its first clock sample.
+    uint64_t pending_restart_plan_id_ = 0;
     bool held_failure_ = false;
     uint64_t held_failure_scene_gen_ = 0;
     uint64_t held_failure_run_id_ = 0;

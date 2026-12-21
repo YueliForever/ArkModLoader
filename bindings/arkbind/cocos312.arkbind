@@ -133,10 +133,13 @@ layout DirectorLayout director {
     size_t send_cleanup_to_scene_offset offset DirectorOffsets.SendCleanupToScene;
     size_t scenes_stack_begin_offset offset DirectorOffsets.ScenesStackBegin;
     size_t scenes_stack_end_offset offset DirectorOffsets.ScenesStackEnd;
+    size_t notification_node_offset offset DirectorOffsets.NotificationNode;
     size_t expected_slot_count slot DirectorSlots.ExpectedSlotCount;
     size_t main_loop_slot slot DirectorSlots.MainLoop;
     size_t scene_alloc_size offset CustomSceneFactorySignatures.SceneAllocSize;
     size_t start_scene_alloc_size offset CustomSceneFactorySignatures.StartSceneAllocSize;
+    size_t main_menu_scene_alloc_size offset CustomSceneFactorySignatures.MainMenuSceneAllocSize;
+    size_t song_select_scene_alloc_size offset CustomSceneFactorySignatures.SongSelectSceneAllocSize;
     size_t scene_init_slot slot CustomSceneFactorySignatures.SceneInitSlot;
 }
 
@@ -363,6 +366,7 @@ constants node_abi DirectorOffsets guarded {
     size_t kSendCleanupToScene = 0x150;
     size_t kScenesStackBegin = 0x158;
     size_t kScenesStackEnd = 0x160;
+    size_t kNotificationNode = 0x190;
 }
 
 constants node_abi DirectorSlots guarded {
@@ -514,6 +518,7 @@ view DirectorView {
     uint8_t send_cleanup_to_scene = layout().send_cleanup_to_scene_offset;
     void** scenes_stack_begin = layout().scenes_stack_begin_offset;
     void** scenes_stack_end = layout().scenes_stack_end_offset;
+    void* notification_node = layout().notification_node_offset;
 }
 
 view CocosTouchView {

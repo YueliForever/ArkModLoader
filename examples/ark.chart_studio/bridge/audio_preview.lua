@@ -370,6 +370,7 @@ function M.play_song(song, diff)
     if ark.audio.set_bgm_paused then
         pcall(ark.audio.set_bgm_paused, false, M.channel)
     end
+    silence_aux_slots()
 
     local start_ms = is_dedicated_preview and 0 or math.max(0, tonumber(song.audio_preview) or 0)
     local end_ms = is_dedicated_preview and 0 or math.max(0, tonumber(song.audio_preview_end) or 0)
@@ -518,7 +519,7 @@ function M.tick(dt)
     end
 
     -- Detect stalled / unexpectedly terminated FMOD loop channel and auto-restart (or reload) smoothly
-    if M.stall_accum >= 1.80 and M.restart_count < 3 and env.mode ~= "fade_stop" then
+    if M.stall_accum >= 1.25 and M.restart_count < 5 and env.mode ~= "fade_stop" then
         M.stall_accum = 0
         M.restart_count = M.restart_count + 1
         silence_aux_slots()
@@ -652,6 +653,7 @@ function M.play_menu_bgm()
     if not ok_load or loaded == false then return false end
     if ark.audio.play_bgm then pcall(ark.audio.play_bgm, true, 0, M.channel) end
     if ark.audio.set_bgm_paused then pcall(ark.audio.set_bgm_paused, false, M.channel) end
+    silence_aux_slots()
     set_vol(0.75)
     local st_now = query_audio_status()
     M.source_generation = (st_now and tonumber(st_now.source_generation)) or 0
@@ -671,11 +673,33 @@ function M.play_menu_bgm()
     return true
 end
 
-function M.restore_main_menu_bgm()
+function M.restore_main_menu_bgm(force)
     local had_control = M.has_control
     local replaced = M.did_replace_bgm
+    local already_menu = M.is_menu_bgm and (not M.muted) and type(M.loaded_path) == "string" and M.loaded_path ~= ""
+
+    -- Seamless handoff: if Chart Studio is already playing the exact mainmenu BGM loop on slot 0,
+    -- silence any leftover auxiliary native slots, bring slot 0 to full volume, and release control!
+    if already_menu and had_control then
+        silence_aux_slots()
+        if ark and ark.audio and ark.audio.set_bgm_paused then
+            pcall(ark.audio.set_bgm_paused, false, M.channel)
+        end
+        set_vol(1.0)
+        env.mode = "idle"
+        M.is_playing = false
+        M.is_menu_bgm = false
+        M.playing_song_id = ""
+        M.loaded_path = ""
+        M.did_replace_bgm = false
+        M.position_ms = 0
+        M.source_generation = 0
+        M.release_control()
+        return true
+    end
+
     M.stop()
-    if not had_control or not replaced then
+    if (not force) and (not had_control or not replaced) then
         M.did_replace_bgm = false
         M.release_control()
         return false
@@ -691,6 +715,7 @@ function M.restore_main_menu_bgm()
             if ok_load and loaded ~= false then
                 if ark.audio.play_bgm then pcall(ark.audio.play_bgm, true, 0, M.channel) end
                 if ark.audio.set_bgm_paused then pcall(ark.audio.set_bgm_paused, false, M.channel) end
+                silence_aux_slots()
                 set_vol(1.0)
                 restored = true
             end

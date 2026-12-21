@@ -80,6 +80,9 @@ void GameplayContext::bind_rewind_runtime(const core::IBinaryImage& image,
     if (auto addr = sig.verify_entry(S::kGameLoadingSceneCreate)) {
         native_loading_create_ = reinterpret_cast<decltype(native_loading_create_)>(*addr);
     }
+    if (auto addr = sig.verify_entry(bindings::CustomSceneFactorySignatures::kTransitionShutterCreateWithSong)) {
+        native_shutter_with_song_ = reinterpret_cast<decltype(native_shutter_with_song_)>(*addr);
+    }
     if (auto addr = sig.verify_entry(S::kDirectorGetInstance)) {
         native_director_get_ = reinterpret_cast<decltype(native_director_get_)>(*addr);
     }
@@ -902,12 +905,13 @@ bool GameplayContext::prepare_segment(int32_t start_ms, PrepareSegmentOptions op
     const int32_t old_b = timing_->note_hide_after_ms();
     const int32_t new_a = opts.suppress_until_start ? start_ms : std::numeric_limits<int32_t>::min();
     const int32_t new_b = opts.strict_end_ms.value_or(std::numeric_limits<int32_t>::max());
-    if (!timing_->set_ab_range(new_a, new_b)) {
-        return false;
-    }
+    // apply_playback may already have installed this exact range. Writing it again
+    // would invalidate its rollback token if the new BGM channel isn't ready yet.
+    const bool change_range = new_a != old_a || new_b != old_b;
+    if (change_range && !timing_->set_ab_range(new_a, new_b)) return false;
     const uint64_t written_ver = timing_->write_version();
     if (!seek_to_ms(seek_target, /*reset_notes=*/true, /*reset_score=*/!opts.keep_combo)) {
-        if (timing_->write_version() == written_ver) {
+        if (change_range && timing_->write_version() == written_ver) {
             (void)timing_->set_ab_range(old_a, old_b);
         }
         return false;
@@ -1541,6 +1545,18 @@ bool GameplayContext::launch_native_game_scene(void* song_ptr,
                                                int32_t difficulty,
                                                std::string* out_error,
                                                bool blank) {
+    NativeGameLaunchTransition tr{};
+    tr.use_shutter = true;
+    tr.show_song_banner = !blank;
+    tr.shutter_style = 0;
+    return launch_native_game_scene_ex(song_ptr, difficulty, tr, out_error, blank);
+}
+
+bool GameplayContext::launch_native_game_scene_ex(void* song_ptr,
+                                                  int32_t difficulty,
+                                                  const NativeGameLaunchTransition& tr,
+                                                  std::string* out_error,
+                                                  bool blank) {
     if (!on_scene_thread()) return false;
     if (!song_ptr) {
         if (out_error) *out_error = "Carrier Song* could not be resolved";
@@ -1549,6 +1565,7 @@ bool GameplayContext::launch_native_game_scene(void* song_ptr,
     decltype(native_op_new_) op_new = nullptr;
     decltype(native_gs_ctor_) gs_ctor = nullptr;
     decltype(native_loading_create_) loading_create = nullptr;
+    decltype(native_shutter_with_song_) shutter_with_song = nullptr;
     decltype(native_director_get_) director_get = nullptr;
     decltype(native_director_replace_) director_replace = nullptr;
     decltype(native_director_push_) director_push = nullptr;
@@ -1560,12 +1577,13 @@ bool GameplayContext::launch_native_game_scene(void* song_ptr,
         op_new = native_op_new_;
         gs_ctor = native_gs_ctor_;
         loading_create = native_loading_create_;
+        shutter_with_song = native_shutter_with_song_;
         director_get = native_director_get_;
         director_replace = native_director_replace_;
         director_push = native_director_push_;
         ref_release = native_ref_release_;
     }
-    if (!op_new || !gs_ctor || !loading_create || !director_get || !director_replace) {
+    if (!op_new || !gs_ctor || !director_get || !director_replace || (tr.use_shutter && !loading_create && !shutter_with_song)) {
         if (out_error) *out_error = "Standalone GameScene native launcher signatures unavailable on this host";
         return false;
     }
@@ -1594,8 +1612,33 @@ bool GameplayContext::launch_native_game_scene(void* song_ptr,
     const int32_t clamped_diff = std::clamp(difficulty, 0, 4);
     gs_ctor(gs_mem, song_ptr, clamped_diff, 0, 0, 0, 0, nullptr, 1, 0, nullptr,
             0, /*seal_skill=*/blank, 100);
-    void* transition_scene = loading_create(gs_mem, 0);
-    if (!transition_scene) {
+    void* presented_scene = nullptr;
+    if (!tr.use_shutter && !blank) {
+        // Direct presentation (transition="none" for mod-drawn Cocos/Shader/WebView curtains):
+        // TransitionShutter normally calls GameScene::init() at its closed-door midpoint,
+        // so initialize GameScene synchronously before Director::replaceScene.
+        void** vptr = nullptr;
+        std::memcpy(&vptr, gs_mem, sizeof(vptr));
+        const size_t init_slot = bindings_.get().gameplay.game_scene_init_slot;
+        bool init_ok = true;
+        if (vptr && vptr[init_slot]) {
+            using InitFn = bool (*)(void*);
+            init_ok = reinterpret_cast<InitFn>(vptr[init_slot])(gs_mem);
+        }
+        if (!init_ok) {
+            if (out_error) *out_error = "GameScene::init returned false";
+            return false;
+        }
+        presented_scene = gs_mem;
+    } else if (!blank && tr.show_song_banner && shutter_with_song) {
+        presented_scene = shutter_with_song(gs_mem, song_ptr, clamped_diff, 0, tr.shutter_style);
+        if (!presented_scene && loading_create) {
+            presented_scene = loading_create(gs_mem, static_cast<uint8_t>(tr.shutter_style));
+        }
+    } else if (loading_create) {
+        presented_scene = loading_create(gs_mem, static_cast<uint8_t>(tr.shutter_style));
+    }
+    if (!presented_scene) {
         // GameScene's constructor already queued the object in the autorelease pool.
         if (out_error) *out_error = "GameLoadingScene::create returned null";
         return false;
@@ -1611,11 +1654,11 @@ bool GameplayContext::launch_native_game_scene(void* song_ptr,
         }
         {
             std::lock_guard lock(mutex_);
-            pushed_blank_sandbox_ = PushedBlankSandbox{gs_mem, transition_scene, origin, blank_token};
+            pushed_blank_sandbox_ = PushedBlankSandbox{gs_mem, presented_scene, origin, blank_token};
         }
-        director_push(director, transition_scene);
+        director_push(director, presented_scene);
     } else {
-        director_replace(director, transition_scene);
+        director_replace(director, presented_scene);
     }
     return true;
 }

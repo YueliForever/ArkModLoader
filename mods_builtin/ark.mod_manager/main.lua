@@ -141,14 +141,15 @@ local function create_main_menu_entry(root, allow_without_ref)
         end
 
         local lbl_scale  = 0.47
-        local shadow_lbl = common.create_label(native_btn, "Mod 管理", lbl_scale, 2)
+        local entry_txt  = common.tr("Mod 管理", "Mods")
+        local shadow_lbl = common.create_label(native_btn, entry_txt, lbl_scale, 2)
         if shadow_lbl ~= 0 then
             ark.ui.set_anchor(shadow_lbl, 0.5, 0.5)
             ark.ui.set_pos(shadow_lbl, tag_x + 1.0, 6.6)
             ark.ui.set_color(shadow_lbl, 0, 0, 0)
             ark.ui.set_opacity(shadow_lbl, 200)
         end
-        local lbl = common.create_label(native_btn, "Mod 管理", lbl_scale, 3)
+        local lbl = common.create_label(native_btn, entry_txt, lbl_scale, 3)
         if lbl ~= 0 then
             ark.ui.set_anchor(lbl, 0.5, 0.5)
             ark.ui.set_pos(lbl, tag_x, 7.6)
@@ -207,14 +208,15 @@ local function create_main_menu_entry(root, allow_without_ref)
         ark.ui.set_opacity(tag_bg, 220)
     end
     local lbl_scale  = 0.47
-    local shadow_lbl = common.create_label(normal_sp, "Mod 管理", lbl_scale, 2)
+    local entry_txt  = common.tr("Mod 管理", "Mods")
+    local shadow_lbl = common.create_label(normal_sp, entry_txt, lbl_scale, 2)
     if shadow_lbl ~= 0 then
         ark.ui.set_anchor(shadow_lbl, 0.5, 0.5)
         ark.ui.set_pos(shadow_lbl, cx_local + 1.0, 6.0)
         ark.ui.set_color(shadow_lbl, 0, 0, 0)
         ark.ui.set_opacity(shadow_lbl, 200)
     end
-    local lbl = common.create_label(normal_sp, "Mod 管理", lbl_scale, 3)
+    local lbl = common.create_label(normal_sp, entry_txt, lbl_scale, 3)
     if lbl ~= 0 then
         ark.ui.set_anchor(lbl, 0.5, 0.5)
         ark.ui.set_pos(lbl, cx_local, 7.0)
@@ -321,7 +323,7 @@ local function create_settings_entry(root)
     ark.ui.set_pos(btn, local_bx, local_by)
     state.settings_entry_btn = btn
 
-    local lbl = common.create_label(entry_parent, "Mod 管理", 0.56, 181)
+    local lbl = common.create_label(entry_parent, common.tr("Mod 管理", "Mod Manager"), 0.56, 181)
     if lbl ~= 0 then
         ark.ui.set_anchor(lbl, 0.5, 0.5)
         ark.ui.set_pos(lbl, local_bx, local_by)

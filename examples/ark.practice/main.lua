@@ -36,6 +36,8 @@ local restarting = false
 local pending_segment = false
 local segment_wait_started = nil
 local loop_relaunch_failed = false
+local next_loop_attempt = 0
+local boundary_attempts = 0
 local owns_controls = false
 local active_plan_id = 0
 local held_failure_active = false
@@ -271,7 +273,7 @@ local function prepare_loop()
             active_plan_id = receipt.plan_id or active_plan_id
             return true
         end
-        return false
+        return false, receipt.error_code or receipt.state
     end
     if ark.game.prepare_segment then
         return ark.game.prepare_segment(range.a, {
@@ -315,7 +317,7 @@ local function rebuild_scene(anchor_ms)
             return true
         end
         if receipt.held_failure then held_failure_active = true end
-        return false
+        return false, receipt.error_code or receipt.state
     end
 
     restarting = true
@@ -1021,6 +1023,7 @@ local function activate_game_scene(node, from_init)
     built_state = range
     restarting = false
     loop_relaunch_failed = false
+    next_loop_attempt, boundary_attempts = 0, 0
     ark.game.set_not_saved(true)
     if ark.game.set_no_fail then ark.game.set_no_fail(true) end
     if ark.audio.is_pitch_preserve and ark.audio.set_pitch_preserve then
@@ -1046,7 +1049,9 @@ local function activate_game_scene(node, from_init)
             if used_plan and receipt then
                 if receipt.ok then
                     owns_controls = true
-                    active_plan_id = receipt.plan_id or active_plan_id
+                    -- An apply-only receipt cannot confirm a restart. Wait for its
+                    -- original plan and the incoming chart clock before seeking.
+                    if not pending_segment then active_plan_id = receipt.plan_id or active_plan_id end
                 elseif receipt.held_failure then
                     held_failure_active = true
                 end
@@ -1094,27 +1099,49 @@ ark.events.on_frame(function(dt, run)
     end
     if not run or run.active == false or run.paused or run.finished or has_in_flight_plan() then return end
     local time = ark.game.get_chart_time_ms()
+    if not range.loop or held_failure_active or loop_relaunch_failed then return end
     if pending_segment then
-        segment_wait_started = segment_wait_started or ui_clock_s
-        local elapsed = ui_clock_s - segment_wait_started
-        if prepare_loop() then
-            pending_segment = false
-            ark.log("info", "Practice seeked after rebuild in " ..
-                string.format("%.2f", elapsed) .. "s")
-        elseif elapsed >= 15.0 then
-            pending_segment = false
-            loop_relaunch_failed = true
-            ark.log("warn", "Practice could not seek after rebuilding the chart")
+        -- A native mid-start has already installed the cutoffs. Only retry
+        -- the extra seek briefly, while the audio channel is becoming ready.
+        if not segment_wait_started then
+            segment_wait_started, next_loop_attempt = ui_clock_s, ui_clock_s
         end
+        if time < range.b and ui_clock_s < next_loop_attempt then return end
+        local ok, reason = prepare_loop()
+        if ok then
+            pending_segment = false
+            next_loop_attempt = 0
+            return
+        end
+        local elapsed = ui_clock_s - segment_wait_started
+        if not held_failure_active and elapsed < 1.0 and time < range.a then
+            next_loop_attempt = ui_clock_s + 0.10
+            return
+        end
+        pending_segment = false
+        next_loop_attempt = 0
+        ark.log("warn", "Practice segment preparation failed (" .. tostring(reason or "seek_failed")
+            .. "), chart_ms=" .. tostring(time) .. ", A=" .. range.a .. ", B=" .. range.b)
+        -- The native start still advances towards B. Never replay the lead-in
+        -- late or disable the next loop just because the second seek failed.
+        if held_failure_active then return end
+    end
+    if time < range.b then
+        boundary_attempts, next_loop_attempt = 0, 0
         return
     end
-    if not range.loop or time < range.b or loop_relaunch_failed then return end
+    if ui_clock_s < next_loop_attempt then return end
     if loop_in_place_enabled() and prepare_loop() then return end
-    if not rebuild_scene() then
-        ark.log("warn", "Practice could not restart the current chart")
-        -- Avoid repeatedly requesting a failed relaunch at the same boundary.
-        loop_relaunch_failed = true
+    if held_failure_active then return end
+    local restarted, reason = rebuild_scene()
+    if restarted then return end
+    boundary_attempts = boundary_attempts + 1
+    if boundary_attempts < 5 and not held_failure_active then
+        next_loop_attempt = ui_clock_s + 0.25
+        return
     end
+    loop_relaunch_failed = true
+    ark.log("warn", "Practice restart failed at B (" .. tostring(reason or "restart_failed") .. ")")
 end)
 
 ark.events.on_scene_exit(function(name, node)

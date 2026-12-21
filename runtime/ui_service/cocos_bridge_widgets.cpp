@@ -792,11 +792,43 @@ std::string CocosBridge::acquire_texture_ref_locked(std::string_view mod_id,
             return {};
         }
         if (const auto& caller = core::current_owner()) {
-            if (caller->budget().try_reserve(core::BudgetBucket::TextureBytes, delta) != core::BudgetRejectCode::Ok) {
-                ++texture_rejections_;
-                ++mod_texture_rejections_[std::string(mod_id)];
-                if (out_rejected) *out_rejected = true;
-                return {};
+            auto reserve_mod_texture = [&]() -> bool {
+                return caller->budget().try_reserve(core::BudgetBucket::TextureBytes, delta) ==
+                       core::BudgetRejectCode::Ok;
+            };
+            bool reserved = reserve_mod_texture();
+            if (!reserved) {
+                // Reclaim LRU unreferenced (active_refs == 0) textures owned by this mod before
+                // rejecting (e.g. one-shot WebView transition freeze-frame snapshots).
+                uint32_t mod_evicted = 0;
+                while (!reserved) {
+                    auto victim = tracked_textures_.end();
+                    for (auto it = tracked_textures_.begin(); it != tracked_textures_.end(); ++it) {
+                        if (it->second.active_refs != 0) continue;
+                        if (it->second.owner != caller) continue;
+                        if (it->second.budget_reserved_bytes == 0) continue;
+                        if (victim == tracked_textures_.end()) {
+                            victim = it;
+                        } else if (victim->second.is_atlas != it->second.is_atlas) {
+                            if (!it->second.is_atlas) victim = it;
+                        } else if (it->second.last_use_seq < victim->second.last_use_seq) {
+                            victim = it;
+                        }
+                    }
+                    if (victim == tracked_textures_.end()) break;
+                    erase_tracked_texture_locked(victim);
+                    ++texture_evictions_;
+                    ++mod_evicted;
+                    out_need_purge = true;
+                    reserved = reserve_mod_texture();
+                }
+                if (mod_evicted > 0) ++texture_gc_runs_;
+                if (!reserved) {
+                    ++texture_rejections_;
+                    ++mod_texture_rejections_[std::string(mod_id)];
+                    if (out_rejected) *out_rejected = true;
+                    return {};
+                }
             }
         }
     }

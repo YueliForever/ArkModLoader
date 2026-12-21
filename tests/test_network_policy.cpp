@@ -3,6 +3,8 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <map>
 #include <memory>
 #include <string>
 #include <thread>
@@ -348,9 +350,10 @@ void test_network_sdk_overhaul_and_c_abi_ark_net() {
         std::string captured_auth;
         std::string captured_ver;
         size_t captured_download_limit = 0;
-        constexpr size_t kExpectedDownloadLimit = 128u << 20;
+        constexpr size_t kExpectedDownloadLimit = 512u << 20;
         static_assert(NetService::download_limit(0) == kExpectedDownloadLimit);
-        static_assert(NetService::download_limit(kExpectedDownloadLimit + 1) == kExpectedDownloadLimit);
+        static_assert(NetService::download_limit(kExpectedDownloadLimit + 1) == kExpectedDownloadLimit + 1);
+        static_assert(NetService::download_limit((1u << 30) + 1) == 1u << 30);
         static_assert(NetService::download_limit(1024) == 1024);
 
         const std::string payload = "ARK_COMMUNITY_BUNDLE_DATA_0123456789";
@@ -630,6 +633,214 @@ void test_network_sdk_overhaul_and_c_abi_ark_net() {
 
 }
 
+void test_net_parallel_transfers_and_credentials() {
+    using namespace ark::runtime;
+    using namespace std::chrono_literals;
+    files::ScopedTempDir workspace("ark_net_batch");
+    const auto root = workspace.path();
+    std::atomic<int> active{0};
+    std::atomic<int> attempts{0};
+    std::promise<void> release;
+    auto ready = release.get_future().share();
+    std::map<std::string, std::string> secrets;
+    NetService net("", [&](const std::string& url, const NetRequest& req) -> NetResponse {
+        NetResponse out{200, "data", {}};
+        if (url.ends_with("/batch")) {
+            req.on_progress(2, 4);
+            ++active;
+            if (ready.wait_for(8s) != std::future_status::ready) return {0, {}, "worker timeout"};
+        } else if (url.ends_with("/retry")) {
+            if (++attempts == 1) return {503, {}, {}};
+            out.headers = {{"Set-Cookie", "a=b"}, {"set-cookie", "c=d"}};
+        } else if (url.ends_with("/short")) {
+            out.headers = {{"Content-Length", "9"}};
+        } else if (url.ends_with("/partial")) {
+            out.status = 206;
+        }
+        return out;
+    }, nullptr, [&](const std::string& key, const std::string& op, const std::string& value) -> NetResponse {
+        if (op == "load") return secrets.contains(key) ? NetResponse{200, secrets[key], {}} : NetResponse{404, {}, {}};
+        if (op == "clear") secrets.erase(key);
+        else secrets[key] = value;
+        return {204, {}, {}};
+    });
+    net.set_allowed_download_roots({root.string()});
+    std::string error;
+    auto poll = [&](uint64_t id, const char* owner = "charts.mod") -> NetResponse {
+        if (!id) return {0, {}, "submit_failed"};
+        const auto until = std::chrono::steady_clock::now() + 5s;
+        do {
+            if (auto r = net.take_response(owner, id, error)) return *r;
+            if (error != "pending") return {0, {}, error};
+            std::this_thread::sleep_for(2ms);
+        } while (std::chrono::steady_clock::now() < until);
+        return {0, {}, "timeout"};
+    };
+    NetRequest req;
+    req.url = "https://cdn.example.org/batch";
+    req.expected_bytes = 4;
+    std::vector<uint64_t> ids;
+    for (int n = 0; n < 17; ++n) {
+        req.download_path = (root / (std::to_string(n) + ".bin")).string();
+        ids.push_back(net.submit("charts.mod", req, error));
+        ARK_CHECK(ids.back() != 0);
+    }
+    const auto timeout = std::chrono::steady_clock::now() + 5s;
+    while (active < 17 && std::chrono::steady_clock::now() < timeout) std::this_thread::sleep_for(2ms);
+    ARK_CHECK(active == 17);
+    ARK_CHECK(!net.submit("charts.mod", req, error) && error == "download_destination_busy");
+    ARK_CHECK(!net.progress("other.mod", ids.front(), error));
+    auto progress = net.progress("charts.mod", ids.front(), error);
+    ARK_CHECK(progress && progress->state == "running" && progress->fraction == 0.5 && progress->attempt == 1);
+    ARK_CHECK(net.cancel_request("charts.mod", ids.back()));
+    ids.pop_back();
+    release.set_value();
+    for (const auto id : ids) {
+        const auto r = poll(id);
+        ARK_CHECK(r.error.empty() && r.status == 200 && files::read_text_file(r.downloaded_path) == "data");
+        ARK_CHECK(!net.progress("charts.mod", id, error));
+    }
+    ARK_CHECK(!fs::exists(req.download_path));
+    req.url = "https://cdn.example.org/retry";
+    req.download_path = (root / "retry.bin").string();
+    req.max_retries = 1;
+    const auto retried = poll(net.submit("charts.mod", req, error));
+    ARK_CHECK(retried.status == 200 && retried.attempts == 2 && attempts == 2);
+    ARK_CHECK(retried.set_cookies.size() == 2 && retried.set_cookies[1] == "c=d");
+    req.method = "POST";
+    ARK_CHECK(!net.submit("charts.mod", req, error));
+    req.method = "GET";
+    req.max_retries = 0;
+    std::ofstream(req.download_path) << "previous";
+    for (const auto* suffix : {"short", "partial", "mismatch"}) {
+        req.url = std::string("https://cdn.example.org/") + suffix;
+        req.expected_bytes = req.url.ends_with("mismatch") ? 10u : 0u;
+        ARK_CHECK(!poll(net.submit("charts.mod", req, error)).error.empty());
+        ARK_CHECK(files::read_text_file(req.download_path) == "previous");
+    }
+    ARK_CHECK(NetService::is_valid_dynamic_url("https://cdn.example.org/chart?sig=" + std::string(6100, 'a')));
+    const auto before = net.diagnostics("charts.mod").size();
+    ARK_CHECK(net.set_network_mode(ARK_NET_MODE_OFFLINE, error));
+    const std::string origin = "https://charts.example.org";
+    const std::string secret("a\0b", 3);
+    ARK_CHECK(!net.credential("charts.mod", {"save", "http://localhost", "login", secret}, error));
+    const auto saved = net.credential("charts.mod", {"save", origin, "login", secret}, error);
+    const auto loaded = net.credential("charts.mod", {"load", origin + ":443/", "login", {}}, error);
+    const auto other = net.credential("other.mod", {"load", origin, "login", {}}, error);
+    const auto different = net.credential("charts.mod", {"load", origin, "alt", {}}, error);
+    const auto cleared = net.credential("charts.mod", {"clear", origin, "login", {}}, error);
+    ARK_CHECK(!net.take_response("other.mod", loaded, error));
+    ARK_CHECK(!net.progress("charts.mod", loaded, error));
+    ARK_CHECK(poll(saved).status == 204 && poll(loaded).body == secret);
+    ARK_CHECK(poll(other, "other.mod").status == 404 && poll(different).status == 404);
+    ARK_CHECK(poll(cleared).status == 204);
+    ARK_CHECK(poll(net.credential("charts.mod", {"load", origin, "login", {}}, error)).status == 404);
+    ARK_CHECK(net.diagnostics("charts.mod").size() == before);
+}
+
+void test_net_lua_session_and_download_batch() {
+    using namespace ark::runtime;
+    files::ScopedTempDir tmp("ark_net_session");
+    MainThreadDispatcher main;
+    std::string record;
+    NetService net("", [](const std::string& url, const NetRequest& request) -> NetResponse {
+        NetResponse response{200, "abcd", {}};
+        if (url.ends_with("/login")) {
+            response.status = 302;
+            response.headers = {{"Set-Cookie", "temporary=t; Path=/"},
+                                {"Set-Cookie", "sid=s; Path=/v1; Max-Age=300; Secure"},
+                                {"Set-Cookie", "bad=b; Domain=unrelated.org; Path=/"},
+                                {"Set-Cookie", "old=o; Expires=Thu, 01 Jan 1970 00:00:00 GMT, current=c; Path=/"}};
+        } else if (url.ends_with("/v1/user") || url.ends_with("/v100")) {
+            std::string auth, cookie;
+            for (const auto& [k,v] : request.headers) {
+                if (k == "Cookie") cookie = v;
+                if (k == "Authorization") auth = v;
+            }
+            response.body = auth + "|" + cookie;
+            if (url.ends_with("/v1/user")) response.headers = {{"Set-Cookie", "sid=removed; Path=/v1; Max-Age=0"}};
+        }
+        return response;
+    }, &main, [&](const std::string&, const std::string& op, const std::string& value) -> NetResponse {
+        if (op == "load") return {record.empty() ? 404 : 200, record, {}};
+        record = value;
+        return {204, {}, {}};
+    });
+    net.set_allowed_download_roots({tmp.path().generic_string()});
+    TestLuaBindings sb{};
+    sb.net = &net;
+    TestLuaHost lua(sb);
+    lua.set_mod_capabilities("lua.charts", ARK_CAP_NET_ROUTE);
+    std::string err;
+    const std::string script = R"LUA(
+        local sessions = require("ark_stdlib.net_session")
+        local downloads = require("ark_stdlib.downloads")
+        local site = "https://charts.example.org"
+        assert(not sessions.new("http://charts.example.org"))
+        local s = assert(sessions.new(site, "account"))
+        assert(not s:request({path="//other.example.org"}, function() end))
+        local now = ark.net.unix_time()
+        assert(s:set_tokens("expired", "refresh", now-1))
+        assert(not s:status().has_token and s:status().has_refresh)
+        assert(s:set_tokens("tok", "refresh", now+300))
+        local opts = {path="/login", method="POST", body="{}"}
+        assert(s:request(opts, function(r)
+            assert(r.status == 302 and s:status().cookie_count == 3)
+            assert(s:save(function(ok)
+                assert(ok)
+                local restored = assert(sessions.new(site, "account"))
+                assert(restored:restore(function(found)
+                    assert(found and restored:status().cookie_count == 1)
+                    local access, refresh = restored:tokens()
+                    assert(access == "tok" and refresh == "refresh")
+                    assert(restored:request({path="/v100"}, function(user)
+                        assert(user.body == "Bearer tok|")
+                        assert(restored:request({path="/v1/user"}, function(user2)
+                            assert(user2.body == "Bearer tok|sid=s" and restored:status().cookie_count == 0)
+                            assert(restored:request({path="/login"}, function(late)
+                                assert(late.error == "session_changed")
+                                _G.late_done = true
+                            end))
+                            assert(restored:clear(function(cleared)
+                                assert(cleared)
+                                assert(restored:restore(function(loaded, reason)
+                                    assert(not loaded and reason == "not_found")
+                                    _G.login_done = true
+                                end))
+                            end))
+                        end))
+                    end))
+                end))
+            end))
+        end))
+        assert(not opts.headers and not opts.url)
+        local dir = [==[)LUA" + tmp.path().generic_string() + R"LUA(]==]
+        local specs = {}
+        for n = 1, 7 do
+            specs[n] = {url=site.."/asset", download_path=dir.."/asset"..n, expected_bytes=4}
+        end
+        local batch = assert(downloads.batch(specs, 5))
+        local p = batch:update()
+        assert(p.running == 5 and p.queued == 2 and p.total_bytes == 28)
+        assert(batch:cancel(7) == 1)
+        _G.tick_batch = function()
+            local state = batch:update()
+            return state.done and state.cancelled == 1 and state.completed == 6 and state.failed == 0
+                and state.bytes_received == 24 and not state.ok
+        end
+    )LUA";
+    ARK_CHECK(lua.execute_script("lua.charts", 0, script, &err));
+    for (int i = 0; i < 500; ++i) {
+        main.drain();
+        auto r = lua.eval_repl("lua.charts", "tostring(tick_batch() and login_done and late_done)");
+        if (r.ok && r.result == "true") return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    ARK_CHECK(false);
+}
+
+ARK_REGISTER_TEST(runtime_contracts, test_net_lua_session_and_download_batch);
+ARK_REGISTER_TEST(runtime_contracts, test_net_parallel_transfers_and_credentials);
 ARK_REGISTER_TEST(runtime_contracts, test_community_net_transport_and_isolator);
 ARK_REGISTER_TEST(runtime_contracts, test_community_net_lua_policy_and_lock);
 ARK_REGISTER_TEST(runtime_contracts, test_network_sdk_overhaul_and_c_abi_ark_net);

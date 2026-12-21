@@ -683,6 +683,52 @@ void FmodAudioService::set_native_bgm_suppressed(bool suppressed) {
     }
 }
 
+bool FmodAudioService::stop_bgm_slot_channels(void* provider, int slot) const noexcept {
+    if (!provider || slot < 0 || !api_.channel_stop || (!gameplay_bgm_layout_verified_ && !static_bgm_)) {
+        return false;
+    }
+    const bindings::AudioProviderView view(provider, bindings_.get());
+    bool stopped = false;
+    if (slot == 0) {
+        if (void* grp = view.channel_group();
+            grp && api_.group_get_num_channels && api_.group_get_channel) {
+            int count = 0;
+            if (api_.group_get_num_channels(grp, &count) == 0 && count > 0) {
+                const int capped = std::min(count, 64);
+                for (int i = capped - 1; i >= 0; --i) {
+                    void* child_ch = nullptr;
+                    if (api_.group_get_channel(grp, i, &child_ch) == 0 && child_ch) {
+                        if (api_.channel_stop(child_ch) == 0) stopped = true;
+                    }
+                }
+            }
+        }
+    }
+    if (static_cast<size_t>(slot) < view.bgm_slot_count()) {
+        if (void* slot_ch = view.bgm_channel_at(static_cast<size_t>(slot))) {
+            if (api_.channel_stop(slot_ch) == 0) stopped = true;
+        }
+    }
+    return stopped;
+}
+
+bool FmodAudioService::stop_all_bgm_channels(void* provider, int keep_slot) const noexcept {
+    if (!provider || !api_.channel_stop || (!gameplay_bgm_layout_verified_ && !static_bgm_)) {
+        return false;
+    }
+    const bindings::AudioProviderView view(provider, bindings_.get());
+    const size_t slot_count = std::min<size_t>(view.bgm_slot_count(), 16u);
+    const size_t limit = slot_count > 0 ? slot_count : 8u;
+    bool stopped = false;
+    for (size_t i = 0; i < limit; ++i) {
+        if (static_cast<int>(i) == keep_slot) continue;
+        if (stop_bgm_slot_channels(provider, static_cast<int>(i))) {
+            stopped = true;
+        }
+    }
+    return stopped;
+}
+
 bool FmodAudioService::stop_all_bgm() {
     if (!may_control_bgm()) return false;
     SdkBgmCallGuard guard;
@@ -692,7 +738,16 @@ bool FmodAudioService::stop_all_bgm() {
         const bool v = set_bgm_volume(0.0f, ch);
         any = any || p || v;
     }
+    if (void* prov = resolve_audio_provider()) {
+        // Permanently stop active/delayed FMOD voices across ALL BGM slots (including Arcaea's
+        // DSP-clock-delayed MainMenu loop on slot 1 and any orphaned voices in mainBGMGroup)
+        // while keeping slots[ch].sound intact so native unloadBGM() remains safe.
+        if (stop_all_bgm_channels(prov, /*keep_slot=*/-1)) {
+            any = true;
+        }
+    }
     if (any) {
+        invalidate_channel();
         last_bgm_playing_.store(false, std::memory_order_release);
         last_bgm_paused_.store(true, std::memory_order_release);
     }
@@ -711,10 +766,21 @@ bool FmodAudioService::load_bgm(std::string_view path, int channel) {
     forget_song();
     SdkBgmCallGuard guard;
     try {
+        if (!load_bgm_hook_) {
+            (void)stop_bgm_slot_channels(prov, channel);
+            if (is_native_bgm_blocked()) {
+                (void)stop_all_bgm_channels(prov, /*keep_slot=*/channel);
+            }
+        }
         provider_api_.load_bgm(prov, owned.c_str(), channel);
+        if (channel < 32) {
+            sdk_owned_bgm_slots_.fetch_or(1u << static_cast<unsigned>(channel), std::memory_order_acq_rel);
+        }
         active_bgm_channel_.store(channel, std::memory_order_release);
-        if (bgm_control_active_.load(std::memory_order_acquire) ||
-            owned.find("preview.") != std::string::npos) {
+        if (owned.find("audio/bgm") != std::string::npos) {
+            active_scope_.store(AudioScope::MenuBgm, std::memory_order_release);
+        } else if (bgm_control_active_.load(std::memory_order_acquire) ||
+                   owned.find("preview.") != std::string::npos) {
             active_scope_.store(AudioScope::Preview, std::memory_order_release);
         } else if (is_song_audio_path(owned)) {
             active_scope_.store(AudioScope::GameplaySong, std::memory_order_release);
@@ -757,6 +823,9 @@ bool FmodAudioService::play_bgm(bool loop, int start_ms, int channel) {
     if (!channel) invalidate_channel();
     SdkBgmCallGuard guard;
     try {
+        if (!play_bgm_hook_ && is_native_bgm_blocked()) {
+            (void)stop_all_bgm_channels(prov, /*keep_slot=*/channel);
+        }
         if (static_bgm_ || baseline_provider_layout_) {
             provider_api_.play_bgm(prov, loop, channel, std::max(0, start_ms));
         } else {
@@ -781,6 +850,9 @@ bool FmodAudioService::unload_bgm(int channel) {
     if (!may_control_bgm()) return false;
     void* prov = resolve_audio_provider();
     if (!prov || !provider_api_.unload_bgm || channel < 0) return false;
+    if (channel < 32) {
+        sdk_owned_bgm_slots_.fetch_and(~(1u << static_cast<unsigned>(channel)), std::memory_order_acq_rel);
+    }
     if (channel == 0) {
         bgm_override_rate_.store(0.0f, std::memory_order_release);
         if (schedule_sfx_hook_) clear_scheduled_sfx();
@@ -820,6 +892,7 @@ bool FmodAudioService::set_bgm_paused(bool paused, int channel) {
     if (!may_control_bgm()) return false;
     void* prov = resolve_bgm_provider(channel);
     if (!prov || !provider_api_.set_bgm_paused) return false;
+    SdkBgmCallGuard guard;
     try {
         provider_api_.set_bgm_paused(prov, paused, channel);
         if (channel == active_bgm_channel_.load(std::memory_order_acquire)) {
@@ -835,6 +908,7 @@ bool FmodAudioService::set_bgm_volume(float volume, int channel) {
     if (!may_control_bgm()) return false;
     void* prov = resolve_bgm_provider(channel);
     if (!prov || !provider_api_.set_bgm_volume || !std::isfinite(volume)) return false;
+    SdkBgmCallGuard guard;
     try {
         provider_api_.set_bgm_volume(prov, std::clamp(volume, 0.0f, 2.0f), channel);
         return true;
@@ -1011,9 +1085,21 @@ bool FmodAudioService::play_sfx_file(std::string_view path, bool loop, float vol
     if (!prov || !provider_api_.play_sfx || path.empty()) return false;
     std::string owned(path);
     const float v = std::isfinite(volume) ? std::clamp(volume, 0.0f, 4.0f) : 1.0f;
+    bool already_preloaded = false;
+    auto erase_preloaded_entry = [&]() {
+        std::lock_guard lock(sfx_resolver_mutex_);
+        preloaded_sfx_.erase(owned);
+        if (auto it = preloaded_sfx_owners_.find(owned); it != preloaded_sfx_owners_.end()) {
+            if (it->second) {
+                if (auto* ledger = it->second->budget_if_allocated()) {
+                    ledger->release(core::BudgetBucket::AudioPreloadSfx, 1);
+                }
+            }
+            preloaded_sfx_owners_.erase(it);
+        }
+    };
     try {
         if (provider_api_.preload_sfx) {
-            bool already_preloaded = false;
             bool budget_ok = true;
             const auto caller = core::current_owner();
             {
@@ -1044,21 +1130,29 @@ bool FmodAudioService::play_sfx_file(std::string_view path, bool loop, float vol
                 if (caller) preloaded_sfx_owners_.emplace(owned, caller);
             }
         }
-        provider_api_.play_sfx(prov, owned.c_str(), loop, false, v, 0, 0);
-        return true;
-    } catch (const std::exception& e) {
-        {
-            std::lock_guard lock(sfx_resolver_mutex_);
-            preloaded_sfx_.erase(owned);
+        try {
+            provider_api_.play_sfx(prov, owned.c_str(), loop, false, v, 0, 0);
+            return true;
+        } catch (...) {
+            // Native scene transitions may invoke AudioProvider::unloadSFX(path), evicting
+            // a previously preloaded entry from AudioProvider's sfx_map (map::at throws).
+            // Transparently re-preload and retry once so mod/curtain SFX never silently drop.
+            if (already_preloaded && provider_api_.preload_sfx) {
+                provider_api_.preload_sfx(prov, owned.c_str());
+                provider_api_.play_sfx(prov, owned.c_str(), loop, false, v, 0, 0);
+                return true;
+            }
+            throw;
         }
+    } catch (const std::exception& e) {
+        erase_preloaded_entry();
         if (logger_) {
             logger_->log(ARK_LOG_WARN, "FmodAudio",
                          "play_sfx_file('" + owned + "') failed: " + std::string(e.what()));
         }
         return false;
     } catch (...) {
-        std::lock_guard lock(sfx_resolver_mutex_);
-        preloaded_sfx_.erase(owned);
+        erase_preloaded_entry();
         return false;
     }
 }

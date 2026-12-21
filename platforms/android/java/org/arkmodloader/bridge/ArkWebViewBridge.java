@@ -3,7 +3,10 @@ package org.arkmodloader.bridge;
 import android.app.Activity;
 import android.content.Context;
 import android.content.res.AssetManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -11,6 +14,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.PixelCopy;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -32,11 +37,16 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Sandboxed offline Android WebView host packaged alongside ArkPlatformBridge
@@ -53,8 +63,29 @@ public final class ArkWebViewBridge {
     private static final int MAX_APK_MEDIA_BYTES = 16 * 1024 * 1024;
 
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    private static final ExecutorService SNAPSHOT_IO = Executors.newSingleThreadExecutor();
     private static final ConcurrentHashMap<Long, ViewSlot> sViews = new ConcurrentHashMap<>();
     private static final CopyOnWriteArrayList<Long> sOrder = new CopyOnWriteArrayList<>();
+
+    private static final class ArkScrimLayout extends FrameLayout {
+        volatile boolean touchEnabled = true;
+
+        ArkScrimLayout(Context ctx) {
+            super(ctx);
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            if (!touchEnabled) return false;
+            return super.onInterceptTouchEvent(ev);
+        }
+
+        @Override
+        public boolean dispatchTouchEvent(MotionEvent ev) {
+            if (!touchEnabled) return false;
+            return super.dispatchTouchEvent(ev);
+        }
+    }
 
     private static final class ViewSlot {
         final long handle;
@@ -63,19 +94,23 @@ public final class ArkWebViewBridge {
         final String bootstrapJs;
         final boolean closeOnBack;
         final boolean transparent;
-        FrameLayout scrim;
+        boolean consumeTouches;
+        ArkScrimLayout scrim;
         WebView webView;
         boolean revealed;
+        boolean revealedEventSent;
+        volatile boolean desiredVisible;
         volatile boolean closed;
 
         ViewSlot(long handle, String ownerModId, String entryUrl, String bootstrapJs,
-                 boolean closeOnBack, boolean transparent) {
+                 boolean closeOnBack, boolean transparent, boolean initiallyHidden) {
             this.handle = handle;
             this.ownerModId = ownerModId;
             this.entryUrl = entryUrl;
             this.bootstrapJs = bootstrapJs;
             this.closeOnBack = closeOnBack;
             this.transparent = transparent;
+            this.desiredVisible = !initiallyHidden;
         }
     }
 
@@ -84,6 +119,8 @@ public final class ArkWebViewBridge {
     private static native void nativeOnClosed(long handle, String reason);
     private static native void nativeOnBackPressed(long handle);
     private static native void nativeOnRenderProcessGone(long handle, boolean didCrash);
+    private static native void nativeOnSnapshotCaptured(long handle, long reqId, boolean ok, String pathOrError,
+                                                        int width, int height);
 
     private ArkWebViewBridge() {}
 
@@ -91,15 +128,30 @@ public final class ArkWebViewBridge {
         return !sOrder.isEmpty();
     }
 
+    public static boolean hasVisibleViews() {
+        for (int i = sOrder.size() - 1; i >= 0; i--) {
+            Long h = sOrder.get(i);
+            if (h == null) continue;
+            ViewSlot slot = sViews.get(h);
+            if (slot != null && !slot.closed && slot.desiredVisible) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static boolean handleBackKey() {
-        int size = sOrder.size();
-        if (size <= 0) return false;
-        Long topHandle = sOrder.get(size - 1);
-        if (topHandle == null) return false;
-        try {
-            nativeOnBackPressed(topHandle);
-        } catch (UnsatisfiedLinkError ignored) {}
-        return true;
+        for (int i = sOrder.size() - 1; i >= 0; i--) {
+            Long topHandle = sOrder.get(i);
+            if (topHandle == null) continue;
+            ViewSlot slot = sViews.get(topHandle);
+            if (slot == null || slot.closed || !slot.desiredVisible) continue;
+            try {
+                nativeOnBackPressed(topHandle);
+            } catch (UnsatisfiedLinkError ignored) {}
+            return true;
+        }
+        return false;
     }
 
     public static boolean open(final long handle,
@@ -113,13 +165,29 @@ public final class ArkWebViewBridge {
                                final boolean transparent,
                                final boolean backdropDismiss,
                                final boolean closeOnBack) {
+        return open(handle, ownerModId, rawEntryUrl, title, bootstrapJs, mode,
+                widthRatio, heightRatio, transparent, backdropDismiss, closeOnBack, false);
+    }
+
+    public static boolean open(final long handle,
+                               final String ownerModId,
+                               final String rawEntryUrl,
+                               final String title,
+                               final String bootstrapJs,
+                               final int mode,
+                               final float widthRatio,
+                               final float heightRatio,
+                               final boolean transparent,
+                               final boolean backdropDismiss,
+                               final boolean closeOnBack,
+                               final boolean initiallyHidden) {
         final Activity a = ArkPlatformBridge.currentActivity();
         if (a == null || a.isFinishing() || a.isDestroyed()) {
             return false;
         }
         final String entryUrl = toAndroidVirtualUrl(rawEntryUrl, ownerModId);
         final ViewSlot slot = new ViewSlot(handle, ownerModId == null ? "" : ownerModId,
-                entryUrl, bootstrapJs == null ? "" : bootstrapJs, closeOnBack, transparent);
+                entryUrl, bootstrapJs == null ? "" : bootstrapJs, closeOnBack, transparent, initiallyHidden);
         sViews.put(handle, slot);
         sOrder.remove(handle);
         sOrder.add(handle);
@@ -136,10 +204,12 @@ public final class ArkWebViewBridge {
                     return;
                 }
 
-                FrameLayout scrim = new FrameLayout(a);
-                // Keep the previous page painted while this page loads. The scrim
-                // still consumes touches, so the parent cannot open another page.
+                ArkScrimLayout scrim = new ArkScrimLayout(a);
+                // Keep the previous page painted while this page loads. When initiallyHidden is
+                // false, the scrim still consumes touches; when initiallyHidden is true, touches
+                // pass straight through to Cocos while Chromium lays out and renders offscreen.
                 scrim.setAlpha(0f);
+                scrim.setVisibility(View.VISIBLE);
                 scrim.setLayoutParams(new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT));
@@ -155,9 +225,12 @@ public final class ArkWebViewBridge {
 
                 // Consume background touches on modal/fullscreen/scene surfaces so underlying Cocos UI does not fire.
                 // Only MODE_HYBRID_SCENE with transparent=true lets touches pass through to Cocos underneath.
-                scrim.setClickable(isCard || mode == MODE_FULLSCREEN || mode == MODE_SCENE || !transparent);
-                scrim.setFocusable(true);
-                scrim.setFocusableInTouchMode(true);
+                slot.consumeTouches = (isCard || mode == MODE_FULLSCREEN || mode == MODE_SCENE || !transparent);
+                final boolean activeTouch = slot.desiredVisible;
+                scrim.touchEnabled = activeTouch;
+                scrim.setClickable(activeTouch && slot.consumeTouches);
+                scrim.setFocusable(activeTouch);
+                scrim.setFocusableInTouchMode(activeTouch);
                 if (backdropDismiss && isCard) {
                     scrim.setOnClickListener(v -> closeInternal(handle, "backdrop_dismiss", true));
                 }
@@ -169,7 +242,8 @@ public final class ArkWebViewBridge {
                 webView.setVerticalScrollBarEnabled(true);
                 final int solidBg = isCard ? Color.rgb(58, 41, 74) : Color.rgb(18, 16, 30);
                 webView.setBackgroundColor(transparent ? Color.TRANSPARENT : solidBg);
-                webView.setAlpha(0f);
+                // Scrim owns overall surface opacity so offscreen webView.draw(canvas) renders cleanly.
+                webView.setAlpha(1f);
 
                 webView.addJavascriptInterface(new Object() {
                     @JavascriptInterface
@@ -299,9 +373,22 @@ public final class ArkWebViewBridge {
     public static void setVisible(final long handle, final boolean visible) {
         final ViewSlot slot = sViews.get(handle);
         if (slot == null) return;
+        slot.desiredVisible = visible;
         MAIN_HANDLER.post(() -> {
+            if (slot.closed || sViews.get(handle) != slot) return;
             if (slot.scrim != null) {
-                slot.scrim.setVisibility(visible ? View.VISIBLE : View.GONE);
+                // Keep View.VISIBLE so Chromium retains full layout & paint state while hidden.
+                slot.scrim.setVisibility(View.VISIBLE);
+                slot.scrim.touchEnabled = visible;
+                slot.scrim.setClickable(visible && slot.consumeTouches);
+                slot.scrim.setFocusable(visible);
+                slot.scrim.setFocusableInTouchMode(visible);
+                slot.scrim.setAlpha((visible && slot.revealed) ? 1f : 0f);
+                if (visible && slot.revealed) {
+                    slot.scrim.invalidate();
+                    if (slot.webView != null) slot.webView.invalidate();
+                    emitRevealedOnce(slot);
+                }
             }
             if (!visible) {
                 Activity a = ArkPlatformBridge.currentActivity();
@@ -310,6 +397,199 @@ public final class ArkWebViewBridge {
                     restoreImmersive(a);
                 }
             }
+        });
+    }
+
+    public static boolean captureSnapshot(final long handle,
+                                          final long reqId,
+                                          final String format,
+                                          final int quality,
+                                          final float scale) {
+        final ViewSlot slot = sViews.get(handle);
+        if (slot == null || slot.closed) return false;
+        MAIN_HANDLER.post(() -> {
+            if (slot.closed || sViews.get(handle) != slot || slot.webView == null) {
+                notifySnapshotCaptured(handle, reqId, false, "webview_closed", 0, 0);
+                return;
+            }
+            final Activity a = ArkPlatformBridge.currentActivity();
+            if (a == null || a.isFinishing() || a.isDestroyed()) {
+                notifySnapshotCaptured(handle, reqId, false, "activity_unavailable", 0, 0);
+                return;
+            }
+            final WebView wv = slot.webView;
+            final int vw = wv.getWidth();
+            final int vh = wv.getHeight();
+            if (vw <= 1 || vh <= 1) {
+                notifySnapshotCaptured(handle, reqId, false, "webview_not_laid_out", 0, 0);
+                return;
+            }
+            final float clampedScale = Math.max(0.25f, Math.min(1.0f, scale));
+            final int bw = Math.max(1, Math.round(vw * clampedScale));
+            final int bh = Math.max(1, Math.round(vh * clampedScale));
+            final File cacheDir = a.getCacheDir();
+            if (cacheDir == null) {
+                notifySnapshotCaptured(handle, reqId, false, "cache_dir_unavailable", 0, 0);
+                return;
+            }
+            final String cleanFmt = (format != null && "png".equalsIgnoreCase(format)) ? "png" : "jpg";
+            final int cleanQuality = Math.max(1, Math.min(100, quality));
+
+            final boolean onScreen = slot.desiredVisible
+                    && slot.scrim != null
+                    && slot.scrim.getAlpha() >= 0.99f
+                    && wv.isAttachedToWindow();
+
+            if (onScreen && Build.VERSION.SDK_INT >= 26 && a.getWindow() != null) {
+                try {
+                    Window w = a.getWindow();
+                    View decor = w.getDecorView();
+                    int[] loc = new int[2];
+                    wv.getLocationInWindow(loc);
+                    int left = Math.max(0, loc[0]);
+                    int top = Math.max(0, loc[1]);
+                    int right = Math.min(decor != null ? decor.getWidth() : (loc[0] + vw), loc[0] + vw);
+                    int bottom = Math.min(decor != null ? decor.getHeight() : (loc[1] + vh), loc[1] + vh);
+                    if (right > left && bottom > top) {
+                        Rect srcRect = new Rect(left, top, right, bottom);
+                        final Bitmap bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+                        PixelCopy.request(w, srcRect, bmp, copyResult -> {
+                            if (copyResult == PixelCopy.SUCCESS) {
+                                encodeSnapshotAsync(handle, reqId, cacheDir, bmp, cleanFmt, cleanQuality);
+                            } else {
+                                bmp.recycle();
+                                captureSoftwareAfterCommit(slot, handle, reqId, cacheDir, bw, bh, cleanFmt, cleanQuality);
+                            }
+                        }, MAIN_HANDLER);
+                        return;
+                    }
+                } catch (Throwable ignored) {}
+            }
+            captureSoftwareAfterCommit(slot, handle, reqId, cacheDir, bw, bh, cleanFmt, cleanQuality);
+        });
+        return true;
+    }
+
+    private static void captureSoftwareAfterCommit(final ViewSlot slot,
+                                                   final long handle,
+                                                   final long reqId,
+                                                   final File cacheDir,
+                                                   final int bw,
+                                                   final int bh,
+                                                   final String format,
+                                                   final int quality) {
+        final Runnable doDraw = () -> {
+            if (slot.closed || sViews.get(handle) != slot || slot.webView == null) {
+                notifySnapshotCaptured(handle, reqId, false, "webview_closed", 0, 0);
+                return;
+            }
+            final WebView wv = slot.webView;
+            final int vw = wv.getWidth();
+            final int vh = wv.getHeight();
+            if (vw <= 1 || vh <= 1) {
+                notifySnapshotCaptured(handle, reqId, false, "webview_not_laid_out", 0, 0);
+                return;
+            }
+            try {
+                final Bitmap bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+                Canvas canvas = new Canvas(bmp);
+                if (bw != vw || bh != vh) {
+                    canvas.scale((float) bw / (float) vw, (float) bh / (float) vh);
+                }
+                canvas.translate(-wv.getScrollX(), -wv.getScrollY());
+                wv.draw(canvas);
+                encodeSnapshotAsync(handle, reqId, cacheDir, bmp, format, quality);
+            } catch (Throwable t) {
+                Log.w(TAG, "Software WebView snapshot draw failed", t);
+                notifySnapshotCaptured(handle, reqId, false, "snapshot_draw_failed", 0, 0);
+            }
+        };
+
+        if (Build.VERSION.SDK_INT >= 23 && slot.webView != null) {
+            final AtomicBoolean fired = new AtomicBoolean(false);
+            try {
+                slot.webView.postVisualStateCallback(reqId, new WebView.VisualStateCallback() {
+                    @Override
+                    public void onComplete(long requestId) {
+                        if (fired.compareAndSet(false, true)) {
+                            MAIN_HANDLER.post(doDraw);
+                        }
+                    }
+                });
+                MAIN_HANDLER.postDelayed(() -> {
+                    if (fired.compareAndSet(false, true)) {
+                        doDraw.run();
+                    }
+                }, 120L);
+                return;
+            } catch (Throwable ignored) {}
+        }
+        doDraw.run();
+    }
+
+    private static void encodeSnapshotAsync(final long handle,
+                                            final long reqId,
+                                            final File cacheDir,
+                                            final Bitmap bmp,
+                                            final String format,
+                                            final int quality) {
+        SNAPSHOT_IO.execute(() -> {
+            try {
+                final boolean isPng = "png".equalsIgnoreCase(format);
+                final String ext = isPng ? "png" : "jpg";
+                final File out = new File(cacheDir, "ark_wv_snap_" + handle + "_" + reqId + "." + ext);
+                final int w = bmp.getWidth();
+                final int h = bmp.getHeight();
+                try (FileOutputStream fos = new FileOutputStream(out)) {
+                    boolean ok = bmp.compress(
+                            isPng ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG,
+                            isPng ? 100 : quality,
+                            fos);
+                    fos.flush();
+                    if (!ok) {
+                        //noinspection ResultOfMethodCallIgnored
+                        out.delete();
+                        notifySnapshotCaptured(handle, reqId, false, "snapshot_encode_failed", 0, 0);
+                        return;
+                    }
+                }
+                notifySnapshotCaptured(handle, reqId, true, out.getAbsolutePath(), w, h);
+            } catch (Throwable t) {
+                Log.w(TAG, "WebView snapshot write failed", t);
+                notifySnapshotCaptured(handle, reqId, false, "snapshot_write_failed", 0, 0);
+            } finally {
+                try {
+                    bmp.recycle();
+                } catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    private static void notifySnapshotCaptured(long handle, long reqId, boolean ok,
+                                               String pathOrError, int width, int height) {
+        try {
+            nativeOnSnapshotCaptured(handle, reqId, ok, pathOrError == null ? "" : pathOrError, width, height);
+        } catch (UnsatisfiedLinkError ignored) {}
+    }
+
+    public static void deleteSnapshotFile(final String path) {
+        if (path == null || path.isEmpty()) return;
+        final Activity a = ArkPlatformBridge.currentActivity();
+        if (a == null) return;
+        final File cacheDir = a.getCacheDir();
+        if (cacheDir == null) return;
+        SNAPSHOT_IO.execute(() -> {
+            try {
+                File target = new File(path);
+                String name = target.getName();
+                if (!name.startsWith("ark_wv_snap_")) return;
+                String cacheCanon = cacheDir.getCanonicalPath();
+                String targetCanon = target.getCanonicalPath();
+                String prefix = cacheCanon.endsWith(File.separator) ? cacheCanon : (cacheCanon + File.separator);
+                if (!targetCanon.startsWith(prefix)) return;
+                //noinspection ResultOfMethodCallIgnored
+                target.delete();
+            } catch (Throwable ignored) {}
         });
     }
 
@@ -470,16 +750,13 @@ public final class ArkWebViewBridge {
         } catch (Throwable ignored) {}
     }
 
-    private static void revealSlot(ViewSlot slot) {
-        if (slot == null || sViews.get(slot.handle) != slot || slot.revealed || slot.webView == null) return;
-        slot.revealed = true;
+    private static void emitRevealedOnce(final ViewSlot slot) {
+        if (slot == null || slot.closed || slot.revealedEventSent || !slot.desiredVisible || !slot.revealed ||
+            sViews.get(slot.handle) != slot || slot.webView == null) {
+            return;
+        }
+        slot.revealedEventSent = true;
         final WebView wv = slot.webView;
-        wv.setAlpha(1f);
-        if (slot.scrim != null) slot.scrim.setAlpha(1f);
-        wv.invalidate();
-        // Notify JS only after Chromium commits the first visible frame AND Android's
-        // HardwareRenderer has presented the revealed WebView layer on screen so CSS entry
-        // curtains never animate invisibly on fast 2nd+ opens.
         final Runnable emitRevealed = () -> {
             if (sViews.get(slot.handle) != slot || slot.webView == null) return;
             try {
@@ -493,8 +770,7 @@ public final class ArkWebViewBridge {
             wv.postOnAnimation(() -> MAIN_HANDLER.postDelayed(emitRevealed, 55L));
         };
         if (Build.VERSION.SDK_INT >= 23) {
-            final java.util.concurrent.atomic.AtomicBoolean fired =
-                    new java.util.concurrent.atomic.AtomicBoolean(false);
+            final AtomicBoolean fired = new AtomicBoolean(false);
             try {
                 wv.postVisualStateCallback(slot.handle, new WebView.VisualStateCallback() {
                     @Override
@@ -514,6 +790,24 @@ public final class ArkWebViewBridge {
             }
         } else {
             MAIN_HANDLER.postDelayed(scheduleRevealedAfterDisplay, 40L);
+        }
+    }
+
+    private static void revealSlot(ViewSlot slot) {
+        if (slot == null || sViews.get(slot.handle) != slot || slot.revealed || slot.webView == null) return;
+        slot.revealed = true;
+        final WebView wv = slot.webView;
+        wv.setAlpha(1f);
+        if (slot.desiredVisible) {
+            if (slot.scrim != null) {
+                slot.scrim.setAlpha(1f);
+                slot.scrim.touchEnabled = true;
+                slot.scrim.setClickable(slot.consumeTouches);
+                slot.scrim.setFocusable(true);
+                slot.scrim.setFocusableInTouchMode(true);
+            }
+            wv.invalidate();
+            emitRevealedOnce(slot);
         }
     }
 

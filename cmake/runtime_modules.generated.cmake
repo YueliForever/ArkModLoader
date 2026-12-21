@@ -288,6 +288,8 @@ function(ark_define_kernel_modules)
         SOURCES
             runtime/ui_service/scene_c_abi.cpp
             runtime/ui_service/scene_lifecycle_service.cpp
+            runtime/ui_service/scene_factory_overlay.cpp
+            runtime/ui_service/scene_transition_router.cpp
             runtime/ui_service/scene_lifecycle_module.cpp
         PUBLIC_DEPENDS ui_bridge
         PUBLIC_LINKS ark_arcaea_bindings

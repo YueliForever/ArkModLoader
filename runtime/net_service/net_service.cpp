@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <system_error>
 
 #include "ark/core/fs_utf8.hpp"
 #include "ark/core/signature_resolver.hpp"
@@ -48,8 +49,10 @@ void copy_cstr_buf(char* dst, size_t cap, std::string_view src) noexcept {
 
 NetService::NetService(std::string_view config_file,
                        Transport transport,
-                       MainThreadDispatcher* main_thread)
+                       MainThreadDispatcher* main_thread,
+                       NetCredentialStore credentials)
     : transport_(std::move(transport)),
+      credentials_(std::move(credentials)),
       main_thread_(main_thread),
       alive_(std::make_shared<std::atomic<bool>>(true)) {
     init_exported_api_table();
@@ -176,10 +179,6 @@ NetService::NetService(std::string_view config_file,
         std::string err;
         (void)set_network_mode(*desired_mode, err);
     }
-    if (transport_ && (!endpoints_.empty() || network_mode_.load(std::memory_order_acquire) == ARK_NET_MODE_COMMUNITY)) {
-        std::lock_guard lock(mutex_);
-        ensure_worker_started_locked();
-    }
 }
 
 NetService::~NetService() {
@@ -195,8 +194,10 @@ NetService::~NetService() {
     }
     retire(retired);
     retired.clear();
-    wake_.notify_one();
-    if (worker_.joinable()) worker_.join();
+    wake_.notify_all();
+    for (auto& worker : workers_) {
+        if (worker.joinable()) worker.join();
+    }
 }
 
 void NetService::bind_main_thread(MainThreadDispatcher* main_thread) noexcept {
@@ -266,12 +267,24 @@ void NetService::set_allowed_download_roots(std::vector<std::string> roots) {
     allowed_download_roots_ = std::move(roots);
 }
 
-void NetService::ensure_worker_started_locked() {
-    if (transport_ && !stopping_ && !worker_.joinable()) {
-        worker_ = std::thread(&NetService::worker_loop, this);
+bool NetService::ensure_workers_started_locked(bool credential) {
+    if (stopping_) return false;
+    // Count delayed retries as queued work, but never allocate one thread per
+    // credential operation. These must be executed in submission order.
+    const auto queued = std::count_if(jobs_.begin(), jobs_.end(),
+                                      [](const Job& job) { return job.credential_key.empty(); });
+    const bool needs_credential = !credential_active_ &&
+        (credential || static_cast<size_t>(queued) != jobs_.size());
+    const auto demand = busy_workers_ + static_cast<size_t>(queued) + !credential + needs_credential;
+    if (workers_.size() >= std::min(demand, kMaxWorkers)) return !workers_.empty();
+    try {
+        workers_.emplace_back(&NetService::worker_loop, this);
+    } catch (const std::system_error&) {
+        // Already running workers can continue to drain the queue.
+        return !workers_.empty();
     }
+    return true;
 }
-
 
 void NetService::set_network_mode_changed_callback(NetworkModeChangedCallback cb) {
     ArkNetworkMode cur_mode = ARK_NET_MODE_OFFICIAL;

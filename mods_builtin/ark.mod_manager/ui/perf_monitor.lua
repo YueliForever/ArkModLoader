@@ -85,7 +85,9 @@ function M.refresh()
     end
 
     if pm.lbl_frame ~= 0 and ark.ui.is_valid(pm.lbl_frame) then
-        local line1 = string.format("120Hz 帧预算: %.2f / %.2f ms  |  超 2ms 告警: %d  |  Lua VM: %.0f KB",
+        local line1 = common.trf(
+            "120Hz 帧预算: %.2f / %.2f ms  |  超 2ms 告警: %d  |  Lua VM: %.0f KB",
+            "120Hz Budget: %.2f / %.2f ms  |  >2ms Alerts: %d  |  Lua VM: %.0f KB",
             total_frame_ms, FRAME_BUDGET_120HZ_MS, total_overruns, vm_kb)
         common.fit_label_text(pm.lbl_frame, line1, 0.46, pm.text_max_w, 66)
         if has_warn then
@@ -102,11 +104,15 @@ function M.refresh()
             local w_avg  = tonumber(worst_mod.avg_frame_time_ms) or 0.0
             local w_max  = (tonumber(worst_mod.max_frame_time_us) or 0) / 1000.0
             local w_over = tonumber(worst_mod.frame_budget_overruns) or 0
-            local tag    = (w_last > MOD_WARN_MS or w_over > 0) and "[超预算!] " or ""
-            line2 = string.format("%s热点 Mod: %s  last=%.2fms avg=%.2fms max=%.2fms (超限 %d)",
+            local tag    = (w_last > MOD_WARN_MS or w_over > 0) and common.tr("[超预算!] ", "[OVER!] ") or ""
+            line2 = common.trf(
+                "%s热点 Mod: %s  last=%.2fms avg=%.2fms max=%.2fms (超限 %d)",
+                "%sHot Mod: %s  last=%.2fms avg=%.2fms max=%.2fms (over %d)",
                 tag, tostring(worst_mod.mod_id or "?"), w_last, w_avg, w_max, w_over)
         else
-            line2 = "热点 Mod: 暂无活跃帧回调（全部在 2.0ms 安全预算内）"
+            line2 = common.tr(
+                "热点 Mod: 暂无活跃帧回调（全部在 2.0ms 安全预算内）",
+                "Hot Mod: No active frame callbacks (all within 2.0ms budget)")
         end
         common.fit_label_text(pm.lbl_hot, line2, 0.44, pm.text_max_w, 68)
         if has_warn then
@@ -118,10 +124,12 @@ function M.refresh()
 
     if pm.lbl_vram ~= 0 and ark.ui.is_valid(pm.lbl_vram) then
         local extra = ""
-        if needs_restart then extra = extra .. " | 需重启" end
-        if throttled_ev > 0 then extra = extra .. string.format(" | 限流 %d", throttled_ev) end
-        if pending_mt > 0 then extra = extra .. string.format(" | 队列 %d", pending_mt) end
-        local line3 = string.format("纹理显存: %s / %s MB  |  纹理 %d (图集 %d · 活跃 %d)  |  GC %d 次%s",
+        if needs_restart then extra = extra .. common.tr(" | 需重启", " | Restart") end
+        if throttled_ev > 0 then extra = extra .. common.trf(" | 限流 %d", " | Throttled %d", throttled_ev) end
+        if pending_mt > 0 then extra = extra .. common.trf(" | 队列 %d", " | Queue %d", pending_mt) end
+        local line3 = common.trf(
+            "纹理显存: %s / %s MB  |  纹理 %d (图集 %d · 活跃 %d)  |  GC %d 次%s",
+            "Tex VRAM: %s / %s MB  |  Tex %d (Atlas %d · Active %d)  |  GC %d%s",
             fmt_mb(tex_bytes), fmt_mb(tex_budget), tex_count, atlas_cnt, active_cnt, gc_runs, extra)
         common.fit_label_text(pm.lbl_vram, line3, 0.44, pm.text_max_w, 68)
         if needs_restart or throttled_ev > 0 or (tex_budget > 0 and tex_bytes >= tex_budget * 0.85) then
@@ -169,14 +177,14 @@ end
 function M.start()
     M.destroy()
     if not ark.ui.create_persistent_overlay then
-        return false, "当前宿主未启用持久浮窗能力"
+        return false, common.tr("当前宿主未启用持久浮窗能力", "Persistent overlay is unavailable on this host")
     end
     local overlay, oerr = ark.ui.create_persistent_overlay("ark.perf_monitor", {
         z_order = 985,
         scenes  = "all",
     })
     if not overlay or overlay == 0 then
-        return false, oerr or "无法创建性能监控持久层"
+        return false, oerr or common.tr("无法创建性能监控持久层", "Failed to create Performance Monitor overlay")
     end
     if ark.ui.set_node_id then
         ark.ui.set_node_id(overlay, "ark:perf-monitor/overlay")
@@ -204,7 +212,11 @@ function M.start()
         if ark.ui.set_node_id then ark.ui.set_node_id(hud_bg, "ark:perf-monitor/hud") end
     end
 
-    local lbl_title = common.create_label(overlay, "性能与显存监控 · 120Hz (8.33ms / 单 Mod 2.0ms 警戒)", 0.48, 12)
+    local lbl_title = common.create_label(
+        overlay,
+        common.tr("性能与显存监控 · 120Hz (8.33ms / 单 Mod 2.0ms 警戒)",
+                  "Perf & VRAM Monitor · 120Hz (8.33ms / 2.0ms per-mod alert)"),
+        0.48, 12)
     if lbl_title ~= 0 then
         ark.ui.set_anchor(lbl_title, 0.0, 0.5)
         ark.ui.set_pos(lbl_title, left_x, hud_cy + 40.0)
@@ -250,7 +262,7 @@ function M.start()
         ark.ui.set_pos(gc_bg, btn_x, hud_cy + 22.0)
         ark.ui.size_sprite(gc_bg, btn_w, btn_h)
         if ark.ui.set_node_id then ark.ui.set_node_id(gc_bg, "ark:perf-monitor/purge-tex") end
-        local gc_lbl = common.create_label(overlay, "清理纹理", 0.46, 16)
+        local gc_lbl = common.create_label(overlay, common.tr("清理纹理", "Purge Tex"), 0.46, 16)
         if gc_lbl ~= 0 then
             ark.ui.set_anchor(gc_lbl, 0.5, 0.5)
             ark.ui.set_pos(gc_lbl, btn_x, hud_cy + 22.0)
@@ -272,7 +284,7 @@ function M.start()
         ark.ui.set_pos(close_bg, btn_x, hud_cy - 22.0)
         ark.ui.size_sprite(close_bg, btn_w, btn_h)
         if ark.ui.set_node_id then ark.ui.set_node_id(close_bg, "ark:perf-monitor/close") end
-        local close_lbl = common.create_label(overlay, "关闭", 0.48, 16)
+        local close_lbl = common.create_label(overlay, common.tr("关闭", "Close"), 0.48, 16)
         if close_lbl ~= 0 then
             ark.ui.set_anchor(close_lbl, 0.5, 0.5)
             ark.ui.set_pos(close_lbl, btn_x, hud_cy - 22.0)

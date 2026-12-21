@@ -90,9 +90,12 @@ public:
 
     using LocaleProvider = std::function<std::string()>;
     void set_locale_provider(LocaleProvider provider) { locale_provider_ = std::move(provider); }
+    [[nodiscard]] std::string current_locale() const;
+    [[nodiscard]] bool is_english_locale() const;
     [[nodiscard]] std::string localize_text(std::string_view text) const;
 
 private:
+    [[nodiscard]] std::string ui_tr(std::string_view zh_hans, std::string_view en) const;
     static constexpr const char* kOwnerId = "__ark.settings_ui";
     static constexpr const char* kModalId = "__ark.settings_modal";
 

@@ -72,8 +72,11 @@ local function build_snapshot()
     local safe_mode = (ark.manager and ark.manager.in_safe_mode and ark.manager.in_safe_mode()) == true
     local raw_mods = (ark.manager and ark.manager.list_mods and ark.manager.list_mods()) or {}
     local srv_info = (ark.manager and ark.manager.server_info and ark.manager.server_info()) or { is_official = true, mode = "official" }
-    local srv_tag = (srv_info.mode == "offline") and "离线" or (srv_info.is_official and "官方服" or "社区服")
-    local mode_tag = safe_mode and "安全模式" or ((ark.get_sandbox_mode and ark.get_sandbox_mode() == "offline") and "离线沙盒" or "标准模式")
+    local srv_tag = (srv_info.mode == "offline") and common.tr("离线", "Offline")
+        or (srv_info.is_official and common.tr("官方服", "Official") or common.tr("社区服", "Community"))
+    local mode_tag = safe_mode and common.tr("安全模式", "Safe Mode")
+        or ((ark.get_sandbox_mode and ark.get_sandbox_mode() == "offline")
+            and common.tr("离线沙盒", "Offline Sandbox") or common.tr("标准模式", "Standard"))
     local crash_st = (ark.manager and ark.manager.crash_status and ark.manager.crash_status()) or {}
 
     local seen_ids = {}
@@ -95,9 +98,9 @@ local function build_snapshot()
 
     local mods = {}
     for _, m in ipairs(raw_mods) do
-        local disp_code, disp_zh, _, state_tag = common.classify_mod(m)
+        local disp_code, disp_lbl, _, state_tag = common.classify_mod(m)
         local decl_code = (type(m.declared_type) == "string" and m.declared_type ~= "") and m.declared_type or disp_code
-        local decl_zh = common.TYPE_LABELS[decl_code] or decl_code
+        local decl_lbl = common.type_label(decl_code)
 
         local perms = {}
         local raw_perms = (type(m.capabilities) == "table" and #m.capabilities > 0) and m.capabilities or m.pending_permissions
@@ -112,26 +115,26 @@ local function build_snapshot()
             for _, p in ipairs(m.pending_permissions) do
                 local key = tostring(p)
                 pending[#pending + 1] = key
-                pending_labels[#pending_labels + 1] = (common.PERM_DESCRIPTIONS and common.PERM_DESCRIPTIONS[key]) or key
+                pending_labels[#pending_labels + 1] = common.perm_description(key)
             end
         end
         mods[#mods + 1] = {
             id = tostring(m.id or ""),
-            name = tostring(m.name or m.id or ""),
+            name = common.display_mod_name(m),
             version = tostring(m.version or "0.0.0"),
             package_status = common.package_status(m),
             source = m.source,
             integrity = m.integrity,
             blocked_stage = m.blocked_stage,
             author = tostring(m.author or ""),
-            description = tostring(m.description or ""),
+            description = common.display_mod_description(m),
             manifest_version = tonumber(m.manifest_version) or 1,
             loader_api = tostring(m.loader_api or ""),
             priority = tonumber(m.priority) or 0,
             type = disp_code,
-            type_label = disp_zh,
+            type_label = disp_lbl,
             declared_type = decl_code,
-            declared_type_label = decl_zh,
+            declared_type_label = decl_lbl,
             state_tag = state_tag,
             enabled = m.enabled == true,
             loaded = m.loaded == true,
@@ -206,11 +209,12 @@ local function build_snapshot()
     end
     return {
         version = ver,
+        lang = common.lang(),
         safe_mode = safe_mode,
         safe_mode_exit_scheduled = crash_st.safe_mode_exit_scheduled == true,
         server_tag = srv_tag,
         mode_tag = mode_tag,
-        status_text = common.state.status_text or "",
+        status_text = common.t(common.state.status_text or ""),
         ipc = ipc_info,
         diagnostics = diagnostics_summary,
         mods = mods,
@@ -252,20 +256,22 @@ function M.open(fallback_open_cocos)
             elseif method == "run_tool" then
                 local id = tonumber(payload and payload.id)
                 local action = id and toolbox_actions()[id]
-                if not action then return nil, "未知工具" end
+                if not action then return nil, common.tr("未知工具", "Unknown tool") end
                 action.run()
-                return { ok = true, message = common.state.status_text or "" }
+                return { ok = true, message = common.t(common.state.status_text or "") }
             elseif method == "import_mod" then
                 common.import_packages(function()
                     if M.is_open() then ark.webview.post_message(active_handle, "manager:refresh", {}) end
                 end)
-                return { ok = true, pending = true, message = common.state.status_text }
+                return { ok = true, pending = true, message = common.t(common.state.status_text) }
             elseif method == "clear_mod_data" then
                 local id = payload and payload.id
-                if type(id) ~= "string" or not payload.confirm then return nil, "请确认清空用户数据" end
+                if type(id) ~= "string" or not payload.confirm then
+                    return nil, common.tr("请确认清空用户数据", "Please confirm clearing user data")
+                end
                 local ok, why = ark.manager.clear_mod_data(id)
                 if not ok then return nil, why end
-                common.state.status_text = "已清空存储和用户文件，保留设置"
+                common.state.status_text = common.tr("已清空存储和用户文件，保留设置", "Cleared storage & user files (settings kept)")
                 return { ok = true, message = common.state.status_text }
             elseif method == "toggle_mod" then
                 local id = payload and payload.id
@@ -273,7 +279,7 @@ function M.open(fallback_open_cocos)
                 local grant_consent = payload and payload.grant_consent == true
                 if type(id) ~= "string" or id == "" then return nil, "invalid mod id" end
                 local m = find_raw_mod(id)
-                local mod_name = (m and m.name) or id
+                local mod_name = m and common.display_mod_name(m) or id
                 if en and grant_consent and ark.manager and ark.manager.grant_permissions then
                     local gok, gerr = ark.manager.grant_permissions(id, nil, false)
                     if not gok then return nil, tostring(gerr or "permission grant failed") end
@@ -283,15 +289,19 @@ function M.open(fallback_open_cocos)
                 if common.update_entry_badge then common.update_entry_badge() end
                 local msg
                 if grant_consent and en then
-                    msg = mod_name .. ((m and m.is_native) and " 已授权，重启后生效" or " 已授权并启用")
+                    msg = (m and m.is_native)
+                        and common.trf("%s 已授权，重启后生效", "%s granted; restart game to apply", mod_name)
+                        or common.trf("%s 已授权并启用", "%s granted and enabled", mod_name)
                 elseif m and m.is_native then
-                    msg = mod_name .. " 设置已保存，重启后生效"
+                    msg = common.trf("%s 设置已保存，重启后生效", "%s saved; restart game to apply", mod_name)
                 elseif en and m and m.risk_warning and type(m.risk_reason) == "string" and m.risk_reason ~= "" then
-                    msg = "风险提醒: " .. m.risk_reason
+                    msg = common.trf("风险提醒: %s", "Risk warning: %s", m.risk_reason)
                 elseif m and m.quarantined and en then
-                    msg = mod_name .. " 已重试加载"
+                    msg = common.trf("%s 已重试加载", "Retried loading %s", mod_name)
                 else
-                    msg = mod_name .. (en and " 已启用并热重载" or " 已禁用并卸载")
+                    msg = en
+                        and common.trf("%s 已启用并热重载", "%s enabled & reloaded", mod_name)
+                        or common.trf("%s 已禁用并卸载", "%s disabled & unloaded", mod_name)
                 end
                 common.state.status_text = msg
                 return { ok = true, message = msg }
@@ -302,7 +312,7 @@ function M.open(fallback_open_cocos)
                 local ok, rerr = ark.manager.delete_mod(id)
                 if not ok then return nil, tostring(rerr or "delete failed") end
                 if common.update_entry_badge then common.update_entry_badge() end
-                common.state.status_text = "已卸载并保留用户数据 " .. id
+                common.state.status_text = common.trf("已卸载并保留用户数据 %s", "Uninstalled %s (user data kept)", id)
                 return { ok = true, message = common.state.status_text }
             elseif method == "open_config" then
                 local id = payload and payload.id
@@ -317,75 +327,87 @@ function M.open(fallback_open_cocos)
                     end
                 })
                 if not cfg_h then
-                    return nil, tostring(cerr or "无法打开配置")
+                    return nil, tostring(cerr or common.tr("无法打开配置", "Failed to open settings"))
                 end
                 active_settings_handle = cfg_h
                 return { ok = true, handle = cfg_h }
             elseif method == "ipc_start_debug" then
                 local id = payload and payload.id
                 if type(id) ~= "string" or id == "" then return nil, "invalid mod id" end
-                if not (ark.ipc and ark.ipc.start_server) then return nil, "IPC 调试服务不可用" end
+                if not (ark.ipc and ark.ipc.start_server) then
+                    return nil, common.tr("IPC 调试服务不可用", "IPC debug server unavailable")
+                end
                 local started, port = ark.ipc.start_server(24680)
                 if not started then
-                    common.state.status_text = "无法开启调试：" .. tostring(port)
+                    common.state.status_text = common.tr("无法开启调试：", "Failed to start debugging: ") .. tostring(port)
                     return nil, common.state.status_text
                 end
                 if ark.ipc.set_dev_mod_scope then ark.ipc.set_dev_mod_scope(id) end
                 if ark.ipc.rotate_token then ark.ipc.rotate_token() end
                 if ark.ipc.set_developer_mode then ark.ipc.set_developer_mode(true) end
-                common.state.status_text = string.format("调试已开启 · 端口 %s · 可在核心详情查看配对令牌", tostring(port))
+                common.state.status_text = common.trf(
+                    "调试已开启 · 端口 %s · 可在核心详情查看配对令牌",
+                    "Debugging enabled · Port %s · View pairing token in Manager details", tostring(port))
                 return { ok = true, message = common.state.status_text }
             elseif method == "ipc_stop_debug" then
-                if not (ark.ipc and ark.ipc.stop_server) then return nil, "IPC 调试服务不可用" end
+                if not (ark.ipc and ark.ipc.stop_server) then
+                    return nil, common.tr("IPC 调试服务不可用", "IPC debug server unavailable")
+                end
                 if ark.ipc.set_developer_mode then ark.ipc.set_developer_mode(false) end
                 if ark.ipc.set_dev_mod_scope then ark.ipc.set_dev_mod_scope({}) end
                 local stopped = ark.ipc.stop_server()
-                common.state.status_text = stopped and "调试服务已停止" or "无法停止调试服务"
+                common.state.status_text = stopped
+                    and common.tr("调试服务已停止", "IPC debug server stopped")
+                    or common.tr("无法停止调试服务", "Failed to stop IPC debug server")
                 if not stopped then return nil, common.state.status_text end
                 return { ok = true, message = common.state.status_text }
             elseif method == "reload_all" then
                 if not (ark.manager and ark.manager.reload_all) then return nil, "reload unavailable" end
                 local res = ark.manager.reload_all()
                 if common.update_entry_badge then common.update_entry_badge() end
-                if not res then return nil, "未收到重载结果" end
+                if not res then return nil, common.tr("未收到重载结果", "No reload result returned") end
                 if res.error and res.error ~= "" then return nil, res.error end
-                if res.busy then return nil, "其他操作正在进行，请稍后重试" end
+                if res.busy then return nil, common.tr("其他操作正在进行，请稍后重试", "Another operation is in progress; retry shortly") end
                 if res.safe_mode then
                     common.state.status_text = res.safe_mode_exit_scheduled
-                        and "当前仍处于安全模式，请重启游戏以完成退出并加载 Mod"
-                        or "当前处于安全模式，用户 Mod 已暂停；请先退出安全模式并重启"
+                        and common.tr("当前仍处于安全模式，请重启游戏以完成退出并加载 Mod",
+                                      "Still in Safe Mode; restart the game to finish exiting and load mods")
+                        or common.tr("当前处于安全模式，用户 Mod 已暂停；请先退出安全模式并重启",
+                                     "Safe Mode active (user mods paused); exit Safe Mode and restart first")
                     return { ok = true, message = common.state.status_text }
                 end
                 if res.requires_restart then
-                    common.state.status_text = "需要重启后才能完成热重载"
+                    common.state.status_text = common.tr("需要重启后才能完成热重载", "Restart required to complete reload")
                     return { ok = true, message = common.state.status_text }
                 end
-                common.state.status_text = string.format("热重载完成：已加载 %d/%d（隔离 %d）",
+                common.state.status_text = common.trf(
+                    "热重载完成：已加载 %d/%d（隔离 %d）",
+                    "Reloaded: %d/%d loaded (%d quarantined)",
                     res.loaded or 0, res.discovered or 0, res.quarantined or 0)
                 return { ok = true, message = common.state.status_text }
             elseif method == "export_backup" then
                 if not (ark.manager and ark.manager.export_backup) then return nil, "backup unavailable" end
                 local res = ark.manager.export_backup()
                 if res and res.ok then
-                    return { ok = true, message = "备份已导出: " .. common.basename_of(res.archive_path or "") }
+                    return { ok = true, message = common.tr("备份已导出: ", "Backup exported: ") .. common.basename_of(res.archive_path or "") }
                 end
-                return nil, tostring(res and res.error or "备份失败")
+                return nil, tostring(res and res.error or common.tr("备份失败", "Backup failed"))
             elseif method == "export_logs" then
                 if not (ark.manager and ark.manager.export_logs) then return nil, "logs unavailable" end
                 local res = ark.manager.export_logs()
                 if res and res.ok then
-                    return { ok = true, message = "诊断日志已导出: " .. common.basename_of(res.archive_path or "") }
+                    return { ok = true, message = common.tr("诊断日志已导出: ", "Diagnostic logs exported: ") .. common.basename_of(res.archive_path or "") }
                 end
-                return nil, tostring(res and res.error or "导出失败")
+                return nil, tostring(res and res.error or common.tr("导出失败", "Export failed"))
             elseif method == "exit_safe_mode" then
                 if not (ark.manager and ark.manager.exit_safe_mode) then return nil, "exit_safe_mode unavailable" end
                 local res = ark.manager.exit_safe_mode()
                 if common.update_entry_badge then common.update_entry_badge() end
-                if not res then return nil, "未收到退出安全模式的结果" end
-                if res.busy then return nil, "其他操作正在进行，请稍后重试" end
+                if not res then return nil, common.tr("未收到退出安全模式的结果", "No response from exit_safe_mode") end
+                if res.busy then return nil, common.tr("其他操作正在进行，请稍后重试", "Another operation is in progress; retry shortly") end
                 common.state.status_text = res.requires_restart
-                    and "已计划下次启动退出安全模式，重启后生效"
-                    or "已重置安全模式状态并重新加载用户 Mod"
+                    and common.tr("已计划下次启动退出安全模式，重启后生效", "Safe Mode exit scheduled; restart to apply")
+                    or common.tr("已重置安全模式状态并重新加载用户 Mod", "Safe Mode cleared and user mods reloaded")
                 return { ok = true, message = common.state.status_text }
             elseif method == "switch_to_cocos" then
                 M.set_ui_mode("cocos")

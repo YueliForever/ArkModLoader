@@ -27,6 +27,8 @@ REQUIRED_MODULES = (
     "ark_stdlib/text_edits",
     "ark_stdlib/layout_presets",
     "ark_stdlib/practice_kit",
+    "ark_stdlib/net_session",
+    "ark_stdlib/downloads",
     "ark_stdlib/theme_kit",
     "ark_stdlib/ui_components",
 )

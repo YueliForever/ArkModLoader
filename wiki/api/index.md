@@ -1,15 +1,23 @@
 # 双端 SDK API 总览与约定
 
-ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（30 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.2 / C++20 头文件**与本 Wiki 文档。
+ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（34 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.2 / C++20 头文件**与本 Wiki 文档。
 
-::: warning Beta 测试版说明（`3.2.1-beta`）
-以下统计反映仓库 `3.2.1-beta` IDL 中的基线定义；部分接口（尤其是新增扩展域与 `experimental` 接口）的实际运行表现仍可能随反馈微调。
-- **Lua SDK（`loader_api 1.2.0`）**：49 个命名空间、850 个函数、17 个根常量（另附内置只读 `ark_stdlib` 9 模块）
-- **原生 C-ABI（`v2.2`，严格兼容 `v2.0`）**：31 张接口表、528 个 C 函数、21 个枚举
+::: warning Alpha 测试版说明（`4.0.0-alpha-1`）
+以下统计反映仓库 `4.0.0-alpha-1` IDL 中的基线定义；部分接口（尤其是新增扩展域与 `experimental` 接口）的实际运行表现仍可能随反馈微调。
+- **Lua SDK（`loader_api 1.2.0`）**：49 个命名空间、917 个函数、17 个根常量（另附内置只读 `ark_stdlib` 11 模块）
+- **原生 C-ABI（`v2.2`，严格兼容 `v2.0`）**：32 份头文件、35 张接口表、604 个 C 函数、50 个枚举
 - **领域事件目录**：23 个跨 C++ / C ModBus / Lua 事件
 :::
 
 ---
+
+### 4.0.0-alpha-1 可组合自定义场景与转场、并发流式下载与加密会话、多语言管理器及架构加固
+
+- **可组合自定义场景、原版闸门转场与返回路由重定向（`ark.scenes.*` / `ArkSceneAPI`）**：新增独立自定义 Cocos 场景创建与关闭（`open_custom_scene` / `close_custom_scene`）、原版闸门与曲绘转场（`shutter` / `song_banner` / `none`）、跨场景常驻覆盖根 `overlay_root()`、单飞转场锁与中点/结束事件，以及支持延后闭幕回调的返回路由重定向（`set_return_route` / `clear_return_route`）；同步补齐 Android 与 iOS（7.3.1 / 6.15.0）场景构造与转场符号。
+- **WebView 离屏预热与冻结帧交接（`ark.webview.*`）**：Android 与 iOS（`WKWebView`）统一支持 `hidden = true` 离屏预热、非破坏性显隐 `set_visible` 与异步截帧/释放 `capture` / `release_snapshot`，配合 `overlay_root()` 消除切场闪黑与底图穿帮；星曜曲库（`ark.chart_studio`）率先迁移至独立自定义场景 + 1:1 Cocos 对角水晶幕转场。
+- **并发流式下载、硬件加密凭据与会话标准库（`ark.net.*` + `ark_stdlib.{downloads,net_session}`）**：`ark.net.download` 支持多任务并发流式下载（至 1 GiB、按目标路径互斥锁、自动重试、进度/ETA/取消与 SHA-256 校验）；新增 `ark.net.credential.{set,get,delete,has,list}`（Android Keystore AES-256-GCM / iOS Keychain）及 `ark_stdlib.downloads`、`ark_stdlib.net_session` 两个内置只读模块（`ark_stdlib` 增至 **11 模块**）。
+- **内置 Mod 管理器（v1.3.0）与设置页英文支持**：`I18nThemeService` 扩充英文 UI 键识别，`ark.mod_manager`（CocosUI + WebView 面板）、`SettingsUiInjector` 与 `WebSettingsRenderer` 均支持简体中文 / 繁体中文 / 英文自动跟随游戏内语言实时切换。
+- **音频单一控制、C-ABI 扩展与内核治理**：`FmodAudioService` 全面停止全部活跃 BGM 槽位（消除主菜单双槽 BGM 叠加与退场静音）并支持 `play_sfx_file` 被原版驱逐后自动重载；新增 `ArkAudioAPI`、`ArkTimingAPI`、`ArkSceneAPI`、`ArkSongSelectAPI` 4 张运行时 C-ABI 表（C-ABI v2.2 共 **35 表 / 604 函数**），落地统一域归属、四层资源预算、单写者持久化与只读脱敏诊断视图（`ark.registry.diagnostics_snapshot`），宿主机注册单测增至 **371** 项。
 
 ### 3.2.0-beta 原生离线 WebView UI 子系统、曲库/音频/触控 SDK 扩展与星曜曲库 (`ark.chart_studio` v1.3.0)
 
@@ -160,7 +168,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（30 个契约域）统一�
 | :--- | :--- |
 | [C-ABI v2.2 与 C++20 指南](/api/c-abi-overview) | 三导出入口、`HostClient`、`import_api<T>`、RAII 订阅、`ArkValue` 封送与二进制事件解包 |
 | [宿主内核接口表 (12 表)](/api/c-abi-host) | `ArkHostAPI`、`ArkShadowVTableAPI`、`ArkDispatchAPI`、`ArkEventV2API`、`ArkHostVfsAPI`、`ArkHostLifecycleAPI`、`ArkHostHookAPI`、`ArkHostBindingAPI`、`ArkHostBindingMetaAPI`、`ArkHostLuaBridgeAPI`、`ArkHostJsonAPI`、`ArkCapabilitiesAPI` |
-| [运行时服务接口表 (12 表)](/api/c-abi-runtime) | `ArkGameplayAPI`、`ArkGeometryAPI`、`ArkChartPipelineAPI`、`ArkLiveCatalogAPI`、`ArkInputPipelineAPI`、`ArkUiTreeAPI`、`ArkGraphicsMediaAPI`、`ArkPlatformBridgeAPI`、`ArkWebViewAPI`、`ArkI18nThemeAPI`、`ArkRuntimeServicesAPI`、`ArkNetAPI` |
+| [运行时服务接口表 (16 表)](/api/c-abi-runtime) | `ArkAudioAPI`、`ArkTimingAPI`、`ArkGameplayAPI`、`ArkSceneAPI`、`ArkSongSelectAPI`、`ArkGeometryAPI`、`ArkChartPipelineAPI`、`ArkLiveCatalogAPI`、`ArkInputPipelineAPI`、`ArkUiTreeAPI`、`ArkGraphicsMediaAPI`、`ArkPlatformBridgeAPI`、`ArkWebViewAPI`、`ArkI18nThemeAPI`、`ArkRuntimeServicesAPI`、`ArkNetAPI` |
 | [第一方扩展接口表 (7 表)](/api/c-abi-extensions) | `ArkLiveArtAPI`、`ArkPartnerSkillAPI`、`ArkStoryVnAPI`、`ArkModesAPI`、`ArkReplayAPI`、`ArkDiagnosticsAPI`、`ArkUpdaterAPI` |
 | [领域事件目录 (23 事件)](/api/events-catalog) | 全部跨 C++ / C ModBus / Lua 事件的频率、线程要求与数据结构 |
 
@@ -185,7 +193,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（30 个契约域）统一�
 ### 4. 运行时能力探测示例
 
 ```lua
-local ver = ark.get_version()         -- "3.2.1-beta"
+local ver = ark.get_version()         -- "4.0.0-alpha-1"
 local bid = ark.get_build_id()
 local mode = ark.get_sandbox_mode()   -- "standard" 或 "offline"
 

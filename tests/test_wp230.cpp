@@ -761,6 +761,63 @@ struct Wp230aSegmentRig {
     ~Wp230aSegmentRig() { gctx.detach_game_scene(rig.scene_buf.data()); }
 };
 
+void test_practice_segment_transient_seek_and_detached_markers() {
+    Wp230aSegmentRig f;
+    struct SegmentPort final : ITimingScenePort {
+        GameplayContext* context = nullptr;
+        RestartScene entered_chart(void*) const override { return {}; }
+        void interrupt_launch() override {}
+        void timeline_changed() override {}
+        bool prepare_segment_scene(int32_t a, int32_t lead, bool freeze, bool suppress, bool pause,
+                                   bool keep, std::optional<int32_t> end) override {
+            PrepareSegmentOptions opts{};
+            opts.lead_real_ms = lead;
+            opts.freeze_enwiden = freeze;
+            opts.suppress_until_start = suppress;
+            opts.pause_after = pause;
+            opts.keep_combo = keep;
+            opts.strict_end_ms = end;
+            return context->prepare_segment(a, opts);
+        }
+    } port;
+    port.context = &f.gctx;
+    f.timing.bind_timing_scene(&port);
+    PlaybackPlanSpec spec{};
+    spec.action = PlaybackAction::PrepareSegment;
+    spec.range_op = PlaybackFieldOp::Set;
+    spec.range_a_ms = 5000;
+    spec.range_b_ms = 12000;
+    spec.preroll_real_ms = 3000;
+    f.audio_st.reject_next_seek = true;
+    const auto failed = f.timing.apply_playback_plan(spec);
+    ARK_CHECK(!failed.ok && failed.rolled_back && !failed.held_failure);
+    ARK_CHECK(failed.error_code == "prepare_segment_failed" && f.timing.note_hide_before_ms() == INT32_MIN);
+    f.audio_st.reject_next_seek = false; // The incoming audio channel is now ready.
+    ARK_CHECK(f.timing.apply_playback_plan(spec).ok);
+    ARK_CHECK(f.gctx.current_time_ms() == 2000);
+    f.timing.bind_timing_scene(nullptr);
+
+    // The native renderer can show the cap each frame even when an Arc straddles A.
+    constexpr auto visible = Wp230aSegmentRig::kVisibleOff;
+    put_val<int32_t>(f.arc_cross_b, G::kLogicNoteStartTimeMsOffset, 4500);
+    for (int32_t time : {2000, 4999, 5000, 12000, 2000}) {
+        f.timing.note_timeline_seeked(time);
+        f.arc_marker[visible] = f.render_arc[visible] = 1;
+        f.timing.apply_note_visibility_cutoff(f.render_arc.data(), f.arc_cross_b.data(), 2);
+        ARK_CHECK((f.arc_marker[visible] != 0) == (time >= 5000));
+        ARK_CHECK(f.render_arc[visible] == 1 && f.arc_cross_b[G::kLogicNoteJudgedFlagOffset] == 0);
+    }
+    f.timing.set_previewing_notes(true);
+    f.arc_marker[visible] = 1;
+    f.timing.apply_note_visibility_cutoff(f.render_arc.data(), f.arc_cross_b.data());
+    ARK_CHECK(f.arc_marker[visible] == 1);
+    f.timing.set_previewing_notes(false);
+    auto tap_render = f.render_arc;
+    put_val<void*>(tap_render, G::kRenderArcTapGroundShadowOffset, f.arc_marker.data());
+    f.timing.apply_note_visibility_cutoff(tap_render.data(), f.arctap_after_b.data(), 3);
+    ARK_CHECK(f.arc_marker[visible] == 0 && tap_render[visible] == 0);
+}
+
 void test_wp230a_strict_ab_cutoff_6k_and_low_fps_gate() {
     Wp230aSegmentRig f;
     const auto opts = Wp230aSegmentRig::default_ab_opts();
@@ -1652,6 +1709,7 @@ void test_wp230c_120hz_frame_budget_overrun_trace_and_perf_hud() {
 } // namespace
 
 ARK_REGISTER_TEST(wp230, test_wp230a_eligibility_and_preview_transactions);
+ARK_REGISTER_TEST(wp230, test_practice_segment_transient_seek_and_detached_markers);
 ARK_REGISTER_TEST(wp230, test_wp230a_strict_ab_cutoff_6k_and_low_fps_gate);
 ARK_REGISTER_TEST(wp230, test_wp230a_arc_reset_preview_replay_seek_and_hit_sfx);
 ARK_REGISTER_TEST(wp230, test_wp230a_rate_250x_dual_pitch_dsp_and_stage2_rollback);

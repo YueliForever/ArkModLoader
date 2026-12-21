@@ -1,6 +1,6 @@
 # ADR-009: Unified Domain Ownership, Revision Authority & Cross-Scene Coordination
 
-已采纳。适用于 3.2.1-beta 代码线，公开兼容范围见 [ADR-006](ADR-006-runtime-compatibility.md)。
+已采纳。适用于 3.2.1-beta 及 4.0.0-alpha-1+ 代码线，公开兼容范围见 [ADR-006](ADR-006-runtime-compatibility.md)。
 
 ## 背景与决策
 

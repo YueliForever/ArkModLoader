@@ -16,6 +16,7 @@ struct WebSettingsOpenOptions {
     std::string title;
     std::string initial_category;
     std::string theme; /* "default" | "studio_light" | "studio_dark" */
+    std::string locale; /* e.g. "zh-Hans" | "zh-Hant" | "en" | "*" */
     std::function<void()> on_close;
     std::function<void(const std::string& mime_type,
                        std::function<void(bool ok, const std::string& path)> done)>

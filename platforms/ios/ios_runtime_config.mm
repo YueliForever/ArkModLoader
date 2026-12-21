@@ -131,6 +131,8 @@ runtime::RuntimeHostConfig make_ios_runtime_config(const std::string& base_files
     cfg.ensure_dir = &ensure_ios_dir;
     cfg.install_crash_signal_handler = &install_ios_crash_guard;
     cfg.http_transport = make_ios_http_transport();
+    cfg.platform_adapters.set<runtime::NetCredentialStore>(
+        runtime::kNetCredentialStoreKey, make_ios_credential_store());
     cfg.platform_adapters.set<runtime::PlatformBridgeBinder>(
         runtime::kPlatformBridgeBinderKey,
         [](runtime::PlatformBridgeService& bridge,

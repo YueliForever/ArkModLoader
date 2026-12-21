@@ -38,14 +38,14 @@ end
 function M.start()
     M.destroy()
     if not (ark.ui.create_persistent_overlay and ark.ui.hit_test_node) then
-        return false, "当前宿主未启用 Node Inspector 能力"
+        return false, common.tr("当前宿主未启用 Node Inspector 能力", "Node Inspector is unavailable on this host")
     end
     local overlay, oerr = ark.ui.create_persistent_overlay("ark.node_inspector", {
         z_order = 980,
         scenes  = "all",
     })
     if not overlay or overlay == 0 then
-        return false, oerr or "无法创建 Inspector 持久层"
+        return false, oerr or common.tr("无法创建 Inspector 持久层", "Failed to create Inspector overlay")
     end
     if ark.ui.set_node_id then
         ark.ui.set_node_id(overlay, "ark:inspector/overlay")
@@ -74,7 +74,11 @@ function M.start()
         if ark.ui.set_node_id then ark.ui.set_node_id(hud_bg, "ark:inspector/hud") end
     end
 
-    local title_lbl = common.create_label(overlay, "Node Inspector · 点击任意界面元素查看语义 ID 与包围盒", 0.52, 12)
+    local title_lbl = common.create_label(
+        overlay,
+        common.tr("Node Inspector · 点击任意界面元素查看语义 ID 与包围盒",
+                  "Node Inspector · Tap any UI element to inspect ID & bounds"),
+        0.52, 12)
     if title_lbl ~= 0 then
         ark.ui.set_anchor(title_lbl, 0.0, 0.5)
         ark.ui.set_pos(title_lbl, hud_cx - hud_w * 0.5 + 16.0, hud_cy + 14.0)
@@ -82,7 +86,11 @@ function M.start()
         if ark.ui.set_node_id then ark.ui.set_node_id(title_lbl, "ark:inspector/title") end
     end
 
-    local info_lbl = common.create_label(overlay, "提示：点击屏幕不拦截界面切换，随时可点右侧「关闭」退出", 0.46, 12)
+    local info_lbl = common.create_label(
+        overlay,
+        common.tr("提示：点击屏幕不拦截界面切换，随时可点右侧「关闭」退出",
+                  "Tip: taps pass through to UI; press Close on the right to exit"),
+        0.46, 12)
     if info_lbl ~= 0 then
         ark.ui.set_anchor(info_lbl, 0.0, 0.5)
         ark.ui.set_pos(info_lbl, hud_cx - hud_w * 0.5 + 16.0, hud_cy - 14.0)
@@ -102,7 +110,7 @@ function M.start()
         ark.ui.set_pos(close_bg, close_x, hud_cy)
         ark.ui.size_sprite(close_bg, close_w, close_h)
         if ark.ui.set_node_id then ark.ui.set_node_id(close_bg, "ark:inspector/close") end
-        local close_lbl = common.create_label(overlay, "关闭", 0.52, 16)
+        local close_lbl = common.create_label(overlay, common.tr("关闭", "Close"), 0.52, 16)
         if close_lbl ~= 0 then
             ark.ui.set_anchor(close_lbl, 0.5, 0.5)
             ark.ui.set_pos(close_lbl, close_x, hud_cy)
@@ -146,7 +154,9 @@ function M.start()
                         end
                     else
                         if title_lbl ~= 0 and ark.ui.is_valid(title_lbl) then
-                            common.set_text(title_lbl, string.format("未命中可见节点  tap=(%.1f, %.1f)", tx, ty))
+                            common.set_text(title_lbl, common.trf(
+                                "未命中可见节点  tap=(%.1f, %.1f)",
+                                "No visible node hit  tap=(%.1f, %.1f)", tx, ty))
                         end
                     end
                 end

@@ -414,7 +414,14 @@ ArkNodeHandle CocosBridge::create_sprite(std::string_view mod_id,
     if (!sp) {
         sp = ops_->create_sprite(texture_path);
     }
-    if (!sp) return kInvalidNodeHandle;
+    if (!sp) {
+        if (logger_) {
+            logger_->log(ARK_LOG_WARN, "CocosBridge",
+                         "create_sprite failed: native Sprite::create returned null for '" +
+                             std::string(texture_path) + "' (mod=" + std::string(mod_id) + ")");
+        }
+        return kInvalidNodeHandle;
+    }
     if (!is_atlas_tex) {
         const Vec2f sz = ops_->get_content_size(sp);
         est_bytes = estimate_texture_bytes(sz.x, sz.y, tracked_path);
@@ -439,6 +446,11 @@ ArkNodeHandle CocosBridge::create_sprite(std::string_view mod_id,
         if (need_purge) purge_cb = texture_purge_cb_;
     }
     if (texture_rejected && h != kInvalidNodeHandle) {
+        if (logger_) {
+            logger_->log(ARK_LOG_WARN, "CocosBridge",
+                         "create_sprite rejected by texture budget (" + std::to_string(est_bytes) +
+                             " B) for '" + tracked_path + "' (mod=" + std::string(mod_id) + ")");
+        }
         (void)retire_node_tree(h, /*detach_native=*/true);
         if (need_purge && purge_cb) (void)purge_cb();
         return kInvalidNodeHandle;

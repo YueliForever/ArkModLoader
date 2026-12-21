@@ -2187,6 +2187,13 @@ void test_a11_async_restart_confirmation_races_and_legacy_equivalence() {
     timing.observe_restart_clock(scene_b.ptr(), false);
     ARK_CHECK(!timing.playback_plan_status(p1.plan_id)->terminal);
 
+    // Practice re-applies preferences during entry, before a fresh clock sample arrives.
+    PlaybackPlanSpec prefs{};
+    prefs.preserve_scroll_op = PlaybackFieldOp::Set;
+    prefs.preserve_scroll_value = true;
+    for (int i = 0; i < 70; ++i) ARK_CHECK(timing.apply_playback_plan(prefs).ok);
+    ARK_CHECK(timing.playback_plan_status(p1.plan_id).has_value());
+
     // Valid clock sample on new scene_b confirms restart -> single terminal Active state!
     timing.observe_restart_clock(scene_b.ptr(), true);
     const auto p1_done = timing.playback_plan_status(p1.plan_id);
@@ -2207,15 +2214,18 @@ void test_a11_async_restart_confirmation_races_and_legacy_equivalence() {
     timing.attach_scene(scene_c.ptr());
     timing.observe_restart_clock(scene_c.ptr(), true);
     ARK_CHECK(timing.playback_plan_status(p2.plan_id)->state == PlaybackPlanState::Cancelled);
+    ARK_CHECK(!timing.restart_pending());
 
     // 3. Timeout transitions cleanly to TimedOut and pauses ONLY the originating run
     const int pauses_before = scene_port.pause_calls;
     const auto p3 = timing.request_restart(9000, scene_port.cur.generation, 25);
     ARK_CHECK(p3.ok && !p3.terminal);
+    ARK_CHECK(timing.apply_playback_plan(prefs).ok);
     std::this_thread::sleep_for(std::chrono::milliseconds(45));
     const auto p3_to = timing.playback_plan_status(p3.plan_id);
     ARK_CHECK(p3_to && p3_to->terminal && !p3_to->ok && p3_to->state == PlaybackPlanState::TimedOut);
     ARK_CHECK(p3_to->status_code == ARK_TIMING_ERR_TIMED_OUT);
+    ARK_CHECK(!timing.restart_pending());
     ARK_CHECK(scene_port.pause_calls == pauses_before + 1);
 
     // 4. Structured seek & PrepareSegment action paths

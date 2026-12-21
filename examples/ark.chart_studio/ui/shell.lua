@@ -21,6 +21,8 @@ local shell = {
     passthrough_btns = {},
     rescan_conflicts_cb = nil,
     reopen_studio_cb = nil,
+    open_studio_curtain_cb = nil,
+    open_native_curtain_cb = nil,
 }
 
 function M.set_conflict_scanner(fn)
@@ -29,6 +31,11 @@ end
 
 function M.set_reopen_callback(fn)
     shell.reopen_studio_cb = fn
+end
+
+function M.set_curtain_callbacks(open_studio_fn, open_native_fn)
+    shell.open_studio_curtain_cb = open_studio_fn
+    shell.open_native_curtain_cb = open_native_fn
 end
 
 function M.clear_passthrough_pill()
@@ -116,6 +123,8 @@ function M.mount(scene_root, host_mode)
             if shell.rescan_conflicts_cb then shell.rescan_conflicts_cb() end
         end,
         mount_passthrough_pill = M.mount_passthrough_pill,
+        open_studio_with_curtain = shell.open_studio_curtain_cb,
+        open_native_with_curtain = shell.open_native_curtain_cb,
     })
     if not opened then
         shell.scene_root = 0
@@ -154,6 +163,10 @@ function M.on_frame(dt, skip_web_job)
         and utils.now_ms() >= tonumber(state.runtime.toast_until) then
         state.runtime.toast_text = ""
         state.runtime.toast_until = 0
+    end
+    if web_shell.is_busy_transition and web_shell.is_busy_transition() then
+        web_shell.on_frame(dt, skip_web_job)
+        return
     end
     if not state.runtime.studio_open then return end
     if web_shell.is_open() then

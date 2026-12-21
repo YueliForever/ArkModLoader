@@ -160,6 +160,7 @@ aot_inline "SettingsLayerV2::appendPage";
 aot_inline "PauseLayer::createOverlay";
 aot_inline "CSLoader::createNode";
 aot_inline "Cocos2dxAccelerometer::onSensorChanged";
+aot_inline "cocos2d::Director::replaceScene";
 code_patch_gate "ChartCompile.authored_arctap_gate";
 code_patch_gate "ChartCompile.camera_control_gate";
 code_patch_gate "ChartCompile.scenecontrol_gate";

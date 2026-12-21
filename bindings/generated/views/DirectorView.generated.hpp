@@ -4,3 +4,4 @@
     [[nodiscard]] uint8_t send_cleanup_to_scene() const noexcept { return read<uint8_t>(layout().send_cleanup_to_scene_offset); }
     [[nodiscard]] void** scenes_stack_begin() const noexcept { return read<void**>(layout().scenes_stack_begin_offset); }
     [[nodiscard]] void** scenes_stack_end() const noexcept { return read<void**>(layout().scenes_stack_end_offset); }
+    [[nodiscard]] void* notification_node() const noexcept { return read<void*>(layout().notification_node_offset); }

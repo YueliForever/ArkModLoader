@@ -12,6 +12,8 @@ local M = {
         "ui_components",
         "theme_kit",
         "practice_kit",
+        "net_session",
+        "downloads",
     },
 }
 

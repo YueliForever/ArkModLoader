@@ -407,7 +407,9 @@ void test_ark_stdlib_readonly_sandbox_and_capability_enforcement() {
     std::string err;
     ARK_CHECK(lua.execute_script("mod.unpriv_stdlib", 0, R"LUA(
         local idx = require("ark_stdlib")
-        assert(idx.version == "2.3.0" and #idx.modules == 8)
+        assert(idx.version == "2.3.0" and #idx.modules == 10)
+        assert(idx.load("net_session").new("https://charts.example.net"))
+        assert(idx.load("downloads").format_bar({fraction=0.5}, 4):find("50%%"))
         local pkit = idx.load("parser_kit")
         assert(pkit.IR_VERSION == 1)
         assert(not pcall(function() pkit.IR_VERSION = 99 end))

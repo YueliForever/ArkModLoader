@@ -483,21 +483,45 @@
   }
 
   /* ==========================================================================
-     Multi-Channel Game SFX (Loud, Smooth Crystalline Web Audio Synth + Native)
+     Multi-Channel Game SFX (Smooth Crystalline Web Audio Synth + Native FMOD)
      ========================================================================== */
+  function disposeAudioCtx() {
+    if (!audioCtx) return;
+    var ctx = audioCtx;
+    audioCtx = null;
+    audioMaster = null;
+    try {
+      if (ctx.state !== 'closed' && typeof ctx.close === 'function') {
+        var p = ctx.close();
+        if (p && typeof p.catch === 'function') p.catch(function () {});
+      }
+    } catch (e) {}
+  }
+
+  function calcWebAudioGain() {
+    var vol = Math.max(0, Math.min(100, Number(webSfxVolume) || 0));
+    if (vol <= 0) return 0;
+    return Math.max(0, Math.min(2.0, (vol / 100) * 1.45));
+  }
+
   function ensureAudioCtx() {
-    if (audioCtx) {
+    if (audioCtx && audioCtx.state !== 'closed') {
       if (audioCtx.state === 'suspended' && audioCtx.resume) {
-        try { audioCtx.resume(); } catch (e) {}
+        try {
+          var rp = audioCtx.resume();
+          if (rp && typeof rp.catch === 'function') rp.catch(function () {});
+        } catch (e) {}
       }
       return audioCtx;
     }
+    audioCtx = null;
+    audioMaster = null;
     var AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
     try {
       audioCtx = new AC();
       var masterGain = audioCtx.createGain();
-      masterGain.gain.value = Math.max(0, Math.min(2.6, (Number(webSfxVolume) || 0) / 100 * 2.30));
+      masterGain.gain.value = calcWebAudioGain();
       if (audioCtx.createDynamicsCompressor) {
         var comp = audioCtx.createDynamicsCompressor();
         comp.threshold.value = -3;
@@ -518,14 +542,14 @@
     return audioCtx;
   }
 
-  function playTone(ctx, freq, startOffset, dur, gainPeak, type, endFreq) {
-    var now = ctx.currentTime + (startOffset || 0);
+  function playTone(ctx, baseTime, freq, startOffset, dur, gainPeak, type, endFreq) {
+    var now = baseTime + (startOffset || 0);
     var osc = ctx.createOscillator();
     var g = ctx.createGain();
     osc.type = type || 'sine';
     osc.frequency.setValueAtTime(freq, now);
     if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, now + dur);
-    var peak = Math.min(0.95, (Number(gainPeak) || 0.2) * 1.28);
+    var peak = Math.min(0.95, (Number(gainPeak) || 0.2) * 1.18);
     g.gain.setValueAtTime(0.0001, now);
     g.gain.linearRampToValueAtTime(peak, now + 0.010);
     g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
@@ -535,54 +559,73 @@
     osc.stop(now + dur + 0.02);
   }
 
-  function playCrystalSynth(kind, opts) {
-    var ctx = ensureAudioCtx();
-    if (!ctx) return;
+  function renderCrystalVoices(ctx, kind, opts) {
+    if (!ctx || ctx.state === 'closed') return;
+    // Slight lookahead when AAudio stream has just started (currentTime == 0) prevents clipped attack.
+    var baseTime = ctx.currentTime + (ctx.currentTime < 0.02 ? 0.015 : 0.004);
     var k = kind || 'tap';
     if (k === 'pack_open') {
-      // Silky ascending crystalline arpeggio (D5 -> A5 -> D6 -> F#6)
-      playTone(ctx, 587.33, 0.00, 0.18, 0.24, 'triangle');
-      playTone(ctx, 880.00, 0.04, 0.21, 0.22, 'sine');
-      playTone(ctx, 1174.66, 0.085, 0.26, 0.20, 'sine');
-      playTone(ctx, 1479.98, 0.125, 0.30, 0.14, 'sine');
+      playTone(ctx, baseTime, 587.33, 0.00, 0.18, 0.24, 'triangle');
+      playTone(ctx, baseTime, 880.00, 0.04, 0.21, 0.22, 'sine');
+      playTone(ctx, baseTime, 1174.66, 0.085, 0.26, 0.20, 'sine');
+      playTone(ctx, baseTime, 1479.98, 0.125, 0.30, 0.14, 'sine');
     } else if (k === 'start') {
-      // Majestic crystal chord swell into GameScene
-      playTone(ctx, 523.25, 0.00, 0.34, 0.28, 'triangle');
-      playTone(ctx, 659.25, 0.035, 0.36, 0.24, 'sine');
-      playTone(ctx, 783.99, 0.07, 0.38, 0.24, 'sine');
-      playTone(ctx, 1046.50, 0.105, 0.44, 0.22, 'sine');
-      playTone(ctx, 1567.98, 0.14, 0.48, 0.15, 'sine');
+      playTone(ctx, baseTime, 523.25, 0.00, 0.34, 0.28, 'triangle');
+      playTone(ctx, baseTime, 659.25, 0.035, 0.36, 0.24, 'sine');
+      playTone(ctx, baseTime, 783.99, 0.07, 0.38, 0.24, 'sine');
+      playTone(ctx, baseTime, 1046.50, 0.105, 0.44, 0.22, 'sine');
+      playTone(ctx, baseTime, 1567.98, 0.14, 0.48, 0.15, 'sine');
     } else if (k === 'back') {
-      // Gentle warm descending prism chime (smooth, never harsh)
-      playTone(ctx, 880.00, 0.00, 0.13, 0.21, 'sine', 659.25);
-      playTone(ctx, 587.33, 0.05, 0.18, 0.18, 'triangle', 440.00);
+      playTone(ctx, baseTime, 880.00, 0.00, 0.13, 0.21, 'sine', 659.25);
+      playTone(ctx, baseTime, 587.33, 0.05, 0.18, 0.18, 'triangle', 440.00);
     } else if (k === 'song') {
-      // Soft glass marimba tick
-      playTone(ctx, 784.0, 0.00, 0.08, 0.20, 'triangle', 1046.5);
-      playTone(ctx, 1318.5, 0.025, 0.10, 0.13, 'sine');
+      playTone(ctx, baseTime, 784.0, 0.00, 0.08, 0.20, 'triangle', 1046.5);
+      playTone(ctx, baseTime, 1318.5, 0.025, 0.10, 0.13, 'sine');
     } else if (k === 'diff') {
       var rc = (opts && typeof opts.rc === 'number') ? opts.rc : 2;
       var scale = [659.25, 783.99, 987.77, 1174.66, 1318.51];
       var f = scale[Math.max(0, Math.min(4, rc))] || 987.77;
-      playTone(ctx, f, 0.00, 0.13, 0.22, 'triangle');
-      playTone(ctx, f * 1.5, 0.028, 0.17, 0.14, 'sine');
+      playTone(ctx, baseTime, f, 0.00, 0.13, 0.22, 'triangle');
+      playTone(ctx, baseTime, f * 1.5, 0.028, 0.17, 0.14, 'sine');
     } else if (k === 'fav') {
       var on = !(opts && opts.on === false);
-      playTone(ctx, on ? 1046.5 : 880.0, 0.00, 0.13, 0.22, 'sine');
-      playTone(ctx, on ? 1567.98 : 659.25, 0.06, 0.19, 0.20, 'sine');
+      playTone(ctx, baseTime, on ? 1046.5 : 880.0, 0.00, 0.13, 0.22, 'sine');
+      playTone(ctx, baseTime, on ? 1567.98 : 659.25, 0.06, 0.19, 0.20, 'sine');
     } else if (k === 'modal') {
-      playTone(ctx, 740.0, 0.00, 0.13, 0.18, 'sine', 987.77);
+      playTone(ctx, baseTime, 740.0, 0.00, 0.13, 0.18, 'sine', 987.77);
     } else if (k === 'error') {
-      playTone(ctx, 320.0, 0.00, 0.11, 0.22, 'triangle', 260.0);
-      playTone(ctx, 260.0, 0.085, 0.14, 0.20, 'triangle', 210.0);
+      playTone(ctx, baseTime, 320.0, 0.00, 0.11, 0.22, 'triangle', 260.0);
+      playTone(ctx, baseTime, 260.0, 0.085, 0.14, 0.20, 'triangle', 210.0);
     } else {
-      playTone(ctx, 987.77, 0.00, 0.075, 0.18, 'sine', 1174.66);
+      playTone(ctx, baseTime, 987.77, 0.00, 0.075, 0.18, 'sine', 1174.66);
+    }
+  }
+
+  function playCrystalSynth(kind, opts) {
+    var ctx = ensureAudioCtx();
+    if (!ctx) return false;
+    try {
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        var rp = ctx.resume();
+        if (rp && typeof rp.then === 'function') {
+          rp.then(function () {
+            if (audioCtx === ctx && ctx.state === 'running') {
+              renderCrystalVoices(ctx, kind, opts);
+            }
+          }, function () {});
+          return true;
+        }
+      }
+      renderCrystalVoices(ctx, kind, opts);
+      return true;
+    } catch (e) {
+      return false;
     }
   }
 
   function applySfxVolumeGain() {
-    if (audioMaster && audioCtx) {
-      var gainVal = Math.max(0, Math.min(2.6, (Number(webSfxVolume) || 0) / 100 * 2.30));
+    if (audioMaster && audioCtx && audioCtx.state !== 'closed') {
+      var gainVal = calcWebAudioGain();
       try {
         audioMaster.gain.setValueAtTime(gainVal, audioCtx.currentTime);
       } catch (e) {
@@ -595,24 +638,54 @@
     if (webSfxMode === 'off' || Number(webSfxVolume) <= 0) return;
     var k = kind || 'tap';
     var isPreview = !!(window.arkWeb && window.arkWeb.__previewMode);
+    var synthOk = false;
     if (webSfxMode === 'crystal' || webSfxMode === 'auto' || isPreview) {
       applySfxVolumeGain();
-      playCrystalSynth(k, opts);
+      synthOk = playCrystalSynth(k, opts);
     }
-    // In 'auto' mode only layer native start SFX on gameplay launch so Pack <-> Song feels musical & cohesive;
-    // 'native' mode delegates all clicks to native Arcaea SFX.
-    if ((webSfxMode === 'native' || (webSfxMode === 'auto' && k === 'start'))
+    // Emit native FMOD SFX in 'native' mode, on gameplay 'start', or whenever WebAudio is unavailable.
+    if ((webSfxMode === 'native' || (webSfxMode === 'auto' && k === 'start') || !synthOk)
         && !isPreview && window.arkWeb && window.arkWeb.emit) {
       window.arkWeb.emit('sfx', { kind: k, id: 13, volume: Math.max(0, Math.min(1.5, (Number(webSfxVolume) || 0) / 100)) });
     }
   }
 
+  window.addEventListener('pagehide', disposeAudioCtx);
+  window.addEventListener('beforeunload', disposeAudioCtx);
+
   /* ==========================================================================
      Scene Curtain & View Wipe Choreography (Symmetric Two-Sided Crystal Wings)
      ========================================================================== */
+  function shouldSkipWebCurtain() {
+    var init = window.arkWeb && window.arkWeb.initialData;
+    return !!(
+      (window.arkWeb && window.arkWeb.__previewMode) ||
+      (init && init._skip_entry_curtain) ||
+      hostMode === 'custom_scene'
+    );
+  }
+
+  function disableWebCurtainElement() {
+    var curtain = $('sceneCurtain');
+    if (curtain) {
+      curtain.style.display = 'none';
+      curtain.setAttribute('data-state', 'open');
+    }
+    document.body.classList.remove('curtain-bare');
+  }
+
   function finishEntryCurtainIfReady() {
     if (introDone || !entryCoverDone || !entryDataDone) return;
     introDone = true;
+    if (shouldSkipWebCurtain()) {
+      disableWebCurtainElement();
+      if (pendingInitialSnap) {
+        var skipSnap = pendingInitialSnap;
+        pendingInitialSnap = null;
+        applySnapshot(skipSnap, false);
+      }
+      return;
+    }
     var curtain = $('sceneCurtain');
     if (curtain) curtain.setAttribute('data-state', 'closed');
     // Render the initial snapshot while the crystal wings are 100% SEALED opaque so heavy DOM
@@ -648,6 +721,12 @@
     if (entryRevealFallbackTimer) {
       clearTimeout(entryRevealFallbackTimer);
       entryRevealFallbackTimer = null;
+    }
+    if (shouldSkipWebCurtain()) {
+      disableWebCurtainElement();
+      entryCoverDone = true;
+      finishEntryCurtainIfReady();
+      return;
     }
     var curtain = $('sceneCurtain');
     if (!curtain) {
@@ -687,8 +766,8 @@
 
   function beginEntryCurtain() {
     var curtain = $('sceneCurtain');
-    var isPreview = !!(window.arkWeb && window.arkWeb.__previewMode);
-    if (isPreview || !curtain) {
+    if (shouldSkipWebCurtain() || !curtain) {
+      disableWebCurtainElement();
       entryCoverDone = true;
       finishEntryCurtainIfReady();
       return;
@@ -710,6 +789,40 @@
   function playIntroCurtain() {
     entryDataDone = true;
     finishEntryCurtainIfReady();
+    if (window.arkWeb && window.arkWeb.emit && !window.__arkStudioPaintedSent) {
+      window.__arkStudioPaintedSent = true;
+      var emitPainted = function () {
+        if (window.__arkStudioPaintedEmitted) return;
+        window.__arkStudioPaintedEmitted = true;
+        requestAnimationFrame(function () {
+          requestAnimationFrame(function () {
+            try { window.arkWeb.emit('studio:painted', { view: currentView }); } catch (e) {}
+          });
+        });
+      };
+      // Wait briefly (max 140ms) for already-attached cover/jacket <img> elements to decode
+      // so offscreen hidden-WebView snapshots capture real artwork behind the opening shutter.
+      var imgs = Array.prototype.slice.call(document.querySelectorAll('img')).filter(function (img) {
+        return img.src && !img.complete && img.offsetParent !== null;
+      }).slice(0, 12);
+      if (imgs.length === 0) {
+        emitPainted();
+      } else {
+        var remaining = imgs.length;
+        var timer = setTimeout(emitPainted, 140);
+        var onOne = function () {
+          remaining--;
+          if (remaining <= 0) {
+            clearTimeout(timer);
+            emitPainted();
+          }
+        };
+        imgs.forEach(function (img) {
+          img.addEventListener('load', onOne, { once: true });
+          img.addEventListener('error', onOne, { once: true });
+        });
+      }
+    }
   }
 
   // Gameplay Launch Curtain Choreography:
@@ -721,9 +834,25 @@
     if (isTransitionExiting) return;
     isTransitionExiting = true;
     launchingGameplay = true;
+    var isPreview = !!(window.arkWeb && window.arkWeb.__previewMode);
+    if (!isPreview && shouldSkipWebCurtain()) {
+      disableWebCurtainElement();
+      disposeAudioCtx();
+      var abortSkip = function (err) {
+        isTransitionExiting = false;
+        launchingGameplay = false;
+        if (err) { sfx('error'); showToast(err.message || err); }
+      };
+      if (typeof onLaunch === 'function') {
+        try {
+          var ps = onLaunch();
+          if (ps && typeof ps.then === 'function') ps.then(null, abortSkip);
+        } catch (e) { abortSkip(e); }
+      }
+      return;
+    }
     sfx(sfxKind || 'start');
     var curtain = $('sceneCurtain');
-    var isPreview = !!(window.arkWeb && window.arkWeb.__previewMode);
     if (curtain) curtain.setAttribute('data-state', 'closing');
     setTimeout(function () {
       var abortOpen = function (err) {
@@ -779,6 +908,17 @@
     isTransitionExiting = true;
     var curtain = $('sceneCurtain');
     var isPreview = !!(window.arkWeb && window.arkWeb.__previewMode);
+
+    // Genuine custom scene mode: release WebView AudioContext immediately (avoid AAudio track
+    // leak & 30ms teardown cutoff) and let native FMOD play the back + shutter SFX cleanly!
+    if (!isPreview && (hostMode === 'custom_scene' || shouldSkipWebCurtain())) {
+      disposeAudioCtx();
+      disableWebCurtainElement();
+      invoke('finish_exit', { mode: exitMode || 'return_main_menu', sfx_kind: sfxKind || 'back' }).then(null, function () {
+        isTransitionExiting = false;
+      });
+      return;
+    }
 
     // Jumping from MainMenu overlay into vanilla SongSelect: do NOT play a double mod curtain!
     // Trigger vanilla SongSelect directly while Studio stays opaque; MainMenuScene::onExit unmounts
@@ -856,8 +996,14 @@
     requestAnimationFrame(step);
   }
 
-  /* Global Diamond Press Ripple for Tactile Game Feel */
+  /* Global Diamond Press Ripple + Gesture AudioContext Pre-Warm for Tactile Game Feel */
   document.addEventListener('pointerdown', function (e) {
+    var exitBtn = e.target && e.target.closest ? e.target.closest('#btnBackMainMenu, #btnNative, #btnPlay') : null;
+    if (!exitBtn && (webSfxMode === 'auto' || webSfxMode === 'crystal')) {
+      if (Number(webSfxVolume) > 0 && !isTransitionExiting) {
+        ensureAudioCtx();
+      }
+    }
     var target = e.target && e.target.closest ? e.target.closest(
       '.btn-play-wing, .pack-plate, .quick-plate, .track-plate, .diff-plate, .hud-btn, .hud-pill, .hud-back-wing, .hud-icon-btn, .corner-pill, .wave-btn, .launch-sub-btn'
     ) : null;
@@ -2805,7 +2951,7 @@
         };
       }),
       pb: getSongDiffPb(s, chosen.rc) || s.pb || null, telemetry: tele, has_replay: !!extra.has_replay,
-      tags: s.tags || [], jacket_urls: s.jacket_urls || ['art/cover_default.jpg'],
+      tags: asArray(s.tags), jacket_urls: asArray(s.jacket_urls).length ? asArray(s.jacket_urls) : ['art/cover_default.jpg'],
       editable_song_obj: extra.editable_song_obj || null, has_asset_store: !!s.is_custom
     };
   }
@@ -3060,9 +3206,10 @@
     fav.className = 'fav-star' + (d.favorite ? ' on' : '');
     fav.textContent = d.favorite ? '★' : '☆';
     fav.onclick = function () {
-      sfx('fav', { on: !d.favorite });
+      var cur = activeDetail || d;
+      sfx('fav', { on: !cur.favorite });
       fav.classList.add('pop');
-      toggleFavorite(d.id);
+      toggleFavorite(cur.id);
     };
     htw.appendChild(ht);
     htw.appendChild(fav);
@@ -3129,9 +3276,10 @@
           '<span class="dr">' + (info ? info.label : '—') + '</span>' +
           (diffLocked ? ('<span class="diff-lock-pip">' + LOCK_SVG + '</span>') : '');
         btn.onclick = function () {
+          var cur = activeDetail || d;
           if (info) {
             sfx('diff', { rc: rcVal });
-            selectSong(d.id, rcVal, true);
+            selectSong(cur.id, rcVal, true);
           } else {
             var liveMatch = findFirstSongForDiff(rcVal);
             if (!liveMatch) return;
@@ -3267,8 +3415,9 @@
       playBtn.onclick = function () {
         if (launchingGameplay) return;
         launchingGameplay = true;
+        var cur = activeDetail || d;
         // Let vanilla Arcaea handle gameplay loading, shutter & SFX natively (no duplicate mod curtain/SFX)
-        invoke('launch_play', { song_id: d.id, diff: d.active_diff }).then(function () {
+        invoke('launch_play', { song_id: cur.id, diff: cur.active_diff }).then(function () {
           setTimeout(function () { launchingGameplay = false; }, 1200);
         }, function (err) {
           launchingGameplay = false;
@@ -3287,7 +3436,8 @@
       repBtn.onclick = function () {
         if (launchingGameplay) return;
         launchingGameplay = true;
-        invoke('launch_replay', { song_id: d.id, diff: d.active_diff }).then(function () {
+        var cur = activeDetail || d;
+        invoke('launch_replay', { song_id: cur.id, diff: cur.active_diff }).then(function () {
           setTimeout(function () { launchingGameplay = false; }, 1200);
         }, function (err) {
           launchingGameplay = false;
@@ -3310,7 +3460,7 @@
       eBtn.type = 'button';
       eBtn.className = 'launch-sub-btn';
       eBtn.textContent = t('edit');
-      eBtn.onclick = function () { sfx('modal'); openSongEditorSheet(d); };
+      eBtn.onclick = function () { sfx('modal'); openSongEditorSheet(activeDetail || d); };
       lp.appendChild(eBtn);
 
       var moreBtn = document.createElement('button');
@@ -3319,8 +3469,9 @@
       moreBtn.textContent = '⋯';
       moreBtn.title = t('moreActions');
       moreBtn.onclick = function () {
+        var cur = activeDetail || d;
         sfx('modal');
-        openSheet('song_more', d.title, d.id);
+        openSheet('song_more', cur.title, cur.id);
         var sBody = $('sheetBody');
         var actList = document.createElement('div');
         actList.className = 'pack-ctx-actions';
@@ -3328,7 +3479,7 @@
         mv.type = 'button'; mv.className = 'pack-ctx-btn';
         mv.innerHTML = '<span></span><span>›</span>';
         mv.querySelector('span:first-child').textContent = t('move');
-        mv.onclick = function () { sfx(); openMovePackSheet(d); };
+        mv.onclick = function () { sfx(); openMovePackSheet(activeDetail || cur); };
         actList.appendChild(mv);
 
         var dl = document.createElement('button');
@@ -3336,8 +3487,8 @@
         dl.textContent = t('del');
         dl.onclick = function () {
           sfx();
-          if (!dl.dataset.armed) { dl.dataset.armed = '1'; dl.className = 'pack-ctx-btn danger-armed'; dl.textContent = t('confirmDel') + ' · ' + d.title; return; }
-          invoke('delete_song', { song_id: d.id }).then(function (res) {
+          if (!dl.dataset.armed) { dl.dataset.armed = '1'; dl.className = 'pack-ctx-btn danger-armed'; dl.textContent = t('confirmDel') + ' · ' + cur.title; return; }
+          invoke('delete_song', { song_id: cur.id }).then(function (res) {
             showToast((res && res.message) || t('del')); closeSheet();
             if (res && res.snapshot) applySnapshot(res.snapshot, true);
           }).catch(function (err) { showToast(err.message || err); });
@@ -3885,7 +4036,7 @@
             if (asArray(s.warnings).length) {
               var wDiv = document.createElement('div');
               wDiv.style.cssText = 'font-size:11px;color:var(--warn);';
-              wDiv.textContent = s.warnings.join('；');
+              wDiv.textContent = asArray(s.warnings).join('；');
               info.appendChild(wDiv);
             }
             left.appendChild(info);
@@ -4130,7 +4281,7 @@
         top.innerHTML = '<div class="item-row-info"><div class="item-row-title"></div><div class="item-row-sub"></div></div>';
         top.querySelector('.item-row-title').textContent = (draft.title || draft.id) +
           (draft.incomplete_reason === 'unmatched_shared' ? (isEn ? ' [No Folder]' : ' [聚合无目录]') : '');
-        top.querySelector('.item-row-sub').textContent = (draft.missing_required || []).join(' · ') || draft.id;
+        top.querySelector('.item-row-sub').textContent = asArray(draft.missing_required).join(' · ') || draft.id;
 
         var rmBtn = document.createElement('button');
         rmBtn.type = 'button';
@@ -4240,13 +4391,35 @@
   }
 
   function openSongEditorSheet(detail) {
+    if (activeDetail && detail && activeDetail.id === detail.id && activeDetail.editable_song_obj && !detail.editable_song_obj) {
+      detail = activeDetail;
+    }
+    var fallbackDiffs = asArray(detail.difficulties).map(function (x) {
+      return {
+        ratingClass: Number(x.rating_class),
+        rating: Number(x.rating) || 0,
+        ratingPlus: x.rating_plus === true,
+        chartDesigner: x.chart_designer || '',
+        jacketDesigner: x.jacket_designer || ''
+      };
+    });
     var obj = JSON.parse(JSON.stringify(detail.editable_song_obj || {
       id: detail.id, set: detail.pack_id, title_localized: { en: detail.title },
       artist: detail.artist, bpm: detail.bpm, bpm_base: detail.bpm_base,
       side: detail.side, bg: detail.bg, audioPreview: detail.audio_preview,
-      audioPreviewEnd: detail.audio_preview_end, difficulties: []
+      audioPreviewEnd: detail.audio_preview_end, difficulties: fallbackDiffs
     }));
-    var editDiff = detail.active_diff || 2;
+    if ((!obj.bg || obj.bg === '') && detail.bg) obj.bg = detail.bg;
+    if ((obj.audioPreview === undefined || obj.audioPreview === null) && detail.audio_preview !== undefined) {
+      obj.audioPreview = detail.audio_preview;
+    }
+    if ((obj.audioPreviewEnd === undefined || obj.audioPreviewEnd === null) && detail.audio_preview_end !== undefined) {
+      obj.audioPreviewEnd = detail.audio_preview_end;
+    }
+    if (!Array.isArray(obj.difficulties) || obj.difficulties.length === 0) {
+      obj.difficulties = fallbackDiffs;
+    }
+    var editDiff = (detail.active_diff !== undefined && detail.active_diff !== null) ? detail.active_diff : 2;
 
     function getOrCreateDiff(rc) {
       obj.difficulties = obj.difficulties || [];
@@ -4287,7 +4460,7 @@
     $('edBg').value = obj.bg || 'base_light';
     $('edPrevStart').value = String(Number(obj.audioPreview) || 0);
     $('edPrevEnd').value = String(Number(obj.audioPreviewEnd) || 0);
-    $('edTags').value = (detail.tags || []).join(', ');
+    $('edTags').value = asArray(detail.tags).join(', ');
 
     var diffBlock = document.createElement('div');
     diffBlock.className = 'card-block';
@@ -5345,14 +5518,16 @@
       setView('packs', 'back');
       return;
     }
-    playSymmetricExit('back', hostMode === 'main_menu_overlay' ? 'return_main_menu' : 'switch_to_native');
+    playSymmetricExit('back', (hostMode === 'main_menu_overlay' || hostMode === 'custom_scene') ? 'return_main_menu' : 'switch_to_native');
   }
 
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') handleBackNavigation();
   });
 
-  applyTheme('light');
+  var initialBootTheme = (window.arkWeb && window.arkWeb.initialData && window.arkWeb.initialData._boot_theme) || 'light';
+  applyTheme(initialBootTheme);
+  if (shouldSkipWebCurtain()) disableWebCurtainElement();
   applyI18nStatic();
   var booted = false;
   function boot() {
@@ -5392,6 +5567,14 @@
       if (window.arkWeb.initialData._boot_lang === 'en' || window.arkWeb.initialData._boot_lang === 'zh') {
         currentLang = window.arkWeb.initialData._boot_lang;
         applyI18nStatic();
+      }
+      var bootSfx = window.arkWeb.initialData._boot_sfx;
+      if (bootSfx === 'auto' || bootSfx === 'crystal' || bootSfx === 'native' || bootSfx === 'off') {
+        webSfxMode = bootSfx;
+      }
+      if (typeof window.arkWeb.initialData._boot_sfx_volume === 'number' && !isNaN(window.arkWeb.initialData._boot_sfx_volume)) {
+        webSfxVolume = Math.max(0, Math.min(100, Math.round(window.arkWeb.initialData._boot_sfx_volume)));
+        applySfxVolumeGain();
       }
     }
     window.arkWeb.ready();

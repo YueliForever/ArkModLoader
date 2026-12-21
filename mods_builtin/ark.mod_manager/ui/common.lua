@@ -7,6 +7,10 @@ local l10n = require("ui.l10n")
 local M = {}
 
 M.t = l10n.t
+M.tr = l10n.pick
+M.trf = l10n.fmt
+M.lang = l10n.lang
+M.is_english = l10n.is_english
 M.is_traditional_chinese = l10n.is_traditional_chinese
 
 function M.create_label(parent, text, scale, z)
@@ -17,7 +21,7 @@ function M.set_text(lbl, text)
     return ark.ui.set_text(lbl, l10n.t(text))
 end
 
-M.FALLBACK_VERSION     = "2.8.1-beta"
+M.FALLBACK_VERSION     = "4.0.0-alpha-1"
 M.MOD_MODAL_ID         = "ark.mod_manager.modal"
 M.BTN_NORMAL_TEX       = "img/1080/ark_mod_manager/mod_manager_button.png"
 M.BTN_PRESSED_TEX      = "img/1080/ark_mod_manager/mod_manager_button_pressed.png"
@@ -76,6 +80,25 @@ M.PERM_DESCRIPTIONS = {
     local_ipc        = "local_ipc（本地回环 TCP/WebSocket IPC 服务）",
 }
 
+M.PERM_DESCRIPTIONS_EN = {
+    native_hook      = "native_hook (Native hooks / low-level engine interception, forces offline sandbox)",
+    net_route        = "net_route (Network routing / custom endpoints, official server zero-pollution isolation)",
+    community_server = "community_server (Community server configuration & switching)",
+    file_import      = "file_import (System file picker import & ZIP extraction)",
+    timeline_control = "timeline_control (Chart timeline seek/rewind, forces offline sandbox)",
+    local_ipc        = "local_ipc (Local loopback TCP/WebSocket IPC server)",
+}
+
+function M.perm_description(key)
+    local k = tostring(key or "")
+    local zh = M.PERM_DESCRIPTIONS[k]
+    local en = M.PERM_DESCRIPTIONS_EN[k]
+    if zh or en then
+        return M.tr(zh or k, en or k)
+    end
+    return k
+end
+
 M.TYPE_LABELS = {
     HACK = "作弊",
     FUN  = "功能",
@@ -85,56 +108,118 @@ M.TYPE_LABELS = {
     EDIT = "修改",
 }
 
+M.TYPE_LABELS_EN = {
+    HACK = "Cheat",
+    FUN  = "Feature",
+    FIX  = "Fix",
+    HELP = "Assist",
+    VIS  = "Visual",
+    EDIT = "Editor",
+}
+
+function M.type_label(code)
+    local k = tostring(code or "")
+    local zh = M.TYPE_LABELS[k]
+    local en = M.TYPE_LABELS_EN[k]
+    if zh or en then
+        return M.tr(zh or k, en or k)
+    end
+    return k
+end
+
 M.FIRST_PARTY_EXT_META = {
     ["ark.updater"] = {
         name = "社区自更新扩展",
+        name_en = "Community Auto-Updater",
         display_type = "FUN",
         order = 10,
         description = "检查社区发布源 Ed25519 签名版本清单，支持 .amod 热更新与本机重打包更新。",
+        description_en = "Checks Ed25519-signed community release manifests for .amod hot updates and local repacking.",
     },
     ["ark.diagnostics"] = {
         name = "诊断日志与崩溃汇报",
+        name_en = "Diagnostics & Crash Reporting",
         display_type = "FIX",
         order = 20,
         description = "保留双会话启动与崩溃日志，支持一键导出分享与 HTTPS 分片崩溃上报。",
+        description_en = "Retains dual-session boot and crash logs with one-tap export and HTTPS crash reporting.",
     },
     ["ark.modes"] = {
         name = "扩展玩法与内置修改器",
+        name_en = "Gameplay Modifiers & Modes",
         display_type = "FUN",
         order = 30,
         description = "管理 Sudden+、Hidden+、Mirror、Random、Autoplay、Strict Timing 等内置玩法修改器。",
+        description_en = "Configures built-in gameplay modifiers such as Sudden+, Hidden+, Mirror, Random, Autoplay, and Strict Timing.",
     },
     ["ark.replay"] = {
         name = "回放录制与幽灵进度",
+        name_en = "Replay Recording & Ghost",
         display_type = "HELP",
         order = 40,
         description = "管理自动录制回放、回放路径设置、自动加载 PB 幽灵进度与局内幽灵 HUD 显示。",
+        description_en = "Manages automatic replay recording, storage paths, PB ghost loading, and in-game ghost HUD.",
     },
     ["ark.live_art"] = {
         name = "动态立绘与视差渲染",
+        name_en = "Live Partner Art & Parallax",
         display_type = "VIS",
         order = 50,
         description = "管理动态搭档立绘的陀螺仪/重力视差反馈与运行状态查看。",
+        description_en = "Configures gyroscope/gravity parallax feedback and runtime status for live partner artwork.",
     },
     ["ark.world"] = {
         name = "离线世界模式扩展",
+        name_en = "Offline World Mode",
         display_type = "FUN",
         order = 60,
         description = "离线自定义世界地图与进度扩展配置。",
+        description_en = "Offline custom World Mode maps and progression settings.",
     },
     ["ark.partners"] = {
         name = "自定义搭档技能扩展",
+        name_en = "Custom Partner Skills",
         display_type = "FUN",
         order = 70,
         description = "自定义搭档与多态技能扩展配置。",
+        description_en = "Custom partners and polymorphic skill extension settings.",
     },
     ["ark.story"] = {
         name = "故事模式与原生 VN 扩展",
+        name_en = "Story Mode & Native VN",
         display_type = "VIS",
         order = 80,
         description = "自定义剧情章节与原生 VN 脚本扩展配置。",
+        description_en = "Custom story chapters and native visual novel script settings.",
     },
 }
+
+function M.display_mod_name(m)
+    if not m then return "" end
+    if m.id == "ark.mod_manager" then
+        return M.tr("ArkModLoader 内置管理器", "ArkModLoader Built-in Manager")
+    end
+    local meta = M.FIRST_PARTY_EXT_META[m.id]
+    if meta and m.is_first_party_extension then
+        return M.tr(meta.name, meta.name_en)
+    end
+    return tostring(m.name or m.id or "")
+end
+
+function M.display_mod_description(m)
+    if not m then return "" end
+    if m.id == "ark.mod_manager" then
+        return M.tr(
+            "ArkModLoader 受保护内置系统 Mod：负责主界面与设置页管理器入口、全量配置面板、热重载与恢复工具，支持简中/繁中/英文自动跟随游戏语言。",
+            "Protected built-in system mod providing Main Menu and Settings entries, full mod management, hot reload, and recovery tools. Automatically follows the in-game language."
+        )
+    end
+    local meta = M.FIRST_PARTY_EXT_META[m.id]
+    if meta and m.is_first_party_extension then
+        return M.tr(meta.description, meta.description_en)
+    end
+    return tostring(m.description or "")
+end
 
 M.state = {
     scene_root            = 0,
@@ -213,7 +298,7 @@ function M.format_pending_permissions(perms)
     if type(perms) ~= "table" or #perms == 0 then return "" end
     local lines = {}
     for _, p in ipairs(perms) do
-        table.insert(lines, "• " .. (M.PERM_DESCRIPTIONS[p] or tostring(p)))
+        table.insert(lines, "• " .. M.perm_description(p))
     end
     return table.concat(lines, "\n")
 end
@@ -622,61 +707,66 @@ end
 function M.update_entry_badge()
     local state = M.state
     local safe_mode = ark.manager.in_safe_mode()
-    local label_txt = l10n.t(safe_mode and "安全模式" or "Mod 管理")
+    local main_txt = M.tr(safe_mode and "安全模式" or "Mod 管理", safe_mode and "Safe Mode" or "Mods")
+    local settings_txt = M.tr(safe_mode and "安全模式" or "Mod 管理", safe_mode and "Safe Mode" or "Mod Manager")
     if state.entry_shadow ~= 0 and ark.ui.is_valid(state.entry_shadow) then
-        ark.ui.set_text(state.entry_shadow, label_txt)
+        ark.ui.set_text(state.entry_shadow, main_txt)
     end
     if state.entry_label ~= 0 and ark.ui.is_valid(state.entry_label) then
-        ark.ui.set_text(state.entry_label, label_txt)
+        ark.ui.set_text(state.entry_label, main_txt)
         M.set_rgb(state.entry_label, safe_mode and M.COL_SAFE_TINT or M.COL_WHITE)
     end
     if state.settings_entry_lbl ~= 0 and ark.ui.is_valid(state.settings_entry_lbl) then
-        ark.ui.set_text(state.settings_entry_lbl, label_txt)
+        ark.ui.set_text(state.settings_entry_lbl, settings_txt)
         M.set_rgb(state.settings_entry_lbl, safe_mode and M.COL_SAFE_TINT or M.COL_WHITE)
     end
 end
 
 function M.classify_mod(m)
     local disp_code = (type(m.display_type) == "string" and m.display_type ~= "") and m.display_type or "VIS"
-    local disp_zh   = M.TYPE_LABELS[disp_code] or disp_code
-    local tags = { disp_zh }
-    if m.sandbox_enforced then table.insert(tags, "沙盒") end
-    if m.risk_warning then table.insert(tags, "风险") end
+    local disp_lbl  = M.type_label(disp_code)
+    local tags = { disp_lbl }
+    if m.sandbox_enforced then table.insert(tags, M.tr("沙盒", "Sandbox")) end
+    if m.risk_warning then table.insert(tags, M.tr("风险", "Risk")) end
     local compact_tags = table.concat(tags, "·")
 
-    local state_tag = "已禁用"
+    local state_tag = M.tr("已禁用", "Disabled")
     local badge_col = m.risk_warning and M.COL_BADGE_WARN or M.COL_BADGE_DISABLED
     local sub_text  = ""
     if m.is_first_party_extension then
-        state_tag = "第一方扩展"
+        state_tag = M.tr("第一方扩展", "Official Ext")
         badge_col = M.COL_BADGE_CORE
-        sub_text  = (M.has_mod_config(m) and "[第一方扩展 · 内置配置]  " or "[第一方扩展]  ") .. m.id
+        sub_text  = (M.has_mod_config(m)
+            and M.tr("[第一方扩展 · 内置配置]  ", "[Official Ext · Configurable]  ")
+            or M.tr("[第一方扩展]  ", "[Official Ext]  ")) .. m.id
     elseif m.protected then
-        state_tag = "核心内置"
+        state_tag = M.tr("核心内置", "Built-in Core")
         badge_col = M.COL_BADGE_CORE
-        sub_text  = "[核心内置 · 不可禁用/删除]  " .. m.id
+        sub_text  = M.tr("[核心内置 · 不可禁用/删除]  ", "[Built-in Core · Protected]  ") .. m.id
     elseif m.incompatible_api then
-        state_tag = "API 不兼容"
+        state_tag = M.tr("API 不兼容", "API Incompatible")
         badge_col = M.COL_BADGE_ERROR
-        sub_text  = "[API 不兼容]  点击卡片查看完整报错"
+        sub_text  = M.tr("[API 不兼容]  点击卡片查看完整报错", "[API Incompatible]  Tap card for error details")
     elseif m.awaiting_consent then
-        state_tag = "待授权"
+        state_tag = M.tr("待授权", "Needs Consent")
         badge_col = M.COL_BADGE_WARN
-        sub_text  = "[待授权]  " .. compact_tags .. "  ·  点击查看高危权限"
+        sub_text  = M.tr("[待授权]  ", "[Needs Consent]  ") .. compact_tags
+            .. M.tr("  ·  点击查看高危权限", "  ·  Tap to review permissions")
     elseif m.quarantined then
-        state_tag = "已隔离"
+        state_tag = M.tr("已隔离", "Quarantined")
         badge_col = M.COL_BADGE_ERROR
-        sub_text  = "[已隔离]  " .. compact_tags .. "  ·  点击查看异常详情"
+        sub_text  = M.tr("[已隔离]  ", "[Quarantined]  ") .. compact_tags
+            .. M.tr("  ·  点击查看异常详情", "  ·  Tap for crash details")
     elseif m.requires_restart then
-        state_tag = "需重启生效"
+        state_tag = M.tr("需重启生效", "Restart Required")
         badge_col = M.COL_BADGE_WARN
-        sub_text  = "[需重启生效]  " .. compact_tags .. "  ·  " .. m.id
+        sub_text  = M.tr("[需重启生效]  ", "[Restart Required]  ") .. compact_tags .. "  ·  " .. m.id
     elseif m.last_error and m.last_error ~= "" then
-        state_tag = m.loaded and "旧版运行中" or "已阻塞"
+        state_tag = m.loaded and M.tr("旧版运行中", "Running Previous") or M.tr("已阻塞", "Blocked")
         badge_col = M.COL_BADGE_WARN
-        sub_text = "[" .. state_tag .. "]  " .. compact_tags .. "  ·  点击查看原因"
+        sub_text = "[" .. state_tag .. "]  " .. compact_tags .. M.tr("  ·  点击查看原因", "  ·  Tap for details")
     elseif m.loaded then
-        state_tag = "运行中"
+        state_tag = M.tr("运行中", "Running")
         if disp_code == "EDIT" or disp_code == "HACK" then
             badge_col = M.COL_BADGE_ERROR
         elseif m.risk_warning then
@@ -684,12 +774,12 @@ function M.classify_mod(m)
         else
             badge_col = M.COL_BADGE_ENABLED
         end
-        sub_text = "[运行中]  " .. compact_tags .. "  ·  " .. m.id
+        sub_text = "[" .. state_tag .. "]  " .. compact_tags .. "  ·  " .. m.id
     else
-        state_tag = m.enabled and "已启用未运行" or "已禁用"
+        state_tag = m.enabled and M.tr("已启用未运行", "Enabled (Idle)") or M.tr("已禁用", "Disabled")
         sub_text = "[" .. state_tag .. "]  " .. compact_tags .. "  ·  " .. m.id
     end
-    return disp_code, disp_zh, compact_tags, state_tag, badge_col, sub_text
+    return disp_code, disp_lbl, compact_tags, state_tag, badge_col, sub_text
 end
 
 -- Supports pre-configuration of disabled mods that declare mod.json `settings`.
@@ -721,13 +811,15 @@ function M.discover_first_party_extensions(ver, exclude_ids)
             and mc.active == true then
             local meta = M.FIRST_PARTY_EXT_META[ext_id]
             local caps = type(mc.active_capabilities) == "table" and mc.active_capabilities or {}
+            local ext_name = (meta and M.tr(meta.name, meta.name_en)) or ext_id
+            local ext_desc = (meta and M.tr(meta.description, meta.description_en))
+                or M.trf("第一方独立扩展（%s）。", "Official standalone extension (%s).", ext_id)
             table.insert(ext_entries, {
                 id = ext_id,
-                name = (meta and meta.name) or ext_id,
+                name = ext_name,
                 version = ver or (ark.get_version() or M.FALLBACK_VERSION),
                 display_type = (meta and meta.display_type) or "FUN",
-                description = (meta and meta.description)
-                    or ("第一方独立扩展（" .. ext_id .. "）。"),
+                description = ext_desc,
                 protected = true,
                 is_first_party_extension = true,
                 loaded = true,
@@ -771,19 +863,25 @@ function M.sync_extension_visibility_settings(ver, exclude_ids)
         ark.settings.clear_items("extensions")
     end
     if #ext_entries > 0 then
-        ark.settings.add_category("extensions", l10n.t("第一方扩展显示"), 10)
+        ark.settings.add_category("extensions", M.tr("第一方扩展显示", "Official Extensions"), 10)
         for _, ext in ipairs(ext_entries) do
             local has_cfg = M.has_mod_config(ext)
             local default_opt = has_cfg and 1 or 0
             local desc = has_cfg
-                and ("控制在 Mod 管理列表中是否显示「" .. ext.name .. "」（" .. ext.id .. "）。")
-                or ("控制在 Mod 管理列表中是否显示「" .. ext.name .. "」（" .. ext.id .. "，无内置配置项，默认隐藏）。")
+                and M.trf(
+                    "控制在 Mod 管理列表中是否显示「%s」（%s）。",
+                    "Show or hide '%s' (%s) in the Mod Manager list.",
+                    ext.name, ext.id)
+                or M.trf(
+                    "控制在 Mod 管理列表中是否显示「%s」（%s，无内置配置项，默认隐藏）。",
+                    "Show or hide '%s' (%s, no built-in settings, hidden by default).",
+                    ext.name, ext.id)
             ark.settings.add_toggle(
                 ext_visibility_item_id(ext.id),
                 "extensions",
-                l10n.t("显示 " .. ext.name),
-                l10n.t(desc),
-                { l10n.t("隐藏"), l10n.t("显示") },
+                M.trf("显示 %s", "Show %s", ext.name),
+                desc,
+                { M.tr("隐藏", "Hide"), M.tr("显示", "Show") },
                 default_opt
             )
         end
@@ -810,22 +908,23 @@ function M.import_packages(refresh)
         refresh()
     end
     local function submit(path, release)
-        M.state.status_text = "正在校验并安装，请稍候"
+        M.state.status_text = M.tr("正在校验并安装，请稍候", "Verifying and installing, please wait...")
         local id, why = ark.manager.import_async(path, function(count, reason, restart, stage)
             if release then release() end
-            local msg = string.format("已提交 %d 个包", count)
+            local msg = M.trf("已提交 %d 个包", "Submitted %d package(s)", count)
             if reason and reason ~= "" then
-                msg = msg .. "，" .. stage .. " 阶段异常，" .. M.truncate_str(reason, 58)
+                msg = msg .. M.trf("，%s 阶段异常，%s", ", %s stage error: %s",
+                    tostring(stage or ""), M.truncate_str(reason, 58))
             elseif restart then
-                msg = msg .. "，重启后检查生效状态"
+                msg = msg .. M.tr("，重启后检查生效状态", ", restart game to apply")
             else
-                msg = msg .. "，已生效"
+                msg = msg .. M.tr("，已生效", ", active now")
             end
             finish(msg)
         end)
         if not id or id == 0 then
             if release then release() end
-            finish(why or "未能提交安装请求")
+            finish(why or M.tr("未能提交安装请求", "Failed to submit install request"))
         end
     end
     local pst = ark.platform and ark.platform.status and ark.platform.status()
@@ -833,7 +932,7 @@ function M.import_packages(refresh)
         submit("")
         return
     end
-    M.state.status_text = "请选择 .zip 或 .amod 文件"
+    M.state.status_text = M.tr("请选择 .zip 或 .amod 文件", "Select a .zip or .amod package...")
     local id, why = ark.platform.pick_file("*/*", function(ok, path, err)
         local function release()
             local dir = type(path) == "string" and path:match("^(.*)[/\\][^/\\]+$")
@@ -843,20 +942,24 @@ function M.import_packages(refresh)
         end
         if not ok or type(path) ~= "string" or path == "" then
             release()
-            finish(err and err ~= "" and err or "已取消选择")
+            finish(err and err ~= "" and err or M.tr("已取消选择", "Selection cancelled"))
             return
         end
         submit(path, release)
     end)
-    if not id or id == 0 then finish(why or "无法打开文件选择器") end
+    if not id or id == 0 then finish(why or M.tr("无法打开文件选择器", "Failed to open file picker")) end
 end
 
 function M.package_status(m)
-    local function version(v) return v and v ~= "" and v or "无" end
-    local msg = "已安装 " .. version(m.installed_version or m.version)
-        .. "   期望 " .. (m.enabled and version(m.desired_version or m.version) or "禁用")
-        .. "   运行 " .. version(m.running_version or (m.loaded and m.version))
-    if m.native_active then msg = msg .. "   原生驻留 " .. version(m.resident_version) end
+    local none = M.tr("无", "None")
+    local function version(v) return v and v ~= "" and v or none end
+    local msg = M.trf("已安装 %s   期望 %s   运行 %s", "Installed %s   Desired %s   Running %s",
+        version(m.installed_version or m.version),
+        m.enabled and version(m.desired_version or m.version) or M.tr("禁用", "Disabled"),
+        version(m.running_version or (m.loaded and m.version)))
+    if m.native_active then
+        msg = msg .. M.trf("   原生驻留 %s", "   Native Resident %s", version(m.resident_version))
+    end
     return msg
 end
 

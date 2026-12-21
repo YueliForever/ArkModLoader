@@ -671,6 +671,21 @@ void test_declarative_settings_and_incompatibilities() {
     ARK_CHECK(found_tc_restart);
     ARK_CHECK(found_tc_close);
     injector.close_modal();
+
+    // 5. Verify English locale switches SettingsUiInjector labels automatically
+    injector.set_locale_provider([]() { return std::string("en"); });
+    ARK_CHECK(injector.open_mod_config("demo.decl_cfg", host_h, "Declarative Config Mod"));
+    bool found_en_restart = false;
+    bool found_en_close = false;
+    for (const auto& n : ops_raw->owned_nodes) {
+        if (!n->detached && n->tag == "label") {
+            if (n->text.find("[Restart]") != std::string::npos) found_en_restart = true;
+            if (n->text == "Close") found_en_close = true;
+        }
+    }
+    ARK_CHECK(found_en_restart);
+    ARK_CHECK(found_en_close);
+    injector.close_modal();
     bridge.cleanup_scene(host_sc, false);
 
     std::error_code ec;
@@ -774,6 +789,61 @@ void test_lua_sandboxed_require_and_modular_manager() {
     }
     ARK_CHECK(!fs::exists(bundled_mods / "ark.mod_manager" / "assets" / "Fonts" / "L2-Regular.ttf"));
     ARK_CHECK(!fs::exists(bundled_mods / "ark.mod_manager" / "assets" / "Fonts" / "NotoSansCJKtc-Regular.otf"));
+
+    // Verify all bundled ark.mod_manager Lua modules parse & follow live ark.i18n locale (zh-Hans / zh-Hant / en)
+    I18nThemeService i18n;
+    TestLuaBindings mgr_bindings;
+    mgr_bindings.i18n_theme = &i18n;
+    TestLuaHost mgr_lua(mgr_bindings);
+    const fs::path mgr_dir = bundled_mods / "ark.mod_manager";
+    const fs::path mgr_probe = mgr_dir / "_l10n_probe.lua";
+    write_text_file(mgr_probe, R"LUA(
+        L10N = require("ui.l10n")
+        COMMON = require("ui.common")
+        assert(require("ui.inspector") ~= nil)
+        assert(require("ui.perf_monitor") ~= nil)
+        assert(require("ui.mod_detail") ~= nil)
+        assert(require("ui.toolbox") ~= nil)
+        assert(require("ui.web_panel") ~= nil)
+        assert(require("ui.panel") ~= nil)
+    )LUA");
+    auto check_lua = [&](bool ok, const char* label) {
+        if (!ok) {
+            std::fprintf(stderr, "[mgr_probe %s] %s\n", label, err.c_str());
+        }
+        ARK_CHECK(ok);
+    };
+    check_lua(mgr_lua.execute_file("demo.mod_manager_l10n", 0, mgr_probe.string(), &err), "load");
+
+    i18n.set_locale("*");
+    check_lua(mgr_lua.execute_script("demo.mod_manager_l10n", 0, R"LUA(
+        assert(L10N.lang() == "zh-Hans")
+        assert(L10N.pick("关闭", "Close") == "关闭")
+    )LUA", &err), "zh-Hans");
+
+    i18n.set_locale("zh-Hant");
+    check_lua(mgr_lua.execute_script("demo.mod_manager_l10n", 0, R"LUA(
+        assert(L10N.lang() == "zh-Hant")
+        assert(L10N.pick("关闭", "Close") == "關閉")
+    )LUA", &err), "zh-Hant");
+
+    i18n.set_locale("en");
+    check_lua(mgr_lua.execute_script("demo.mod_manager_l10n", 0, R"LUA(
+        assert(L10N.lang() == "en")
+        assert(L10N.pick("关闭", "Close") == "Close")
+        assert(L10N.t("安全模式") == "Safe Mode")
+        local code, lbl, _, state_tag = COMMON.classify_mod({
+            id = "demo.en", loaded = true, enabled = true, display_type = "FUN",
+        })
+        assert(code == "FUN" and lbl == "Feature" and state_tag == "Running")
+        assert(COMMON.package_status({ version = "1.0.0", enabled = true, loaded = true })
+            == "Installed 1.0.0   Desired 1.0.0   Running 1.0.0")
+    )LUA", &err), "en");
+
+    i18n.set_locale("ja");
+    check_lua(mgr_lua.execute_script("demo.mod_manager_l10n", 0, R"LUA(
+        assert(L10N.lang() == "en")
+    )LUA", &err), "ja");
 
     std::error_code ec;
     fs::remove_all(tmp, ec);

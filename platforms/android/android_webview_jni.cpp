@@ -113,6 +113,24 @@ static void JNICALL ark_jni_webview_on_render_process_gone(JNIEnv* /*env*/, jcla
     svc->post_render_process_gone(static_cast<uint64_t>(handle), crashed == JNI_TRUE);
 }
 
+static void JNICALL ark_jni_webview_on_snapshot_captured(JNIEnv* env,
+                                                         jclass /*cls*/,
+                                                         jlong handle,
+                                                         jlong req_id,
+                                                         jboolean ok,
+                                                         jstring path_or_err,
+                                                         jint width,
+                                                         jint height) {
+    auto svc = runtime::WebViewService::acquire_callback_target();
+    if (!svc) return;
+    svc->post_snapshot_captured(static_cast<uint64_t>(handle),
+                                static_cast<uint64_t>(req_id),
+                                ok == JNI_TRUE,
+                                from_jstring(env, path_or_err),
+                                static_cast<int32_t>(width),
+                                static_cast<int32_t>(height));
+}
+
 void with_jni(const std::function<void(JNIEnv*)>& fn) {
     if (!g_webview_vm || !g_webview_bridge_cls) return;
     JNIEnv* jenv = nullptr;
@@ -175,6 +193,19 @@ void try_bind_webview_jni(JavaVM* vm, runtime::WebViewService& service, core::IL
         return;
     }
 
+    static const JNINativeMethod kSnapshotMethod[] = {
+        {"nativeOnSnapshotCaptured", "(JJZLjava/lang/String;II)V",
+         reinterpret_cast<void*>(&ark_jni_webview_on_snapshot_captured)},
+    };
+    const bool has_snapshot_native = (env->RegisterNatives(local_cls, kSnapshotMethod, 1) == JNI_OK);
+    if (!has_snapshot_native) {
+        env->ExceptionClear();
+        if (logger) {
+            logger->log(ARK_LOG_INFO, "WebView",
+                        "ArkWebViewBridge DEX does not expose nativeOnSnapshotCaptured; snapshot capture disabled");
+        }
+    }
+
     if (g_webview_bridge_cls) {
         env->DeleteGlobalRef(g_webview_bridge_cls);
     }
@@ -195,13 +226,20 @@ void try_bind_webview_jni(JavaVM* vm, runtime::WebViewService& service, core::IL
     backend.open = [](const runtime::WebViewBackendOpenRequest& req, std::string& out_error) -> bool {
         bool ok = false;
         with_jni([&](JNIEnv* jenv) {
-            jmethodID mid = jenv->GetStaticMethodID(
+            jmethodID mid12 = jenv->GetStaticMethodID(
                 g_webview_bridge_cls, "open",
-                "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IFFZZZ)Z");
-            if (jenv->ExceptionCheck() || !mid) {
-                jenv->ExceptionClear();
-                out_error = "ArkWebViewBridge.open method unavailable";
-                return;
+                "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IFFZZZZ)Z");
+            if (jenv->ExceptionCheck()) jenv->ExceptionClear();
+            jmethodID mid11 = nullptr;
+            if (!mid12) {
+                mid11 = jenv->GetStaticMethodID(
+                    g_webview_bridge_cls, "open",
+                    "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IFFZZZ)Z");
+                if (jenv->ExceptionCheck() || !mid11) {
+                    jenv->ExceptionClear();
+                    out_error = "ArkWebViewBridge.open method unavailable";
+                    return;
+                }
             }
             jstring jmod = new_jni_utf8_string(jenv, req.owner_mod_id);
             jstring jurl = new_jni_utf8_string(jenv, req.entry_url);
@@ -212,16 +250,28 @@ void try_bind_webview_jni(JavaVM* vm, runtime::WebViewService& service, core::IL
                 out_error = "Failed allocating JNI strings for WebView.open";
                 return;
             }
-            const jboolean opened = jenv->CallStaticBooleanMethod(
-                g_webview_bridge_cls, mid,
-                static_cast<jlong>(req.handle),
-                jmod, jurl, jtitle, jboot,
-                static_cast<jint>(req.mode),
-                static_cast<jfloat>(req.width_ratio),
-                static_cast<jfloat>(req.height_ratio),
-                req.transparent ? JNI_TRUE : JNI_FALSE,
-                req.backdrop_dismiss ? JNI_TRUE : JNI_FALSE,
-                req.close_on_back ? JNI_TRUE : JNI_FALSE);
+            const jboolean opened = mid12
+                ? jenv->CallStaticBooleanMethod(
+                      g_webview_bridge_cls, mid12,
+                      static_cast<jlong>(req.handle),
+                      jmod, jurl, jtitle, jboot,
+                      static_cast<jint>(req.mode),
+                      static_cast<jfloat>(req.width_ratio),
+                      static_cast<jfloat>(req.height_ratio),
+                      req.transparent ? JNI_TRUE : JNI_FALSE,
+                      req.backdrop_dismiss ? JNI_TRUE : JNI_FALSE,
+                      req.close_on_back ? JNI_TRUE : JNI_FALSE,
+                      req.initially_hidden ? JNI_TRUE : JNI_FALSE)
+                : jenv->CallStaticBooleanMethod(
+                      g_webview_bridge_cls, mid11,
+                      static_cast<jlong>(req.handle),
+                      jmod, jurl, jtitle, jboot,
+                      static_cast<jint>(req.mode),
+                      static_cast<jfloat>(req.width_ratio),
+                      static_cast<jfloat>(req.height_ratio),
+                      req.transparent ? JNI_TRUE : JNI_FALSE,
+                      req.backdrop_dismiss ? JNI_TRUE : JNI_FALSE,
+                      req.close_on_back ? JNI_TRUE : JNI_FALSE);
             if (jenv->ExceptionCheck()) {
                 jenv->ExceptionClear();
                 out_error = "Exception in ArkWebViewBridge.open";
@@ -334,6 +384,60 @@ void try_bind_webview_jni(JavaVM* vm, runtime::WebViewService& service, core::IL
         });
         return ok;
     };
+
+    if (has_snapshot_native) {
+        backend.capture_snapshot = [](uint64_t handle,
+                                      uint64_t req_id,
+                                      const runtime::WebViewCaptureOptions& opts,
+                                      std::string& out_error) -> bool {
+            bool ok = false;
+            with_jni([&](JNIEnv* jenv) {
+                jmethodID mid = jenv->GetStaticMethodID(
+                    g_webview_bridge_cls, "captureSnapshot", "(JJLjava/lang/String;IF)Z");
+                if (jenv->ExceptionCheck() || !mid) {
+                    jenv->ExceptionClear();
+                    out_error = "ArkWebViewBridge.captureSnapshot unavailable";
+                    return;
+                }
+                jstring jfmt = new_jni_utf8_string(jenv, opts.format);
+                if (jenv->ExceptionCheck() || !jfmt) {
+                    jenv->ExceptionClear();
+                    out_error = "Failed allocating format string for captureSnapshot";
+                    return;
+                }
+                const jboolean started = jenv->CallStaticBooleanMethod(
+                    g_webview_bridge_cls, mid,
+                    static_cast<jlong>(handle),
+                    static_cast<jlong>(req_id),
+                    jfmt,
+                    static_cast<jint>(opts.quality),
+                    static_cast<jfloat>(opts.scale));
+                if (jenv->ExceptionCheck()) {
+                    jenv->ExceptionClear();
+                    out_error = "Exception in ArkWebViewBridge.captureSnapshot";
+                    return;
+                }
+                ok = (started == JNI_TRUE);
+                if (!ok) out_error = "WebView slot unavailable for snapshot";
+            });
+            return ok;
+        };
+
+        backend.delete_snapshot_file = [](const std::string& path) {
+            with_jni([&path](JNIEnv* jenv) {
+                jmethodID mid = jenv->GetStaticMethodID(
+                    g_webview_bridge_cls, "deleteSnapshotFile", "(Ljava/lang/String;)V");
+                if (jenv->ExceptionCheck() || !mid) {
+                    jenv->ExceptionClear();
+                    return;
+                }
+                jstring jpath = new_jni_utf8_string(jenv, path);
+                if (!jenv->ExceptionCheck() && jpath) {
+                    jenv->CallStaticVoidMethod(g_webview_bridge_cls, mid, jpath);
+                }
+            });
+        };
+    }
 
     service.bind_backend(std::move(backend));
     if (logger) {

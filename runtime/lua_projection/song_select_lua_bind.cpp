@@ -45,6 +45,13 @@ PlayLaunchOptions decode_play_launch_options(lua_State* L) {
         rstr("artist", opts.artist);
         rstr("difficulty_text", opts.difficulty_text);
         rstr("jacket", opts.jacket_path);
+        const auto tr_mode = lua_bind::string_field(L, 3, "transition");
+        if (tr_mode == "none") opts.use_shutter = false;
+        else if (tr_mode == "shutter") opts.use_shutter = true;
+        lua_getfield(L, 3, "song_banner");
+        if (!lua_isnil(L, -1)) opts.song_banner = (lua_toboolean(L, -1) != 0);
+        lua_pop(L, 1);
+        opts.shutter_style = lua_bind::integer_field<int32_t>(L, 3, "shutter_style", true).value_or(opts.shutter_style);
     } else if (lua_isinteger(L, 3)) {
         const auto mode = lua_tointeger(L, 3);
         if (std::in_range<int32_t>(mode)) opts.game_mode = static_cast<int32_t>(mode);

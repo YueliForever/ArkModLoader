@@ -953,27 +953,33 @@ void GameplayTimingService::apply_note_visibility_cutoff(void* render_note,
     const bool entirely_after_b = (cutoff_b != INT32_MAX && start_ms > cutoff_b);
     const bool spans_a = (cutoff_a != INT32_MIN && start_ms < cutoff_a && end_ms >= cutoff_a);
     const bool spans_b = (cutoff_b != INT32_MAX && start_ms <= cutoff_b && end_ms > cutoff_b);
-    if (!entirely_before_a && !entirely_after_b && !spans_a && !spans_b) return;
+    const bool outside = entirely_before_a || entirely_after_b;
+    const bool before_a = cutoff_a != INT32_MIN && chart_time_ms() < cutoff_a;
+    if (!outside && !spans_a && !spans_b && !before_a) return;
 
-    const bool is_arc = (note_kind == 2) || (note_kind == 255 && rtti_name_of(render_note) == "13RenderArcNote");
-    const bool is_hold = (note_kind == 1) || (note_kind == 255 && rtti_name_of(render_note) == "14RenderHoldNote");
+    const auto type = note_kind == 255 ? rtti_name_of(render_note) : std::string_view{};
+    const bool is_arc = note_kind == 2 || type == "13RenderArcNote";
+    const bool is_hold = note_kind == 1 || type == "14RenderHoldNote";
+    const bool is_arc_tap = note_kind == 3 || type == "16RenderArcTapNote";
     const bindings::RenderNoteView rview(render_note, b);
 
-    if (entirely_before_a || entirely_after_b) {
+    // Native update can show the TrackLayer cap again even for a crossing
+    // Arc. Leave the approaching mesh visible and resume native control at A.
+    if (is_arc && (outside || before_a)) {
+        if (const auto cap = rview.arc_cap_sprite()) cap.set_visible(false);
+    }
+
+    if (outside) {
         // Re-assert LogicNote suppression every frame so GameModel::seek/fast-forward cannot re-arm Losts.
         suppress_single_logic_note(logic_note, b);
         if (is_arc || is_hold) {
             mark_judge_points_outside(logic_note, cutoff_a, cutoff_b, /*force_all=*/true, b);
         }
         set_node_visible_raw(render_note, false, b);
-        if (is_arc) {
-            // RenderArcNote's floor/head helper dot (`img/1080/arc_cap.png` at +0x2D0) is attached
-            // directly to TrackLayer rather than as a child of RenderArcNote, so hide it explicitly!
-            if (const auto arc_cap = rview.arc_cap_sprite()) {
-                arc_cap.set_visible(false);
-            }
+        if (is_arc_tap) {
+            if (const auto shadow = rview.arctap_ground_shadow()) shadow.set_visible(false);
         }
-    } else if (is_arc || is_hold) {
+    } else if ((spans_a || spans_b) && (is_arc || is_hold)) {
         mark_judge_points_outside(logic_note, cutoff_a, cutoff_b, /*force_all=*/false, b);
     }
 }

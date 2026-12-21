@@ -3,6 +3,7 @@
 #include "ios_http.hpp"
 
 #import <Foundation/Foundation.h>
+#import <Security/Security.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -154,6 +155,7 @@ didReceiveResponse:(NSURLResponse*)response
         _state->response.status = static_cast<int32_t>(http.statusCode);
         NSDictionary* hdrs = http.allHeaderFields;
         size_t count = 0;
+        bool encoded = false;
         for (id keyObj in hdrs) {
             if (count >= 64) break;
             NSString* ks = [keyObj description];
@@ -161,6 +163,8 @@ didReceiveResponse:(NSURLResponse*)response
             if (ks && vs && ks.UTF8String && vs.UTF8String) {
                 std::string k(ks.UTF8String);
                 std::string v(vs.UTF8String);
+                if (ark::ios::equals_ascii_ci(k, "Content-Encoding") && !ark::ios::equals_ascii_ci(v, "identity"))
+                    encoded = true;
                 if (ark::ios::equals_ascii_ci(k, "Content-Length")) {
                     char* endp = nullptr;
                     const long long parsed = std::strtoll(v.c_str(), &endp, 10);
@@ -174,11 +178,18 @@ didReceiveResponse:(NSURLResponse*)response
                 ++count;
             }
         }
+        if (encoded) _state->content_length = -1;
         if (ark::ios::is_redirect_code(http.statusCode)) {
             completionHandler(NSURLSessionResponseCancel);
             return;
         }
         if (!_state->download_path.empty() && http.statusCode >= 200 && http.statusCode < 300) {
+            if (_state->content_length.load() > static_cast<int64_t>(_state->disk_limit)) {
+                _state->response.error = "HTTP download exceeds size limit";
+                _state->failed.store(true, std::memory_order_release);
+                completionHandler(NSURLSessionResponseCancel);
+                return;
+            }
             _state->streaming_to_disk = true;
             _state->dst_path = std::filesystem::path(_state->download_path);
             std::error_code ec;
@@ -265,6 +276,10 @@ didCompleteWithError:(NSError*)error {
             } else {
                 const char* desc = error.localizedDescription.UTF8String;
                 _state->response.error = desc ? std::string(desc) : "iOS HTTP request failed";
+                _state->response.transient_error = [error.domain isEqualToString:NSURLErrorDomain] &&
+                    (error.code == NSURLErrorTimedOut || error.code == NSURLErrorNetworkConnectionLost ||
+                     error.code == NSURLErrorCannotFindHost || error.code == NSURLErrorCannotConnectToHost ||
+                     error.code == NSURLErrorNotConnectedToInternet);
             }
             _state->failed.store(true, std::memory_order_release);
         }
@@ -291,12 +306,12 @@ runtime::NetResponse send_http_ios(const std::string& initial_url, const runtime
         bool strip_auth = false;
         const std::string initial_origin = extract_origin(initial_url);
         const uint32_t max_hops = request.follow_redirects
-                                      ? std::min<uint32_t>(request.max_redirects, 8u)
+                                      ? std::min<uint32_t>(request.max_redirects, 10u)
                                       : 0u;
         const uint32_t timeout_ms = std::clamp<uint32_t>(
-            request.total_timeout_ms == 0 ? 120000u : request.total_timeout_ms, 1000u, 600000u);
+            request.total_timeout_ms == 0 ? 120000u : request.total_timeout_ms, 1u, runtime::NetService::kMaxTotalTimeoutMs);
         const uint32_t req_timeout_ms = std::clamp<uint32_t>(
-            request.read_timeout_ms == 0 ? 30000u : request.read_timeout_ms, 1000u, timeout_ms);
+            request.read_timeout_ms == 0 ? 30000u : request.read_timeout_ms, 1u, timeout_ms);
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
 
         for (uint32_t hop = 0; hop <= max_hops; ++hop) {
@@ -319,13 +334,11 @@ runtime::NetResponse send_http_ios(const std::string& initial_url, const runtime
             NSMutableURLRequest* nsReq = [NSMutableURLRequest requestWithURL:nsUrl];
             nsReq.HTTPMethod = [NSString stringWithUTF8String:current_method.c_str()] ?: @"GET";
             nsReq.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+            nsReq.HTTPShouldHandleCookies = NO;
             nsReq.timeoutInterval = static_cast<NSTimeInterval>(remaining_ms) / 1000.0;
 
             for (const auto& [k, v] : request.headers) {
-                if (strip_auth && (equals_ascii_ci(k, "Authorization") || equals_ascii_ci(k, "Cookie") ||
-                                   equals_ascii_ci(k, "Proxy-Authorization"))) {
-                    continue;
-                }
+                if (strip_auth && !runtime::NetService::may_forward_header(k)) continue;
                 NSString* nk = [NSString stringWithUTF8String:k.c_str()];
                 NSString* nv = [NSString stringWithUTF8String:v.c_str()];
                 if (nk && nv) {
@@ -341,8 +354,8 @@ runtime::NetResponse send_http_ios(const std::string& initial_url, const runtime
             state.cancel_flag = request.cancel_flag;
             state.download_path = request.download_path;
             state.mem_limit = std::clamp<size_t>(
-                request.max_body_bytes == 0 ? runtime::NetService::kMaxBodyBytes : request.max_body_bytes,
-                1024u, 64u << 20);
+                request.max_body_bytes == 0 || !request.download_path.empty() ? runtime::NetService::kMaxBodyBytes : request.max_body_bytes,
+                1u, 64u << 20);
             state.disk_limit = runtime::NetService::download_limit(request.max_body_bytes);
             state.done_sem = dispatch_semaphore_create(0);
 
@@ -351,6 +364,9 @@ runtime::NetResponse send_http_ios(const std::string& initial_url, const runtime
                 std::min<int64_t>(remaining_ms, static_cast<int64_t>(req_timeout_ms))) / 1000.0;
             cfg.timeoutIntervalForResource = static_cast<NSTimeInterval>(remaining_ms) / 1000.0;
             cfg.URLCache = nil;
+            cfg.HTTPCookieStorage = nil;
+            cfg.HTTPShouldSetCookies = NO;
+            cfg.URLCredentialStorage = nil;
             cfg.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
 
             ArkIosHttpDelegate* delegate = [[ArkIosHttpDelegate alloc] initWithState:hop_state];
@@ -362,6 +378,11 @@ runtime::NetResponse send_http_ios(const std::string& initial_url, const runtime
             for (;;) {
                 const auto wait_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
                     deadline - std::chrono::steady_clock::now()).count();
+                if (is_cancelled(request)) {
+                    state.abandoned.store(true, std::memory_order_release);
+                    [session invalidateAndCancel];
+                    return make_err_response(0, "HTTP request cancelled");
+                }
                 if (wait_ns <= 0) {
                     state.abandoned.store(true, std::memory_order_release);
                     [session invalidateAndCancel];
@@ -402,7 +423,7 @@ runtime::NetResponse send_http_ios(const std::string& initial_url, const runtime
                     return make_err_response(code, "HTTP redirect target blocked by security policy");
                 }
                 const auto next_origin = extract_origin(next_url);
-                if ((code == 307 || code == 308) && send_body && !request.body.empty() &&
+                if (send_body && code != 303 && !((code == 301 || code == 302) && current_method == "POST") &&
                     next_origin != extract_origin(current_url)) {
                     return make_err_response(code, "Cross-origin redirect cannot replay request body");
                 }
@@ -425,7 +446,7 @@ runtime::NetResponse send_http_ios(const std::string& initial_url, const runtime
                 state.ofs.flush();
                 const bool good = state.ofs.good();
                 state.ofs.close();
-                if (!good) {
+                if (!good || state.ofs.fail()) {
                     state.cleanup_tmp();
                     state.response.error = "Failed flushing downloaded file";
                     return std::move(state.response);
@@ -463,6 +484,52 @@ runtime::NetResponse send_http_ios(const std::string& initial_url, const runtime
 runtime::NetService::Transport make_ios_http_transport() {
     return [](const std::string& url, const runtime::NetRequest& request) {
         return send_http_ios(url, request);
+    };
+}
+
+runtime::NetCredentialStore make_ios_credential_store() {
+    return [](const std::string& key, const std::string& op, const std::string& value) -> runtime::NetResponse {
+        @autoreleasepool {
+            NSString* account = [NSString stringWithUTF8String:key.c_str()];
+            if (!account) return make_err_response(0, "credential_store_unavailable");
+            NSMutableDictionary* query = [@{
+                (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+                (__bridge id)kSecAttrService: @"org.arkmodloader.net.v1",
+                (__bridge id)kSecAttrAccount: account
+            } mutableCopy];
+            OSStatus status = errSecParam;
+            if (op == "load") {
+                query[(__bridge id)kSecReturnData] = @YES;
+                query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
+                CFTypeRef item = nullptr;
+                status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &item);
+                NSData* data = CFBridgingRelease(item);
+                if (status == errSecItemNotFound) return make_err_response(404, {});
+                if (status == errSecSuccess && data.length && data.length <= runtime::kMaxCredentialBytes) {
+                    runtime::NetResponse response{};
+                    response.status = 200;
+                    response.body.assign(static_cast<const char*>(data.bytes), data.length);
+                    return response;
+                }
+                return make_err_response(0, "credential_store_failed");
+            }
+            if (op == "clear") {
+                status = SecItemDelete((__bridge CFDictionaryRef)query);
+                if (status == errSecItemNotFound) status = errSecSuccess;
+            } else if (op == "save") {
+                NSDictionary* attributes = @{
+                    (__bridge id)kSecValueData: [NSData dataWithBytes:value.data() length:value.size()],
+                    (__bridge id)kSecAttrAccessible: (__bridge id)kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+                };
+                status = SecItemUpdate((__bridge CFDictionaryRef)query, (__bridge CFDictionaryRef)attributes);
+                if (status == errSecItemNotFound) {
+                    [query addEntriesFromDictionary:attributes];
+                    status = SecItemAdd((__bridge CFDictionaryRef)query, nullptr);
+                }
+            }
+            return status == errSecSuccess ? make_err_response(204, {})
+                                           : make_err_response(0, "credential_store_failed");
+        }
     };
 }
 

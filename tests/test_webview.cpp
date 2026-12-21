@@ -40,6 +40,13 @@ struct MockWebViewRecorder {
     std::vector<std::pair<uint64_t, std::string>> evals;
     std::vector<uint64_t> reloads;
     std::unordered_map<std::string, std::string> bundle_assets;
+    struct CaptureReq {
+        uint64_t handle = 0;
+        uint64_t req_id = 0;
+        runtime::WebViewCaptureOptions opts;
+    };
+    std::vector<CaptureReq> captures;
+    std::vector<std::string> deleted_snapshots;
 
     runtime::WebViewBackend make_backend() {
         runtime::WebViewBackend b;
@@ -58,6 +65,13 @@ struct MockWebViewRecorder {
             if (it == bundle_assets.end()) return false;
             out = it->second;
             return true;
+        };
+        b.capture_snapshot = [this](uint64_t h, uint64_t req_id, const runtime::WebViewCaptureOptions& opts, std::string&) {
+            captures.push_back(CaptureReq{h, req_id, opts});
+            return true;
+        };
+        b.delete_snapshot_file = [this](const std::string& path) {
+            deleted_snapshots.push_back(path);
         };
         return b;
     }
@@ -1238,6 +1252,113 @@ void test_webview_document_request_retirement_and_reentrancy() {
     ARK_CHECK(dispatcher.drain() == 1 && !views.is_open(page));
 }
 
+void test_webview_hidden_prewarm_capture_and_snapshot_lifecycle() {
+    runtime::MainThreadDispatcher mt;
+    mt.bind_current_thread_as_main();
+    MockWebViewRecorder rec;
+    runtime::WebViewService svc({}, false, nullptr, &mt);
+    svc.bind_backend(rec.make_backend());
+
+    TestLuaHost lua({.webview = &svc});
+    lua.set_mod_capabilities("demo.studio", ARK_CAP_PLATFORM_UI);
+    lua.set_mod_capabilities("demo.other", ARK_CAP_PLATFORM_UI);
+
+    std::string err;
+    ARK_CHECK(lua.execute_script("demo.studio", 0, R"lua(
+        _G.cap_ok = nil
+        _G.cap_path = nil
+        _G.cap_w = 0
+        _G.cap_h = 0
+        local h, open_err = ark.webview.open({
+            html = "<div>prewarm</div>",
+            mode = "fullscreen",
+            hidden = true,
+            scene_root = 777,
+        })
+        assert(h ~= nil, tostring(open_err))
+        _G.wv_h = h
+        local started, cap_err = ark.webview.capture(h, { format = "png", quality = 90, scale = 0.5 },
+            function(ok, path_or_err, w, h_px)
+                _G.cap_ok = ok
+                _G.cap_path = path_or_err
+                _G.cap_w = w
+                _G.cap_h = h_px
+            end)
+        assert(started == true, tostring(cap_err))
+    )lua", &err));
+
+    ARK_CHECK(rec.opened.size() == 1);
+    ARK_CHECK(rec.opened[0].initially_hidden == true);
+    // Hidden pre-warmed view must NOT report visible focus before set_visible(true)!
+    ARK_CHECK(svc.focus_state().visible == 0);
+    ARK_CHECK(rec.captures.size() == 1);
+    ARK_CHECK(rec.captures[0].opts.format == "png");
+    ARK_CHECK(rec.captures[0].opts.quality == 90);
+
+    // Outgoing scene exit for an unrelated root must NOT close a view explicitly bound to scene_root=777
+    svc.on_scene_exit("MainMenuScene", false, 111, 1);
+    ARK_CHECK(svc.is_open(rec.opened[0].handle));
+
+    // Complete async capture from platform thread -> marshals to GL thread
+    const std::string snap_path = "/tmp/cache/ark_wv_snap_1_1.png";
+    svc.post_snapshot_captured(rec.captures[0].handle, rec.captures[0].req_id, true, snap_path, 640, 360);
+    svc.drain_on_main_thread();
+
+    ARK_CHECK(lua.execute_script("demo.studio", 0, R"lua(
+        assert(_G.cap_ok == true)
+        assert(_G.cap_path == "/tmp/cache/ark_wv_snap_1_1.png")
+        assert(_G.cap_w == 640 and _G.cap_h == 360)
+        assert(ark.webview.set_visible(_G.wv_h, true) == true)
+    )lua", &err));
+    ARK_CHECK(svc.focus_state().visible == 1);
+
+    // Cross-mod release_snapshot must be rejected; owner release succeeds and deletes once
+    ARK_CHECK(lua.execute_script("demo.other", 0, R"lua(
+        assert(ark.webview.release_snapshot("/tmp/cache/ark_wv_snap_1_1.png") == false)
+        assert(ark.webview.release_snapshot("/etc/passwd") == false)
+    )lua", &err));
+    ARK_CHECK(rec.deleted_snapshots.empty());
+
+    ARK_CHECK(lua.execute_script("demo.studio", 0, R"lua(
+        assert(ark.webview.release_snapshot("/tmp/cache/ark_wv_snap_1_1.png") == true)
+        assert(ark.webview.release_snapshot("/tmp/cache/ark_wv_snap_1_1.png") == false)
+    )lua", &err));
+    ARK_CHECK(rec.deleted_snapshots.size() == 1 && rec.deleted_snapshots[0] == snap_path);
+
+    // Host scene root exit closes the bound view cleanly
+    svc.on_scene_exit("demo.studio:studio", false, 777, 2);
+    ARK_CHECK(!svc.is_open(rec.opened[0].handle));
+
+    // During active gameplay (e.g. return-route shutter closing over GameScene), a mod may
+    // prewarm an offscreen hidden=true WebView bound to its destination scene_root, while visible
+    // open() and set_visible(true) remain strictly blocked until GameScene exits.
+    svc.on_scene_enter("GameScene", true, 555, true, 10);
+    ARK_CHECK(lua.execute_script("demo.studio", 0, R"lua(
+        local vis_h, vis_err = ark.webview.open({ html = "<div>no</div>", mode = "fullscreen" })
+        assert(vis_h == nil and vis_err ~= nil)
+        local pre_h, pre_err = ark.webview.open({
+            html = "<div>return-prewarm</div>",
+            mode = "fullscreen",
+            hidden = true,
+            scene_root = 888,
+        })
+        assert(pre_h ~= nil, tostring(pre_err))
+        assert(ark.webview.set_visible(pre_h, true) == false)
+        _G.pre_h = pre_h
+    )lua", &err));
+    ARK_CHECK(svc.focus_state().visible == 0);
+
+    // Exiting GameScene clears in_gameplay without closing the scene_root=888 prewarmed WebView
+    svc.on_scene_exit("GameScene", true, 555, 10);
+    ARK_CHECK(lua.execute_script("demo.studio", 0, R"lua(
+        assert(ark.webview.is_open(_G.pre_h) == true)
+        assert(ark.webview.set_visible(_G.pre_h, true) == true)
+    )lua", &err));
+    ARK_CHECK(svc.focus_state().visible == 1);
+    svc.on_scene_exit("demo.studio:studio", false, 888, 11);
+    ARK_CHECK(svc.status().active_count == 0);
+}
+
 ARK_REGISTER_TEST(webview, test_webview_document_request_retirement_and_reentrancy);
 ARK_REGISTER_TEST(webview, test_activation_platform_network_and_webview_delivery);
 ARK_REGISTER_TEST(webview, test_webview_offline_asset_sandbox_and_csp);
@@ -1247,5 +1368,6 @@ ARK_REGISTER_TEST(webview, test_webview_settings_renderer_all_controls_and_fallb
 ARK_REGISTER_TEST(webview, test_webview_mod_manager_embedded_web_bundle);
 ARK_REGISTER_TEST(webview, test_webview_custom_and_hybrid_scene_lifecycle);
 ARK_REGISTER_TEST(webview, test_webview_limits_error_reply_and_settings_close);
+ARK_REGISTER_TEST(webview, test_webview_hidden_prewarm_capture_and_snapshot_lifecycle);
 
 } // namespace ark::tests

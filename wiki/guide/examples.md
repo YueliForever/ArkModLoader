@@ -2,7 +2,7 @@
 
 仓库 `examples/` 目录保留了 **9 个示例 Mod**（含 2 个离线 WebView 示例、6 个 v2.0.0 Lua 示例与 1 个 WebAssembly 示例 `ark.wasm_visualizer`），可用于测试加载器基础能力或作为编写 Lua / WebView / Wasm Mod 的代码参考。
 
-> 提示：这些示例 Mod 与加载器当前对应 `3.2.1-beta`。其中 `examples/ark.chart_studio/`（**星曜曲库 v1.5.0**）已使用原生离线 WebView 重写为现代双层音游前端，`examples/ark.webview_demo/` 演示全部 WebView 模式；原 6 个 Lua 示例已全部升级至 `2.0.0` v2.x 示范范式（声明式 `mod.json` `settings`、统一 `ark.settings`、内嵌只读 `ark_stdlib`、`ark.node-ids`、`Safe Area`、`ark.ui.fields`、`Event v2`、`ark.dispatch` RPC 与 `.plist` 精灵图集）。
+> 提示：这些示例 Mod 与加载器当前对应 `4.0.0-alpha-1`。其中 `examples/ark.chart_studio/`（**星曜曲库**）现已基于独立自定义 Cocos 场景 + 1:1 Cocos 对角水晶幕转场 + 离线 WebView 离屏预热与冻结帧交接重构，`examples/ark.webview_demo/` 演示全部 WebView 模式；原 6 个 Lua 示例已全部升级至 `2.0.0` v2.x 示范范式（声明式 `mod.json` `settings`、统一 `ark.settings`、内嵌只读 `ark_stdlib`、`ark.node-ids`、`Safe Area`、`ark.ui.fields`、`Event v2`、`ark.dispatch` RPC 与 `.plist` 精灵图集）。
 
 | 序号 | 目录名 | Mod ID | 类型 | 所需权限 | 沙箱模式 |
 | :-: | :--- | :--- | :-: | :--- | :---: |
@@ -98,13 +98,13 @@
 
 ---
 
-## 8. 星曜曲库 (`ark.chart_studio` v1.5.0)
+## 8. 星曜曲库 (`ark.chart_studio`)
 
-**功能简介**：基于 ArkModLoader 离线 **WebView 子系统** 构建的纯 WebView 现代音游风格自制谱与曲包管理器，完整覆盖双层选包/选曲、自定义分区标签管理、长按悬浮操作与 FLIP 拖放排序同步原版、高兼容单曲/多包智能导入预览、残缺 `songlist` 抢救、全属性实时编辑、单文件热替换与官方曲包原生隐藏。
+**功能简介**：基于 ArkModLoader 独立自定义 Cocos 场景（`ark.scenes`）与离线 **WebView 子系统** 构建的现代音游风格自制谱与曲包管理器，完整覆盖双层选包/选曲、自定义分区标签管理、长按悬浮操作与 FLIP 拖放排序同步原版、高兼容单曲/多包智能导入预览、残缺 `songlist` 抢救、全属性编辑预填与实时更新、单文件热替换及官方曲包原生隐藏。
 
 **主要参考点**：
-- **现代双层音游 WebView 架构**：`ui/web_shell.lua` + `web/{index.html,styles.css,app.js,art/*.jpg}` 实现 Level 1 曲包画廊（3:4 切角艺术铭牌、长按悬浮栏与拖放排序）→ Level 2 曲目舞台（悬浮钻石曲绘展台、旋转棱镜光环、5 枚斜切难度棱镜支持 Arcaea 7.3 `INS` 与缺失难度跨曲跳转、全 Side 边条与锁定置底、AFF 遥测与 `START` 启动台、可自定义别名的快捷拓展坞与顶栏显隐开关），支持浅色珠光/暮光暗色双主题、中英切换及小屏横屏/灵动岛安全区响应式布局。
-- **游戏级转场、音效与音频预览**：内建主菜单 ↔ 曲库对角晶体幕帘（封窗渲染 + 150ms 栅格化保持）、曲包 ↔ 曲目对角棱镜扫光与交错滑入动效、点击晶体涟漪与 8 类可调音量晶莹合成/原生音效；`bridge/audio_preview.lua` 结合 `ark.audio.acquire_bgm_control` 实现平滑淡入循环试听与界面进度条点击跳转（`audio_seek`）。
+- **独立自定义场景与 1:1 Cocos 对角水晶幕转场**：通过 `ark.scenes.open_custom_scene` / `overlay_root()` 与 `ui/crystal_curtain.lua` 在 Cocos 渲染层绘制浅/深双主题对角水晶幕并配合成对晶莹音效；配合 WebView `hidden = true` 离屏预热与 `capture` / `release_snapshot` 冻结帧交接，彻底消除切场闪黑与底层主菜单穿帮；通过 `ark.scenes.set_return_route` 支持从打歌退出后自动播放闭幕动画并无缝回到星曜曲库。
+- **现代双层音游前端与音频预览**：`ui/web_shell.lua` + `web/{index.html,styles.css,app.js,art/*.jpg}` 实现 Level 1 曲包画廊 → Level 2 曲目舞台、Arcaea 7.3 `INS` 与全 Side/锁定标识、单曲/多包智能导入预览、原版开始音效与 `bridge/audio_preview.lua` FMOD 试听进度条。
 - **桌面端一键预览**：附带 `preview.mocks.json`，运行 `python tools/ark_cli.py preview-web examples/ark.chart_studio --entry web/index.html --open` 即可在浏览器预览完整双层交互与转场动效。
 
 ---

@@ -2086,6 +2086,15 @@
 
 ---@alias ArkWebViewReadyCallback fun(handle: integer)
 
+---Snapshot capture encoding and resolution scaling options.
+---@class ArkWebViewCaptureOptions
+---@field format? 'jpg'|'png'
+---@field quality? integer
+---@field scale? number
+
+---Main/GL thread completion callback receiving either a local cache image path loadable by ark.ui.create_sprite or an error string.
+---@alias ArkWebViewCaptureCallback fun(ok: boolean, path_or_error: string, width: integer, height: integer)
+
 ---@class ArkWebViewOpenOptions
 ---@field entry? string
 ---@field entry_path? string
@@ -2093,11 +2102,13 @@
 ---@field inline_html? string
 ---@field title? string
 ---@field scene_id? string
+---@field scene_root? ArkNode
 ---@field mode? ArkWebViewMode
 ---@field hybrid? boolean
 ---@field width_ratio? number
 ---@field height_ratio? number
 ---@field transparent? boolean
+---@field hidden? boolean
 ---@field backdrop_dismiss? boolean
 ---@field close_on_back? boolean
 ---@field close_on_gameplay? boolean
@@ -2575,6 +2586,57 @@
 ---Callback invoked when a replay finishes recording and is saved.
 ---@alias ArkReplayRecordedCallback fun(summary: ArkReplaySummary)
 
+---Per-attempt progress. Unknown total_bytes, fraction or eta_ms is -1. Completion requires the final response.
+---@class ArkNetProgress
+---@field state 'queued'|'running'|'retrying'|'finishing'|'completed'|'failed'
+---@field bytes_received integer
+---@field total_bytes integer
+---@field fraction number
+---@field bytes_per_second number
+---@field eta_ms integer
+---@field attempt integer
+---@field max_attempts integer
+---@field retry_in_ms integer
+
+---An opaque secret of up to 32768 bytes, scoped by caller, HTTPS origin and slot. Only save accepts a value.
+---@class ArkNetCredentialSpec
+---@field op 'save'|'load'|'clear'
+---@field origin string
+---@field slot string
+---@field value? string
+
+---@class ArkHttpResponse
+---@field status integer
+---@field body string
+---@field error? string
+---@field headers? table<string, string>
+---@field set_cookies string[]
+---@field final_url? string
+---@field downloaded_path? string
+---@field sha256? string
+---@field bytes_received integer
+---@field attempts integer
+
+---Set url or endpoint plus path. GET and HEAD permit 0 to 3 retries. For disk transfers supply download_path and optionally the exact expected_bytes.
+---@class ArkHttpOptions
+---@field url? string
+---@field endpoint? string
+---@field path? string
+---@field method? string
+---@field body? string
+---@field headers? table<string, string>
+---@field download_path? string
+---@field dest_path? string
+---@field expected_sha256? string
+---@field expected_bytes? integer
+---@field max_body_bytes? integer
+---@field max_retries? integer
+---@field follow_redirects? boolean
+---@field max_redirects? integer
+---@field connect_timeout_ms? integer
+---@field read_timeout_ms? integer
+---@field total_timeout_ms? integer
+
 ---Current first-party diagnostics session, crash detection, pending queue, and uploader status.
 ---@class ArkDiagnosticsStatus
 ---@field pending_count integer
@@ -2847,6 +2909,9 @@
 ---@field artist? string
 ---@field difficulty_text? string
 ---@field jacket? string
+---@field transition? ArkSceneTransitionKind
+---@field song_banner? boolean
+---@field shutter_style? integer
 
 ---Normal mode. Zero or omitted timeout uses 15000 ms. Reuse a key only with identical input.
 ---@class ArkLaunchSpec
@@ -2861,6 +2926,9 @@
 ---@field artist? string
 ---@field difficulty_text? string
 ---@field jacket? string
+---@field transition? ArkSceneTransitionKind
+---@field song_banner? boolean
+---@field shutter_style? integer
 ---@field provider? string
 ---@field asset_revision? string
 ---@field expected_scene_generation? integer
@@ -2962,6 +3030,82 @@
 ---@alias ArkReceiptPhase 'preparing'|'committed'|'awaiting_confirmation'|'succeeded'|'failed'|'cancelled'|'timed_out'|'unconfirmed'
 
 ---@alias ArkTransitionState 'none'|'pending'|'completed'|'cancelled'|'superseded'
+
+---Scene transition presentation mode: 'none' swaps immediately (for custom Cocos/shader/WebView transitions); 'shutter' wraps with vanilla TransitionShutter.
+---@alias ArkSceneTransitionKind 'none'|'shutter'
+
+---Structural role of a scene or layer (main scenes vs overlay layers like PauseLayer vs embedded children like TopBar).
+---@alias ArkSceneRole 'main'|'overlay'|'embedded'
+
+---Presentation options for ark.scenes.open.
+---@class ArkSceneOpenOptions
+---@field mode? 'push'|'replace'
+---@field transition? ArkSceneTransitionKind
+---@field shutter_style? integer
+
+---Presentation options for ark.scenes.open_native.
+---@class ArkNativeSceneOpenOptions
+---@field transition? ArkSceneTransitionKind
+---@field shutter_style? integer
+
+---@alias ArkNativeTransitionPhase 'idle'|'closing'|'midpoint'|'opening'|'custom'
+
+---Live state of the kernel single-flight scene transition lock (vanilla shutter or mod-owned custom transition).
+---@class ArkNativeTransitionState
+---@field active boolean
+---@field phase ArkNativeTransitionPhase
+---@field from_scene string
+---@field to_scene string
+---@field transition_id integer
+---@field shutter_style integer
+---@field used_shutter boolean
+---@field redirected boolean
+---@field custom_owned boolean
+---@field custom_owner_mod string
+
+---Runtime-probed scene and transition primitives supported on the current game binary.
+---@class ArkSceneTransitionCapabilities
+---@field custom_scenes boolean
+---@field shutter_transition boolean
+---@field song_banner_shutter boolean
+---@field return_route_redirect boolean
+---@field persistent_overlay boolean
+---@field native_start_scene boolean
+---@field native_main_menu boolean
+---@field native_song_select boolean
+
+---Context passed to ArkReturnRouteSpec.on_intercept when deferring a native Director::replaceScene.
+---@class ArkReturnRouteInterceptContext
+---@field route_id integer
+---@field from string
+---@field intercepted string
+---@field target string
+---@field transition ArkSceneTransitionKind
+---@field params? unknown
+
+---Declarative kernel return route rule intercepting Director::replaceScene; set on_intercept to defer switching until a custom transition finishes.
+---@class ArkReturnRouteSpec
+---@field intercept string|string[]
+---@field from? string|string[]
+---@field keep_across? string|string[]
+---@field target? string
+---@field params? unknown
+---@field transition? ArkSceneTransitionKind
+---@field shutter_style? integer
+---@field once? boolean
+---@field on_intercept? fun(ctx: ArkReturnRouteInterceptContext): boolean?
+
+---@class ArkReturnRouteInfo
+---@field id integer
+---@field owner_mod_id string
+---@field intercept string[]
+---@field from string[]
+---@field keep_across string[]
+---@field target string
+---@field transition ArkSceneTransitionKind
+---@field shutter_style integer
+---@field once boolean
+---@field deferred? boolean
 
 ---@class ArkSceneState
 ---@field name string
@@ -5669,8 +5813,8 @@ function ark.net.register_mock(...) end
 
 ---Submit an async HTTP request (named endpoint, 'community', or dynamic non-official CDN url) with optional headers, redirects, timeouts, or disk streaming
 ---[stability=stable, tier=privileged, thread=main_gl, since=0.3, cap=ARK_CAP_NET_ROUTE]
----@param spec table
----@param on_complete? fun(resp: table, req_id: integer)
+---@param spec ArkHttpOptions
+---@param on_complete? fun(resp: ArkHttpResponse, req_id: integer)
 ---@param on_progress? fun(received: integer, total: integer, req_id: integer)
 ---@return integer?
 ---@return string?
@@ -5678,8 +5822,8 @@ function ark.net.request(spec, on_complete, on_progress) end
 
 ---Stream an async HTTP download directly to disk with atomic rename, optional SHA-256 verification, and progress callback
 ---[stability=stable, tier=privileged, thread=main_gl, since=1.2, cap=ARK_CAP_NET_ROUTE]
----@param spec table
----@param on_complete? fun(resp: table, req_id: integer)
+---@param spec ArkHttpOptions
+---@param on_complete? fun(resp: ArkHttpResponse, req_id: integer)
 ---@param on_progress? fun(received: integer, total: integer, req_id: integer)
 ---@return integer?
 ---@return string?
@@ -5694,9 +5838,29 @@ function ark.net.cancel(request_id) end
 ---Poll for completion of an async HTTP request or download submitted without a completion callback
 ---[stability=stable, tier=privileged, thread=main_gl, since=0.3, cap=ARK_CAP_NET_ROUTE]
 ---@param request_id integer
----@return table?
+---@return ArkHttpResponse?
 ---@return string?
 function ark.net.poll(request_id) end
+
+---Inspect a queued or active operation without consuming the response. Stops being available after delivery, poll or cancel.
+---[stability=stable, tier=privileged, thread=main_gl, since=3.2.1, cap=ARK_CAP_NET_ROUTE]
+---@param request_id integer
+---@return ArkNetProgress?
+---@return string?
+function ark.net.progress(request_id) end
+
+---Asynchronously access device credentials. Load returns status 200 and body or 404 if absent. Save and clear return 204. No network access or plaintext fallback.
+---[stability=stable, tier=privileged, thread=main_gl, since=3.2.1, cap=ARK_CAP_NET_ROUTE]
+---@param spec ArkNetCredentialSpec
+---@param on_complete? fun(resp: ArkHttpResponse, req_id: integer)
+---@return integer?
+---@return string?
+function ark.net.credential(spec, on_complete) end
+
+---Unix time in seconds for token and cookie expiry checks.
+---[stability=stable, tier=privileged, thread=main_gl, since=3.2.1, cap=ARK_CAP_NET_ROUTE]
+---@return integer
+function ark.net.unix_time() end
 
 ---[stability=stable, tier=privileged, thread=main_gl, since=0.3, cap=ARK_CAP_NET_ROUTE]
 ---@param ... any
@@ -6827,15 +6991,23 @@ function ark.scenes.unregister_type(type_id) end
 ---@return ArkSceneTypeInfo[]
 function ark.scenes.list_types() end
 
----Instantiate and present a custom scene
+---Instantiate and present a custom scene (direct or wrapped in vanilla TransitionShutter)
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
 ---The registered scene type defines its initialization data.
 ---@param type_id string
 ---@param params? any
----@param mode? 'push' | 'replace'
+---@param mode_or_opts? 'push' | 'replace' | ArkSceneOpenOptions
 ---@return table?
 ---@return string?
-function ark.scenes.open(type_id, params, mode) end
+function ark.scenes.open(type_id, params, mode_or_opts) end
+
+---Transition to a native Arcaea scene (MainMenuScene, SongSelectScene, or StartScene) directly or via vanilla TransitionShutter
+---[stability=stable, tier=standard, thread=main_gl, since=3.3]
+---@param scene_name 'MainMenuScene'|'SongSelectScene'|'StartScene'
+---@param opts? ArkNativeSceneOpenOptions
+---@return boolean
+---@return string?
+function ark.scenes.open_native(scene_name, opts) end
 
 ---Dismiss an active custom scene
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
@@ -6911,6 +7083,70 @@ function ark.scenes.resolve_mount(slot) end
 ---@param token integer
 ---@return boolean
 function ark.scenes.release_mount(token) end
+
+---True while a native TransitionShutter, Director scene swap, or mod-owned custom transition lock is active
+---[stability=stable, tier=standard, thread=main_gl, since=3.3]
+---@return boolean
+function ark.scenes.is_transitioning() end
+
+---Inspect the kernel single-flight scene transition FSM (active, phase, from_scene, to_scene, used_shutter, redirected, custom_owned)
+---[stability=stable, tier=standard, thread=main_gl, since=3.3]
+---@return ArkNativeTransitionState
+function ark.scenes.transition_state() end
+
+---Acquire the single-flight transition lock for a mod-drawn Cocos/shader/WebView transition (auto-released on mod unload or watchdog)
+---[stability=stable, tier=standard, thread=main_gl, since=3.3]
+---@param to_scene? string
+---@return integer?
+---@return string?
+function ark.scenes.begin_custom_transition(to_scene) end
+
+---Release a custom transition lock previously acquired by begin_custom_transition
+---[stability=stable, tier=standard, thread=main_gl, since=3.3]
+---@param token? integer
+---@return boolean
+function ark.scenes.end_custom_transition(token) end
+
+---Subscribe to the closed-door midpoint of a native TransitionShutter (after outgoing scene exit, before doors open)
+---[stability=stable, tier=standard, thread=main_gl, since=3.3]
+---@param cb ArkSceneStateListener
+---@return integer
+function ark.scenes.on_transition_midpoint(cb) end
+
+---Return the persistent cross-scene Cocos overlay root (Director::_notificationNode) that survives Director::replaceScene for custom Cocos/shader transitions
+---[stability=stable, tier=standard, thread=main_gl, since=3.3, cap=ARK_CAP_HUD_OVERLAY]
+---@return ArkNode?
+function ark.scenes.overlay_root() end
+
+---Query which native scene factories, vanilla shutters, return route redirection, and overlay primitives are available on this game binary
+---[stability=stable, tier=standard, thread=main_gl, since=3.3]
+---@return ArkSceneTransitionCapabilities
+function ark.scenes.capabilities() end
+
+---Classify a scene or layer name as 'main', 'overlay' (e.g. PauseLayer), or 'embedded' (e.g. TopBar)
+---[stability=stable, tier=standard, thread=any, since=3.3]
+---@param scene_name string
+---@return ArkSceneRole
+function ark.scenes.role(scene_name) end
+
+---Register a declarative kernel return route rule that redirects Director::replaceScene (e.g. intercepting SongSelectScene on GameScene/ResultsScene exit)
+---[stability=stable, tier=standard, thread=main_gl, since=3.3]
+---@param spec ArkReturnRouteSpec
+---@return integer?
+---@return string?
+function ark.scenes.set_return_route(spec) end
+
+---Clear one return route owned by the calling mod, or all of its routes when route_id is omitted
+---[stability=stable, tier=standard, thread=main_gl, since=3.3]
+---@param route_id? integer
+---@return boolean
+function ark.scenes.clear_return_route(route_id) end
+
+---List active return routes owned by the calling mod (or all mods when all is true)
+---[stability=stable, tier=standard, thread=main_gl, since=3.3]
+---@param all? boolean
+---@return ArkReturnRouteInfo[]
+function ark.scenes.get_return_routes(all) end
 
 ---Unified per-mod declarative & imperative configuration API (replaces legacy dual settings/mod_settings) (since 0.1)
 ---@class ark.settings
@@ -8821,6 +9057,21 @@ function ark.webview.is_open(handle) end
 ---@param reason? string
 ---@return integer
 function ark.webview.close_all(reason) end
+
+---Asynchronously captures the current rendered frame of an open WebView (visible via PixelCopy or hidden via offscreen draw) to a local image file loadable by ark.ui.create_sprite.
+---[stability=stable, tier=privileged, thread=main_gl, since=3.3, cap=ARK_CAP_PLATFORM_UI]
+---@param handle integer
+---@param opts_or_cb ArkWebViewCaptureOptions|ArkWebViewCaptureCallback
+---@param cb? ArkWebViewCaptureCallback
+---@return boolean
+---@return string?
+function ark.webview.capture(handle, opts_or_cb, cb) end
+
+---Deletes a temporary snapshot image previously returned by ark.webview.capture.
+---[stability=stable, tier=privileged, thread=main_gl, since=3.3, cap=ARK_CAP_PLATFORM_UI]
+---@param path string
+---@return boolean
+function ark.webview.release_snapshot(path) end
 
 ---Offline custom World Mode chapters, maps, step formulas, and rewards (since 0.3)
 ---@class ark.world

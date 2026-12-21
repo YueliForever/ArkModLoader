@@ -170,10 +170,13 @@ struct ResolvedBindings {
         size_t send_cleanup_to_scene_offset = 0;
         size_t scenes_stack_begin_offset = 0;
         size_t scenes_stack_end_offset = 0;
+        size_t notification_node_offset = 0;
         size_t expected_slot_count = 0;
         size_t main_loop_slot = 0;
         size_t scene_alloc_size = 0;
         size_t start_scene_alloc_size = 0;
+        size_t main_menu_scene_alloc_size = 0;
+        size_t song_select_scene_alloc_size = 0;
         size_t scene_init_slot = 0;
     };
 

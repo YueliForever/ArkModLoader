@@ -88,6 +88,13 @@ public:
             });
         }
 
+        scene_lifecycle_->set_custom_scene_enter_publisher(
+            [this](std::string_view name, void* scene_ptr, ArkNodeHandle root, uint64_t generation) {
+                if (!events_) return;
+                const RuntimeSceneEvent ev{name, scene_ptr, root, false, true, generation, false, SceneRole::Main};
+                events_->publish(SceneEnterEvent{ev});
+            });
+
         scene_lifecycle_->add_pre_init_listener([this](std::string_view name, void* native_scene) {
             if (events_) {
                 events_->publish(ScenePreInitEvent{name, native_scene});

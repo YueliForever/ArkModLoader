@@ -281,9 +281,12 @@
     "CommunityMode.CharacterUncappedOffset": 201,
     "CommunityMode.DifficultySongIdOffset": 184,
     "CommunityMode.SongRemoteDownloadOffset": 448,
+    "CustomSceneFactorySignatures.MainMenuSceneAllocSize": 952,
     "CustomSceneFactorySignatures.SceneAllocSize": 680,
+    "CustomSceneFactorySignatures.SongSelectSceneAllocSize": 1352,
     "CustomSceneFactorySignatures.StartSceneAllocSize": 992,
     "DirectorOffsets.NextScene": 328,
+    "DirectorOffsets.NotificationNode": 400,
     "DirectorOffsets.OpenGLView": 240,
     "DirectorOffsets.RunningScene": 320,
     "DirectorOffsets.ScenesStackBegin": 344,
@@ -1186,6 +1189,10 @@
       "rva": "0x9d0e28",
       "bytes": "08 28 40 b9 1f 01 01 6b a1 05 00 54 f8 5f bc a9"
     },
+    "MainMenuScene::MainMenuScene": {
+      "rva": "0x55154",
+      "bytes": "f6 57 bd a9 f4 4f 01 a9 fd 7b 02 a9 fd 83 00 91"
+    },
     "Mat4::invert": {
       "rva": "0xee4698",
       "bytes": "ff 83 02 d1 ef 3b 05 6d ed 33 06 6d eb 2b 07 6d"
@@ -1466,6 +1473,10 @@
       "rva": "0x8a344c",
       "bytes": "e3 ff ff 17 00 a0 09 d1 e1 ff ff 17 00 e0 0f d1"
     },
+    "SongSelectScene::SongSelectScene": {
+      "rva": "0x5549c",
+      "bytes": "ff 43 02 d1 fa 67 04 a9 f8 5f 05 a9 f6 57 06 a9"
+    },
     "SongSelectScene::onPackClick": {
       "rva": "0xb3ee54",
       "bytes": "ff c3 02 d1 e9 23 06 6d f8 5f 07 a9 f6 57 08 a9"
@@ -1519,6 +1530,10 @@
     "TrackLayer::prepare_render": {
       "rva": "0xb4b8c0",
       "bytes": "ff 43 03 d1 ef 3b 03 6d ed 33 04 6d eb 2b 05 6d"
+    },
+    "TransitionShutter::createWithSong": {
+      "rva": "0x31240",
+      "bytes": "ff 83 01 d1 f8 5f 02 a9 f6 57 03 a9 f4 4f 04 a9"
     },
     "UserData::isPackOwned": {
       "rva": "0xc11ab8",
@@ -1847,6 +1862,7 @@
     "UserData::isPackOwned": "inline",
     "UserData::isPackOwnedByPtr": "inline",
     "UserData::isSongOwned": "inline",
+    "cocos2d::Director::replaceScene": "inline",
     "cocos2d::network::HttpClient::processResponse": "inline",
     "cocos2d::network::HttpClient::send": "inline"
   }

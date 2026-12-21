@@ -1,6 +1,6 @@
 # Lua SDK：核心、事件与场景
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **9 个命名空间 / 50 个 Lua 函数**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **9 个命名空间 / 76 个 Lua 函数**。
 
 涵盖运行时基础信息（版本号、Build-ID、沙箱状态）、生命周期与帧事件订阅、场景对象与句柄管理、注册表自省、Hook 仲裁、跨 Mod 通信以及安全 JSON 编解码。
 
@@ -10,8 +10,8 @@
 | :--- | :---: | :---: | :--- |
 | [`ark`](#ark) | 4 | `0.1` | Core ArkModLoader runtime info, logging, and constants |
 | [`ark.events`](#arkevents) | 6 | `0.1` | Lifecycle, scene, note judgement, and per-frame event hooks |
-| [`ark.scenes`](#arkscenes) | 10 | `0.2` | Active scene stack inspection, custom scene types, and scene/cache lifecycle controls |
-| [`ark.registry`](#arkregistry) | 9 | `0.2` | Typed descriptor registry, HostProfile, and API metadata introspection |
+| [`ark.scenes`](#arkscenes) | 34 | `0.2` | Active scene stack inspection, custom scene types, and scene/cache lifecycle controls |
+| [`ark.registry`](#arkregistry) | 11 | `0.2` | Typed descriptor registry, HostProfile, and API metadata introspection |
 | [`ark.hooks`](#arkhooks) | 10 | `0.2` | Observer, modifier, and exclusive replacement hook arbitration |
 | [`ark.dispatch`](#arkdispatch) | 2 | `2.1` | Synchronous JSON request and response between Mods |
 | [`ark.reflect`](#arkreflect) | 5 | `2.2` | Whitelist-driven controlled engine reflection (ark.reflect). Read-only inspection requires engine_reflect; field writes, mutating calls, and virtual method hooks strictly require ARK_SANDBOX_OFFLINE + NOT SAVED + OnlineSyncIsolator isolation. |
@@ -57,49 +57,75 @@ Lifecycle, scene, note judgement, and per-frame event hooks *（引入版本：`
 
 | 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
-| `ark.events.on_note_judged` | `(cb: fun(event: table, stats: table)) -> integer` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkGameplayAPI.subscribe_note_judged` | 音符判定结算回调，包含精确 delta_ms、judge_type 与实时遥测 stats |
-| `ark.events.on_gl_ready` | `(cb: fun()) -> integer` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Cocos2d-x OpenGL / AppDelegate 就绪时触发一次 |
-| `ark.events.on_scene_init` | `(cb: fun(scene_name: string, root: integer)) -> integer` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkHostLifecycleAPI.subscribe_scene_init` | 场景完成 init() 初始化后触发 |
-| `ark.events.on_scene_enter` | `(cb: fun(scene_name: string, root: integer)) -> integer` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkHostLifecycleAPI.subscribe_scene_enter` | 场景进入 onEnter() 时触发 |
-| `ark.events.on_scene_exit` | `(cb: fun(scene_name: string, root: integer)) -> integer` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkHostLifecycleAPI.subscribe_scene_exit` | 场景退出 onExit() 时触发 |
-| `ark.events.on_frame` | `(cb: fun(dt: number, run: table)) -> integer` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkHostLifecycleAPI.subscribe_frame_tick` | 每帧更新回调（60–120fps，运行于 main_gl 线程） |
+| `ark.events.on_note_judged` | `(callback: ArkJudgementCallback, options?: ArkEventOptions) -> void` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkGameplayAPI.subscribe_note_judged` | Registers an instance-owned callback. No token or return values. With options, callback flags control propagation. |
+| `ark.events.on_gl_ready` | `(callback: fun(): ArkEventResult, options?: ArkEventOptions) -> void` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Registers an instance-owned callback. No token or return values. With options, callback flags control propagation. |
+| `ark.events.on_scene_init` | `(callback: ArkSceneCallback, options?: ArkEventOptions) -> void` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkHostLifecycleAPI.subscribe_scene_init` | Registers an instance-owned callback. No token or return values. With options, callback flags control propagation. |
+| `ark.events.on_scene_enter` | `(callback: ArkSceneCallback, options?: ArkEventOptions) -> void` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkHostLifecycleAPI.subscribe_scene_enter` | Registers an instance-owned callback. No token or return values. With options, callback flags control propagation. |
+| `ark.events.on_scene_exit` | `(callback: ArkSceneCallback, options?: ArkEventOptions) -> void` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkHostLifecycleAPI.subscribe_scene_exit` | Registers an instance-owned callback. No token or return values. With options, callback flags control propagation. |
+| `ark.events.on_frame` | `(callback: ArkFrameCallback, options?: ArkEventOptions) -> void` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkHostLifecycleAPI.subscribe_frame_tick` | Registers an instance-owned callback. No token or return values. With options, callback flags control propagation. |
 
 ---
 
 ## `ark.scenes`
 
-Active scene stack inspection, custom scene types, and scene/cache lifecycle controls *（引入版本：`0.2`，所属契约域：`lua_services`，共 10 个函数）*
+Active scene stack inspection, custom scene types, and scene/cache lifecycle controls *（引入版本：`0.2`，所属契约域：`lua_services`，共 34 个函数）*
 
 | 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
-| `ark.scenes.of` | `(root_handle: integer) -> table?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Inspect an active scene handle (returns lightweight scene metadata or custom scene proxy) |
-| `ark.scenes.current` | `() -> table?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Inspect the currently active top scene (returns scene info table or custom scene proxy) |
-| `ark.scenes.list` | `() -> table[]` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | List active primary and custom scenes |
-| `ark.scenes.register_type` | `(local_name: string, spec: table) -> string?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Register a mod-owned custom scene type |
+| `ark.scenes.of` | `(root_handle: integer) -> ArkActiveScene?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Inspect an active scene handle (returns lightweight scene metadata or custom scene proxy) |
+| `ark.scenes.current` | `() -> ArkActiveScene?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Inspect the currently active top scene (returns scene info table or custom scene proxy) |
+| `ark.scenes.list` | `() -> ArkActiveScene[]` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | List active primary and custom scenes |
+| `ark.scenes.register_type` | `(local_name: string, spec: ArkSceneTypeSpec) -> string?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Register a mod-owned custom scene type |
 | `ark.scenes.unregister_type` | `(type_id: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Unregister a mod-owned custom scene type |
-| `ark.scenes.list_types` | `() -> table[]` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | List all registered custom scene types |
-| `ark.scenes.open` | `(type_id: string, params?: any, mode?: 'push' \| 'replace') -> table?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Instantiate and present a custom scene |
-| `ark.scenes.close` | `(scene_or_root?: table \| integer) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Dismiss an active custom scene |
+| `ark.scenes.list_types` | `() -> ArkSceneTypeInfo[]` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | List all registered custom scene types |
+| `ark.scenes.open` | `(type_id: string, params?: any, mode_or_opts?: 'push' \| 'replace' \| ArkSceneOpenOptions) -> table?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Instantiate and present a custom scene (direct or wrapped in vanilla TransitionShutter) |
+| `ark.scenes.open_native` | `(scene_name: 'MainMenuScene'\|'SongSelectScene'\|'StartScene', opts?: ArkNativeSceneOpenOptions) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Transition to a native Arcaea scene (MainMenuScene, SongSelectScene, or StartScene) directly or via vanilla TransitionShutter |
+| `ark.scenes.close` | `(scene_or_root?: ArkActiveScene \| integer) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Dismiss an active custom scene |
 | `ark.scenes.return_to_start` | `(purge_caches?: boolean) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkRuntimeServicesAPI.lifecycle_return_to_start_scene` | Safely transition to StartScene via verified Director::replaceScene |
 | `ark.scenes.purge_caches` | `() -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkRuntimeServicesAPI.lifecycle_purge_caches` | Purge FileUtils VFS path cache and unused Cocos2d-x GPU textures |
+| `ark.scenes.snapshot` | `() -> ArkSceneState?` | <span class="ark-badge ark-badge-experimental">experimental</span> | `standard` | - | `main_gl` | `ArkSceneAPI.get_current_scene` | - |
+| `ark.scenes.is_ready` | `() -> boolean` | <span class="ark-badge ark-badge-experimental">experimental</span> | `standard` | - | `main_gl` | `ArkSceneAPI.is_scene_ready` | - |
+| `ark.scenes.is_interactive` | `() -> boolean` | <span class="ark-badge ark-badge-experimental">experimental</span> | `standard` | - | `main_gl` | `ArkSceneAPI.is_scene_interactive` | - |
+| `ark.scenes.generation` | `(root?: integer) -> integer` | <span class="ark-badge ark-badge-experimental">experimental</span> | `standard` | - | `main_gl` | `ArkSceneAPI.get_scene_generation` | - |
+| `ark.scenes.on_ready` | `(cb: ArkSceneStateListener) -> integer` | <span class="ark-badge ark-badge-experimental">experimental</span> | `standard` | - | `main_gl` | `ArkSceneAPI.subscribe_scene_ready` | - |
+| `ark.scenes.on_transition_begin` | `(cb: ArkSceneStateListener) -> integer` | <span class="ark-badge ark-badge-experimental">experimental</span> | `standard` | - | `main_gl` | `ArkSceneAPI.subscribe_transition_begin` | - |
+| `ark.scenes.on_transition_end` | `(cb: ArkSceneStateListener) -> integer` | <span class="ark-badge ark-badge-experimental">experimental</span> | `standard` | - | `main_gl` | `ArkSceneAPI.subscribe_transition_end` | - |
+| `ark.scenes.on_interactivity_changed` | `(cb: ArkSceneStateListener) -> integer` | <span class="ark-badge ark-badge-experimental">experimental</span> | `standard` | - | `main_gl` | `ArkSceneAPI.subscribe_interactivity_changed` | - |
+| `ark.scenes.on_mount_lost` | `(cb: ArkSceneStateListener) -> integer` | <span class="ark-badge ark-badge-experimental">experimental</span> | `standard` | - | `main_gl` | `ArkSceneAPI.subscribe_mount_lost` | - |
+| `ark.scenes.unsubscribe` | `(token: integer) -> boolean` | <span class="ark-badge ark-badge-experimental">experimental</span> | `standard` | - | `main_gl` | `ArkSceneAPI.unsubscribe` | - |
+| `ark.scenes.resolve_mount` | `(slot: 'home'\|'song_select'\|'pause'\|'hud'\|'results') -> ArkBorrowedMount?, string?` | <span class="ark-badge ark-badge-experimental">experimental</span> | `standard` | `hud_overlay` | `main_gl` | `ArkSceneAPI.resolve_mount` | - |
+| `ark.scenes.release_mount` | `(token: integer) -> boolean` | <span class="ark-badge ark-badge-experimental">experimental</span> | `standard` | `hud_overlay` | `main_gl` | `ArkSceneAPI.release_mount` | - |
+| `ark.scenes.is_transitioning` | `() -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | True while a native TransitionShutter, Director scene swap, or mod-owned custom transition lock is active |
+| `ark.scenes.transition_state` | `() -> ArkNativeTransitionState` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Inspect the kernel single-flight scene transition FSM (active, phase, from_scene, to_scene, used_shutter, redirected, custom_owned) |
+| `ark.scenes.begin_custom_transition` | `(to_scene?: string) -> integer?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Acquire the single-flight transition lock for a mod-drawn Cocos/shader/WebView transition (auto-released on mod unload or watchdog) |
+| `ark.scenes.end_custom_transition` | `(token?: integer) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Release a custom transition lock previously acquired by begin_custom_transition |
+| `ark.scenes.on_transition_midpoint` | `(cb: ArkSceneStateListener) -> integer` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Subscribe to the closed-door midpoint of a native TransitionShutter (after outgoing scene exit, before doors open) |
+| `ark.scenes.overlay_root` | `() -> ArkNode?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | Return the persistent cross-scene Cocos overlay root (Director::_notificationNode) that survives Director::replaceScene for custom Cocos/shader transitions |
+| `ark.scenes.capabilities` | `() -> ArkSceneTransitionCapabilities` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Query which native scene factories, vanilla shutters, return route redirection, and overlay primitives are available on this game binary |
+| `ark.scenes.role` | `(scene_name: string) -> ArkSceneRole` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | - | Classify a scene or layer name as 'main', 'overlay' (e.g. PauseLayer), or 'embedded' (e.g. TopBar) |
+| `ark.scenes.set_return_route` | `(spec: ArkReturnRouteSpec) -> integer?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Register a declarative kernel return route rule that redirects Director::replaceScene (e.g. intercepting SongSelectScene on GameScene/ResultsScene exit) |
+| `ark.scenes.clear_return_route` | `(route_id?: integer) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Clear one return route owned by the calling mod, or all of its routes when route_id is omitted |
+| `ark.scenes.get_return_routes` | `(all?: boolean) -> ArkReturnRouteInfo[]` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | List active return routes owned by the calling mod (or all mods when all is true) |
 
 ---
 
 ## `ark.registry`
 
-Typed descriptor registry, HostProfile, and API metadata introspection *（引入版本：`0.2`，所属契约域：`core`，共 9 个函数）*
+Typed descriptor registry, HostProfile, and API metadata introspection *（引入版本：`0.2`，所属契约域：`core`，共 11 个函数）*
 
 | 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
-| `ark.registry.register` | `(kind: string, local_name: string, spec: table) -> string?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | 向类型注册表注册 &lt;mod_id&gt;:&lt;local_name&gt; 描述符 |
-| `ark.registry.unregister` | `(kind: string, id: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | 注销当前 Mod 拥有的描述符 |
-| `ark.registry.get` | `(kind: string, id: string) -> table?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | 按完整 ID 获取已注册描述符 |
-| `ark.registry.describe` | `(kind: string, id: string) -> table?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | 返回描述符的完整元数据与能力说明 |
-| `ark.registry.has` | `(kind: string, id: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | 检查指定类型与 ID 是否存在 |
-| `ark.registry.list` | `(kind: string) -> table[]` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | 列出某分类下全部已注册描述符 |
-| `ark.registry.kinds` | `() -> string[]` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | 列出注册表中全部描述符分类名称 |
-| `ark.registry.host_profile` | `() -> table` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Return host diagnostics, binding_profile_id/source, binding_coverage_ratio, active capabilities, degraded_capabilities, degraded_modules, and per-module module_capabilities |
-| `ark.registry.api_metadata` | `(namespace?: string, stability?: string) -> table[]` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | - | List declarative Lua API binding metadata entries (filterable by namespace and stability tier) |
+| `ark.registry.register` | `(kind: string, id: string, spec?: ArkDescriptorInput) -> string?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Register a typed descriptor owned by the calling mod. |
+| `ark.registry.unregister` | `(kind: string, id: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Unregister a descriptor owned by the calling mod. |
+| `ark.registry.get` | `(kind: string, id: string) -> ArkTypeDescriptor?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Look up a registered descriptor by kind and id. |
+| `ark.registry.describe` | `(kind: string, id: string) -> ArkTypeDescriptor?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Alias for ark.registry.get. |
+| `ark.registry.has` | `(kind: string, id: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Return true if a descriptor with the given kind and id exists. |
+| `ark.registry.list` | `(kind?: string) -> ArkTypeDescriptor[]` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | List all registered descriptors, optionally filtered by kind. |
+| `ark.registry.kinds` | `() -> string[]` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | List all descriptor kinds currently registered. |
+| `ark.registry.host_profile` | `() -> ArkHostProfile` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Return host diagnostics, binding_profile_id/source, binding_coverage_ratio, active capabilities, degraded_capabilities, degraded_modules, and per-module module_capabilities |
+| `ark.registry.api_metadata` | `(namespace?: string, stability?: string) -> ArkApiMetadataEntry[]?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | - | List declarative Lua API binding metadata entries (filterable by namespace and stability tier) |
+| `ark.registry.resource_budget` | `() -> ArkResourceBudgetSnapshot` | <span class="ark-badge ark-badge-experimental">experimental</span> | `standard` | - | `any` | - | Read-only snapshot of tiered per-instance and global resource budgets, peak usage, rejections, throttling posture, and native heap boundary disclosure (ADR-003 experimental). |
+| `ark.registry.diagnostics_snapshot` | `(opts?: ArkDiagnosticsSnapshotOptions) -> ArkHostDiagnosticsSnapshot` | <span class="ark-badge ark-badge-experimental">experimental</span> | `standard` | - | `any` | `ArkRuntimeServicesAPI.diagnostics_get_snapshot_json` | Read-only bounded redacted unified host diagnostic snapshot aggregating instances, async requests, scene/run state, catalog revisions, capability statuses, exclusive resource owners, and tiered budgets (ADR-003 experimental). |
 
 ---
 
@@ -109,16 +135,16 @@ Observer, modifier, and exclusive replacement hook arbitration *（引入版本�
 
 | 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
-| `ark.hooks.list_points` | `() -> table[]` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | 列出宿主开放的所有扩展 Hook 点 |
-| `ark.hooks.describe` | `(point_id: string) -> table?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | 查询指定 Hook 点的上下文、返回类型与能力要求 |
-| `ark.hooks.active_claim` | `(point_id: string) -> table?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | 查询指定 Hook 点当前生效的独占替换声明 |
-| `ark.hooks.observe` | `(point_id: string, cb: fun(ctx: table), priority?: integer) -> integer?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | 注册只读观察者（Observe）回调 |
-| `ark.hooks.modify` | `(point_id: string, cb: fun(ctx: table, val: any): any, priority?: integer) -> integer?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | 注册确定性串联修改器（Modify）回调 |
-| `ark.hooks.claim_replace` | `(point_id: string, cb: fun(ctx: table): any, priority?: integer) -> integer?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | 申请独占替换（Replace）声明，释放或失效时自动回退 |
-| `ark.hooks.release` | `(handle: integer) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | 释放已注册的 observe / modify / replace 句柄 |
-| `ark.hooks.dispatch_observers` | `(point_id: string, ctx?: table) -> integer` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | 触发指定 Hook 点的全部观察者 |
-| `ark.hooks.run_modifiers` | `(point_id: string, ctx: table, initial: any) -> any` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | 依次执行指定 Hook 点的全部修改器 |
-| `ark.hooks.invoke_replacement` | `(point_id: string, ctx?: table) -> boolean, any` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | 调用当前生效的独占替换实现 |
+| `ark.hooks.list_points` | `() -> ArkHookPointStatus[]` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | List all registered hook arbitration points and their active claims. |
+| `ark.hooks.describe` | `(point_id: string) -> ArkHookPointStatus?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Describe a single hook arbitration point by id. |
+| `ark.hooks.active_claim` | `(point_id: string) -> ArkHookActiveClaim?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Return the active exclusive replacement claim on a hook point, if any. |
+| `ark.hooks.observe` | `(point_id: string, callback: ArkHookObserverCallback, priority?: integer) -> integer?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Register a read-only observer callback on a hook point. |
+| `ark.hooks.modify` | `(point_id: string, callback: ArkHookModifierCallback, priority?: integer) -> integer?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Register a payload modifier callback on a hook point. |
+| `ark.hooks.claim_replace` | `(point_id: string, callback: ArkHookReplaceCallback, opts?: ArkHookClaimOptions) -> ArkHookClaimResult` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Claim exclusive replacement ownership for a hook point. |
+| `ark.hooks.release` | `(handle: integer) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Release a previously registered observer, modifier, or replacement hook handle. |
+| `ark.hooks.dispatch_observers` | `(point_id: string, payload?: ArkHookPayload) -> integer` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Dispatch all observers registered on a hook point and return invocation count. |
+| `ark.hooks.run_modifiers` | `(point_id: string, payload?: ArkHookPayload) -> ArkHookPayload, integer` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Run modifier callbacks on a payload and return the transformed payload and modifier count. |
+| `ark.hooks.invoke_replacement` | `(point_id: string, payload?: ArkHookPayload) -> boolean, ArkHookPayload` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Invoke the active exclusive replacement handler on a hook point. |
 
 ---
 
@@ -128,8 +154,8 @@ Synchronous JSON request and response between Mods *（引入版本：`2.1`，�
 
 | 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
-| `ark.dispatch.register` | `(channel: string, handler: function, opts?: table) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkDispatchAPI.register_handler` | - |
-| `ark.dispatch.call` | `(channel: string, payload: any, opts?: table) -> any, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkDispatchAPI.call` | - |
+| `ark.dispatch.register` | `(channel: string, handler: ArkDispatchHandler, opts?: ArkDispatchOptions) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkDispatchAPI.register_handler` | - |
+| `ark.dispatch.call` | `(channel: string, payload: any, opts?: ArkDispatchOptions) -> any, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkDispatchAPI.call` | - |
 
 ---
 

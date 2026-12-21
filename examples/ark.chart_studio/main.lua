@@ -22,6 +22,7 @@ local main_menu = require("bridge.main_menu")
 local audio_preview = require("bridge.audio_preview")
 local shell = require("ui.shell")
 local web_shell = require("ui.web_shell")
+local crystal_curtain = require("ui.crystal_curtain")
 
 local scene_type_registered = false
 local key_event_handle = 0
@@ -30,6 +31,8 @@ local last_watch_dropzone = nil
 local last_score_policy = nil
 local reopen_retry_count = 0
 local reopen_wait_gameplay_until = 0
+local pending_native_curtain_open_frames = 0
+local pending_native_curtain_open_armed = false
 
 local function is_webview_blocked_by_gameplay()
     if ark and ark.webview and type(ark.webview.status) == "function" then
@@ -56,8 +59,99 @@ local function normalize_scene_name(nm)
     return s
 end
 
+local function current_web_theme()
+    return (state.data.ui and state.data.ui.web_theme == "dark") and "dark" or "light"
+end
+
+local function supports_custom_scene_shutter()
+    if not ark or not ark.scenes or type(ark.scenes.capabilities) ~= "function" then
+        return false
+    end
+    local ok, caps = pcall(ark.scenes.capabilities)
+    return ok and type(caps) == "table" and caps.custom_scenes == true and caps.shutter_transition == true
+end
+
+local function supports_custom_scene_curtain()
+    if not ark or not ark.scenes or type(ark.scenes.capabilities) ~= "function" then
+        return false
+    end
+    local ok, caps = pcall(ark.scenes.capabilities)
+    return ok and type(caps) == "table" and caps.custom_scenes == true and caps.persistent_overlay == true
+end
+
+local function open_studio_with_curtain(override_params)
+    if not supports_custom_scene_curtain() or not scene_type_registered or not ark or not ark.scenes or not ark.scenes.open then
+        return false
+    end
+    if crystal_curtain.is_active() then return true end
+    local open_params = type(override_params) == "table" and override_params or {
+        view = state.runtime.open_initial_view or "packs",
+        auto_preview = (state.runtime.auto_preview_on_open == true),
+    }
+    state.runtime.open_initial_view = nil
+    state.runtime.auto_preview_on_open = false
+    pending_native_curtain_open_armed = false
+    pending_native_curtain_open_frames = 0
+
+    return crystal_curtain.close({
+        theme = current_web_theme(),
+        duration = 0.24,
+        to_scene = state.SCENE_TYPE,
+        max_hold_sec = 3.0,
+    }, function()
+        local ok_open, proxy, open_err = pcall(ark.scenes.open, state.SCENE_LOCAL_NAME, open_params, {
+            mode = "replace",
+            transition = "none",
+        })
+        if not ok_open or proxy == nil then
+            if ark and ark.log then
+                ark.log("warn", "[ChartStudio] Custom scene open behind curtain failed: " .. tostring(open_err or proxy))
+            end
+            crystal_curtain.open({ duration = 0.30 })
+        end
+    end)
+end
+
+local function open_native_with_curtain(native_scene_name)
+    if not supports_custom_scene_curtain() or not ark or not ark.scenes or not ark.scenes.open_native then
+        return false
+    end
+    if crystal_curtain.is_active() then return true end
+    return crystal_curtain.close({
+        theme = current_web_theme(),
+        duration = 0.24,
+        to_scene = native_scene_name,
+        max_hold_sec = 2.0,
+    }, function()
+        local ok_n = ark.scenes.open_native(native_scene_name, { transition = "none" })
+        if ok_n then
+            pending_native_curtain_open_armed = true
+            pending_native_curtain_open_frames = 1
+        else
+            crystal_curtain.open({ duration = 0.28 })
+        end
+    end)
+end
+
+local function is_primary_scene_name(nm)
+    if ark and ark.scenes and type(ark.scenes.role) == "function" then
+        local ok, role = pcall(ark.scenes.role, tostring(nm or ""))
+        if ok then return role == "main" end
+    end
+    local s = tostring(nm or "")
+    return s ~= "TopBar" and s ~= "PauseLayer" and s ~= "SettingsLayerV2" and s ~= "PartnerSelectDialog"
+end
+
 local function open_standalone_studio_scene(silent_fail)
-    if state.runtime.studio_open and web_shell.is_open() then return true end
+    if state.runtime.studio_open and (web_shell.is_open() or (web_shell.is_busy_transition and web_shell.is_busy_transition())) then
+        return true
+    end
+    if ark and ark.scenes and type(ark.scenes.is_transitioning) == "function" then
+        local ok_t, busy = pcall(ark.scenes.is_transitioning)
+        if ok_t and busy == true then
+            return false
+        end
+    end
     state.runtime.studio_open = false
     local origin = normalize_scene_name(state.runtime.current_scene)
     local root = state.runtime.current_scene_root
@@ -87,8 +181,36 @@ local function open_standalone_studio_scene(silent_fail)
         return false
     end
 
-    -- WebView runs in the OS native overlay layer above Cocos2d-x: mount directly over the live
-    -- scene even if Cocos scene_root hasn't settled yet (never fail with "场景尚未就绪"!).
+    -- Preferred path: 1:1 Cocos diagonal crystal curtain on overlay_root -> transition="none"
+    -- custom scene + hidden=true WebView prewarm -> freeze-frame reveal!
+    if supports_custom_scene_curtain() and scene_type_registered and ark and ark.scenes and ark.scenes.open then
+        if open_studio_with_curtain() then
+            return true
+        end
+    end
+
+    -- Secondary fallback: isolated custom scene + vanilla TransitionShutter
+    if supports_custom_scene_shutter() and scene_type_registered and ark and ark.scenes and ark.scenes.open then
+        local open_params = {
+            view = state.runtime.open_initial_view or "packs",
+            auto_preview = (state.runtime.auto_preview_on_open == true),
+        }
+        state.runtime.open_initial_view = nil
+        state.runtime.auto_preview_on_open = false
+        local ok_open, proxy, open_err = pcall(ark.scenes.open, state.SCENE_LOCAL_NAME, open_params, {
+            mode = "replace",
+            transition = "shutter",
+            shutter_style = 0,
+        })
+        if ok_open and proxy ~= nil then
+            return true
+        end
+        if ark and ark.log then
+            ark.log("warn", "[ChartStudio] Custom scene open failed, falling back to overlay: " .. tostring(open_err or proxy))
+        end
+    end
+
+    -- Legacy fallback for older hosts without native custom scene + shutter support
     extensions.probe_all()
     local host_mode = (origin == "MainMenuScene") and "main_menu_overlay"
         or ((origin == "SongSelectScene") and "song_select_overlay" or "scene_overlay")
@@ -109,15 +231,27 @@ local function register_custom_scene_type()
     if not ark or not ark.scenes or not ark.scenes.register_type then return end
     local ok = pcall(ark.scenes.register_type, state.SCENE_LOCAL_NAME, {
         description = "星曜曲库独立选曲与自制谱管理场景",
-        on_enter = function(scene_proxy)
+        on_enter = function(scene_proxy, params)
             local root = (type(scene_proxy) == "table" and scene_proxy.root)
                 or (type(scene_proxy) == "number" and scene_proxy) or 0
             if root == 0 then return end
+            if type(params) == "table" then
+                if type(params.view) == "string" and params.view ~= "" then
+                    state.runtime.open_initial_view = params.view
+                end
+                if params.auto_preview ~= nil then
+                    state.runtime.auto_preview_on_open = (params.auto_preview == true)
+                end
+            end
             state.runtime.current_scene = state.SCENE_TYPE
             state.runtime.current_scene_root = root
             state.runtime.pending_open_studio_at = 0
             state.runtime.return_to_studio_scene = false
-            extensions.probe_all()
+            state.runtime.launching_gameplay = false
+            state.runtime.native_passthrough = false
+            main_menu.teardown()
+            shell.clear_passthrough_pill()
+            query.invalidate()
             shell.mount(root, "custom_scene")
         end,
         on_exit = function()
@@ -213,7 +347,8 @@ local function sync_dynamic_settings()
     end
 
     -- Self-heal stale studio_open / scene state so MainMenu Play takeover never silently drops
-    if state.runtime.studio_open and not web_shell.is_open() then
+    local web_transition_busy = web_shell.is_busy_transition and web_shell.is_busy_transition()
+    if state.runtime.studio_open and not web_shell.is_open() and not web_transition_busy then
         state.runtime.studio_open = false
         state.runtime.studio_host_mode = nil
         state.runtime.launching_gameplay = false
@@ -275,6 +410,7 @@ local function bootstrap_once()
     main_menu.set_on_open_studio(open_standalone_studio_scene)
     shell.set_conflict_scanner(conflicts.scan)
     shell.set_reopen_callback(open_standalone_studio_scene)
+    shell.set_curtain_callbacks(open_studio_with_curtain, open_native_with_curtain)
 
     if ark and ark.ui and ark.ui.on_key_event and key_event_handle == 0 then
         local ok_k, h = pcall(ark.ui.on_key_event, function(ev)
@@ -340,6 +476,10 @@ end
 if events and events.on_scene_enter then
     events.on_scene_enter(function(scene_name, root)
         bootstrap_once()
+        -- Never let embedded/overlay child layers (TopBar, PauseLayer, SettingsLayerV2) overwrite primary scene!
+        if not is_primary_scene_name(scene_name) then
+            return
+        end
         state.runtime.current_scene = tostring(scene_name or "")
         state.runtime.current_scene_root = root or 0
         local target = state.runtime.pending_launch
@@ -369,6 +509,9 @@ if events and events.on_scene_enter then
             if not web_shell.is_open() then
                 state.runtime.studio_open = false
                 state.runtime.studio_host_mode = nil
+                if audio_preview.has_control then
+                    audio_preview.restore_main_menu_bgm(true)
+                end
             end
             shell.clear_passthrough_pill()
             extensions.probe_all()
@@ -441,9 +584,11 @@ if events and events.on_scene_enter then
             end
         elseif scene_name == "GameScene" then
             -- If a calibration sandbox (e.g. demo.judgement_bar) or another mod launched GameScene
-            -- directly from inside Chart Studio, remember to return cleanly to Chart Studio on exit!
+            -- directly from inside Chart Studio, arm kernel return route (or legacy reopen fallback).
             if state.runtime.studio_open or web_shell.is_open() then
-                state.runtime.return_to_studio_scene = true
+                if not supports_custom_scene_shutter() then
+                    state.runtime.return_to_studio_scene = true
+                end
                 if not state.runtime.open_initial_view then
                     state.runtime.open_initial_view = "packs"
                 end
@@ -596,6 +741,15 @@ if events and events.on_frame then
         end
 
         shell.on_frame(dt, skip_web_job)
+        if pending_native_curtain_open_armed and crystal_curtain.is_sealed() then
+            if pending_native_curtain_open_frames > 0 then
+                pending_native_curtain_open_frames = pending_native_curtain_open_frames - 1
+            else
+                pending_native_curtain_open_armed = false
+                crystal_curtain.open({ duration = 0.32 })
+            end
+        end
+        crystal_curtain.on_frame(dt)
         main_menu.on_frame()
     end)
 end

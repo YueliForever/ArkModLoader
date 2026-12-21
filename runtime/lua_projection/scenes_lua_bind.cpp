@@ -13,7 +13,9 @@
 #include <algorithm>
 #include <string>
 #include <string_view>
+#include <vector>
 
+#include "ark/core/json.hpp"
 #include "generated/scenes_lua_deps.generated.hpp"
 
 namespace ark::runtime {
@@ -300,6 +302,204 @@ bool close_custom_scene_internal_impl(LuaScriptHost* host, ArkNodeHandle root) {
     return true;
 }
 
+const char* native_transition_phase_name(NativeTransitionPhase p) noexcept {
+    switch (p) {
+        case NativeTransitionPhase::Idle:     return "idle";
+        case NativeTransitionPhase::Closing:  return "closing";
+        case NativeTransitionPhase::Midpoint: return "midpoint";
+        case NativeTransitionPhase::Opening:  return "opening";
+        case NativeTransitionPhase::Custom:   return "custom";
+    }
+    return "idle";
+}
+
+const char* scene_role_name(std::string_view name) noexcept {
+    if (name == "TopBar") return "embedded";
+    if (name == "PauseLayer" || name == "SettingsLayerV2" || name == "PartnerSelectDialog" ||
+        name == "HiddenSongIntroLayer" || name == "FinaleSongIntroLayer" ||
+        name == "KonzetsuChallengeHubLayer" || name == "KonzetsuSongIntroLayer" ||
+        name == "KonzetsuChallengeDialog") {
+        return "overlay";
+    }
+    return "main";
+}
+
+void read_string_or_list_field(lua_State* L, int idx, const char* key, std::vector<std::string>& out) {
+    lua_getfield(L, idx, key);
+    if (lua_type(L, -1) == LUA_TSTRING) {
+        size_t len = 0;
+        const char* s = lua_tolstring(L, -1, &len);
+        if (s && len > 0) out.emplace_back(s, len);
+    } else if (lua_istable(L, -1)) {
+        const lua_Integer n = std::min<lua_Integer>(static_cast<lua_Integer>(lua_rawlen(L, -1)), 64);
+        out.reserve(out.size() + static_cast<size_t>(n));
+        for (lua_Integer i = 1; i <= n; ++i) {
+            lua_rawgeti(L, -1, i);
+            if (lua_type(L, -1) == LUA_TSTRING) {
+                size_t len = 0;
+                const char* s = lua_tolstring(L, -1, &len);
+                if (s && len > 0) out.emplace_back(s, len);
+            }
+            lua_pop(L, 1);
+        }
+    }
+    lua_pop(L, 1);
+}
+
+void push_string_array(lua_State* L, const std::vector<std::string>& items) {
+    lua_createtable(L, static_cast<int>(items.size()), 0);
+    for (size_t i = 0; i < items.size(); ++i) {
+        lua_pushlstring(L, items[i].data(), items[i].size());
+        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+    }
+}
+
+void push_return_route_info(lua_State* L, const ReturnRouteInfo& info) {
+    lua_createtable(L, 0, 9);
+    lua_pushinteger(L, static_cast<lua_Integer>(info.id));
+    lua_setfield(L, -2, "id");
+    lua_bind::set_string_field(L, "owner_mod_id", info.owner_mod_id);
+    push_string_array(L, info.spec.intercept_targets);
+    lua_setfield(L, -2, "intercept");
+    push_string_array(L, info.spec.from_scenes);
+    lua_setfield(L, -2, "from");
+    push_string_array(L, info.spec.keep_across);
+    lua_setfield(L, -2, "keep_across");
+    lua_bind::set_string_field(L, "target", info.spec.target_scene);
+    lua_bind::set_string_field(L, "transition", info.spec.use_shutter ? "shutter" : "none");
+    lua_pushinteger(L, info.spec.shutter_style);
+    lua_setfield(L, -2, "shutter_style");
+    lua_pushboolean(L, info.spec.once ? 1 : 0);
+    lua_setfield(L, -2, "once");
+    lua_pushboolean(L, info.spec.defer_redirect ? 1 : 0);
+    lua_setfield(L, -2, "deferred");
+}
+
+RedirectSceneResult construct_custom_scene_for_redirect(LuaScriptHost* host,
+                                                        const ReturnRouteInfo& route,
+                                                        std::string_view /*intercepted_scene*/) {
+    RedirectSceneResult result{};
+    if (!host) return result;
+    const auto* spec = host->scenes().find_custom_type(route.spec.target_scene);
+    if (!spec) return result;
+    const std::string type_id = spec->id;
+    const std::string owner_mod_id = spec->owner_mod_id;
+    const auto owner_vm = spec->vm;
+    if (!owner_vm || !owner_vm->owner || !owner_vm->owner->active()) return result;
+    const auto object_names = spec->object_names;
+    const int defaults_ref = spec->objects_defaults_ref;
+    const int on_create_ref = spec->on_create_ref;
+    const int on_enter_ref = spec->on_enter_ref;
+
+    core::json::JsonVal params;
+    bool has_params = false;
+    if (!route.spec.params_json.empty()) {
+        if (auto parsed = core::json::parse(route.spec.params_json)) {
+            params = std::move(*parsed);
+            has_params = true;
+        }
+    }
+
+    auto* scenes = scenes_ports(host).scene_lifecycle;
+    void* native_scene = nullptr;
+    ArkNodeHandle root = kInvalidNodeHandle;
+    if (scenes) {
+        std::string err;
+        root = scenes->create_custom_scene_detached(type_id, &native_scene, &err);
+    } else if (auto* ui = scenes_ports(host).ui_bridge) {
+        const uint64_t seq = host->scenes().allocate_custom_scene_seq();
+        native_scene = reinterpret_cast<void*>(static_cast<uintptr_t>(0x4B540000ull + (seq << 8)));
+        root = ui->register_scene_root(native_scene, type_id);
+    }
+    if (root == kInvalidNodeHandle) return result;
+
+    const auto still_open = [&] {
+        const auto* current = host->scenes().find_active_custom(root);
+        return current && current->alive && !current->closing && current->vm == owner_vm &&
+               owner_vm->owner->active();
+    };
+
+    bool registered = false;
+    bool initialized = false;
+    {
+        LuaScriptHost::ScopedVm selected(*host, owner_vm);
+        if (selected.state()) {
+            LuaScriptHost::ScopedModExecution exec(host, owner_mod_id, "lua.custom_scene.redirect");
+            auto run_init = [&](lua_State* st) {
+                luaL_checkstack(st, lua_bind::kJsonDecodeStackSlots, "redirect scene parameters nesting");
+                lua_newtable(st);
+                const int state_tbl = lua_gettop(st);
+                if (defaults_ref != LUA_NOREF) {
+                    lua_rawgeti(st, LUA_REGISTRYINDEX, defaults_ref);
+                    const int def_tbl = lua_gettop(st);
+                    for (const auto& obj_name : object_names) {
+                        lua_newtable(st);
+                        const int dst_obj = lua_gettop(st);
+                        lua_getfield(st, def_tbl, obj_name.c_str());
+                        if (lua_istable(st, -1)) {
+                            lua_pushnil(st);
+                            while (lua_next(st, -2) != 0) {
+                                lua_pushvalue(st, -2);
+                                lua_insert(st, -2);
+                                lua_rawset(st, dst_obj);
+                            }
+                        }
+                        lua_pop(st, 1);
+                        lua_setfield(st, state_tbl, obj_name.c_str());
+                    }
+                    lua_pop(st, 1);
+                } else {
+                    for (const auto& obj_name : object_names) {
+                        lua_newtable(st);
+                        lua_setfield(st, state_tbl, obj_name.c_str());
+                    }
+                }
+                const int objects_state_ref = luaL_ref(st, LUA_REGISTRYINDEX);
+                if (!host->scenes().register_active_custom(LuaScriptHost::ActiveCustomScene{
+                        root, type_id, owner_mod_id, false, true, owner_vm, objects_state_ref, owner_vm})) {
+                    luaL_unref(st, LUA_REGISTRYINDEX, objects_state_ref);
+                    return;
+                }
+                registered = true;
+                host->scenes().push_primary_scene(type_id, root);
+
+                auto invoke_lifecycle = [&](int fn_ref, const char* stage) {
+                    if (fn_ref == LUA_NOREF || !still_open()) return;
+                    lua_rawgeti(st, LUA_REGISTRYINDEX, fn_ref);
+                    host->push_custom_scene_proxy(st, type_id, root);
+                    if (has_params) lua_bind::push_json(st, params, true);
+                    else lua_pushnil(st);
+                    host->reset_watchdog();
+                    if (lua_pcall(st, 2, 0, 0) != LUA_OK) {
+                        const char* err = lua_tostring(st, -1);
+                        host->log(ARK_LOG_ERROR,
+                                  std::string("redirect custom scene ") + stage + " error (" + type_id + "): " +
+                                      (err ? err : "error"));
+                        lua_pop(st, 1);
+                    }
+                };
+                invoke_lifecycle(on_create_ref, "on_create");
+                if (still_open()) host->dispatch_scene_init(type_id, root);
+                invoke_lifecycle(on_enter_ref, "on_enter");
+                if (still_open()) host->dispatch_scene_enter(type_id, root);
+            };
+            initialized = lua_bind::protected_invoke(selected.state(), run_init);
+            if (!initialized) exec.mark_error();
+        }
+    }
+
+    if (!registered || !initialized || !still_open()) {
+        if (registered) (void)host->close_custom_scene(root);
+        else if (scenes) (void)scenes->dismiss_custom_scene(root, false);
+        return {};
+    }
+
+    result.native_scene = native_scene;
+    result.root = root;
+    result.scene_name = type_id;
+    return result;
+}
+
 } // namespace
 
 int lua_scenes_of(lua_State* L) {
@@ -465,7 +665,19 @@ int lua_scenes_open(lua_State* L) {
     auto* host = get_host(L);
     const char* raw_id = luaL_checkstring(L, 1);
     const bool has_params = !lua_isnoneornil(L, 2);
-    const bool push_mode = std::string_view(luaL_optstring(L, 3, "push")) != "replace";
+    bool push_mode = true;
+    bool use_shutter = false;
+    int32_t shutter_style = 0;
+    if (lua_type(L, 3) == LUA_TSTRING) {
+        push_mode = std::string_view(lua_tostring(L, 3)) != "replace";
+    } else if (lua_istable(L, 3)) {
+        const std::string mode_str = lua_bind::string_field(L, 3, "mode");
+        if (!mode_str.empty()) push_mode = (mode_str != "replace");
+        const std::string trans = lua_bind::string_field(L, 3, "transition");
+        use_shutter = (trans == "shutter");
+        shutter_style = lua_bind::int_field(L, 3, "shutter_style", 0);
+        if (use_shutter && mode_str.empty()) push_mode = false;
+    }
     if (!host) return fail_nil(L, "LuaScriptHost unavailable");
     const std::string id = qualify_scene_type_id(caller_mod_id(L), raw_id);
     const auto* spec = host->scenes().find_custom_type(id);
@@ -490,7 +702,16 @@ int lua_scenes_open(lua_State* L) {
         }
     }
 
-    if (!push_mode) {
+    auto* scenes = scenes_ports(host).scene_lifecycle;
+    if (scenes && scenes->is_transitioning()) {
+        const auto st = scenes->native_transition_state();
+        const bool caller_owns_custom = st.custom_owned && st.custom_owner_mod == caller_mod_id(L);
+        if (!caller_owns_custom) {
+            return fail_nil(L, "transition_in_progress");
+        }
+    }
+
+    if (!push_mode && !use_shutter) {
         if (const auto top = host->scenes().top_primary_scene(); top && host->scenes().is_active_custom(top->second)) {
             if (!can_edit(host->scenes().find_active_custom(top->second)) || !host->close_custom_scene(top->second)) {
                 return fail_nil(L, "cannot replace another activation's scene");
@@ -499,15 +720,29 @@ int lua_scenes_open(lua_State* L) {
     }
 
     ArkNodeHandle root = kInvalidNodeHandle;
-    if (auto* scenes = scenes_ports(host).scene_lifecycle) {
-        root = scenes->create_and_present_custom_scene(type_id, push_mode);
+    std::string create_err;
+    bool using_detached_present = false;
+    if (scenes) {
+        void* native_scene = nullptr;
+        root = scenes->create_custom_scene_detached(type_id, &native_scene, &create_err);
+        if (root != kInvalidNodeHandle) {
+            using_detached_present = true;
+        } else {
+            CustomScenePresentOptions popts;
+            popts.push_mode = push_mode;
+            popts.use_shutter = use_shutter;
+            popts.shutter_style = shutter_style;
+            root = scenes->create_and_present_custom_scene_ex(type_id, popts, nullptr, &create_err);
+        }
     } else if (auto* ui = scenes_ports(host).ui_bridge) {
         const uint64_t seq = host->scenes().allocate_custom_scene_seq();
         root = ui->register_scene_root(reinterpret_cast<void*>(static_cast<uintptr_t>(0x4B540000ull + (seq << 8))), type_id);
     } else {
         root = 0x50000000ull + host->scenes().allocate_custom_scene_seq();
     }
-    if (root == kInvalidNodeHandle) return fail_nil(L, "failed to create custom scene instance");
+    if (root == kInvalidNodeHandle) {
+        return fail_nil(L, create_err.empty() ? "failed to create custom scene instance" : create_err);
+    }
 
     // Creation and event delivery may close the scene or retire either
     // participant. Never deliver another stage to a previous generation.
@@ -517,6 +752,8 @@ int lua_scenes_open(lua_State* L) {
                current->opener == opener && owner_vm->owner->active() && opener->owner->active();
     };
     bool registered = false;
+    bool present_failed = false;
+    std::string present_err;
     auto initialize = [&](lua_State* L, const core::json::JsonVal* serialized_params) {
         lua_newtable(L);
         const int state_tbl = lua_gettop(L);
@@ -569,6 +806,16 @@ int lua_scenes_open(lua_State* L) {
         };
         invoke_lifecycle(on_create_ref, "on_create");
         if (still_open()) host->dispatch_scene_init(type_id, root);
+        if (using_detached_present && still_open() && scenes) {
+            CustomScenePresentOptions popts;
+            popts.push_mode = push_mode;
+            popts.use_shutter = use_shutter;
+            popts.shutter_style = shutter_style;
+            if (!scenes->present_custom_scene_detached(root, type_id, popts, &present_err)) {
+                present_failed = true;
+                return;
+            }
+        }
         invoke_lifecycle(on_enter_ref, "on_enter");
         if (still_open()) host->dispatch_scene_enter(type_id, root);
 
@@ -598,10 +845,15 @@ int lua_scenes_open(lua_State* L) {
             if (!initialized) exec.mark_error();
         }
     }
+    if (present_failed) {
+        if (registered) (void)host->close_custom_scene(root);
+        else if (scenes) (void)scenes->dismiss_custom_scene(root, false);
+        return fail_nil(L, present_err.empty() ? "failed to present custom scene" : present_err);
+    }
     if (registered && !still_open()) return fail_nil(L, "scene closed during initialization");
     if (!registered || !initialized) {
         if (registered) (void)host->close_custom_scene(root);
-        else if (auto* scenes = scenes_ports(host).scene_lifecycle) (void)scenes->dismiss_custom_scene(root, push_mode);
+        else if (scenes) (void)scenes->dismiss_custom_scene(root, push_mode);
         else if (auto* ui = scenes_ports(host).ui_bridge) {
             if (auto* ptr = ui->owner_scene_of(root)) ui->cleanup_scene(ptr, true);
         }
@@ -609,6 +861,28 @@ int lua_scenes_open(lua_State* L) {
     }
     host->push_custom_scene_proxy(L, type_id, root);
     return 1;
+}
+
+int lua_scenes_open_native(lua_State* L) {
+    auto* host = get_host(L);
+    const std::string_view scene_name = lua_bind::arg_sv(L, 1);
+    bool use_shutter = true;
+    int32_t shutter_style = 0;
+    if (lua_istable(L, 2)) {
+        const std::string trans = lua_bind::string_field(L, 2, "transition");
+        if (trans == "none") use_shutter = false;
+        else if (trans == "shutter") use_shutter = true;
+        shutter_style = lua_bind::int_field(L, 2, "shutter_style", 0);
+    }
+    auto* scenes = scenes_ports(host).scene_lifecycle;
+    if (!scenes) {
+        lua_pushboolean(L, 0);
+        lua_pushliteral(L, "SceneLifecycleService unavailable");
+        return 2;
+    }
+    std::string err;
+    const bool ok = scenes->present_native_scene(scene_name, use_shutter, shutter_style, &err);
+    return lua_bind::push_mutation_status(L, ok, err);
 }
 
 int lua_scenes_close(lua_State* L) {
@@ -737,6 +1011,7 @@ static int observe_scene(lua_State* L, SceneSignal signal) {
 
 int lua_scenes_on_ready(lua_State* L) { return observe_scene(L, SceneSignal::Ready); }
 int lua_scenes_on_transition_begin(lua_State* L) { return observe_scene(L, SceneSignal::Begin); }
+int lua_scenes_on_transition_midpoint(lua_State* L) { return observe_scene(L, SceneSignal::Midpoint); }
 int lua_scenes_on_transition_end(lua_State* L) { return observe_scene(L, SceneSignal::End); }
 int lua_scenes_on_interactivity_changed(lua_State* L) { return observe_scene(L, SceneSignal::Interactivity); }
 int lua_scenes_on_mount_lost(lua_State* L) { return observe_scene(L, SceneSignal::MountLost); }
@@ -765,6 +1040,202 @@ int lua_scenes_release_mount(lua_State* L) {
     return push_b(L, service && service->release_mount(luaL_checkinteger(L, 1)));
 }
 
+int lua_scenes_is_transitioning(lua_State* L) {
+    auto* service = scenes_ports(get_host(L)).scene_lifecycle;
+    return push_b(L, service && service->is_transitioning());
+}
+
+int lua_scenes_transition_state(lua_State* L) {
+    auto* service = scenes_ports(get_host(L)).scene_lifecycle;
+    const NativeTransitionState st = service ? service->native_transition_state() : NativeTransitionState{};
+    lua_createtable(L, 0, 10);
+    lua_pushboolean(L, (service ? service->is_transitioning() : st.active) ? 1 : 0);
+    lua_setfield(L, -2, "active");
+    lua_bind::set_string_field(L, "phase", native_transition_phase_name(st.phase));
+    lua_bind::set_string_field(L, "from_scene", st.from_scene);
+    lua_bind::set_string_field(L, "to_scene", st.to_scene);
+    lua_pushinteger(L, static_cast<lua_Integer>(st.transition_id));
+    lua_setfield(L, -2, "transition_id");
+    lua_pushinteger(L, st.shutter_style);
+    lua_setfield(L, -2, "shutter_style");
+    lua_pushboolean(L, st.used_shutter ? 1 : 0);
+    lua_setfield(L, -2, "used_shutter");
+    lua_pushboolean(L, st.redirected ? 1 : 0);
+    lua_setfield(L, -2, "redirected");
+    lua_pushboolean(L, st.custom_owned ? 1 : 0);
+    lua_setfield(L, -2, "custom_owned");
+    lua_bind::set_string_field(L, "custom_owner_mod", st.custom_owner_mod);
+    return 1;
+}
+
+int lua_scenes_begin_custom_transition(lua_State* L) {
+    auto* host = get_host(L);
+    auto* service = scenes_ports(host).scene_lifecycle;
+    const std::string& mod_id = caller_mod_id(L);
+    if (!service) return fail_nil(L, "SceneLifecycleService unavailable");
+    const std::string_view to_scene = lua_isnoneornil(L, 1) ? std::string_view{} : lua_bind::arg_sv(L, 1);
+    std::string err;
+    const uint64_t tok = service->begin_custom_transition(mod_id, to_scene, &err);
+    if (tok == 0) return fail_nil(L, err.empty() ? "transition_in_progress" : err);
+    return push_i(L, static_cast<lua_Integer>(tok));
+}
+
+int lua_scenes_end_custom_transition(lua_State* L) {
+    auto* host = get_host(L);
+    auto* service = scenes_ports(host).scene_lifecycle;
+    if (!service) return push_b(L, false);
+    const uint64_t tok = lua_isnoneornil(L, 1) ? 0ull : static_cast<uint64_t>(luaL_checkinteger(L, 1));
+    return push_b(L, service->end_custom_transition(tok, caller_mod_id(L)));
+}
+
+int lua_scenes_overlay_root(lua_State* L) {
+    auto* host = get_host(L);
+    const std::string& mod_id = caller_mod_id(L);
+    if (!host || !host->has_capability(mod_id, ARK_CAP_HUD_OVERLAY)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    auto* service = scenes_ports(host).scene_lifecycle;
+    if (!service) {
+        lua_pushnil(L);
+        return 1;
+    }
+    const ArkNodeHandle root = service->persistent_overlay_root();
+    if (root == kInvalidNodeHandle) {
+        lua_pushnil(L);
+        return 1;
+    }
+    return push_i(L, static_cast<lua_Integer>(root));
+}
+
+int lua_scenes_capabilities(lua_State* L) {
+    auto* service = scenes_ports(get_host(L)).scene_lifecycle;
+    const SceneTransitionCapabilities c = service ? service->transition_capabilities() : SceneTransitionCapabilities{};
+    lua_createtable(L, 0, 8);
+    lua_pushboolean(L, c.custom_scenes ? 1 : 0);         lua_setfield(L, -2, "custom_scenes");
+    lua_pushboolean(L, c.shutter_transition ? 1 : 0);    lua_setfield(L, -2, "shutter_transition");
+    lua_pushboolean(L, c.song_banner_shutter ? 1 : 0);   lua_setfield(L, -2, "song_banner_shutter");
+    lua_pushboolean(L, c.return_route_redirect ? 1 : 0); lua_setfield(L, -2, "return_route_redirect");
+    lua_pushboolean(L, c.persistent_overlay ? 1 : 0);    lua_setfield(L, -2, "persistent_overlay");
+    lua_pushboolean(L, c.native_start_scene ? 1 : 0);    lua_setfield(L, -2, "native_start_scene");
+    lua_pushboolean(L, c.native_main_menu ? 1 : 0);      lua_setfield(L, -2, "native_main_menu");
+    lua_pushboolean(L, c.native_song_select ? 1 : 0);    lua_setfield(L, -2, "native_song_select");
+    return 1;
+}
+
+int lua_scenes_role(lua_State* L) {
+    const std::string_view name = lua_bind::arg_sv(L, 1);
+    return push_sv(L, scene_role_name(name));
+}
+
+int lua_scenes_set_return_route(lua_State* L) {
+    auto* host = get_host(L);
+    const std::string& mod_id = caller_mod_id(L);
+    auto* service = scenes_ports(host).scene_lifecycle;
+    if (!host || mod_id.empty()) return fail_nil(L, "active mod context required");
+    if (!service) return fail_nil(L, "SceneLifecycleService unavailable");
+    luaL_checktype(L, 1, LUA_TTABLE);
+
+    ReturnRouteSpec spec;
+    read_string_or_list_field(L, 1, "intercept", spec.intercept_targets);
+    read_string_or_list_field(L, 1, "from", spec.from_scenes);
+    read_string_or_list_field(L, 1, "keep_across", spec.keep_across);
+    std::string raw_target = lua_bind::string_field(L, 1, "target");
+    if (!raw_target.empty()) {
+        const bool is_native =
+            raw_target == "MainMenuScene" || raw_target == "MainMenu" ||
+            raw_target == "SongSelectScene" || raw_target == "SongSelect" ||
+            raw_target == "StartScene" || raw_target == "Start";
+        spec.target_scene = is_native ? raw_target : qualify_scene_type_id(mod_id, raw_target.c_str());
+    }
+    const std::string trans = lua_bind::string_field(L, 1, "transition");
+    if (trans == "none") spec.use_shutter = false;
+    else spec.use_shutter = true;
+    spec.shutter_style = lua_bind::int_field(L, 1, "shutter_style", 0);
+    lua_getfield(L, 1, "once");
+    if (!lua_isnil(L, -1)) spec.once = (lua_toboolean(L, -1) != 0);
+    lua_pop(L, 1);
+
+    lua_getfield(L, 1, "params");
+    if (!lua_isnil(L, -1)) {
+        if (!lua_bind::encode_json(L, -1, spec.params_json)) {
+            lua_pop(L, 1);
+            return fail_nil(L, "return route params must be JSON-serializable");
+        }
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, 1, "on_intercept");
+    if (lua_isfunction(L, -1)) {
+        auto cb_guard = lua_bind::retain_lua_ref(L, host, -1);
+        const std::string owner_copy = mod_id;
+        spec.defer_redirect = true;
+        spec.on_intercept = [host, cb_guard, owner_copy](const ReturnRouteInfo& info,
+                                                         std::string_view intercepted,
+                                                         std::string_view from_scene) -> bool {
+            bool handled = false;
+            lua_bind::invoke_lua_callback_ret(
+                host, cb_guard, owner_copy, "scenes.return_route.on_intercept", 1, 1,
+                [&](lua_State* vm) {
+                    lua_createtable(vm, 0, 6);
+                    lua_pushinteger(vm, static_cast<lua_Integer>(info.id));
+                    lua_setfield(vm, -2, "route_id");
+                    lua_bind::set_string_field(vm, "from", from_scene);
+                    lua_bind::set_string_field(vm, "intercepted", intercepted);
+                    lua_bind::set_string_field(vm, "target", info.spec.target_scene);
+                    lua_bind::set_string_field(vm, "transition", info.spec.use_shutter ? "shutter" : "none");
+                    if (!info.spec.params_json.empty()) {
+                        if (auto parsed = core::json::parse(info.spec.params_json)) {
+                            lua_bind::push_json(vm, *parsed, true);
+                        } else {
+                            lua_pushnil(vm);
+                        }
+                    } else {
+                        lua_pushnil(vm);
+                    }
+                    lua_setfield(vm, -2, "params");
+                },
+                [&](lua_State* vm) {
+                    // Explicit `false` declines interception and lets original replaceScene proceed;
+                    // `nil` or truthy means the mod accepted ownership of the deferred transition.
+                    handled = !(lua_isboolean(vm, -1) && lua_toboolean(vm, -1) == 0);
+                });
+            return handled;
+        };
+    } else if (!lua_isnil(L, -1)) {
+        lua_pop(L, 1);
+        return fail_nil(L, "on_intercept must be a function");
+    }
+    lua_pop(L, 1);
+
+    std::string err;
+    const uint64_t id = service->set_return_route(mod_id, std::move(spec), &err);
+    if (id == 0) return fail_nil(L, err.empty() ? "failed to set return route" : err);
+    return push_i(L, static_cast<lua_Integer>(id));
+}
+
+int lua_scenes_clear_return_route(lua_State* L) {
+    auto* host = get_host(L);
+    auto* service = scenes_ports(host).scene_lifecycle;
+    if (!service) return push_b(L, false);
+    const uint64_t route_id = lua_isnoneornil(L, 1) ? 0ull : static_cast<uint64_t>(luaL_checkinteger(L, 1));
+    return push_b(L, service->clear_return_route(caller_mod_id(L), route_id));
+}
+
+int lua_scenes_get_return_routes(lua_State* L) {
+    auto* host = get_host(L);
+    auto* service = scenes_ports(host).scene_lifecycle;
+    lua_newtable(L);
+    if (!service) return 1;
+    const bool all = lua_toboolean(L, 1) != 0;
+    const auto routes = service->list_return_routes(all ? std::string_view{} : std::string_view(caller_mod_id(L)));
+    for (size_t i = 0; i < routes.size(); ++i) {
+        push_return_route_info(L, routes[i]);
+        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+    }
+    return 1;
+}
+
 #include "generated/idl_scenes_lua_bind.generated.hpp"
 
 namespace lua_bind {
@@ -775,6 +1246,12 @@ void register_scenes(ILuaBindingRegistrar& reg) {
     if (auto* host = dynamic_cast<LuaScriptHost*>(&reg)) {
         host->set_scene_hooks(&scene_api_name, &push_custom_scene_proxy_table_impl,
                               &close_custom_scene_internal_impl, &is_scene_handle_alive_impl);
+        if (auto* scenes = scenes_ports(host).scene_lifecycle) {
+            scenes->set_return_route_resolver(
+                [host](const ReturnRouteInfo& route, std::string_view intercepted) -> RedirectSceneResult {
+                    return construct_custom_scene_for_redirect(host, route, intercepted);
+                });
+        }
     }
 }
 

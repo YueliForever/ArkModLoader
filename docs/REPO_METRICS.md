@@ -15,7 +15,7 @@
 | Converged C-ABI version | **v2.2** (`ArkHostAPI`: **18** bootstrap methods) | `sdk/idl/manifest.yaml` / `sdk/c_api/abi_v2.0.lock.json` |
 | Public C-ABI headers / structs / enums | **32** / **186** / **50** | `sdk/c_api/*.h` |
 | Unified IDL event catalog entries | **23** | `sdk/idl/*.yaml` |
-| Declarative Lua SDK namespaces / functions | **49** / **900** | `sdk/idl/*.yaml` |
+| Declarative Lua SDK namespaces / functions | **49** / **917** | `sdk/idl/*.yaml` |
 | Validated mod & extension manifests (`mod.json`) | **18** | `examples/`, `extensions/`, `mods_builtin/` |
 | Formal JSON Schemas (Draft 2020-12) | **5** | `schemas/*.schema.json` |
 | Non-proprietary binding fact snapshots | **5** | `bindings/profiles/*.facts.json` |
@@ -24,11 +24,11 @@
 
 | Profile ID | Game Version | Symbols | VTable Slots | Struct Offsets | Code Patches |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `android-arm64-74c3213a` | `6.15.0` | 208 | 169 | 355 | 4 |
-| `android-arm64-831159a0` | `7.3.1` | 224 | 169 | 364 | 5 |
-| `android-arm64-bddf7389` | `7.3.1c` | 225 | 169 | 364 | 6 |
-| `ios-arm64-c2e0da47` | `6.15.0` | 208 | 169 | 355 | 4 |
-| `ios-arm64-e0598f23` | `7.3.1` | 265 | 169 | 364 | 5 |
+| `android-arm64-74c3213a` | `6.15.0` | 211 | 169 | 358 | 4 |
+| `android-arm64-831159a0` | `7.3.1` | 227 | 169 | 367 | 5 |
+| `android-arm64-bddf7389` | `7.3.1c` | 228 | 169 | 367 | 6 |
+| `ios-arm64-c2e0da47` | `6.15.0` | 211 | 169 | 358 | 4 |
+| `ios-arm64-e0598f23` | `7.3.1` | 268 | 169 | 367 | 5 |
 
 ## Vendored Third-Party Libraries (`third_party/SBOM.json`)
 
@@ -41,7 +41,7 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **363** across **26** suites
+- **Per-test CTest registrations**: **371** across **26** suites
 - **Python tooling tests (`tools/test_tools_suite.py`)**: **39**
 - **libFuzzer untrusted-input targets**: **7** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest, fuzz_wasm_module`)
 
@@ -51,28 +51,28 @@
 | `a12_catalog` | 6 |
 | `a15_closure` | 6 |
 | `api_extensions` | 21 |
-| `audio_catalog` | 38 |
+| `audio_catalog` | 39 |
 | `backup_restore` | 8 |
 | `binding_profiles` | 17 |
 | `configuration` | 8 |
 | `core_hooks` | 17 |
 | `extensions` | 11 |
-| `gameplay_charts` | 19 |
+| `gameplay_charts` | 20 |
 | `hook_contracts` | 3 |
 | `lifecycle` | 7 |
 | `mod_isolation` | 27 |
 | `mods_sandbox` | 32 |
 | `ops_extensions` | 6 |
 | `package_trust` | 9 |
-| `runtime_contracts` | 42 |
+| `runtime_contracts` | 44 |
 | `sdk_audit` | 8 |
 | `sdk_contracts` | 15 |
-| `ui_ipc` | 21 |
+| `ui_ipc` | 23 |
 | `wasm_host` | 7 |
-| `webview` | 11 |
+| `webview` | 12 |
 | `wp210` | 6 |
 | `wp220` | 4 |
-| `wp230` | 9 |
+| `wp230` | 10 |
 
 ## Formal JSON Schemas (`schemas/`)
 

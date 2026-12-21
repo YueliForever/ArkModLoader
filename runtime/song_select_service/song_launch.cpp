@@ -419,8 +419,12 @@ bool SongSelectService::submit_launch(SongLaunchCandidate& c, const NativeLaunch
         orig(native ? native->scene : c.scene, song, difficulty, req.game_mode,
              native ? native->map_step : nullptr, true, native && native->arg6);
     } else {
+        IGameplayPort::NativeGameLaunchTransition tr{};
+        tr.use_shutter = c.effective.use_shutter;
+        tr.show_song_banner = c.effective.song_banner;
+        tr.shutter_style = c.effective.shutter_style;
         const bool accepted = fallback ? fallback(req.song_id, difficulty, req.game_mode, &error)
-                                       : gameplay_->launch_native_game_scene(song, difficulty, &error);
+                                       : gameplay_->launch_native_game_scene_ex(song, difficulty, tr, &error, false);
         if (!accepted) return false;
     }
 

@@ -193,7 +193,9 @@ bool is_reserved_rest_endpoint_segment(std::string_view seg) noexcept {
 namespace net_detail {
 
 bool valid_path(std::string_view path, bool allow_percent_encoding) noexcept {
-    if (path.empty() || path.size() > 2048 || path.front() != '/' || path.starts_with("//")) return false;
+    // Signed CDN links often carry long policy and signature parameters.
+    const size_t limit = allow_percent_encoding ? 16384u : 2048u;
+    if (path.empty() || path.size() > limit || path.front() != '/' || path.starts_with("//")) return false;
     const size_t query = path.find('?');
     const auto pathname = path.substr(0, query);
     for (const char ch : path) {
@@ -374,7 +376,7 @@ bool NetService::is_valid_base_url(std::string_view url) noexcept {
 }
 
 bool NetService::is_valid_dynamic_url(std::string_view url) noexcept {
-    if (url.empty() || url.size() > 4096) return false;
+    if (url.empty() || url.size() > 16384) return false;
     if (is_official_url(url)) return false;
     const bool secure = url.starts_with("https://");
     if (!secure && !url.starts_with("http://")) return false;
@@ -396,6 +398,16 @@ bool NetService::is_valid_dynamic_url(std::string_view url) noexcept {
         return true;
     }
     return valid_path(without_scheme.substr(delim), true);
+}
+
+bool NetService::may_forward_header(std::string_view name) noexcept {
+    // A mod may use any header for its session token. A cross-origin CDN hop
+    // receives only representation and cache/range headers.
+    for (const auto safe : {"Accept", "Accept-Encoding", "Accept-Language", "User-Agent", "Range",
+                            "If-Range", "If-None-Match", "If-Modified-Since", "Cache-Control"}) {
+        if (equals_ascii_ci(name, safe)) return true;
+    }
+    return false;
 }
 
 bool NetService::is_allowed_redirect(std::string_view initial_url, std::string_view next_url) noexcept {
@@ -528,7 +540,6 @@ bool NetService::configure_community_server(std::string_view owner,
             server_is_official_.store(false, std::memory_order_release);
             auto_detected_community_ = false;
             connected_server_url_ = community_profile_->api_origin;
-            ensure_worker_started_locked();
         }
         sync_community_routes_locked();
         next_mode = network_mode_.load(std::memory_order_acquire);
@@ -572,7 +583,6 @@ bool NetService::set_network_mode(ArkNetworkMode mode, std::string& error) {
         } else if (mode == ARK_NET_MODE_COMMUNITY) {
             server_is_official_.store(false, std::memory_order_release);
             if (community_profile_) connected_server_url_ = community_profile_->api_origin;
-            ensure_worker_started_locked();
         } else {
             server_is_official_.store(true, std::memory_order_release);
             connected_server_url_.clear();

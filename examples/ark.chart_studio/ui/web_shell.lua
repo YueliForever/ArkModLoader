@@ -18,6 +18,7 @@ local audio_preview = require("bridge.audio_preview")
 local extensions = require("bridge.extensions")
 local main_menu = require("bridge.main_menu")
 local mod_dock = require("bridge.mod_dock")
+local crystal_curtain = require("ui.crystal_curtain")
 
 local M = {}
 
@@ -29,6 +30,8 @@ local web = {
     unmount_cb = nil,
     rescan_conflicts_cb = nil,
     mount_passthrough_pill_cb = nil,
+    open_studio_curtain_cb = nil,
+    open_native_curtain_cb = nil,
     last_toast_pushed = "",
     last_import_sig = "",
     last_catalog_rev = -1,
@@ -38,18 +41,304 @@ local web = {
     dock_map = {},
     sfx_resolved = {},
     jobs = {},
+    -- Composable scene/curtain/WebView handoff state
+    backdrop_node = 0,
+    freeze_sprite = 0,
+    snapshot_paths = {},
+    hidden_prewarm = false,
+    waiting_gameplay_exit = false,
+    painted = false,
+    shutter_ended = false,
+    shutter_ended_at = 0,
+    visible_revealed = false,
+    clear_entry_sprite_frames = 0,
+    curtain_ready_to_open = false,
+    pending_curtain_open_frames = 0,
+    curtain_reveal_deadline = 0,
+    handoff_in_progress = false,
+    handoff_holding_freeze = false,
+    handoff_hold_since = 0,
+    pending_handoff_frames = 0,
+    pending_handoff_fn = nil,
+    sub_midpoint = 0,
+    sub_trans_end = 0,
+    armed_return_route_id = 0,
 }
+
+local function scene_caps()
+    if ark and ark.scenes and type(ark.scenes.capabilities) == "function" then
+        local ok, caps = pcall(ark.scenes.capabilities)
+        if ok and type(caps) == "table" then return caps end
+    end
+    return {}
+end
+
+local function is_scene_transitioning()
+    if ark and ark.scenes and type(ark.scenes.is_transitioning) == "function" then
+        local ok, active = pcall(ark.scenes.is_transitioning)
+        if ok then return active == true end
+    end
+    return false
+end
+
+local function is_webview_in_gameplay()
+    if ark and ark.webview and type(ark.webview.status) == "function" then
+        local ok, st = pcall(ark.webview.status)
+        if ok and type(st) == "table" then return st.in_gameplay == true end
+    end
+    return false
+end
+
+local function get_visible_rect()
+    if ark and ark.ui and ark.ui.get_visible_rect then
+        local ok, ox, oy, w, h = pcall(ark.ui.get_visible_rect)
+        if ok and w and w > 100 and h and h > 100 then
+            return ox or 0, oy or 0, w, h
+        end
+    end
+    if ark and ark.ui and ark.ui.get_visible_size then
+        local ok, w, h = pcall(ark.ui.get_visible_size)
+        if ok and w and w > 100 and h and h > 100 then
+            return 0, 0, w, h
+        end
+    end
+    return 0, 0, 1280, 720
+end
+
+local function release_tracked_snapshots()
+    if ark and ark.webview and ark.webview.release_snapshot then
+        for i = #web.snapshot_paths, 1, -1 do
+            local p = web.snapshot_paths[i]
+            web.snapshot_paths[i] = nil
+            if type(p) == "string" and p ~= "" then
+                pcall(ark.webview.release_snapshot, p)
+            end
+        end
+    else
+        web.snapshot_paths = {}
+    end
+end
+
+local function clear_freeze_sprite()
+    if web.freeze_sprite ~= 0 and ark and ark.ui and ark.ui.is_valid and ark.ui.is_valid(web.freeze_sprite) then
+        pcall(ark.ui.remove, web.freeze_sprite)
+    end
+    web.freeze_sprite = 0
+end
+
+local function clear_backdrop()
+    if web.backdrop_node ~= 0 and ark and ark.ui and ark.ui.is_valid and ark.ui.is_valid(web.backdrop_node) then
+        pcall(ark.ui.remove, web.backdrop_node)
+    end
+    web.backdrop_node = 0
+end
+
+local function clear_transition_subs()
+    if ark and ark.scenes and ark.scenes.unsubscribe then
+        if web.sub_midpoint ~= 0 then pcall(ark.scenes.unsubscribe, web.sub_midpoint) end
+        if web.sub_trans_end ~= 0 then pcall(ark.scenes.unsubscribe, web.sub_trans_end) end
+    end
+    web.sub_midpoint = 0
+    web.sub_trans_end = 0
+end
+
+local function mount_themed_backdrop(scene_root)
+    clear_backdrop()
+    if not scene_root or scene_root == 0 or not ark or not ark.ui or not ark.ui.is_valid or not ark.ui.is_valid(scene_root) then
+        return
+    end
+    local ox, oy, vw, vh = get_visible_rect()
+    local tex = theme.TEX.backdrop or theme.TEX.white_px
+    local sp = ark.ui.create_sprite(scene_root, tex, 1)
+    local used_photo_bg = (sp and sp ~= 0 and tex == theme.TEX.backdrop)
+    if (not sp or sp == 0) and theme.TEX.white_px then
+        sp = ark.ui.create_sprite(scene_root, theme.TEX.white_px, 1)
+    end
+    if (not sp or sp == 0) then
+        sp = ark.ui.create_sprite(scene_root, "img/white.png", 1)
+    end
+    if not sp or sp == 0 then return end
+    local cw, ch = ark.ui.get_content_size(sp)
+    local bw = (cw and cw > 0.5) and cw or 1.0
+    local bh = (ch and ch > 0.5) and ch or 1.0
+    ark.ui.set_anchor(sp, 0.5, 0.5)
+    ark.ui.set_pos(sp, ox + vw * 0.5, oy + vh * 0.5)
+    if used_photo_bg then
+        local sc = math.max((vw + 8) / bw, (vh + 8) / bh)
+        ark.ui.set_scale(sp, sc, sc)
+    else
+        ark.ui.set_scale(sp, (vw + 8) / bw, (vh + 8) / bh)
+    end
+    local is_dark = (state.data.ui and state.data.ui.web_theme == "dark")
+    if is_dark then
+        if used_photo_bg then
+            ark.ui.set_color(sp, 42, 40, 68)
+        else
+            ark.ui.set_color(sp, 15, 14, 28)
+        end
+    else
+        if not used_photo_bg then
+            ark.ui.set_color(sp, 237, 241, 250)
+        end
+    end
+    web.backdrop_node = sp
+end
+
+local function mount_freeze_frame_sprite(scene_root, img_path, z_order)
+    if not scene_root or scene_root == 0 or type(img_path) ~= "string" or img_path == "" then
+        return false
+    end
+    if not ark or not ark.ui or not ark.ui.is_valid or not ark.ui.is_valid(scene_root) then
+        return false
+    end
+    clear_freeze_sprite()
+    local sp = ark.ui.create_sprite(scene_root, img_path, z_order or 50)
+    if not sp or sp == 0 then return false end
+    local ox, oy, vw, vh = get_visible_rect()
+    local cw, ch = ark.ui.get_content_size(sp)
+    local bw = (cw and cw > 0.5) and cw or vw
+    local bh = (ch and ch > 0.5) and ch or vh
+    ark.ui.set_anchor(sp, 0.5, 0.5)
+    ark.ui.set_pos(sp, ox + vw * 0.5, oy + vh * 0.5)
+    ark.ui.set_scale(sp, vw / bw, vh / bh)
+    web.freeze_sprite = sp
+    web.snapshot_paths[#web.snapshot_paths + 1] = img_path
+    return true
+end
+
+local function reveal_live_webview()
+    if web.visible_revealed then return end
+    if web.handle == 0 or not M.is_open() then return end
+    if ark and ark.webview and ark.webview.set_visible then
+        local ok_call, shown = pcall(ark.webview.set_visible, web.handle, true)
+        if not ok_call or shown == false then
+            return
+        end
+    end
+    web.visible_revealed = true
+    web.hidden_prewarm = false
+    if web.freeze_sprite ~= 0 then
+        -- Wait 2 GL frames so Android's SurfaceFlinger / UI thread presents alpha=1 WebView
+        -- before removing the freeze-frame sprite underneath.
+        web.clear_entry_sprite_frames = 2
+    end
+end
+
+local function clear_armed_return_route()
+    if ark and ark.scenes and ark.scenes.clear_return_route then
+        if web.armed_return_route_id ~= 0 then
+            pcall(ark.scenes.clear_return_route, web.armed_return_route_id)
+        else
+            pcall(ark.scenes.clear_return_route)
+        end
+    end
+    web.armed_return_route_id = 0
+end
+
+local function arm_gameplay_return_route()
+    clear_armed_return_route()
+    local caps = scene_caps()
+    if not caps.return_route_redirect or not ark or not ark.scenes or not ark.scenes.set_return_route then
+        return false
+    end
+    local route_spec = {
+        intercept = { "SongSelectScene" },
+        from = { "GameScene", "ResultsScene" },
+        keep_across = { "GameScene", "ResultsScene" },
+        target = state.SCENE_TYPE,
+        params = { view = "songs", auto_preview = true },
+        transition = (caps.persistent_overlay and type(web.open_studio_curtain_cb) == "function") and "none" or "shutter",
+        once = true,
+    }
+    if caps.persistent_overlay and type(web.open_studio_curtain_cb) == "function" then
+        -- Deferred kernel return route: close the 1:1 Cocos crystal curtain OVER GameScene /
+        -- ResultsScene first, then replaceScene into ChartStudioScene behind the sealed curtain!
+        route_spec.on_intercept = function(ctx)
+            local ok_c, handled = pcall(web.open_studio_curtain_cb, (ctx and ctx.params) or {
+                view = "songs",
+                auto_preview = true,
+            })
+            return ok_c and handled == true
+        end
+    end
+    local id = ark.scenes.set_return_route(route_spec)
+    if tonumber(id) and tonumber(id) ~= 0 then
+        web.armed_return_route_id = tonumber(id)
+        return true
+    end
+    return false
+end
+
+-- Composable WebView -> Cocos Freeze-Frame -> Vanilla TransitionShutter handoff.
+-- Captures the live WebView frame, mounts it as a Cocos Sprite on scene_root, waits 1 GL frame
+-- so the freeze-frame is presented before dismissing the WebView, then executes `action_fn`.
+local function handoff_webview_to_transition(action_fn)
+    if web.handoff_in_progress then return false, "正在切换场景" end
+    web.handoff_in_progress = true
+
+    local function complete_after_frames()
+        -- Wait 2 full GL frames after mounting the freeze-frame Sprite so EGL/SurfaceFlinger
+        -- presents the freeze-frame pixels underneath BEFORE closing the Android WebView.
+        web.pending_handoff_frames = 2
+        web.pending_handoff_fn = function()
+            -- Keep freeze_sprite & backdrop alive on the outgoing custom scene until Cocos2d-x
+            -- fires ChartStudioScene::onExit behind the closed TransitionShutter!
+            web.handoff_holding_freeze = true
+            web.handoff_hold_since = utils.now_ms()
+            web.handoff_in_progress = false
+            M.close("transition_handoff")
+            if type(action_fn) == "function" then
+                action_fn()
+            end
+        end
+    end
+
+    local can_capture = (web.host_mode == "custom_scene")
+        and web.handle ~= 0 and M.is_open()
+        and web.scene_root ~= 0
+        and ark and ark.ui and ark.ui.is_valid and ark.ui.is_valid(web.scene_root)
+        and ark.webview and type(ark.webview.capture) == "function"
+
+    if can_capture then
+        local captured_handle = web.handle
+        local captured_root = web.scene_root
+        local ok_call, started = pcall(ark.webview.capture, captured_handle, { format = "jpg", quality = 75, scale = 0.5 },
+            function(ok, path_or_err)
+                if not web.handoff_in_progress then
+                    if ok and type(path_or_err) == "string" and ark.webview.release_snapshot then
+                        pcall(ark.webview.release_snapshot, path_or_err)
+                    end
+                    return
+                end
+                if ok and type(path_or_err) == "string" and path_or_err ~= "" then
+                    local mounted = mount_freeze_frame_sprite(captured_root, path_or_err, 900)
+                    if not mounted and ark and ark.log then
+                        ark.log("warn", "[ChartStudio] Freeze-frame sprite mount failed for " .. tostring(path_or_err))
+                    end
+                end
+                complete_after_frames()
+            end)
+        if ok_call and started == true then
+            return true
+        end
+    end
+
+    -- Graceful fallback when capture is unavailable: themed backdrop is already on scene_root.
+    complete_after_frames()
+    return true
+end
 
 local SEMANTIC_SFX_CANDIDATES = {
     pack_open = { "audio/item_click.wav" },
-    start     = { "audio/start.wav", "audio/shutter_close.wav", "audio/item_click.wav" },
-    back      = { "audio/cancel.wav", "audio/item_click.wav" },
-    song      = { "audio/song_select.wav", "audio/item_click.wav" },
+    start     = { "audio/song_confirm.wav", "audio/item_click.wav" },
+    start_byd = { "audio/beyond_song_confirm.wav", "audio/song_confirm.wav", "audio/item_click.wav" },
+    back      = { "audio/item_cancel.wav", "audio/item_click.wav" },
+    song      = { "audio/item_click_alt.wav", "audio/item_click.wav" },
     diff      = { "audio/item_click.wav" },
     fav       = { "audio/item_click.wav" },
     modal     = { "audio/item_click.wav" },
     tap       = { "audio/item_click.wav" },
-    error     = { "audio/cancel.wav", "audio/item_click.wav" },
+    error     = { "audio/item_cancel.wav", "audio/item_click.wav" },
 }
 
 local function resolve_native_sfx_file(kind)
@@ -96,8 +385,10 @@ local function play_semantic_sfx(payload)
     if ark and ark.audio and ark.audio.play_sfx_file then
         local path = resolve_native_sfx_file(kind)
         if path then
-            local base = (kind == "start") and 1.35 or 1.05
-            local ok, played = pcall(ark.audio.play_sfx_file, path, false, utils.clamp(base * vol_pct, 0.0, 2.5))
+            local base = (kind == "start" or kind == "start_byd") and 1.25 or 0.95
+            -- Perceptual curve so low WebAudio slider values (e.g. 10%) remain crisp & audible in FMOD.
+            local gain = utils.clamp(base * math.max(0.35, math.sqrt(vol_pct)), 0.0, 2.2)
+            local ok, played = pcall(ark.audio.play_sfx_file, path, false, gain)
             if ok and played then return end
         end
     end
@@ -686,8 +977,9 @@ local function launch_song_from_web(song_id, diff)
     if not song.is_custom and ls and ls.unlocked == false then
         return nil, "该难度尚未解锁，请先前往原版选曲解锁"
     end
-    audio_preview.stop()
-    audio_preview.release_control()
+    if is_scene_transitioning() or web.handoff_in_progress then
+        return nil, "正在切换场景，请稍候"
+    end
 
     if not is_chart_locally_playable(song, diff) then
         return nil, "该官方曲目尚未下载至本地，请先切回原生选曲下载曲包"
@@ -695,25 +987,58 @@ local function launch_song_from_web(song_id, diff)
     if state.runtime.pending_launch then return nil, "正在等待返回原场景" end
     local target, err = launch.capture(song.id, diff)
     if not target then return nil, err end
-    local origin = state.runtime.studio_origin_scene
-    if web.host_mode == "custom_scene" and (origin == "SongSelectScene" or origin == "MainMenuScene")
-        and web.close_custom_scene_cb then
-        target.origin = origin
-        state.runtime.pending_launch = target
-        state.runtime.native_passthrough = false
-        web.close_custom_scene_cb(false)
-        return { ok = true, mode = "deferred" }
+
+    audio_preview.stop()
+    audio_preview.release_control()
+
+    -- Play authentic vanilla song confirm SFX right as START triggers gameplay transition
+    play_semantic_sfx({ kind = (diff == 3) and "start_byd" or "start" })
+
+    -- Composable Custom Scene mode: WebView capture -> Cocos freeze-frame Sprite -> close WebView
+    -- -> launch GameScene with vanilla TransitionShutter::createWithSong (song banner) + kernel return route!
+    if web.host_mode == "custom_scene" then
+        local route_armed = arm_gameplay_return_route()
+        state.runtime.launching_gameplay = true
+        state.runtime.return_to_studio_scene = not route_armed
+        state.runtime.open_initial_view = "songs"
+        state.runtime.auto_preview_on_open = true
+        state.runtime.release_launch_focus = false
+
+        local ok_h, herr = handoff_webview_to_transition(function()
+            local ok_s, reason = launch.submit(target, {
+                transition = "shutter",
+                song_banner = true,
+                shutter_style = 0,
+            })
+            if not ok_s then
+                clear_armed_return_route()
+                state.runtime.launching_gameplay = false
+                state.runtime.return_to_studio_scene = false
+                state.notify("启动游玩失败 " .. tostring(reason), 3.0)
+                if web.scene_root ~= 0 and ark and ark.ui and ark.ui.is_valid and ark.ui.is_valid(web.scene_root) then
+                    M.mount(web.scene_root, "custom_scene", {
+                        close_custom_scene = web.close_custom_scene_cb,
+                        unmount = web.unmount_cb,
+                        rescan_conflicts = web.rescan_conflicts_cb,
+                        mount_passthrough_pill = web.mount_passthrough_pill_cb,
+                    })
+                end
+            end
+        end)
+        if not ok_h then
+            clear_armed_return_route()
+            state.runtime.launching_gameplay = false
+            return nil, tostring(herr or "切换失败")
+        end
+        return { ok = true, mode = "shutter_handoff" }
     end
 
-    local ok, reason, id = launch.submit(target)
+    local ok, reason, id = launch.submit(target, { transition = "shutter", song_banner = true })
     if not ok then return nil, "启动游玩失败 " .. tostring(reason) end
     state.runtime.launching_gameplay = true
     state.runtime.return_to_studio_scene = true
     state.runtime.open_initial_view = "songs"
     state.runtime.auto_preview_on_open = true
-    -- Keep the close_on_gameplay WebView curtain covering MainMenuScene / SongSelectScene while
-    -- vanilla Arcaea's transition shutter closes underneath; WebViewService dismisses it once
-    -- GameScene reports ready (ark:gameplay_enter) so the underlying scene never flashes through.
     state.runtime.release_launch_focus = false
     return { ok = true, mode = "direct", request_id = id }
 end
@@ -722,6 +1047,9 @@ local function launch_replay_from_web(song_id, diff, replay_id)
     local ext = state.runtime.extensions or {}
     if not (ext.replay and ext.replay.installed and ark and ark.replay) then
         return nil, "未安装 ark.replay 回放拓展"
+    end
+    if is_scene_transitioning() or web.handoff_in_progress then
+        return nil, "正在切换场景，请稍候"
     end
     if not replay_id or replay_id == "" then
         if ark.replay.get_pb then
@@ -743,6 +1071,24 @@ local function launch_replay_from_web(song_id, diff, replay_id)
     if replay_id and replay_id ~= "" and ark.replay.start_playback then
         audio_preview.stop()
         audio_preview.release_control()
+        if web.host_mode == "custom_scene" then
+            local route_armed = arm_gameplay_return_route()
+            state.runtime.launching_gameplay = true
+            state.runtime.return_to_studio_scene = not route_armed
+            state.runtime.open_initial_view = "songs"
+            state.runtime.auto_preview_on_open = true
+            local rid = replay_id
+            handoff_webview_to_transition(function()
+                local ok, started, err = pcall(ark.replay.start_playback, rid)
+                if not ok or not started then
+                    clear_armed_return_route()
+                    state.runtime.launching_gameplay = false
+                    state.runtime.return_to_studio_scene = false
+                    state.notify("播放回放失败 " .. tostring(err or started), 3.0)
+                end
+            end)
+            return { ok = true, mode = "shutter_handoff" }
+        end
         state.runtime.launching_gameplay = true
         state.runtime.return_to_studio_scene = true
         state.runtime.open_initial_view = "songs"
@@ -1189,6 +1535,49 @@ local function handle_invoke_sync(method, payload, reply)
         local exit_mode = tostring((payload and payload.mode) or "return_parent")
         local hm = web.host_mode
         local root = web.scene_root
+        if hm == "custom_scene" then
+            if is_scene_transitioning() or web.handoff_in_progress then
+                return nil, "正在切换场景，请稍候"
+            end
+            clear_armed_return_route()
+            -- Play native cancel/exit SFX in FMOD so closing the WebView never cuts off WebAudio.
+            play_semantic_sfx({ kind = tostring(payload.sfx_kind or "back") })
+            local caps = scene_caps()
+            if exit_mode == "switch_to_native" and caps.native_song_select and ark and ark.scenes and ark.scenes.open_native then
+                audio_preview.stop()
+                audio_preview.release_control()
+                state.runtime.native_passthrough = true
+                handoff_webview_to_transition(function()
+                    if caps.persistent_overlay and type(web.open_native_curtain_cb) == "function" then
+                        if web.open_native_curtain_cb("SongSelectScene") then return end
+                    end
+                    local ok_n = ark.scenes.open_native("SongSelectScene", { transition = "shutter" })
+                    if not ok_n and web.close_custom_scene_cb then
+                        web.close_custom_scene_cb(true)
+                    end
+                end)
+                return { ok = true, mode = "curtain_handoff" }
+            elseif caps.native_main_menu and ark and ark.scenes and ark.scenes.open_native then
+                -- Keep/restore vanilla MainMenu BGM seamlessly (MainMenuScene does not always reload slot 0)
+                audio_preview.restore_main_menu_bgm(true)
+                state.runtime.native_passthrough = false
+                handoff_webview_to_transition(function()
+                    if caps.persistent_overlay and type(web.open_native_curtain_cb) == "function" then
+                        if web.open_native_curtain_cb("MainMenuScene") then return end
+                    end
+                    local ok_n = ark.scenes.open_native("MainMenuScene", { transition = "shutter" })
+                    if not ok_n and web.close_custom_scene_cb then
+                        web.close_custom_scene_cb(false)
+                    end
+                end)
+                return { ok = true, mode = "curtain_handoff" }
+            elseif web.close_custom_scene_cb then
+                audio_preview.stop()
+                audio_preview.release_control()
+                web.close_custom_scene_cb(exit_mode == "switch_to_native")
+                return { ok = true }
+            end
+        end
         local want_direct_native = (hm == "main_menu_overlay" and exit_mode == "switch_to_native")
         local want_back_to_main = (hm ~= "main_menu_overlay" and exit_mode == "return_main_menu")
         if want_direct_native and state.runtime.switching_to_native then
@@ -1229,7 +1618,30 @@ local function handle_invoke_sync(method, payload, reply)
         local root = web.scene_root
         local hm = web.host_mode
         state.runtime.native_passthrough = true
-        if hm == "main_menu_overlay" then
+        if hm == "custom_scene" then
+            if is_scene_transitioning() or web.handoff_in_progress then
+                return nil, "正在切换场景，请稍候"
+            end
+            clear_armed_return_route()
+            audio_preview.stop()
+            audio_preview.release_control()
+            local caps = scene_caps()
+            if caps.native_song_select and ark and ark.scenes and ark.scenes.open_native then
+                handoff_webview_to_transition(function()
+                    if caps.persistent_overlay and type(web.open_native_curtain_cb) == "function" then
+                        if web.open_native_curtain_cb("SongSelectScene") then return end
+                    end
+                    local ok_n = ark.scenes.open_native("SongSelectScene", { transition = "shutter" })
+                    if not ok_n and web.close_custom_scene_cb then
+                        web.close_custom_scene_cb(true)
+                    end
+                end)
+                return { ok = true, mode = "curtain_handoff" }
+            elseif web.close_custom_scene_cb then
+                web.close_custom_scene_cb(true)
+                return { ok = true }
+            end
+        elseif hm == "main_menu_overlay" then
             audio_preview.stop()
             if web.unmount_cb then web.unmount_cb(false) else M.close("switch_native") end
             main_menu.sync()
@@ -1614,48 +2026,83 @@ local function handle_invoke(method, payload, reply)
     }
 end
 
-function M.mount(scene_root, host_mode, opts)
-    opts = opts or {}
-    if not M.should_use_webview() then return false end
-    if M.is_open() then
-        M.close("remount")
-    end
-
-    web.scene_root = scene_root or 0
-    web.host_mode = host_mode or "main_menu_overlay"
-    web.close_custom_scene_cb = opts.close_custom_scene
-    web.unmount_cb = opts.unmount
-    web.rescan_conflicts_cb = opts.rescan_conflicts
-    web.mount_passthrough_pill_cb = opts.mount_passthrough_pill
-    web.last_toast_pushed = ""
-    web.last_import_sig = ""
-
-    extensions.probe_all()
-    web.last_catalog_rev = (ark and ark.catalog and ark.catalog.get_revision and ark.catalog.get_revision()) or 0
-    web.last_mutation = store.mutation_counter
+local function open_webview_surface(open_hidden)
+    if web.handle ~= 0 and M.is_open() then return true end
+    local is_custom = (web.host_mode == "custom_scene")
+    web.hidden_prewarm = (open_hidden == true)
+    web.painted = false
+    web.visible_revealed = not web.hidden_prewarm
+    web.waiting_gameplay_exit = false
 
     -- Acquire exclusive C++ BGM takeover immediately so native MainMenu _loop.ogg or delayed
     -- SongSelect preview tracks can NEVER overlap or hijack Chart Studio's audio!
     audio_preview.acquire_control()
 
-    local h, err = ark.webview.open({
+    local open_spec = {
         entry = "web/index.html",
         title = "星曜曲库 (Chart Studio)",
         mode = "fullscreen",
+        -- Keep transparent=true in custom_scene too so ArkWebViewBridge never flashes its
+        -- hardcoded dark Color.rgb(18, 16, 30) backing over our themed Cocos backdrop/freeze-frame!
         transparent = true,
+        hidden = web.hidden_prewarm,
         backdrop_dismiss = false,
         close_on_back = false,
         close_on_gameplay = true,
-        gameplay_exit_grace_ms = 650,
         allow_vfs_assets = true,
-        allowed_events = { "sfx" },
+        allowed_events = { "sfx", "studio:painted" },
         initial_data = {
             _boot_theme = (state.data.ui and state.data.ui.web_theme) or "light",
             _boot_lang = (state.data.ui and state.data.ui.web_lang) or "zh",
+            _boot_sfx = (state.data.ui and state.data.ui.web_sfx) or "auto",
+            _boot_sfx_volume = (state.data.ui and tonumber(state.data.ui.web_sfx_volume)) or 75,
+            _skip_entry_curtain = is_custom,
         },
         on_message = function(ev, payload)
             if ev == "sfx" then
                 play_semantic_sfx(payload)
+            elseif ev == "studio:painted" then
+                web.painted = true
+                if not web.hidden_prewarm or web.visible_revealed then return end
+                local using_curtain = crystal_curtain.is_active()
+                if not using_curtain and (not is_scene_transitioning() or web.shutter_ended) then
+                    reveal_live_webview()
+                elseif ark and ark.webview and type(ark.webview.capture) == "function" and web.handle ~= 0 then
+                    local h_cap = web.handle
+                    local root_cap = web.scene_root
+                    local started_cap = pcall(ark.webview.capture, h_cap, { format = "jpg", quality = 75, scale = 0.5 },
+                        function(ok, path_or_err)
+                            if ok and type(path_or_err) == "string" and path_or_err ~= "" then
+                                if web.visible_revealed or web.handle ~= h_cap then
+                                    if ark.webview.release_snapshot then pcall(ark.webview.release_snapshot, path_or_err) end
+                                    return
+                                end
+                                local mounted = mount_freeze_frame_sprite(root_cap, path_or_err, 50)
+                                if not mounted and ark and ark.log then
+                                    ark.log("warn", "[ChartStudio] Entry freeze-frame sprite mount failed for " .. tostring(path_or_err))
+                                end
+                            end
+                            if crystal_curtain.is_active() then
+                                web.curtain_ready_to_open = true
+                                web.pending_curtain_open_frames = 1
+                            elseif not is_scene_transitioning() or web.shutter_ended then
+                                reveal_live_webview()
+                            end
+                        end)
+                    if not started_cap and using_curtain then
+                        web.curtain_ready_to_open = true
+                        web.pending_curtain_open_frames = 1
+                    end
+                elseif using_curtain then
+                    web.curtain_ready_to_open = true
+                    web.pending_curtain_open_frames = 1
+                end
+            end
+        end,
+        on_ready = function()
+            if web.hidden_prewarm and not crystal_curtain.is_active()
+                and (not is_scene_transitioning() or web.shutter_ended) and web.painted then
+                reveal_live_webview()
             end
         end,
         on_invoke = handle_invoke,
@@ -1663,9 +2110,12 @@ function M.mount(scene_root, host_mode, opts)
             local was_handle = web.handle
             web.handle = 0
             web.jobs = {}
+            if reason == "transition_handoff" or reason == "remount" then
+                return
+            end
             state.runtime.launching_gameplay = false
             if was_handle == 0 then
-                if state.runtime.studio_open and not M.is_open() then
+                if state.runtime.studio_open and not M.is_open() and not web.handoff_in_progress then
                     state.runtime.studio_open = false
                     state.runtime.studio_host_mode = nil
                     main_menu.sync()
@@ -1681,9 +2131,9 @@ function M.mount(scene_root, host_mode, opts)
                 main_menu.sync()
                 return
             end
-            audio_preview.stop()
-            audio_preview.release_control()
             if reason == "render_process_crashed" or reason == "render_process_killed" then
+                audio_preview.stop()
+                audio_preview.release_control()
                 if ark and ark.log then
                     ark.log("warn", "[ChartStudio] WebView render process exited (" .. tostring(reason) .. ")")
                 end
@@ -1693,23 +2143,48 @@ function M.mount(scene_root, host_mode, opts)
             if reason == "user_close" or reason == "back_pressed" or reason == "user_back" or reason == "switch_native" then
                 if web.host_mode == "main_menu_overlay" then
                     if reason == "switch_native" then state.runtime.native_passthrough = true end
-                    audio_preview.restore_main_menu_bgm()
+                    audio_preview.restore_main_menu_bgm(true)
                     if web.unmount_cb then web.unmount_cb(false) end
                     main_menu.sync()
-                elseif web.host_mode == "custom_scene" and web.close_custom_scene_cb then
-                    state.runtime.native_passthrough = true
-                    web.close_custom_scene_cb(true)
+                elseif web.host_mode == "custom_scene" then
+                    local caps = scene_caps()
+                    if reason == "switch_native" and caps.native_song_select and ark and ark.scenes and ark.scenes.open_native then
+                        audio_preview.stop()
+                        audio_preview.release_control()
+                        state.runtime.native_passthrough = true
+                        pcall(ark.scenes.open_native, "SongSelectScene", { transition = "shutter" })
+                    elseif caps.native_main_menu and ark and ark.scenes and ark.scenes.open_native then
+                        audio_preview.restore_main_menu_bgm(true)
+                        state.runtime.native_passthrough = false
+                        pcall(ark.scenes.open_native, "MainMenuScene", { transition = "shutter" })
+                    elseif web.close_custom_scene_cb then
+                        audio_preview.stop()
+                        audio_preview.release_control()
+                        state.runtime.native_passthrough = true
+                        web.close_custom_scene_cb(true)
+                    end
                 elseif web.unmount_cb then
+                    audio_preview.stop()
+                    audio_preview.release_control()
                     state.runtime.native_passthrough = true
                     web.unmount_cb(web.host_mode == "song_select_takeover")
                     if web.mount_passthrough_pill_cb and web.scene_root ~= 0 then
                         web.mount_passthrough_pill_cb(web.scene_root)
                     end
                 end
+            else
+                audio_preview.stop()
+                audio_preview.release_control()
             end
         end,
-    })
+    }
+    if is_custom and web.scene_root ~= 0 then
+        open_spec.scene_root = web.scene_root
+    else
+        open_spec.gameplay_exit_grace_ms = 650
+    end
 
+    local h, err = ark.webview.open(open_spec)
     if not h then
         audio_preview.release_control()
         if ark and ark.log then
@@ -1724,9 +2199,111 @@ function M.mount(scene_root, host_mode, opts)
     return true
 end
 
+function M.mount(scene_root, host_mode, opts)
+    opts = opts or {}
+    if not M.should_use_webview() then return false end
+    if M.is_open() then
+        M.close("remount")
+    end
+    clear_transition_subs()
+    clear_freeze_sprite()
+    clear_backdrop()
+    release_tracked_snapshots()
+
+    web.scene_root = scene_root or 0
+    web.host_mode = host_mode or "main_menu_overlay"
+    web.close_custom_scene_cb = opts.close_custom_scene
+    web.unmount_cb = opts.unmount
+    web.rescan_conflicts_cb = opts.rescan_conflicts
+    web.mount_passthrough_pill_cb = opts.mount_passthrough_pill
+    web.open_studio_curtain_cb = opts.open_studio_with_curtain or web.open_studio_curtain_cb
+    web.open_native_curtain_cb = opts.open_native_with_curtain or web.open_native_curtain_cb
+    web.last_toast_pushed = ""
+    web.last_import_sig = ""
+    web.handoff_in_progress = false
+    web.handoff_holding_freeze = false
+    web.handoff_hold_since = 0
+    web.pending_handoff_frames = 0
+    web.pending_handoff_fn = nil
+    web.clear_entry_sprite_frames = 0
+    web.curtain_ready_to_open = false
+    web.pending_curtain_open_frames = 0
+    web.curtain_reveal_deadline = 0
+    web.shutter_ended = false
+    web.shutter_ended_at = 0
+
+    extensions.probe_all()
+    web.last_catalog_rev = (ark and ark.catalog and ark.catalog.get_revision and ark.catalog.get_revision()) or 0
+    web.last_mutation = store.mutation_counter
+
+    local is_custom = (web.host_mode == "custom_scene")
+    if is_custom and web.scene_root ~= 0 then
+        mount_themed_backdrop(web.scene_root)
+        local curtain_active = crystal_curtain.is_active()
+        local transitioning = curtain_active or is_scene_transitioning()
+        if curtain_active then
+            web.curtain_reveal_deadline = utils.now_ms() + 1800
+        elseif transitioning and ark and ark.scenes then
+            if ark.scenes.on_transition_midpoint then
+                web.sub_midpoint = ark.scenes.on_transition_midpoint(function()
+                    if web.waiting_gameplay_exit and not is_webview_in_gameplay() then
+                        open_webview_surface(true)
+                    end
+                end) or 0
+            end
+            if ark.scenes.on_transition_end then
+                web.sub_trans_end = ark.scenes.on_transition_end(function()
+                    web.shutter_ended = true
+                    web.shutter_ended_at = utils.now_ms()
+                    if web.waiting_gameplay_exit and not is_webview_in_gameplay() then
+                        open_webview_surface(false)
+                    elseif web.handle ~= 0 and web.hidden_prewarm and web.painted then
+                        reveal_live_webview()
+                    end
+                end) or 0
+            end
+        end
+
+        -- Always prewarm hidden=true immediately at t=0ms behind the sealed crystal curtain /
+        -- closing shutter (kernel allows hidden prewarm while keeping set_visible(true) gated
+        -- until GameScene::onExit clears in_gameplay).
+        if open_webview_surface(transitioning) then
+            return true
+        end
+        if is_webview_in_gameplay() then
+            -- Fallback for older kernels that disallow hidden prewarm during gameplay exit
+            web.waiting_gameplay_exit = true
+            state.runtime.studio_open = true
+            state.runtime.studio_host_mode = web.host_mode
+            return true
+        end
+        return false
+    end
+
+    return open_webview_surface(false)
+end
+
 function M.close(reason)
     web.jobs = {}
     local r = reason or "closed"
+    if r ~= "transition_handoff" then
+        clear_transition_subs()
+        web.waiting_gameplay_exit = false
+        web.handoff_in_progress = false
+        web.handoff_holding_freeze = false
+        web.handoff_hold_since = 0
+        web.pending_handoff_frames = 0
+        web.pending_handoff_fn = nil
+        web.clear_entry_sprite_frames = 0
+        web.curtain_ready_to_open = false
+        web.pending_curtain_open_frames = 0
+        web.curtain_reveal_deadline = 0
+        if r ~= "remount" then
+            clear_freeze_sprite()
+            clear_backdrop()
+            release_tracked_snapshots()
+        end
+    end
     if web.handle ~= 0 and ark and ark.webview and ark.webview.close then
         local h = web.handle
         web.handle = 0
@@ -1734,8 +2311,8 @@ function M.close(reason)
     else
         web.handle = 0
     end
-    state.runtime.launching_gameplay = false
-    if r ~= "remount" then
+    if r ~= "transition_handoff" and r ~= "remount" then
+        state.runtime.launching_gameplay = false
         if r == "gameplay_entered" then
             audio_preview.is_playing = false
             audio_preview.is_menu_bgm = false
@@ -1747,14 +2324,90 @@ function M.close(reason)
     end
 end
 
+function M.is_busy_transition()
+    if crystal_curtain.is_active() then
+        return true
+    end
+    if web.handoff_holding_freeze then
+        if (utils.now_ms() - (web.handoff_hold_since or 0)) < 3500 then
+            return true
+        end
+        web.handoff_holding_freeze = false
+        web.handoff_hold_since = 0
+    end
+    return web.waiting_gameplay_exit or web.handoff_in_progress or web.pending_handoff_fn ~= nil
+end
+
 function M.on_frame(dt, skip_job)
+    if web.pending_handoff_fn ~= nil then
+        if web.pending_handoff_frames > 0 then
+            web.pending_handoff_frames = web.pending_handoff_frames - 1
+            return
+        end
+        local fn = web.pending_handoff_fn
+        web.pending_handoff_fn = nil
+        fn()
+        return
+    end
+
+    if web.waiting_gameplay_exit then
+        if not is_webview_in_gameplay() then
+            open_webview_surface(is_scene_transitioning())
+        end
+        return
+    end
+
+    if web.clear_entry_sprite_frames > 0 then
+        web.clear_entry_sprite_frames = web.clear_entry_sprite_frames - 1
+        if web.clear_entry_sprite_frames == 0 then
+            clear_freeze_sprite()
+            release_tracked_snapshots()
+        end
+    end
+
     if not M.is_open() then return end
 
-    -- Skip resuming heavy WebView RPC coroutines on frames where frame_queue or state.save
-    -- already ran, so they never share the same 500k Lua instruction watchdog budget.
-    if not skip_job then
-        local job = web.jobs[1]
-        if job then
+    -- Coordinate 1:1 Cocos crystal curtain reveal once painted freeze-frame has rendered 1 GL frame
+    if web.curtain_ready_to_open and crystal_curtain.is_sealed() then
+        if web.pending_curtain_open_frames > 0 then
+            web.pending_curtain_open_frames = web.pending_curtain_open_frames - 1
+        else
+            web.curtain_ready_to_open = false
+            crystal_curtain.open({ duration = 0.32 }, function()
+                reveal_live_webview()
+            end)
+        end
+    elseif crystal_curtain.is_sealed() and web.curtain_reveal_deadline > 0
+        and utils.now_ms() >= web.curtain_reveal_deadline then
+        -- Safety watchdog: never stay sealed forever if WebView paint stalls
+        web.curtain_reveal_deadline = 0
+        web.curtain_ready_to_open = false
+        crystal_curtain.open({ duration = 0.30 }, function()
+            reveal_live_webview()
+        end)
+    end
+
+    -- Safety reveal once Cocos curtain / TransitionShutter finishes
+    if web.hidden_prewarm and not web.visible_revealed then
+        if not crystal_curtain.is_active() and not is_scene_transitioning() then
+            if not web.shutter_ended then
+                web.shutter_ended = true
+                web.shutter_ended_at = utils.now_ms()
+            end
+            if web.painted or (utils.now_ms() - web.shutter_ended_at >= 600) then
+                reveal_live_webview()
+            end
+        end
+    end
+
+    -- During hidden prewarm (behind closing TransitionShutter), pump snapshot RPC jobs eagerly
+    -- every frame so HTML/JS finishes painting BEFORE the shutter starts opening!
+    local eager_prewarm = (web.hidden_prewarm and not web.painted)
+    if eager_prewarm or not skip_job then
+        local max_steps = eager_prewarm and 6 or 1
+        for _ = 1, max_steps do
+            local job = web.jobs[1]
+            if not job then break end
             job.started = true
             local ok, value, err = coroutine.resume(job.thread)
             if not ok or coroutine.status(job.thread) == "dead" then

@@ -200,6 +200,15 @@ lua:
       alias: "fun(reason: string, handle: integer)"
     - name: ArkWebViewReadyCallback
       alias: "fun(handle: integer)"
+    - name: ArkWebViewCaptureOptions
+      fields:
+        - ["format?", "'jpg'|'png'"]
+        - ["quality?", integer]
+        - ["scale?", number]
+      doc: "Snapshot capture encoding and resolution scaling options."
+    - name: ArkWebViewCaptureCallback
+      alias: "fun(ok: boolean, path_or_error: string, width: integer, height: integer)"
+      doc: "Main/GL thread completion callback receiving either a local cache image path loadable by ark.ui.create_sprite or an error string."
     - name: ArkWebViewOpenOptions
       fields:
         - ["entry?", string]
@@ -208,11 +217,13 @@ lua:
         - ["inline_html?", string]
         - ["title?", string]
         - ["scene_id?", string]
+        - ["scene_root?", ArkNode]
         - ["mode?", ArkWebViewMode]
         - ["hybrid?", boolean]
         - ["width_ratio?", number]
         - ["height_ratio?", number]
         - ["transparent?", boolean]
+        - ["hidden?", boolean]
         - ["backdrop_dismiss?", boolean]
         - ["close_on_back?", boolean]
         - ["close_on_gameplay?", boolean]
@@ -386,3 +397,25 @@ lua:
           signature: "(reason?: string) -> integer"
           doc: "Closes all open WebViews owned by the calling Mod and returns the count closed."
           c_equiv: ArkWebViewAPI.close_all_for_mod
+        - name: capture
+          c_fn: lua_webview_capture
+          capability: ARK_CAP_PLATFORM_UI
+          tier: privileged
+          thread: main_gl
+          since: "3.3"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/webview_lua_bind.cpp
+          signature: "(handle: integer, opts_or_cb: ArkWebViewCaptureOptions|ArkWebViewCaptureCallback, cb?: ArkWebViewCaptureCallback) -> boolean, string?"
+          doc: "Asynchronously captures the current rendered frame of an open WebView (visible via PixelCopy or hidden via offscreen draw) to a local image file loadable by ark.ui.create_sprite."
+        - name: release_snapshot
+          c_fn: lua_webview_release_snapshot
+          capability: ARK_CAP_PLATFORM_UI
+          tier: privileged
+          thread: main_gl
+          since: "3.3"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/webview_lua_bind.cpp
+          signature: "(path: string) -> boolean"
+          doc: "Deletes a temporary snapshot image previously returned by ark.webview.capture."

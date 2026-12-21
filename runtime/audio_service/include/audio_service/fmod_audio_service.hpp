@@ -184,6 +184,7 @@ public:
     void uninstall_provider_hooks();
     [[nodiscard]] bool provider_hooks_installed() const noexcept {
         return load_bgm_hook_ != 0 || play_bgm_hook_ != 0 || unload_bgm_hook_ != 0 ||
+               set_bgm_paused_hook_ != 0 || set_bgm_volume_hook_ != 0 ||
                preload_sfx_internal_hook_ != 0;
     }
     [[nodiscard]] bool sfx_hook_installed() const noexcept { return preload_sfx_internal_hook_ != 0; }
@@ -337,6 +338,9 @@ public:
     bool acquire_bgm_control(std::string_view owner_mod_id) override;
     bool release_bgm_control(std::string_view owner_mod_id) override;
     void release_all_bgm_control() override;
+    void clear_sdk_bgm_ownership() noexcept {
+        sdk_owned_bgm_slots_.store(0, std::memory_order_release);
+    }
     void set_native_bgm_suppressed(bool suppressed) override;
     bool stop_all_bgm() override;
     [[nodiscard]] bool is_native_bgm_blocked() const noexcept {
@@ -419,6 +423,8 @@ private:
     void clear_scheduled_sfx();
     bool bind_static_bgm(const core::IBinaryImage& image);
     [[nodiscard]] void* resolve_bgm_provider(int channel) const noexcept;
+    bool stop_bgm_slot_channels(void* provider, int slot) const noexcept;
+    bool stop_all_bgm_channels(void* provider, int keep_slot = -1) const noexcept;
     void ensure_symbols_resolved();
     bool apply_pitch_dsp_if_enabled(void* channel, float rate);
     void detach_pitch_dsp_slot(void* channel, std::atomic<void*>& slot) noexcept;
@@ -451,6 +457,8 @@ private:
     uint64_t load_bgm_hook_ = 0;
     uint64_t play_bgm_hook_ = 0;
     uint64_t unload_bgm_hook_ = 0;
+    uint64_t set_bgm_paused_hook_ = 0;
+    uint64_t set_bgm_volume_hook_ = 0;
     uint64_t preload_sfx_internal_hook_ = 0;
     uint64_t schedule_sfx_hook_ = 0;
     uint64_t mixer_resume_hook_ = 0;
@@ -525,6 +533,9 @@ private:
     std::string bgm_control_owner_;
     std::atomic<bool> bgm_control_active_{false};
     std::atomic<bool> native_bgm_suppressed_{false};
+    std::atomic<uint32_t> sdk_owned_bgm_slots_{0};
+    std::atomic<int64_t> suppressed_stale_unload0_ms_{0};
+    std::atomic<int> diag_stale_unload_logs_{0};
     std::vector<SfxResolverEntry> sfx_resolvers_;
     std::vector<BgmSourceOverride> bgm_overrides_;
     struct ScheduledSfx {

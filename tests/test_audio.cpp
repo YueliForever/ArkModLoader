@@ -696,7 +696,9 @@ void test_static_ios_audio_bindings_and_hooks() {
     ARK_CHECK(audio.provider_hooks_installed());
     ARK_CHECK(audio.sfx_hook_installed());
     ARK_CHECK(audio.scheduled_sfx_hook_installed());
-    ARK_CHECK(backend.hooks.size() == 5u);
+    ARK_CHECK(backend.hooks.size() == 7u);
+    ARK_CHECK(backend.hooks.contains(reinterpret_cast<void*>(&st_ap_set_paused)));
+    ARK_CHECK(backend.hooks.contains(reinterpret_cast<void*>(&st_ap_set_vol)));
 
     // Native iOS playBGM argument order is (self, loop, channel, delay_ms).
     ARK_CHECK(audio.play_bgm(true, 250, 0));
@@ -1507,6 +1509,223 @@ void test_a11_waveform_budget_cancel_and_state_subscriptions() {
     ARK_CHECK(ev_a.size() == 3u);
 }
 
+void test_single_writer_bgm_multislot_and_sfx_eviction_recovery() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+
+    struct MultiSlotMock {
+        std::vector<void*> stopped_channels;
+        std::vector<void*> released_sounds;
+        int pause_calls = 0;
+        int volume_calls = 0;
+        int load_calls = 0;
+        int unload_calls = 0;
+        int sfx_preload_calls = 0;
+        int sfx_play_calls = 0;
+        std::unordered_set<std::string> sfx_map;
+        void* next_sound_slot0 = reinterpret_cast<void*>(static_cast<uintptr_t>(0x880000));
+        uint8_t* slots_buf = nullptr;
+        size_t rec_sz = 16;
+    };
+    static MultiSlotMock* g_ms = nullptr;
+    MultiSlotMock ms{};
+    g_ms = &ms;
+
+    // Build a verified 2-slot AudioProvider memory buffer matching baseline offsets
+    // (slot 0 = intro on mainBGMGroup, slot 1 = delayed loop channel).
+    const auto b = ark::bindings::ResolvedBindings::baseline();
+    const size_t rec_sz = b.audio.fmod_channel_record_size;
+    const size_t ch_in_rec = b.audio.fmod_channel_in_record_offset;
+    const size_t vec_off = b.audio.fmod_channel_vector_offset;
+    const size_t grp_off = b.audio.audio_provider_channel_group_offset;
+    ms.rec_sz = rec_sz;
+
+    std::vector<uint8_t> slots(rec_sz * 2, 0);
+    ms.slots_buf = slots.data();
+    MockFmodChannel ch_grp_orphan{};
+    MockFmodChannel ch_slot0{};
+    MockFmodChannel ch_slot1{};
+    struct TwoChanGroup {
+        void* chs[2];
+    } grp{{&ch_grp_orphan, &ch_slot0}};
+
+    void* snd0 = reinterpret_cast<void*>(static_cast<uintptr_t>(0x770000));
+    void* snd1 = reinterpret_cast<void*>(static_cast<uintptr_t>(0x770001));
+    void* p_ch0 = &ch_slot0;
+    void* p_ch1 = &ch_slot1;
+    void* p_grp = &grp;
+    std::memcpy(slots.data() + 0 * rec_sz + 0, &snd0, sizeof(snd0));
+    std::memcpy(slots.data() + 0 * rec_sz + ch_in_rec, &p_ch0, sizeof(p_ch0));
+    std::memcpy(slots.data() + 1 * rec_sz + 0, &snd1, sizeof(snd1));
+    std::memcpy(slots.data() + 1 * rec_sz + ch_in_rec, &p_ch1, sizeof(p_ch1));
+
+    std::vector<uint8_t> prov_mem(std::max(vec_off + sizeof(void*) * 2, grp_off + sizeof(void*)) + 32, 0);
+    uint8_t* sb = slots.data();
+    uint8_t* se = slots.data() + slots.size();
+    std::memcpy(prov_mem.data() + vec_off, &sb, sizeof(sb));
+    std::memcpy(prov_mem.data() + vec_off + sizeof(void*), &se, sizeof(se));
+    std::memcpy(prov_mem.data() + grp_off, &p_grp, sizeof(p_grp));
+
+    FmodApiTable fapi = make_mock_fmod_api();
+    fapi.group_get_num_channels = [](void*, int* n) -> int { *n = 2; return 0; };
+    fapi.group_get_channel = [](void* g, int idx, void** out) -> int {
+        auto* tg = static_cast<TwoChanGroup*>(g);
+        if (!tg || idx < 0 || idx >= 2) return 1;
+        *out = tg->chs[idx];
+        return 0;
+    };
+    fapi.channel_stop = [](void* ch) -> int {
+        if (g_ms) g_ms->stopped_channels.push_back(ch);
+        return 0;
+    };
+    fapi.sound_release = [](void* snd) -> int {
+        if (g_ms) g_ms->released_sounds.push_back(snd);
+        return 0;
+    };
+
+    AudioProviderApiTable pt{};
+    pt.load_bgm = [](void*, const char*, int slot) {
+        if (!g_ms) return;
+        ++g_ms->load_calls;
+        if (slot == 0 && g_ms->slots_buf) {
+            void* ns = g_ms->next_sound_slot0;
+            g_ms->next_sound_slot0 = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(ns) + 1);
+            std::memcpy(g_ms->slots_buf, &ns, sizeof(ns));
+        }
+    };
+    pt.play_bgm = [](void*, bool, int, int) {};
+    pt.unload_bgm = [](void*, int slot) {
+        if (!g_ms) return;
+        ++g_ms->unload_calls;
+        if (g_ms->slots_buf && (slot == 0 || slot == 1)) {
+            void* nul = nullptr;
+            std::memcpy(g_ms->slots_buf + static_cast<size_t>(slot) * g_ms->rec_sz, &nul, sizeof(nul));
+        }
+    };
+    pt.set_bgm_paused = [](void*, bool, int) { if (g_ms) ++g_ms->pause_calls; };
+    pt.set_bgm_volume = [](void*, float, int) { if (g_ms) ++g_ms->volume_calls; };
+    pt.get_bgm_position = [](void*, int) -> int { return 0; };
+    pt.set_bgm_position = [](void*, int, int) {};
+    pt.preload_sfx = [](void*, const char* path) {
+        if (!g_ms || !path) return;
+        ++g_ms->sfx_preload_calls;
+        g_ms->sfx_map.insert(path);
+    };
+    pt.play_sfx = [](void*, const char* path, bool, bool, float, int, int) {
+        if (!g_ms || !path) return;
+        if (!g_ms->sfx_map.contains(path)) {
+            throw std::out_of_range("map::at:  key not found");
+        }
+        ++g_ms->sfx_play_calls;
+    };
+    pt.stop_sfx = [](void*, const char*) {};
+
+    class RecordingInlineBackend final : public IHookBackend {
+    public:
+        bool supports_strategy(HookStrategy s) const noexcept override {
+            return s == HookStrategy::InlineCode || s == HookStrategy::VTableSlot;
+        }
+        ark::core::HookHandle hook_vtable_slot(void**, void*) override { return {}; }
+        ark::core::HookHandle hook_inline(void* target, void* detour) override {
+            detours[target] = detour;
+            ark::core::HookHandle h{};
+            h.id = next_id++;
+            h.strategy = HookStrategy::InlineCode;
+            h.original_fn = target;
+            return h;
+        }
+        bool unhook(const ark::core::HookHandle&) override { return true; }
+        std::unordered_map<void*, void*> detours;
+        uint64_t next_id = 1;
+    };
+
+    RecordingInlineBackend backend;
+    NativeHookRegistry registry(nullptr, &backend, nullptr);
+    FmodAudioService audio;
+    audio.bind_api_table(fapi);
+    audio.bind_provider_table(pt, /*gameplay_bgm_layout_verified=*/true);
+    audio.set_provider_override(prov_mem.data());
+    ARK_CHECK(audio.install_provider_hooks(registry));
+    ARK_CHECK(backend.detours.contains(reinterpret_cast<void*>(pt.load_bgm)));
+    ARK_CHECK(backend.detours.contains(reinterpret_cast<void*>(pt.unload_bgm)));
+    ARK_CHECK(backend.detours.contains(reinterpret_cast<void*>(pt.set_bgm_paused)));
+    ARK_CHECK(backend.detours.contains(reinterpret_cast<void*>(pt.set_bgm_volume)));
+
+    auto load_detour = reinterpret_cast<void (*)(void*, const char*, int)>(backend.detours[reinterpret_cast<void*>(pt.load_bgm)]);
+    auto unload_detour = reinterpret_cast<void (*)(void*, int)>(backend.detours[reinterpret_cast<void*>(pt.unload_bgm)]);
+    auto pause_detour = reinterpret_cast<void (*)(void*, bool, int)>(backend.detours[reinterpret_cast<void*>(pt.set_bgm_paused)]);
+    auto volume_detour = reinterpret_cast<void (*)(void*, float, int)>(backend.detours[reinterpret_cast<void*>(pt.set_bgm_volume)]);
+
+    // 1. acquire_bgm_control -> stop_all_bgm MUST stop BOTH mainBGMGroup children AND slot 1 channel!
+    ARK_CHECK(audio.acquire_bgm_control("ark.chart_studio"));
+    const auto has_stopped = [&](void* ch) {
+        return std::find(ms.stopped_channels.begin(), ms.stopped_channels.end(), ch) != ms.stopped_channels.end();
+    };
+    ARK_CHECK(has_stopped(&ch_grp_orphan));
+    ARK_CHECK(has_stopped(&ch_slot0));
+    ARK_CHECK(has_stopped(&ch_slot1));
+
+    // 2. While mod owns BGM control, native setBGMPaused / setBGMVolume / loadBGM MUST be blocked,
+    //    while SDK set_bgm_paused / set_bgm_volume / load_bgm pass cleanly!
+    const int p_before = ms.pause_calls;
+    const int v_before = ms.volume_calls;
+    const int l_before = ms.load_calls;
+    pause_detour(prov_mem.data(), false, 1);
+    volume_detour(prov_mem.data(), 1.0f, 1);
+    load_detour(prov_mem.data(), "file:///android_asset/audio/bgm/mainmenu_konzetsu_full.ogg", 0);
+    ARK_CHECK(ms.pause_calls == p_before);
+    ARK_CHECK(ms.volume_calls == v_before);
+    ARK_CHECK(ms.load_calls == l_before);
+
+    // SDK load_bgm on slot 0 passes and releases overwritten prev_sound without leaking!
+    ms.stopped_channels.clear();
+    ms.released_sounds.clear();
+    ARK_CHECK(audio.load_bgm("file:///android_asset/audio/bgm/mainmenu_konzetsu_loop.ogg", 0));
+    // Simulate invoking through hooked provider table path for LoadBgmTag verification:
+    ARK_CHECK(audio.set_bgm_paused(false, 0));
+    ARK_CHECK(audio.set_bgm_volume(1.0f, 0));
+    ARK_CHECK(ms.pause_calls == p_before + 1);
+    ARK_CHECK(ms.volume_calls == v_before + 1);
+    ARK_CHECK(audio.release_bgm_control("ark.chart_studio"));
+
+    // 3. After releasing control (slot 0 is mod-restored looping menu BGM while slot 1 still holds
+    //    native's old sound pointer), a stale native intro-end unloadBGM(0) MUST be suppressed!
+    const int u_before = ms.unload_calls;
+    unload_detour(prov_mem.data(), 0);
+    ARK_CHECK(ms.unload_calls == u_before);
+
+    // If native immediately follows with unloadBGM(1) (tearing down to silence), slot 0 MUST be stopped too!
+    ms.stopped_channels.clear();
+    unload_detour(prov_mem.data(), 1);
+    ARK_CHECK(ms.unload_calls == u_before + 1);
+    ARK_CHECK(has_stopped(&ch_slot0));
+
+    // 4. Native loadBGM(0) without prior unloadBGM(0) MUST stop lingering slot 0 channels and release prev_sound!
+    ms.stopped_channels.clear();
+    ms.released_sounds.clear();
+    void* cur_snd0 = nullptr;
+    std::memcpy(&cur_snd0, slots.data(), sizeof(cur_snd0));
+    ARK_CHECK(cur_snd0 != nullptr);
+    load_detour(prov_mem.data(), "file:///android_asset/songs/demo/base.ogg", 0);
+    ARK_CHECK(has_stopped(&ch_grp_orphan));
+    ARK_CHECK(has_stopped(&ch_slot0));
+    ARK_CHECK(std::find(ms.released_sounds.begin(), ms.released_sounds.end(), cur_snd0) != ms.released_sounds.end());
+
+    // 5. play_sfx_file MUST transparently re-preload and succeed when native unloadSFX evicts the key!
+    ARK_CHECK(audio.play_sfx_file("file:///android_asset/audio/shutter_close.wav", false, 0.9f));
+    ARK_CHECK(ms.sfx_preload_calls == 1 && ms.sfx_play_calls == 1);
+    // Healthy cached second call does NOT redundantly preload:
+    ARK_CHECK(audio.play_sfx_file("file:///android_asset/audio/shutter_close.wav", false, 0.9f));
+    ARK_CHECK(ms.sfx_preload_calls == 1 && ms.sfx_play_calls == 2);
+    // Simulate Arcaea scene exit calling AudioProvider::unloadSFX(path):
+    ms.sfx_map.erase("file:///android_asset/audio/shutter_close.wav");
+    ARK_CHECK(audio.play_sfx_file("file:///android_asset/audio/shutter_close.wav", false, 0.9f));
+    ARK_CHECK(ms.sfx_preload_calls == 2 && ms.sfx_play_calls == 3);
+
+    audio.uninstall_provider_hooks();
+    g_ms = nullptr;
+}
+
 ARK_REGISTER_TEST(audio_catalog, test_a11_red_counterexamples);
 ARK_REGISTER_TEST(audio_catalog, test_a11_audio_c_abi_contracts_and_isolation);
 ARK_REGISTER_TEST(audio_catalog, test_a11_waveform_budget_cancel_and_state_subscriptions);
@@ -1516,5 +1735,6 @@ ARK_REGISTER_TEST(audio_catalog, test_audio_provider_and_lua_audio_sdk);
 ARK_REGISTER_TEST(audio_catalog, test_safe_mode_essential_audio_redirect_hooks);
 ARK_REGISTER_TEST(audio_catalog, test_static_ios_audio_bindings_and_hooks);
 ARK_REGISTER_TEST(audio_catalog, test_fmod_mixer_resume_transient_recovery);
+ARK_REGISTER_TEST(audio_catalog, test_single_writer_bgm_multislot_and_sfx_eviction_recovery);
 
 } // namespace ark::tests

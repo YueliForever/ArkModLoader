@@ -525,6 +525,7 @@ public:
     void set_next_scene(void* s) const noexcept { write<void*>(layout().next_scene_offset, s); }
     void set_send_cleanup_to_scene(uint8_t v) const noexcept { write<uint8_t>(layout().send_cleanup_to_scene_offset, v); }
     void set_scenes_stack_end(void** end) const noexcept { write<void**>(layout().scenes_stack_end_offset, end); }
+    void set_notification_node(void* n) const noexcept { write<void*>(layout().notification_node_offset, n); }
 
 private:
     [[nodiscard]] const ResolvedBindings::DirectorLayout& layout() const noexcept {

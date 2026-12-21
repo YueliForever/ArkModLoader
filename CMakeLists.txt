@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
-project(ArkModLoader VERSION 3.2.1 LANGUAGES C CXX)
-set(ARK_LOADER_VERSION_STRING "${PROJECT_VERSION}-beta")
+project(ArkModLoader VERSION 4.0.0 LANGUAGES C CXX)
+set(ARK_LOADER_VERSION_STRING "${PROJECT_VERSION}-alpha-1")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -12,8 +12,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(ARK_BUILD_TESTS "Build host unit tests" ON)
 option(ARK_F01_NATIVE_TRACE "Test builds only: log native scene callback order for the F01 device suite" OFF)
 if(ARK_F01_NATIVE_TRACE)
-    set_property(SOURCE runtime/ui_service/scene_lifecycle_service.cpp APPEND PROPERTY
-        COMPILE_DEFINITIONS ARK_F01_NATIVE_TRACE=1)
+    set_property(SOURCE
+        runtime/ui_service/scene_lifecycle_service.cpp
+        runtime/ui_service/scene_factory_overlay.cpp
+        runtime/ui_service/scene_transition_router.cpp
+        APPEND PROPERTY COMPILE_DEFINITIONS ARK_F01_NATIVE_TRACE=1)
 endif()
 option(ARK_DEBUG_ALLOW_DYNAMIC_TEXT_PATCH "Enable developer-only mobile text patch fallback" OFF)
 if(ARK_DEBUG_ALLOW_DYNAMIC_TEXT_PATCH)
@@ -538,6 +541,7 @@ if (IOS)
     target_link_libraries(arkloader PRIVATE
         ark_runtime
         "-framework Foundation"
+        "-framework Security"
         "-framework UIKit"
         "-framework CoreGraphics"
         "-framework ImageIO"

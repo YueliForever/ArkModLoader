@@ -5,7 +5,7 @@ ArkModLoader 的原生接口采用 **C-ABI `v2.2` (`0x00020002`)**（保持 `v2.
 ## 一、设计要点
 
 1. **独立于内核静态库**：外部原生 Mod 与 8 个第一方扩展仅包含 `sdk/c_api/*.h`（及可选 `sdk/cpp/ark_sdk.hpp`），不静态链接 `ark_fabric`、`ark_loader`、`ark_runtime` 或 `lua54`。
-2. **精简核心表 + ModBus 按需导入**：核心表 `ArkHostAPI` 包含 18 个引导方法（日志、版本、沙箱模式、能力检查及 ModBus 导入/导出）；其余 29 张领域表（含 `v2.1` 新增的 `ArkHostJsonAPI` / `ark:json` 与 `ArkShadowVTableAPI` v1.1 `canonical_vtable_of`）通过 `host->import_mod_api(mod_id, api_name, min_version, &export_out)` 按需获取。
+2. **精简核心表 + ModBus 按需导入**：核心表 `ArkHostAPI` 包含 18 个引导方法（日志、版本、沙箱模式、能力检查及 ModBus 导入/导出）；其余 34 张领域表（含 `ArkAudioAPI`、`ArkTimingAPI`、`ArkSceneAPI`、`ArkSongSelectAPI`、`ArkWebViewAPI`、`ArkHostJsonAPI` 与 `ArkShadowVTableAPI` v1.2）通过 `host->import_mod_api(mod_id, api_name, min_version, &export_out)` 按需获取。
 3. **结构体版本探测**：每张接口表起始字段为 `uint32_t struct_size` 与 `uint32_t api_version`，调用方可用 `ARK_API_HAS_FIELD(api, Type, field)` 检查可选字段；仓库内由 `sdk/c_api/abi_v2.0.lock.json` 与 `ark_abi_assertions.h` 辅助校验追加式向后兼容性。
 
 ---
@@ -99,6 +99,6 @@ ARK_SDK_PLUGIN_EXPORT void ark_mod_shutdown() {
 ## 五、C-ABI 接口表参考
 
 - [宿主内核接口表（12 表）](/api/c-abi-host)：`ArkHostAPI`、`ArkShadowVTableAPI`、`ArkDispatchAPI`、`ArkEventV2API`、`ArkHostVfsAPI`、`ArkHostLifecycleAPI`、`ArkHostHookAPI`、`ArkHostBindingAPI`、`ArkHostBindingMetaAPI`、`ArkHostLuaBridgeAPI`、`ArkHostJsonAPI`、`ArkCapabilitiesAPI`
-- [运行时服务接口表（12 表）](/api/c-abi-runtime)：玩法、3D 几何、谱面管线、曲库、输入管线、UI 树、图形媒体、平台桥接、离线 WebView UI（`ArkWebViewAPI`）、I18n/主题、运行时综合服务、沙箱网络
+- [运行时服务接口表（16 表）](/api/c-abi-runtime)：音频、时钟、玩法、场景生命周期、选曲、3D 几何、谱面管线、曲库、输入管线、UI 树、图形媒体、平台桥接、离线 WebView UI（`ArkWebViewAPI`）、I18n/主题、运行时综合服务、沙箱网络
 - [第一方扩展接口表（7 表）](/api/c-abi-extensions)：动态立绘、搭档技能、剧情/VN、段位/修饰符、回放/Ghost、崩溃诊断、社区自更新
 - [领域事件目录（23 事件）](/api/events-catalog)：所有 ModBus 二进制主题、结构标签与线程要求

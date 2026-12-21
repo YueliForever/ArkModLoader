@@ -65,6 +65,7 @@ public:
                 if (ev.scene.active_game && fmod_audio_) {
                     // Always release mod BGM takeover when entering GameScene so gameplay music plays cleanly
                     // (or stays muted cleanly if entering blank calibration sandbox).
+                    fmod_audio_->clear_sdk_bgm_ownership();
                     fmod_audio_->release_all_bgm_control();
                 }
             }, event_priority::kSceneEnterModule);

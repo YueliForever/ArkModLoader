@@ -182,6 +182,9 @@ public:
     bool set_blank_sandbox_state_callback(const void* owner, BlankSandboxStateCallback cb) override;
     bool launch_native_game_scene(void* song_ptr, int32_t difficulty,
                                   std::string* out_error = nullptr, bool blank = false) override;
+    bool launch_native_game_scene_ex(void* song_ptr, int32_t difficulty,
+                                     const NativeGameLaunchTransition& tr,
+                                     std::string* out_error = nullptr, bool blank = false) override;
     bool spawn_sandbox(SandboxLaunchOptions opts = {}, std::string* out_error = nullptr) override;
     [[nodiscard]] uint64_t stage_launch_options(SandboxLaunchOptions opts, std::string* out_error = nullptr) override;
     [[nodiscard]] bool matches_launch_reservation(uint64_t token, uint64_t generation) const override;
@@ -585,6 +588,7 @@ private:
     void (*native_gs_ctor_)(void*, void*, int32_t, int32_t, int32_t, uint8_t, int32_t, void*,
                            int32_t, int32_t, void*, uint8_t, uint8_t, int32_t) = nullptr;
     void* (*native_loading_create_)(void* game_scene, uint8_t flag) = nullptr;
+    void* (*native_shutter_with_song_)(void* game_scene, void* song, int32_t diff, uint8_t special, int32_t style) = nullptr;
     void* (*native_director_get_)() = nullptr;
     void (*native_director_replace_)(void* director, void* scene) = nullptr;
     void (*native_director_push_)(void* director, void* scene) = nullptr;

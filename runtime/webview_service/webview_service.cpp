@@ -395,6 +395,7 @@ void WebViewService::shutdown() {
     capi_registration_.reset();
 
     std::vector<std::shared_ptr<ViewInstance>> closing;
+    std::vector<std::string> snapshot_paths;
     WebViewBackend backend_copy;
     MainThreadDispatcher* mt_copy = nullptr;
     {
@@ -406,10 +407,18 @@ void WebViewService::shutdown() {
             closing.push_back(std::move(inst));
         }
         views_.clear();
+        snapshot_paths.reserve(tracked_snapshots_.size());
+        for (const auto& [path, _] : tracked_snapshots_) {
+            snapshot_paths.push_back(path);
+        }
+        tracked_snapshots_.clear();
         backend_ = {};
         publish_backend_change(lock, static_cast<bool>(backend_copy.open));
     }
     notify_visible_count();
+    for (const auto& path : snapshot_paths) {
+        delete_snapshot_path_unlocked(backend_copy, path);
+    }
 
     for (auto& inst : closing) {
         if (mt_copy && !inst->dispatch_owner_key.empty()) {
@@ -866,7 +875,7 @@ WebViewOpenResult WebViewService::open(WebViewOpenSpec spec, WebViewCallbacks ca
         result.error = "WebView is disabled for third-party mods in Safe Mode";
         return result;
     }
-    if (in_gameplay_.load(std::memory_order_acquire) && !privileged) {
+    if (in_gameplay_.load(std::memory_order_acquire) && !privileged && !spec.initially_hidden) {
         result.error = "WebView is disabled during active gameplay";
         return result;
     }
@@ -978,12 +987,14 @@ WebViewOpenResult WebViewService::open(WebViewOpenSpec spec, WebViewCallbacks ca
         inst->bootstrap_js = build_bootstrap_js(handle, spec.initial_data_json, safe_area);
         inst->mode = spec.mode;
         inst->transparent = spec.transparent || (spec.mode == WebViewMode::HybridScene);
+        inst->visible = !spec.initially_hidden;
         inst->backdrop_dismiss = spec.backdrop_dismiss;
         inst->close_on_back = spec.close_on_back;
         inst->close_on_gameplay = spec.close_on_gameplay;
         inst->gameplay_exit_grace_ms = std::min<uint32_t>(spec.gameplay_exit_grace_ms, 1200u);
         inst->allow_vfs_assets = spec.allow_vfs_assets;
         inst->caller_has_vfs_cap = privileged || (spec.caller_has_vfs_cap && (!token || token->permits(ARK_CAP_VFS_OVERLAY)));
+        inst->privileged = privileged;
         inst->push_scene = spec.push_scene;
         inst->host_scene_root = spec.host_scene_root;
         inst->bound_scene_root = spec.host_scene_root != kInvalidNodeHandle ? spec.host_scene_root : current_scene_root_;
@@ -1018,6 +1029,7 @@ WebViewOpenResult WebViewService::open(WebViewOpenSpec spec, WebViewCallbacks ca
     req.width_ratio = std::clamp(spec.width_ratio, 0.20f, 1.0f);
     req.height_ratio = std::clamp(spec.height_ratio, 0.20f, 1.0f);
     req.transparent = inst->transparent;
+    req.initially_hidden = spec.initially_hidden;
     req.backdrop_dismiss = inst->backdrop_dismiss;
     req.close_on_back = inst->close_on_back;
 
@@ -1075,6 +1087,7 @@ bool WebViewService::close_internal(uint64_t handle,
     MainThreadDispatcher* mt_copy = nullptr;
     WebViewCallbacks retired_cbs;
     Invocations retired_invocations;
+    std::unordered_map<uint64_t, WebViewCaptureCallback> retired_captures;
     {
         std::lock_guard lock(mutex_);
         const auto it = views_.find(handle);
@@ -1084,6 +1097,7 @@ bool WebViewService::close_internal(uint64_t handle,
         backend_copy = backend_;
         mt_copy = main_thread_;
         retired_invocations.swap(inst->invocations);
+        retired_captures.swap(inst->pending_captures);
         retired_cbs = std::exchange(inst->callbacks, {});
     }
 
@@ -1113,6 +1127,14 @@ bool WebViewService::close_internal(uint64_t handle,
         inst->dismiss_host_scene(root, inst->push_scene);
     }
     notify_visible_count();
+    if (!retired_captures.empty() && (!inst->token || inst->token->active())) {
+        core::OwnerScope scope(inst->token);
+        if (scope.entered()) {
+            for (auto& [_, cb] : retired_captures) {
+                if (cb) cb(false, "webview_closed", 0, 0);
+            }
+        }
+    }
     if (retired_cbs.on_close && (!inst->token || inst->token->active())) {
         core::OwnerScope scope(inst->token);
         if (scope.entered()) retired_cbs.on_close(handle, std::string(reason));
@@ -1251,6 +1273,9 @@ bool WebViewService::set_visible(uint64_t handle, bool visible) {
         std::lock_guard lock(mutex_);
         const auto it = views_.find(handle);
         if (!accessible_locked(handle)) return false;
+        if (visible && in_gameplay_.load(std::memory_order_acquire) && !it->second->privileged) {
+            return false;
+        }
         it->second->visible = visible;
         backend_copy = backend_;
     }
@@ -1348,6 +1373,202 @@ bool WebViewService::mount_virtual_file(uint64_t handle,
     std::string mime = mime_type.empty() ? mime_type_for_path(clean) : std::string(mime_type);
     view.virtual_files.insert_or_assign(clean, VirtualFile{std::move(content), std::move(mime)});
     return true;
+}
+
+void WebViewService::delete_snapshot_path_unlocked(const WebViewBackend& backend, const std::string& path) const {
+    if (path.empty()) return;
+    if (backend.delete_snapshot_file) {
+        backend.delete_snapshot_file(path);
+        return;
+    }
+    std::error_code ec;
+    fs::remove(core::path_from_utf8(path), ec);
+}
+
+void WebViewService::cleanup_snapshots_for_mod(std::string_view owner_mod_id) {
+    std::vector<std::string> to_delete;
+    WebViewBackend backend_copy;
+    {
+        std::lock_guard lock(mutex_);
+        backend_copy = backend_;
+        for (auto it = tracked_snapshots_.begin(); it != tracked_snapshots_.end();) {
+            if (it->second.owner_mod_id == owner_mod_id) {
+                to_delete.push_back(it->first);
+                it = tracked_snapshots_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    for (const auto& path : to_delete) {
+        delete_snapshot_path_unlocked(backend_copy, path);
+    }
+}
+
+bool WebViewService::capture_snapshot(uint64_t handle,
+                                      const WebViewCaptureOptions& opts,
+                                      WebViewCaptureCallback on_complete,
+                                      std::string* out_error) {
+    if (!alive_->load(std::memory_order_acquire)) {
+        if (out_error) *out_error = "WebViewService is shutting down";
+        return false;
+    }
+    if (!on_complete) {
+        if (out_error) *out_error = "Capture callback is required";
+        return false;
+    }
+
+    WebViewCaptureOptions clean_opts = opts;
+    const std::string fmt = ascii_lower(clean_opts.format);
+    clean_opts.format = (fmt == "png") ? "png" : "jpg";
+    clean_opts.quality = std::clamp(clean_opts.quality, 1, 100);
+    clean_opts.scale = std::clamp(clean_opts.scale, 0.25f, 1.0f);
+
+    WebViewBackend backend_copy;
+    uint64_t req_id = 0;
+    {
+        std::lock_guard lock(mutex_);
+        if (!accessible_locked(handle)) {
+            if (out_error) *out_error = "WebView handle is not open";
+            return false;
+        }
+        if (!backend_.capture_snapshot) {
+            if (out_error) *out_error = "WebView snapshot capture unavailable on this backend";
+            return false;
+        }
+        auto& view = *views_.at(handle);
+        if (view.pending_captures.size() >= 8u) {
+            if (out_error) *out_error = "Too many concurrent WebView captures";
+            return false;
+        }
+        req_id = next_capture_req_id_++;
+        view.pending_captures.emplace(req_id, std::move(on_complete));
+        backend_copy = backend_;
+    }
+
+    std::string backend_err;
+    if (!backend_copy.capture_snapshot(handle, req_id, clean_opts, backend_err)) {
+        {
+            std::lock_guard lock(mutex_);
+            if (const auto it = views_.find(handle); it != views_.end()) {
+                it->second->pending_captures.erase(req_id);
+            }
+        }
+        if (out_error) *out_error = backend_err.empty() ? "Failed to initiate WebView snapshot capture" : backend_err;
+        return false;
+    }
+    return true;
+}
+
+bool WebViewService::release_snapshot(std::string_view snapshot_path) {
+    if (snapshot_path.empty()) return false;
+    std::string target(snapshot_path);
+    WebViewBackend backend_copy;
+    {
+        std::lock_guard lock(mutex_);
+        const auto it = tracked_snapshots_.find(target);
+        if (it == tracked_snapshots_.end()) return false;
+        const auto& caller = core::current_owner();
+        if (caller) {
+            const bool owner_match =
+                (it->second.token == caller) ||
+                (!it->second.owner_mod_id.empty() && it->second.owner_mod_id == caller->mod_id) ||
+                core::is_manager();
+            if (!owner_match) return false;
+        }
+        backend_copy = backend_;
+        tracked_snapshots_.erase(it);
+    }
+    delete_snapshot_path_unlocked(backend_copy, target);
+    return true;
+}
+
+void WebViewService::post_snapshot_captured(uint64_t handle,
+                                            uint64_t req_id,
+                                            bool ok,
+                                            std::string path_or_error,
+                                            int32_t width,
+                                            int32_t height) {
+    if (!alive_->load(std::memory_order_acquire)) {
+        if (ok && !path_or_error.empty()) {
+            WebViewBackend backend_copy;
+            {
+                std::lock_guard lock(mutex_);
+                backend_copy = backend_;
+            }
+            delete_snapshot_path_unlocked(backend_copy, path_or_error);
+        }
+        return;
+    }
+
+    auto payload = std::make_shared<std::string>(std::move(path_or_error));
+    const bool scheduled = run_on_main(handle, [this, handle, req_id, ok, payload, width, height]() {
+        WebViewCaptureCallback cb;
+        std::vector<std::string> evicted_paths;
+        WebViewBackend backend_copy;
+        bool keep_file = false;
+        {
+            std::lock_guard lock(mutex_);
+            backend_copy = backend_;
+            const auto it = views_.find(handle);
+            if (it != views_.end()) {
+                auto& view = *it->second;
+                if (const auto cit = view.pending_captures.find(req_id); cit != view.pending_captures.end()) {
+                    cb = std::move(cit->second);
+                    view.pending_captures.erase(cit);
+                    if (ok && !payload->empty()) {
+                        keep_file = true;
+                        TrackedSnapshot entry;
+                        entry.owner_mod_id = view.owner_mod_id;
+                        entry.token = view.token;
+                        entry.handle = handle;
+                        entry.seq = next_snapshot_seq_++;
+                        tracked_snapshots_.insert_or_assign(*payload, std::move(entry));
+
+                        // Keep per-mod snapshot cache bounded (max 16 active files per mod).
+                        constexpr size_t kMaxSnapshotsPerMod = 16u;
+                        while (true) {
+                            size_t count = 0;
+                            auto oldest_it = tracked_snapshots_.end();
+                            for (auto sit = tracked_snapshots_.begin(); sit != tracked_snapshots_.end(); ++sit) {
+                                if (sit->second.owner_mod_id == view.owner_mod_id) {
+                                    ++count;
+                                    if (oldest_it == tracked_snapshots_.end() ||
+                                        sit->second.seq < oldest_it->second.seq) {
+                                        oldest_it = sit;
+                                    }
+                                }
+                            }
+                            if (count <= kMaxSnapshotsPerMod || oldest_it == tracked_snapshots_.end() ||
+                                oldest_it->first == *payload) {
+                                break;
+                            }
+                            evicted_paths.push_back(oldest_it->first);
+                            tracked_snapshots_.erase(oldest_it);
+                        }
+                    }
+                }
+            }
+        }
+        for (const auto& old_path : evicted_paths) {
+            delete_snapshot_path_unlocked(backend_copy, old_path);
+        }
+        if (ok && !keep_file && !payload->empty()) {
+            delete_snapshot_path_unlocked(backend_copy, *payload);
+        }
+        if (cb) {
+            cb(ok, *payload, width, height);
+        }
+    });
+
+    if (!scheduled && ok && !payload->empty()) {
+        WebViewBackend backend_copy;
+        {
+            std::lock_guard lock(mutex_);
+            backend_copy = backend_;
+        }
+        delete_snapshot_path_unlocked(backend_copy, *payload);
+    }
 }
 
 void WebViewService::on_scene_enter(std::string_view, bool active_game, ArkNodeHandle root,
@@ -1554,6 +1775,11 @@ void WebViewService::on_scene_exit(std::string_view /*scene_name*/, bool active_
                 if (!host_match && inst->gameplay_grace_armed) {
                     continue;
                 }
+                // Views explicitly bound to a host custom scene root only tear down when that host
+                // scene exits — never when an outgoing scene finishes onExit mid-TransitionShutter.
+                if (inst->host_scene_root != kInvalidNodeHandle && !host_match) {
+                    continue;
+                }
                 const bool gen_match = (!inst->persist_across_scenes && generation != 0 &&
                                         inst->bound_scene_generation != 0 && inst->bound_scene_generation == generation);
                 const bool root_match = (!inst->persist_across_scenes && root != kInvalidNodeHandle &&
@@ -1604,6 +1830,7 @@ void WebViewService::on_viewport_changed(const FrameGeometrySnapshot& snap) {
 
 void WebViewService::unregister_mod(std::string_view owner_mod_id) {
     (void)close_all_for_mod(owner_mod_id, "mod_unloaded");
+    cleanup_snapshots_for_mod(owner_mod_id);
 }
 
 WebViewAssetResponse WebViewService::resolve_asset(uint64_t handle, std::string_view raw_url) const {

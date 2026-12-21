@@ -6,18 +6,18 @@
   "arch": "arm64-v8a",
   "build_id": "831159a0f34cdb35295c9c190968ac75686ed23c",
   "baseline_elf_sha256": "96aba65cdb0c6a34c9b9777ebb2722cddaf66e1d9e8d60ffca22cb6e3069d782",
-  "layout_digest_sha256": "a2aecdf03f4b2c842fe4253a0281091c9befc64f097c3a2b1ba00228c4ae91b2",
+  "layout_digest_sha256": "c0092ecb470d13d8bfef0512d57744269259450a46080466274378b7e67f76ca",
   "counts": {
     "total_rtti_classes": 1082,
     "special_scene_count": 30,
     "core_target_names": 68,
     "vn_script_classes": 17,
-    "profile_symbols": 224,
+    "profile_symbols": 227,
     "code_patches": 5,
     "vtable_slots": 169,
-    "struct_offsets": 364,
+    "struct_offsets": 367,
     "data_rvas": 23,
-    "inline_hooked_entries": 10,
+    "inline_hooked_entries": 11,
     "relocation_seeds": 3
   },
   "rtti_classes": {
@@ -978,6 +978,11 @@
       "prologue_sha256": "01d21dd84c45f826f89d5746a9bf3478923640c4f490181ff752b3a1b6862202",
       "inline_safe": true
     },
+    "MainMenuScene::MainMenuScene": {
+      "rva": "0x17e09b8",
+      "prologue_sha256": "041505b15bf9b5814480d13d3f0d3d424b0ae1ff43e1242fc3ca890e3c436508",
+      "inline_safe": true
+    },
     "Mat4::invert": {
       "rva": "0x1aa9f2c",
       "prologue_sha256": "1c832f667b46e82aa18ae5275a90048d59eb1d054cdc77a7e93cc0d3ae92c2b6",
@@ -1328,6 +1333,11 @@
       "prologue_sha256": "041505b15bf9b5814480d13d3f0d3d424b0ae1ff43e1242fc3ca890e3c436508",
       "inline_safe": true
     },
+    "SongSelectScene::SongSelectScene": {
+      "rva": "0xd74678",
+      "prologue_sha256": "28bdc988c9011b2540907859c95f020be2246d3549722b7b75f04b2a8a06c963",
+      "inline_safe": true
+    },
     "SongSelectScene::onPackClick": {
       "rva": "0x181ae44",
       "prologue_sha256": "54e339d6d3e3e5590745b9322a4e17c576cb81013e89feae9d9bde91dd2c6890",
@@ -1396,6 +1406,11 @@
     "TrackLayer::prepare_render": {
       "rva": "0xb8d4bc",
       "prologue_sha256": "dee04435e0acb8ba26a725d15e9b20de683561883303c8ab2e7952d2f26164a6",
+      "inline_safe": true
+    },
+    "TransitionShutter::createWithSong": {
+      "rva": "0x9759ac",
+      "prologue_sha256": "44409bd94167d257b741f38d04bf7b2f3969cf7010fab001949b276c66d762dd",
       "inline_safe": true
     },
     "UserData::isPackOwned": {

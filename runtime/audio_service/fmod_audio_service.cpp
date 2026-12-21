@@ -32,6 +32,8 @@ Fn lookup_fn(const FmodAudioService::SymbolLookupFn& lookup, const char* name) {
 using LoadBgmHookFn = void (*)(void* self, const char* path, int slot);
 using PlayBgmHookFn = void (*)(void* self, bool loop, int start_ms, int slot);
 using UnloadBgmHookFn = void (*)(void* self, int slot);
+using SetBgmPausedHookFn = void (*)(void* self, bool paused, int slot);
+using SetBgmVolumeHookFn = void (*)(void* self, float volume, int slot);
 using PreloadSfxInternalHookFn = void* (*)(void* self, const char* path);
 using ScheduleSfxFn = void (*)(void* self, const void* events);
 
@@ -74,7 +76,8 @@ struct FmodAudioService::DetourSlots {
             if (svc && self) {
                 svc->live_provider_.store(self, std::memory_order_release);
             }
-            if (svc && !in_sdk_bgm_call_flag() && svc->is_native_bgm_blocked()) {
+            const bool in_sdk = in_sdk_bgm_call_flag();
+            if (svc && !in_sdk && svc->is_native_bgm_blocked()) {
                 return;
             }
             std::string overridden;
@@ -97,7 +100,37 @@ struct FmodAudioService::DetourSlots {
                 overridden = svc->resolve_vfs_audio_path(path);
                 if (!overridden.empty()) effective = overridden.c_str();
             }
+            // AudioProviderFMOD::loadBGM overwrites slots[slot].{sound,channel} WITHOUT stopping
+            // or releasing the prior stream/channel (leaving orphaned voices playing inside
+            // mainBGMGroup!). Stop any active channel on the target slot before loading, and
+            // release the overwritten FMOD::Sound* afterward if loadBGM replaced it cleanly.
+            void* prev_sound = nullptr;
+            const bool has_verified_layout =
+                svc && self && slot >= 0 && (svc->gameplay_bgm_layout_verified_ || svc->static_bgm_);
+            if (has_verified_layout) {
+                const bindings::AudioProviderView view(self, svc->bindings_.get());
+                prev_sound = view.bgm_sound_at(static_cast<size_t>(slot));
+                (void)svc->stop_bgm_slot_channels(self, slot);
+                if (in_sdk && svc->is_native_bgm_blocked()) {
+                    (void)svc->stop_all_bgm_channels(self, /*keep_slot=*/slot);
+                }
+            }
             if (fn) fn(self, effective, slot);
+            if (has_verified_layout && prev_sound && svc->api_.sound_release) {
+                void* new_sound =
+                    bindings::AudioProviderView(self, svc->bindings_.get()).bgm_sound_at(static_cast<size_t>(slot));
+                if (new_sound != prev_sound) {
+                    (void)svc->api_.sound_release(prev_sound);
+                }
+            }
+            if (svc && slot >= 0 && slot < 32) {
+                const uint32_t bit = 1u << static_cast<unsigned>(slot);
+                if (in_sdk) {
+                    svc->sdk_owned_bgm_slots_.fetch_or(bit, std::memory_order_acq_rel);
+                } else {
+                    svc->sdk_owned_bgm_slots_.fetch_and(~bit, std::memory_order_acq_rel);
+                }
+            }
             if (svc && slot == 0) svc->bgm_override_rate_.store(rendered_rate, std::memory_order_release);
             if (svc) svc->on_load_bgm_post(self, path, slot);
         }
@@ -108,8 +141,13 @@ struct FmodAudioService::DetourSlots {
             if (svc && self) {
                 svc->live_provider_.store(self, std::memory_order_release);
             }
-            if (svc && !in_sdk_bgm_call_flag() && svc->is_native_bgm_blocked()) {
+            const bool in_sdk = in_sdk_bgm_call_flag();
+            if (svc && !in_sdk && svc->is_native_bgm_blocked()) {
                 return;
+            }
+            if (svc && in_sdk && svc->is_native_bgm_blocked() && self) {
+                const int effective_slot = (svc->static_bgm_ || svc->baseline_provider_layout_) ? start_ms : slot;
+                (void)svc->stop_all_bgm_channels(self, /*keep_slot=*/effective_slot);
             }
             if (fn) fn(self, loop, start_ms, slot);
             if (svc) svc->on_play_bgm_post(self, loop, start_ms, slot);
@@ -118,8 +156,39 @@ struct FmodAudioService::DetourSlots {
     struct UnloadBgmTag {
         using Service = FmodAudioService;
         static void invoke(FmodAudioService* svc, UnloadBgmHookFn fn, void* self, int slot) {
-            if (svc && !in_sdk_bgm_call_flag() && svc->is_native_bgm_blocked()) {
+            const bool in_sdk = in_sdk_bgm_call_flag();
+            if (svc && !in_sdk && svc->is_native_bgm_blocked()) {
                 return;
+            }
+            if (svc && !in_sdk && slot == 0 &&
+                (svc->sdk_owned_bgm_slots_.load(std::memory_order_acquire) & 1u) != 0u &&
+                (svc->gameplay_bgm_layout_verified_ || svc->static_bgm_) && self) {
+                const bindings::AudioProviderView view(self, svc->bindings_.get());
+                if (view.bgm_slot_count() > 1 && view.bgm_sound_at(1) != nullptr) {
+                    // Arcaea's 2-slot MainMenu BGM (slot 0 intro + slot 1 delayed loop) fires a
+                    // deferred unloadBGM(0) when its intro timer expires, assuming slot 1 will
+                    // keep playing. If a mod replaced slot 0 with a looping menu track and stopped
+                    // slot 1, letting this stale native unloadBGM(0) proceed kills menu BGM abruptly.
+                    if (svc->logger_ && svc->diag_stale_unload_logs_.fetch_add(1, std::memory_order_relaxed) < 16) {
+                        svc->logger_->log(ARK_LOG_INFO, "FmodAudio",
+                                          "Suppressed stale native unloadBGM(slot=0) while mod-restored slot 0 is active");
+                    }
+                    svc->suppressed_stale_unload0_ms_.store(monotonic_now_ms(), std::memory_order_release);
+                    return;
+                }
+            }
+            if (svc && !in_sdk && slot == 1) {
+                const int64_t suppressed_at = svc->suppressed_stale_unload0_ms_.exchange(0, std::memory_order_acq_rel);
+                if (suppressed_at > 0 && (monotonic_now_ms() - suppressed_at) <= 100 && self) {
+                    // Native AudioManager is tearing down BOTH slot 0 and slot 1 (e.g. entering a silent scene),
+                    // not performing a MainMenu intro->loop handoff: stop & release slot 0 cleanly too.
+                    (void)svc->stop_bgm_slot_channels(self, 0);
+                    svc->sdk_owned_bgm_slots_.fetch_and(~1u, std::memory_order_acq_rel);
+                }
+            }
+            if (svc && slot >= 0 && slot < 32) {
+                svc->sdk_owned_bgm_slots_.fetch_and(~(1u << static_cast<unsigned>(slot)),
+                                                    std::memory_order_acq_rel);
             }
             if (svc && slot == 0) {
                 svc->bgm_override_rate_.store(0.0f, std::memory_order_release);
@@ -169,6 +238,33 @@ struct FmodAudioService::DetourSlots {
             }
         }
     };
+    struct SetBgmPausedTag {
+        using Service = FmodAudioService;
+        static void invoke(FmodAudioService* svc, SetBgmPausedHookFn fn, void* self, bool paused, int slot) {
+            if (svc && self) {
+                svc->live_provider_.store(self, std::memory_order_release);
+            }
+            if (svc && !in_sdk_bgm_call_flag() && svc->is_native_bgm_blocked()) {
+                return;
+            }
+            if (fn) fn(self, paused, slot);
+            if (svc && slot == svc->active_bgm_channel_.load(std::memory_order_acquire)) {
+                svc->last_bgm_paused_.store(paused, std::memory_order_release);
+            }
+        }
+    };
+    struct SetBgmVolumeTag {
+        using Service = FmodAudioService;
+        static void invoke(FmodAudioService* svc, SetBgmVolumeHookFn fn, void* self, float volume, int slot) {
+            if (svc && self) {
+                svc->live_provider_.store(self, std::memory_order_release);
+            }
+            if (svc && !in_sdk_bgm_call_flag() && svc->is_native_bgm_blocked()) {
+                return;
+            }
+            if (fn) fn(self, volume, slot);
+        }
+    };
     struct PreloadSfxTag {
         using Service = FmodAudioService;
         static void* invoke(FmodAudioService* svc, PreloadSfxInternalHookFn fn, void* self, const char* path) {
@@ -209,6 +305,8 @@ struct FmodAudioService::DetourSlots {
     using LoadBgmPool = core::TrampolineSlotPool<LoadBgmTag, void(void*, const char*, int), 8>;
     using PlayBgmPool = core::TrampolineSlotPool<PlayBgmTag, void(void*, bool, int, int), 8>;
     using UnloadBgmPool = core::TrampolineSlotPool<UnloadBgmTag, void(void*, int), 8>;
+    using SetBgmPausedPool = core::TrampolineSlotPool<SetBgmPausedTag, void(void*, bool, int), 8>;
+    using SetBgmVolumePool = core::TrampolineSlotPool<SetBgmVolumeTag, void(void*, float, int), 8>;
     using PreloadSfxPool = core::TrampolineSlotPool<PreloadSfxTag, void*(void*, const char*), 8>;
     using ScheduleSfxPool = core::TrampolineSlotPool<ScheduleSfxTag, void(void*, const void*), 8>;
     using MixerResumePool = core::TrampolineSlotPool<MixerResumeTag, int(void*), 8>;
@@ -217,6 +315,8 @@ struct FmodAudioService::DetourSlots {
     LoadBgmPool::Lease load_bgm_lease;
     PlayBgmPool::Lease play_bgm_lease;
     UnloadBgmPool::Lease unload_bgm_lease;
+    SetBgmPausedPool::Lease set_bgm_paused_lease;
+    SetBgmVolumePool::Lease set_bgm_volume_lease;
     PreloadSfxPool::Lease preload_sfx_lease;
     ScheduleSfxPool::Lease schedule_sfx_lease;
     MixerResumePool::Lease mixer_resume_lease;
@@ -607,6 +707,28 @@ bool FmodAudioService::install_provider_hooks(core::NativeHookRegistry& registry
         }
     }
     res = {};
+    if (!set_bgm_paused_hook_ && provider_api_.set_bgm_paused) {
+        if (auto lease = DetourSlots::SetBgmPausedPool::acquire(this);
+            lease && registry.hook_inline_verified("ark:fmod_audio",
+                                                   reinterpret_cast<uintptr_t>(provider_api_.set_bgm_paused),
+                                                   /*is_rva=*/false, nullptr,
+                                                   lease.fn_ptr(), 100, &res, lease.next_slot_sink())) {
+            set_bgm_paused_hook_ = res.handle;
+            slots_->set_bgm_paused_lease = std::move(lease);
+        }
+    }
+    res = {};
+    if (!set_bgm_volume_hook_ && provider_api_.set_bgm_volume) {
+        if (auto lease = DetourSlots::SetBgmVolumePool::acquire(this);
+            lease && registry.hook_inline_verified("ark:fmod_audio",
+                                                   reinterpret_cast<uintptr_t>(provider_api_.set_bgm_volume),
+                                                   /*is_rva=*/false, nullptr,
+                                                   lease.fn_ptr(), 100, &res, lease.next_slot_sink())) {
+            set_bgm_volume_hook_ = res.handle;
+            slots_->set_bgm_volume_lease = std::move(lease);
+        }
+    }
+    res = {};
     if (!preload_sfx_internal_hook_ && provider_api_.preload_sfx_internal) {
         if (auto lease = DetourSlots::PreloadSfxPool::acquire(this);
             lease && registry.hook_inline_verified("ark:fmod_audio",
@@ -673,6 +795,8 @@ bool FmodAudioService::install_provider_hooks(core::NativeHookRegistry& registry
                          std::string(load_bgm_hook_ ? "1" : "0") +
                          " playBGM=" + (play_bgm_hook_ ? "1" : "0") +
                          " unloadBGM=" + (unload_bgm_hook_ ? "1" : "0") +
+                         " setBGMPaused=" + (set_bgm_paused_hook_ ? "1" : "0") +
+                         " setBGMVolume=" + (set_bgm_volume_hook_ ? "1" : "0") +
                          " preloadSFXInternal=" + (preload_sfx_internal_hook_ ? "1" : "0") +
                          " scheduleSFX=" + (schedule_sfx_hook_ ? "1" : "0") +
                          " mixerResumeGuard=" + (mixer_resume_hook_installed() ? "1" : "0"));
@@ -704,6 +828,28 @@ bool FmodAudioService::install_essential_vfs_redirect_hooks(core::NativeHookRegi
         }
     }
     res = {};
+    if (!set_bgm_paused_hook_ && provider_api_.set_bgm_paused) {
+        if (auto lease = DetourSlots::SetBgmPausedPool::acquire(this);
+            lease && registry.hook_inline_verified("ark:fmod_audio",
+                                                   reinterpret_cast<uintptr_t>(provider_api_.set_bgm_paused),
+                                                   /*is_rva=*/false, nullptr,
+                                                   lease.fn_ptr(), 100, &res, lease.next_slot_sink())) {
+            set_bgm_paused_hook_ = res.handle;
+            slots_->set_bgm_paused_lease = std::move(lease);
+        }
+    }
+    res = {};
+    if (!set_bgm_volume_hook_ && provider_api_.set_bgm_volume) {
+        if (auto lease = DetourSlots::SetBgmVolumePool::acquire(this);
+            lease && registry.hook_inline_verified("ark:fmod_audio",
+                                                   reinterpret_cast<uintptr_t>(provider_api_.set_bgm_volume),
+                                                   /*is_rva=*/false, nullptr,
+                                                   lease.fn_ptr(), 100, &res, lease.next_slot_sink())) {
+            set_bgm_volume_hook_ = res.handle;
+            slots_->set_bgm_volume_lease = std::move(lease);
+        }
+    }
+    res = {};
     if (!preload_sfx_internal_hook_ && provider_api_.preload_sfx_internal) {
         if (auto lease = DetourSlots::PreloadSfxPool::acquire(this);
             lease && registry.hook_inline_essential("ark:fmod_audio",
@@ -730,6 +876,8 @@ void FmodAudioService::uninstall_provider_hooks() {
         if (load_bgm_hook_) registry_->unhook(load_bgm_hook_, "ark:fmod_audio");
         if (play_bgm_hook_) registry_->unhook(play_bgm_hook_, "ark:fmod_audio");
         if (unload_bgm_hook_) registry_->unhook(unload_bgm_hook_, "ark:fmod_audio");
+        if (set_bgm_paused_hook_) registry_->unhook(set_bgm_paused_hook_, "ark:fmod_audio");
+        if (set_bgm_volume_hook_) registry_->unhook(set_bgm_volume_hook_, "ark:fmod_audio");
         if (preload_sfx_internal_hook_) registry_->unhook(preload_sfx_internal_hook_, "ark:fmod_audio");
         if (schedule_sfx_hook_) registry_->unhook(schedule_sfx_hook_, "ark:fmod_audio");
         if (mixer_resume_hook_) registry_->unhook(mixer_resume_hook_, "ark:fmod_audio");
@@ -738,6 +886,8 @@ void FmodAudioService::uninstall_provider_hooks() {
     load_bgm_hook_ = 0;
     play_bgm_hook_ = 0;
     unload_bgm_hook_ = 0;
+    set_bgm_paused_hook_ = 0;
+    set_bgm_volume_hook_ = 0;
     preload_sfx_internal_hook_ = 0;
     schedule_sfx_hook_ = 0;
     mixer_resume_hook_ = 0;
@@ -751,12 +901,15 @@ void FmodAudioService::uninstall_provider_hooks() {
         has_pending_mixer_resume_.store(false, std::memory_order_release);
     }
     bgm_override_rate_.store(0.0f, std::memory_order_release);
+    sdk_owned_bgm_slots_.store(0, std::memory_order_release);
     clear_scheduled_sfx();
     registry_ = nullptr;
     if (slots_) {
         slots_->load_bgm_lease.release();
         slots_->play_bgm_lease.release();
         slots_->unload_bgm_lease.release();
+        slots_->set_bgm_paused_lease.release();
+        slots_->set_bgm_volume_lease.release();
         slots_->preload_sfx_lease.release();
         slots_->schedule_sfx_lease.release();
         slots_->mixer_resume_lease.release();
@@ -902,8 +1055,10 @@ void FmodAudioService::on_load_bgm_post(void* provider, const char* path, int sl
         song_audio_active_.store(is_song, std::memory_order_release);
         active_scope_.store(classify_audio_scope(path_sv, is_song), std::memory_order_release);
     }
-    if (slot >= 0) {
-        active_bgm_channel_.store(slot, std::memory_order_release);
+    if (slot == 0 || in_sdk_bgm_call_flag()) {
+        if (slot >= 0) {
+            active_bgm_channel_.store(slot, std::memory_order_release);
+        }
     }
     if (slot == 0 && schedule_sfx_hook_) clear_scheduled_sfx();
     if (logger_ && diag_load_logs_.fetch_add(1, std::memory_order_relaxed) < 24) {
@@ -928,8 +1083,10 @@ void FmodAudioService::on_play_bgm_post(void* provider, bool /*loop*/, int start
     // Native FMOD AudioProvider::playBGM takes (self, loop, channel, delay_ms),
     // so the BGM slot index arrives in arg2 (`start_ms`) when baseline/static bindings are active.
     const int effective_slot = (static_bgm_ || baseline_provider_layout_) ? start_ms : slot;
-    if (effective_slot >= 0) {
-        active_bgm_channel_.store(effective_slot, std::memory_order_release);
+    if (effective_slot == 0 || in_sdk_bgm_call_flag()) {
+        if (effective_slot >= 0) {
+            active_bgm_channel_.store(effective_slot, std::memory_order_release);
+        }
     }
     last_bgm_playing_.store(true, std::memory_order_release);
     last_bgm_paused_.store(false, std::memory_order_release);
@@ -1038,26 +1195,35 @@ AudioStatusSnapshot FmodAudioService::audio_status() const {
             }
         }
 
-        if (ch) {
+        void* live_ch = ch;
+        if (!live_ch && (gameplay_bgm_layout_verified_ || static_bgm_) && snap.active_bgm_channel >= 0) {
+            if (void* prov = resolve_audio_provider()) {
+                const bindings::AudioProviderView view(prov, bindings_.get());
+                if (static_cast<size_t>(snap.active_bgm_channel) < view.bgm_slot_count()) {
+                    live_ch = view.bgm_channel_at(static_cast<size_t>(snap.active_bgm_channel));
+                }
+            }
+        }
+        if (live_ch) {
             if (api_.channel_control_is_playing) {
                 bool native_playing = false;
-                if (api_.channel_control_is_playing(ch, &native_playing) == 0) {
+                if (api_.channel_control_is_playing(live_ch, &native_playing) == 0) {
                     snap.playing = native_playing;
                 }
             } else if (api_.channel_is_playing) {
                 int p = 0;
-                if (api_.channel_is_playing(ch, &p) == 0) {
+                if (api_.channel_is_playing(live_ch, &p) == 0) {
                     snap.playing = (p != 0);
                 }
             }
             if (api_.channel_control_get_paused) {
                 bool native_paused = false;
-                if (api_.channel_control_get_paused(ch, &native_paused) == 0) {
+                if (api_.channel_control_get_paused(live_ch, &native_paused) == 0) {
                     snap.paused = native_paused;
                 }
             } else if (api_.channel_get_paused) {
                 int pa = 0;
-                if (api_.channel_get_paused(ch, &pa) == 0) {
+                if (api_.channel_get_paused(live_ch, &pa) == 0) {
                     snap.paused = (pa != 0);
                 }
             }

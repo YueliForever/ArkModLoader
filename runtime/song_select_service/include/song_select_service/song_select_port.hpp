@@ -31,6 +31,11 @@ struct PlayLaunchOptions {
     std::optional<bool> suppress_finish;
     int32_t frozen_ms = -1;
 
+    // Native transition presentation options (used for programmatic/standalone launches).
+    bool use_shutter = true;
+    bool song_banner = true;
+    int32_t shutter_style = 0;
+
     bool operator==(const PlayLaunchOptions&) const = default;
     [[nodiscard]] bool has_offline_gameplay_overrides() const noexcept {
         return suppress_finish.has_value() || frozen_ms >= 0 ||

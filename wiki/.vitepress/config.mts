@@ -7,7 +7,7 @@ export default defineConfig({
   base,
   lang: 'zh-CN',
   title: 'ArkModLoader Wiki',
-  description: '面向 Arcaea（Cocos2d-x 3.12 + FMOD）的进程内 Mod 加载器与双端 SDK 文档（Beta 测试版）',
+  description: '面向 Arcaea（Cocos2d-x 3.12 + FMOD）的进程内 Mod 加载器与双端 SDK 文档（4.0.0-alpha-1）',
   lastUpdated: false,
   cleanUrls: true,
 
@@ -15,7 +15,7 @@ export default defineConfig({
     ['meta', { name: 'theme-color', content: '#7c5cff' }],
     ['meta', { name: 'og:type', content: 'website' }],
     ['meta', { name: 'og:title', content: 'ArkModLoader Wiki' }],
-    ['meta', { name: 'og:description', content: 'Arcaea 进程内 Mod 加载器与 Lua / WebView / Wasm / C++20 双端 SDK 文档（3.2.1-beta 测试版）' }]
+    ['meta', { name: 'og:description', content: 'Arcaea 进程内 Mod 加载器与 Lua / WebView / Wasm / C++20 双端 SDK 文档（4.0.0-alpha-1）' }]
   ],
 
   markdown: {
@@ -34,7 +34,7 @@ export default defineConfig({
         items: [
           { text: '双端 SDK 总览', link: '/api/' },
           {
-            text: 'Lua 5.4 SDK (49 命名空间 / 850 API)',
+            text: 'Lua 5.4 SDK (49 命名空间 / 917 API)',
             items: [
               { text: '核心、事件与场景', link: '/api/lua-core-events' },
               { text: '玩法、时间轴与输入', link: '/api/lua-gameplay' },
@@ -50,7 +50,7 @@ export default defineConfig({
             items: [
               { text: 'C-ABI v2.2 与 C++20 概览', link: '/api/c-abi-overview' },
               { text: '宿主内核接口表 (12 表)', link: '/api/c-abi-host' },
-              { text: '运行时服务接口表 (12 表)', link: '/api/c-abi-runtime' },
+              { text: '运行时服务接口表 (16 表)', link: '/api/c-abi-runtime' },
               { text: '第一方扩展接口表 (7 表)', link: '/api/c-abi-extensions' },
               { text: '领域事件目录 (23 事件)', link: '/api/events-catalog' }
             ]
@@ -59,9 +59,9 @@ export default defineConfig({
       },
       { text: '示例 Mod', link: '/guide/examples' },
       {
-        text: 'v3.2.1-beta',
+        text: 'v4.0.0-alpha-1',
         items: [
-          { text: '版本：3.2.1-beta (Beta)', link: '/guide/' },
+          { text: '版本：4.0.0-alpha-1 (Alpha)', link: '/guide/' },
           { text: 'C-ABI：v2.2', link: '/api/c-abi-overview' },
           { text: 'Lua API：1.2.0', link: '/api/' }
         ]
@@ -129,7 +129,7 @@ export default defineConfig({
           items: [
             { text: 'C-ABI v2.2 与 C++20 指南', link: '/api/c-abi-overview' },
             { text: '宿主内核接口表 (12 表)', link: '/api/c-abi-host' },
-            { text: '运行时服务接口表 (12 表)', link: '/api/c-abi-runtime' },
+            { text: '运行时服务接口表 (16 表)', link: '/api/c-abi-runtime' },
             { text: '第一方扩展接口表 (7 表)', link: '/api/c-abi-extensions' }
           ]
         }
@@ -178,7 +178,7 @@ export default defineConfig({
     ],
 
     footer: {
-      message: 'ArkModLoader 3.2.1-beta · 仅供技术研究与离线/社区扩展实验，与 lowiro 无官方关联',
+      message: 'ArkModLoader 4.0.0-alpha-1 · 仅供技术研究与离线/社区扩展实验，与 lowiro 无官方关联',
       copyright: 'ArkModLoader Documentation'
     }
   }

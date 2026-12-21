@@ -26,7 +26,7 @@
 }
 
 [[maybe_unused]] inline void encode_net_response(lua_State* L, const NetResponse& value) {
-    lua_createtable(L, 0, 8);
+    lua_createtable(L, 0, 10);
     lua_pushinteger(L, static_cast<lua_Integer>(value.status));
     lua_setfield(L, -2, "status");
     lua_pushlstring(L, value.body.data(), value.body.size());
@@ -42,6 +42,66 @@
         for (const auto& [mk_, mv_] : value.headers) { lua_pushlstring(L, mv_.data(), mv_.size()); lua_setfield(L, -2, mk_.c_str()); }
         lua_setfield(L, -2, "headers");
     }
+    lua_createtable(L, static_cast<int>(value.set_cookies.size()), 0);
+    for (size_t si_0 = 0; si_0 < value.set_cookies.size(); ++si_0) {
+        lua_pushlstring(L, value.set_cookies[si_0].data(), value.set_cookies[si_0].size());
+        lua_rawseti(L, -2, static_cast<lua_Integer>(si_0 + 1));
+    }
+    lua_setfield(L, -2, "set_cookies");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.attempts));
+    lua_setfield(L, -2, "attempts");
+}
+
+[[maybe_unused]] inline void encode_net_progress(lua_State* L, const NetProgress& value) {
+    lua_createtable(L, 0, 9);
+    lua_pushlstring(L, value.state.data(), value.state.size());
+    lua_setfield(L, -2, "state");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.bytes_received));
+    lua_setfield(L, -2, "bytes_received");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.total_bytes));
+    lua_setfield(L, -2, "total_bytes");
+    lua_pushnumber(L, static_cast<lua_Number>(value.fraction));
+    lua_setfield(L, -2, "fraction");
+    lua_pushnumber(L, static_cast<lua_Number>(value.bytes_per_second));
+    lua_setfield(L, -2, "bytes_per_second");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.eta_ms));
+    lua_setfield(L, -2, "eta_ms");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.attempt));
+    lua_setfield(L, -2, "attempt");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.max_attempts));
+    lua_setfield(L, -2, "max_attempts");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.retry_in_ms));
+    lua_setfield(L, -2, "retry_in_ms");
+}
+
+[[maybe_unused]] inline NetCredentialSpec decode_net_credential(lua_State* L, int idx) {
+    const int abs_idx = lua_absindex(L, idx);
+    NetCredentialSpec out{};
+    lua_getfield(L, abs_idx, "op");
+    if (lua_type(L, -1) == LUA_TSTRING) {
+        size_t l_ = 0;
+        if (const char* s_ = lua_tolstring(L, -1, &l_)) out.op.assign(s_, l_);
+    }
+    lua_pop(L, 1);
+    lua_getfield(L, abs_idx, "origin");
+    if (lua_type(L, -1) == LUA_TSTRING) {
+        size_t l_ = 0;
+        if (const char* s_ = lua_tolstring(L, -1, &l_)) out.origin.assign(s_, l_);
+    }
+    lua_pop(L, 1);
+    lua_getfield(L, abs_idx, "slot");
+    if (lua_type(L, -1) == LUA_TSTRING) {
+        size_t l_ = 0;
+        if (const char* s_ = lua_tolstring(L, -1, &l_)) out.slot.assign(s_, l_);
+    }
+    lua_pop(L, 1);
+    lua_getfield(L, abs_idx, "value");
+    if (lua_type(L, -1) == LUA_TSTRING) {
+        size_t l_ = 0;
+        if (const char* s_ = lua_tolstring(L, -1, &l_)) out.value.assign(s_, l_);
+    }
+    lua_pop(L, 1);
+    return out;
 }
 
 [[maybe_unused]] inline NetRequest decode_net_request(lua_State* L, int idx) {
@@ -119,6 +179,8 @@
     if (auto v_ = lua_bind::integer_field<uint32_t>(L, abs_idx, "read_timeout_ms"); v_ && *v_ > 0) out.read_timeout_ms = *v_;
     if (auto v_ = lua_bind::integer_field<uint32_t>(L, abs_idx, "total_timeout_ms"); v_ && *v_ > 0) out.total_timeout_ms = *v_;
     if (auto v_ = lua_bind::integer_field<size_t>(L, abs_idx, "max_body_bytes"); v_ && *v_ > 0) out.max_body_bytes = *v_;
+    if (auto v_ = lua_bind::integer_field<size_t>(L, abs_idx, "expected_bytes"); v_ && *v_ > 0) out.expected_bytes = *v_;
+    if (auto v_ = lua_bind::integer_field<uint32_t>(L, abs_idx, "max_retries"); v_ && *v_ > 0) out.max_retries = *v_;
     return out;
 }
 
@@ -280,6 +342,82 @@ static int lua_net_poll(lua_State* L) {
         return 2;
     }
     encode_net_response(L, (*value));
+    return 1;
+}
+
+static int lua_net_progress(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    const auto arg2 = static_cast<uint64_t>(luaL_checkinteger(L, 1));
+    auto* service = net_ports(host).net_service;
+    if (!service) {
+        lua_pushnil(L);
+        lua_pushstring(L, "NetService unavailable");
+        return 2;
+    }
+    if (!host || (!host->has_capability(lua_bind::caller_mod_id(L), ARK_CAP_NET_ROUTE))) {
+        lua_pushnil(L);
+        lua_pushliteral(L, "net_route capability required");
+        return 2;
+    }
+    const auto& arg1 = lua_bind::caller_mod_id(L);
+    std::string error;
+    const auto value = service->progress(arg1, arg2, error);
+    if (!value) {
+        lua_pushnil(L);
+        lua_pushlstring(L, error.data(), error.size());
+        return 2;
+    }
+    encode_net_progress(L, (*value));
+    return 1;
+}
+
+static int lua_net_credential(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    luaL_checktype(L, 1, LUA_TTABLE);
+    auto arg2 = decode_net_credential(L, 1);
+    auto* service = net_ports(host).net_service;
+    if (!service) {
+        lua_pushnil(L);
+        lua_pushstring(L, "NetService unavailable");
+        return 2;
+    }
+    if (!host || (!host->has_capability(lua_bind::caller_mod_id(L), ARK_CAP_NET_ROUTE))) {
+        lua_pushnil(L);
+        lua_pushliteral(L, "net_route capability required");
+        return 2;
+    }
+    const auto& arg1 = lua_bind::caller_mod_id(L);
+    NetService::ResponseCallback arg3;
+    if (lua_gettop(L) >= 2 && lua_isfunction(L, 2)) {
+        auto arg3_ref = lua_bind::retain_lua_ref(L, host, 2);
+        const std::string arg3_owner = lua_bind::caller_mod_id(L).empty() ? "unknown" : lua_bind::caller_mod_id(L);
+        arg3 = [host, arg3_ref, arg3_owner](uint64_t req_id, const NetResponse& resp) {
+            lua_bind::invoke_lua_callback(host, arg3_ref, arg3_owner, "credential callback", 2, [&](lua_State* vm_) { encode_net_response(vm_, resp); lua_pushinteger(vm_, static_cast<lua_Integer>(req_id)); });
+        };
+    }
+    std::string error;
+    const auto value = service->credential(arg1, std::move(arg2), error, std::move(arg3));
+    if (!value) {
+        lua_pushnil(L);
+        lua_pushlstring(L, error.data(), error.size());
+        return 2;
+    }
+    lua_pushinteger(L, static_cast<lua_Integer>(value));
+    return 1;
+}
+
+static int lua_net_unix_time(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* service = net_ports(host).net_service;
+    if (!service) {
+        lua_pushinteger(L, static_cast<lua_Integer>(0));
+        return 1;
+    }
+    if (!host || (!host->has_capability(lua_bind::caller_mod_id(L), ARK_CAP_NET_ROUTE))) {
+        lua_pushinteger(L, static_cast<lua_Integer>(0));
+        return 1;
+    }
+    lua_pushinteger(L, static_cast<lua_Integer>(service->unix_time()));
     return 1;
 }
 
@@ -614,10 +752,13 @@ static int lua_net_is_official_url(lua_State* L) {
 static void idl_register_net(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_net_functions[] = {
         {"register_mock", lua_net_register_mock, ARK_CAP_NET_ROUTE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, nullptr, "0.3", nullptr, false, LuaApiStability::Stable},
-        {"request", lua_net_request, ARK_CAP_NET_ROUTE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(spec: table, on_complete?: fun(resp: table, req_id: integer), on_progress?: fun(received: integer, total: integer, req_id: integer)) -> integer?, string?", "0.3", "Submit an async HTTP request (named endpoint, 'community', or dynamic non-official CDN url) with optional headers, redirects, timeouts, or disk streaming", false, LuaApiStability::Stable},
-        {"download", lua_net_download, ARK_CAP_NET_ROUTE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(spec: table, on_complete?: fun(resp: table, req_id: integer), on_progress?: fun(received: integer, total: integer, req_id: integer)) -> integer?, string?", "1.2", "Stream an async HTTP download directly to disk with atomic rename, optional SHA-256 verification, and progress callback", false, LuaApiStability::Stable},
+        {"request", lua_net_request, ARK_CAP_NET_ROUTE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(spec: ArkHttpOptions, on_complete?: fun(resp: ArkHttpResponse, req_id: integer), on_progress?: fun(received: integer, total: integer, req_id: integer)) -> integer?, string?", "0.3", "Submit an async HTTP request (named endpoint, 'community', or dynamic non-official CDN url) with optional headers, redirects, timeouts, or disk streaming", false, LuaApiStability::Stable},
+        {"download", lua_net_download, ARK_CAP_NET_ROUTE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(spec: ArkHttpOptions, on_complete?: fun(resp: ArkHttpResponse, req_id: integer), on_progress?: fun(received: integer, total: integer, req_id: integer)) -> integer?, string?", "1.2", "Stream an async HTTP download directly to disk with atomic rename, optional SHA-256 verification, and progress callback", false, LuaApiStability::Stable},
         {"cancel", lua_net_cancel, ARK_CAP_NET_ROUTE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(request_id: integer) -> boolean", "1.2", "Cancel an in-flight or queued HTTP request or download", false, LuaApiStability::Stable},
-        {"poll", lua_net_poll, ARK_CAP_NET_ROUTE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(request_id: integer) -> table?, string?", "0.3", "Poll for completion of an async HTTP request or download submitted without a completion callback", false, LuaApiStability::Stable},
+        {"poll", lua_net_poll, ARK_CAP_NET_ROUTE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(request_id: integer) -> ArkHttpResponse?, string?", "0.3", "Poll for completion of an async HTTP request or download submitted without a completion callback", false, LuaApiStability::Stable},
+        {"progress", lua_net_progress, ARK_CAP_NET_ROUTE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(request_id: integer) -> ArkNetProgress?, string?", "3.2.1", "Inspect a queued or active operation without consuming the response. Stops being available after delivery, poll or cancel.", false, LuaApiStability::Stable},
+        {"credential", lua_net_credential, ARK_CAP_NET_ROUTE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(spec: ArkNetCredentialSpec, on_complete?: fun(resp: ArkHttpResponse, req_id: integer)) -> integer?, string?", "3.2.1", "Asynchronously access device credentials. Load returns status 200 and body or 404 if absent. Save and clear return 204. No network access or plaintext fallback.", false, LuaApiStability::Stable},
+        {"unix_time", lua_net_unix_time, ARK_CAP_NET_ROUTE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "() -> integer", "3.2.1", "Unix time in seconds for token and cookie expiry checks.", false, LuaApiStability::Stable},
         {"diagnostics", lua_net_diagnostics, ARK_CAP_NET_ROUTE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, nullptr, "0.3", nullptr, false, LuaApiStability::Stable},
         {"native_diagnostics", lua_net_native_diagnostics, ARK_CAP_NET_ROUTE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, nullptr, "0.3", nullptr, false, LuaApiStability::Stable},
         {"has_native_observer", lua_net_has_native_observer, ARK_CAP_NET_ROUTE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, nullptr, "0.3", nullptr, false, LuaApiStability::Stable},

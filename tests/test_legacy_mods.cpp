@@ -378,6 +378,45 @@ void test_legacy_challenge_and_practice_policies() {
         open()
         confirm(true, "0, 30, 1, 1")
         assert(restarts[4] == -2999)
+
+        -- Enter can precede exit. An apply-only write must not replace restart confirmation.
+        local status, tries, warnings = "accepted", 0, 0
+        loop_in_place = 0
+        ark.log = function(level) if level == "warn" then warnings = warnings + 1 end end
+        ark.game.apply_playback = function(spec)
+            if spec.action == "apply" then return {ok = true, plan_id = 81, state = "active"} end
+            if spec.action == "prepare_segment" then
+                tries = tries + 1
+                return {ok = false, error_code = "prepare_segment_failed", rolled_back = true}
+            end
+            assert(spec.action == "restart" and spec.target_ms == 20168)
+            restarts[#restarts + 1] = spec.target_ms
+            return {ok = true, plan_id = 80, state = "accepted"}
+        end
+        leave("GameScene", 14)
+        relaunching = false
+        enter("GameScene", 15)
+        open()
+        confirm(true, "24.968, 50.135, 1.60, 1")
+        assert(#restarts == 5)
+        ark.game.get_playback_status = function(id)
+            assert(id == 80)
+            return { state = status, terminal = status == "active" }
+        end
+        enter("GameScene", 16)
+        leave("GameScene", 15)
+        time = 20168
+        frame(0.016, {})
+        assert(tries == 0)
+        status = "active"
+        frame(0.016, {})
+        frame(1.1, {})
+        assert(tries == 2 and warnings == 1)
+        time = 50135
+        frame(0.016, {})
+        status = "accepted"
+        frame(0.016, {})
+        assert(#restarts == 6)
     )LUA");
 
     run_with_fixture(lua, "ark.specialscene_runtime", R"LUA(

@@ -7,7 +7,7 @@
 
 - **C-ABI Contract Version**: `v2.2` (FROZEN)
 - **Total C-ABI Table Methods**: `604` (`301` mapped to Lua = **49.8%**; `303` native-only ABI/hook/binary-event primitives)
-- **Total Lua SDK Functions**: `900` (`226` mapped directly to C-ABI = **25.1%**; `674` Lua-only ergonomics & kernel services)
+- **Total Lua SDK Functions**: `917` (`226` mapped directly to C-ABI = **24.6%**; `691` Lua-only ergonomics & kernel services)
 
 ## Per-Domain Parity Matrix
 
@@ -34,7 +34,7 @@
 | [`ui_tree`](../sdk/idl/ui_tree.yaml) | `ArkUiTreeAPI` | 70 | 42 | 163 | 31 |
 | [`graphics_media`](../sdk/idl/graphics_media.yaml) | `ArkGraphicsMediaAPI` | 25 | 8 | 21 | 7 |
 | [`platform_bridge`](../sdk/idl/platform_bridge.yaml) | `ArkPlatformBridgeAPI` | 27 | 17 | 49 | 17 |
-| [`webview`](../sdk/idl/webview.yaml) | `ArkWebViewAPI` | 11 | 9 | 12 | 9 |
+| [`webview`](../sdk/idl/webview.yaml) | `ArkWebViewAPI` | 11 | 9 | 14 | 9 |
 | [`i18n_theme`](../sdk/idl/i18n_theme.yaml) | `ArkI18nThemeAPI` | 11 | 6 | 21 | 6 |
 | [`runtime_services`](../sdk/idl/runtime_services.yaml) | `ArkRuntimeServicesAPI` | 63 | 10 | 0 | 0 |
 | [`live_art`](../sdk/idl/live_art.yaml) | `ArkLiveArtAPI` | 11 | 7 | 15 | 3 |
@@ -42,11 +42,11 @@
 | [`story_vn`](../sdk/idl/story_vn.yaml) | `ArkStoryVnAPI` | 12 | 5 | 62 | 5 |
 | [`modes`](../sdk/idl/modes.yaml) | `ArkModesAPI` | 16 | 7 | 33 | 7 |
 | [`replay`](../sdk/idl/replay.yaml) | `ArkReplayAPI` | 18 | 17 | 30 | 17 |
-| [`net`](../sdk/idl/net.yaml) | `ArkNetAPI` | 12 | 11 | 19 | 12 |
+| [`net`](../sdk/idl/net.yaml) | `ArkNetAPI` | 12 | 11 | 22 | 12 |
 | [`diagnostics`](../sdk/idl/diagnostics.yaml) | `ArkDiagnosticsAPI` | 9 | 9 | 9 | 8 |
 | [`updater`](../sdk/idl/updater.yaml) | `ArkUpdaterAPI` | 7 | 7 | 7 | 7 |
 | [`reflect`](../sdk/idl/reflect.yaml) | - | 0 | 0 | 5 | 0 |
-| [`lua_services`](../sdk/idl/lua_services.yaml) | - | 0 | 0 | 125 | 10 |
+| [`lua_services`](../sdk/idl/lua_services.yaml) | - | 0 | 0 | 137 | 10 |
 
 ## Domain Breakdown
 
@@ -166,7 +166,7 @@
 
 - **C-ABI Table**: `ArkWebViewAPI` (9/11 methods mapped to Lua)
   - Native/C-only (2): `mount_virtual_file`, `unregister_mod`
-- **Lua Functions**: 9/12 mapped directly to C-ABI methods
+- **Lua Functions**: 9/14 mapped directly to C-ABI methods
 
 ### Domain: `i18n_theme` — .mo Localization, Translation Overrides, Fonts & Themes
 
@@ -213,7 +213,7 @@
 
 - **C-ABI Table**: `ArkNetAPI` (11/12 methods mapped to Lua)
   - Native/C-only (1): `unregister_mod`
-- **Lua Functions**: 12/19 mapped directly to C-ABI methods
+- **Lua Functions**: 12/22 mapped directly to C-ABI methods
 
 ### Domain: `diagnostics` — First-Party Launch Diagnostics, OS Crash Collection & Resumable Report Uploader
 
@@ -233,4 +233,4 @@
 ### Domain: `lua_services` — Lua-Primary Kernel Services (Audio, IPC, Song Select, Scenes, History)
 
 - **C-ABI Table**: *(Lua-primary kernel services — no C-ABI ModBus table yet)*
-- **Lua Functions**: 10/125 mapped directly to C-ABI methods
+- **Lua Functions**: 10/137 mapped directly to C-ABI methods

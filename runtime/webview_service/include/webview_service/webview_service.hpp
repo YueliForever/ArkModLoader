@@ -101,6 +101,11 @@ public:
                             std::string_view rel_path,
                             std::string content,
                             std::string_view mime_type = {}) override;
+    bool capture_snapshot(uint64_t handle,
+                          const WebViewCaptureOptions& opts,
+                          WebViewCaptureCallback on_complete,
+                          std::string* out_error = nullptr) override;
+    bool release_snapshot(std::string_view snapshot_path) override;
 
     /* Lifecycle hooks invoked by WebViewModule */
     void on_scene_enter(std::string_view scene_name,
@@ -119,6 +124,12 @@ public:
     void post_closed(uint64_t handle, std::string reason);
     void post_back_pressed(uint64_t handle);
     void post_render_process_gone(uint64_t handle, bool crashed);
+    void post_snapshot_captured(uint64_t handle,
+                                uint64_t req_id,
+                                bool ok,
+                                std::string path_or_error,
+                                int32_t width,
+                                int32_t height);
 
     /* Shared helpers exposed for testing and platform backends */
     [[nodiscard]] static std::string build_bootstrap_js(uint64_t handle,
@@ -161,6 +172,7 @@ private:
         int64_t gameplay_grace_deadline_ms = 0;
         bool allow_vfs_assets = false;
         bool caller_has_vfs_cap = false;
+        bool privileged = false;
         bool visible = true;
         bool paused_for_gameplay = false;
         bool ready_fired = false;
@@ -185,8 +197,19 @@ private:
         std::function<void(ArkNodeHandle root, bool was_pushed)> dismiss_host_scene;
         std::function<bool(std::string_view, std::string&)> virtual_file_reader;
         std::unordered_map<std::string, VirtualFile> virtual_files;
+        std::unordered_map<uint64_t, WebViewCaptureCallback> pending_captures;
         WebViewCallbacks callbacks;
     };
+
+    struct TrackedSnapshot {
+        std::string owner_mod_id;
+        core::OwnerToken token;
+        uint64_t handle = 0;
+        uint64_t seq = 0;
+    };
+
+    void delete_snapshot_path_unlocked(const WebViewBackend& backend, const std::string& path) const;
+    void cleanup_snapshots_for_mod(std::string_view owner_mod_id);
 
     void publish_backend_change(std::unique_lock<std::mutex>& lock, bool previous);
     void log(ArkLogLevel level, std::string_view msg) const;
@@ -232,6 +255,9 @@ private:
     const std::function<void(bool)> backend_readiness_;
     bool publishing_backend_ = false;
     std::unordered_map<uint64_t, std::shared_ptr<ViewInstance>> views_;
+    std::unordered_map<std::string, TrackedSnapshot> tracked_snapshots_;
+    uint64_t next_capture_req_id_ = 1;
+    uint64_t next_snapshot_seq_ = 1;
 
     core::ModBus* mod_bus_ = nullptr;
     ArkWebViewAPI c_api_{};

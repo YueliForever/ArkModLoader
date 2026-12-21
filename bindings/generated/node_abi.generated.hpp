@@ -159,6 +159,7 @@ struct DirectorOffsets {
     static constexpr size_t kSendCleanupToScene = 0x150;
     static constexpr size_t kScenesStackBegin = 0x158;
     static constexpr size_t kScenesStackEnd = 0x160;
+    static constexpr size_t kNotificationNode = 0x190;
 };
 #endif
 

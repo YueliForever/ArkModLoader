@@ -183,6 +183,7 @@ int open_webview_common(lua_State* L, bool force_scene_mode) {
     spec.width_ratio = float_field(L, 1, "width_ratio", 0.86f);
     spec.height_ratio = float_field(L, 1, "height_ratio", 0.84f);
     spec.transparent = bool_field_opt(L, 1, "transparent", spec.mode == WebViewMode::HybridScene);
+    spec.initially_hidden = bool_field_opt(L, 1, "hidden", false);
     spec.backdrop_dismiss = bool_field_opt(L, 1, "backdrop_dismiss", spec.mode == WebViewMode::Modal);
     spec.close_on_back = bool_field_opt(L, 1, "close_on_back", true);
     spec.close_on_gameplay = bool_field_opt(L, 1, "close_on_gameplay", false);
@@ -226,8 +227,19 @@ int open_webview_common(lua_State* L, bool force_scene_mode) {
     }
     lua_pop(L, 1);
 
+    /* Optional explicit host scene root binding (for custom scenes opened via ark.scenes.open) */
+    lua_getfield(L, 1, "scene_root");
+    if (lua_isinteger(L, -1)) {
+        const auto bound_root = static_cast<ArkNodeHandle>(lua_tointeger(L, -1));
+        if (bound_root != kInvalidNodeHandle) {
+            spec.host_scene_root = bound_root;
+        }
+    }
+    lua_pop(L, 1);
+
     /* Optional host Cocos Scene allocation for Scene / HybridScene modes */
-    if (spec.mode == WebViewMode::Scene || spec.mode == WebViewMode::HybridScene) {
+    if (spec.host_scene_root == kInvalidNodeHandle &&
+        (spec.mode == WebViewMode::Scene || spec.mode == WebViewMode::HybridScene)) {
         if (auto* scenes = webview_ports(host).scene_lifecycle) {
             const std::string sid = spec.scene_id.empty()
                                         ? (spec.owner_mod_id + ":webview_scene")
@@ -473,6 +485,7 @@ int lua_webview_open_settings(lua_State* L) {
         };
     }
     if (auto* inj = webview_ports(host).settings_ui_injector) {
+        opts.locale = inj->current_locale();
         opts.localize_text = [inj](std::string_view s) { return inj->localize_text(s); };
     }
 
@@ -607,6 +620,59 @@ int lua_webview_close_all(lua_State* L) {
     const char* reason = luaL_optstring(L, 1, "mod_closed");
     const size_t closed = svc ? svc->close_all_for_mod(mod_id, reason ? reason : "mod_closed") : 0u;
     lua_pushinteger(L, static_cast<lua_Integer>(closed));
+    return 1;
+}
+
+int lua_webview_capture(lua_State* L) {
+    auto* host = get_host(L);
+    const std::string mod_id = caller_mod_id(L);
+    if (!check_platform_ui_cap(L, host, mod_id, 1)) return 2;
+    auto* svc = webview_ports(host).web_view;
+    const uint64_t handle = static_cast<uint64_t>(luaL_checkinteger(L, 1));
+    if (!svc || !can_control_handle(*svc, mod_id, handle)) {
+        lua_pushboolean(L, 0);
+        lua_pushliteral(L, "WebView handle not found or not owned by mod");
+        return 2;
+    }
+
+    WebViewCaptureOptions opts;
+    int cb_idx = 0;
+    if (lua_isfunction(L, 2)) {
+        cb_idx = 2;
+    } else if (lua_istable(L, 2)) {
+        const std::string fmt = string_field(L, 2, "format");
+        if (!fmt.empty()) opts.format = fmt;
+        opts.quality = lua_bind::int_field(L, 2, "quality", 85);
+        opts.scale = float_field(L, 2, "scale", 1.0f);
+        luaL_checktype(L, 3, LUA_TFUNCTION);
+        cb_idx = 3;
+    } else {
+        return luaL_argerror(L, 2, "expected callback function or options table");
+    }
+
+    auto guard = retain_lua_ref(L, host, cb_idx);
+    std::string err;
+    const bool started = svc->capture_snapshot(
+        handle, opts,
+        [host, guard, mod_id](bool ok, const std::string& path_or_err, int32_t w, int32_t h) {
+            invoke_lua_callback(host, guard, mod_id, "webview capture", 4, [&](lua_State* st) {
+                lua_pushboolean(st, ok ? 1 : 0);
+                lua_pushlstring(st, path_or_err.data(), path_or_err.size());
+                lua_pushinteger(st, static_cast<lua_Integer>(w));
+                lua_pushinteger(st, static_cast<lua_Integer>(h));
+            });
+        },
+        &err);
+    return lua_bind::push_mutation_status(L, started, err);
+}
+
+int lua_webview_release_snapshot(lua_State* L) {
+    auto* host = get_host(L);
+    const std::string mod_id = caller_mod_id(L);
+    if (!check_platform_ui_cap(L, host, mod_id, 1)) return 2;
+    auto* svc = webview_ports(host).web_view;
+    const std::string_view path = lua_bind::arg_sv(L, 1);
+    lua_pushboolean(L, (svc && svc->release_snapshot(path)) ? 1 : 0);
     return 1;
 }
 

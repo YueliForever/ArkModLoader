@@ -18,10 +18,11 @@ public:
         isolator_ = deps().sandbox_isolation;
         registry_service_ = deps().registry;
 
+        const auto* credentials = ctx.platform_adapters.get<NetCredentialStore>(kNetCredentialStoreKey);
         net_service_ = std::make_unique<NetService>(
             ctx.base_files_dir + "/net_endpoints.cfg",
             std::move(ctx.http_transport),
-            ctx.main_thread);
+            ctx.main_thread, credentials ? *credentials : NetCredentialStore{});
         if (ctx.image) {
             if (const auto profile = ctx.image->binding_profile()) {
                 net_service_->configure_from_binding_profile(*profile);

@@ -208,6 +208,51 @@ c_api:
           return_type: void
           params: "const char* owner_mod_id"
 lua:
+  types:
+    - name: ArkNetProgress
+      encoder: encode_net_progress
+      types:
+        state: "'queued'|'running'|'retrying'|'finishing'|'completed'|'failed'"
+      doc: "Per-attempt progress. Unknown total_bytes, fraction or eta_ms is -1. Completion requires the final response."
+    - name: ArkNetCredentialSpec
+      fields:
+        - [op, "'save'|'load'|'clear'"]
+        - [origin, string]
+        - [slot, string]
+        - ["value?", string]
+      doc: "An opaque secret of up to 32768 bytes, scoped by caller, HTTPS origin and slot. Only save accepts a value."
+    - name: ArkHttpResponse
+      fields:
+        - [status, integer]
+        - [body, string]
+        - ["error?", string]
+        - ["headers?", "table<string, string>"]
+        - [set_cookies, "string[]"]
+        - ["final_url?", string]
+        - ["downloaded_path?", string]
+        - ["sha256?", string]
+        - [bytes_received, integer]
+        - [attempts, integer]
+    - name: ArkHttpOptions
+      fields:
+        - ["url?", string]
+        - ["endpoint?", string]
+        - ["path?", string]
+        - ["method?", string]
+        - ["body?", string]
+        - ["headers?", "table<string, string>"]
+        - ["download_path?", string]
+        - ["dest_path?", string]
+        - ["expected_sha256?", string]
+        - ["expected_bytes?", integer]
+        - ["max_body_bytes?", integer]
+        - ["max_retries?", integer]
+        - ["follow_redirects?", boolean]
+        - ["max_redirects?", integer]
+        - ["connect_timeout_ms?", integer]
+        - ["read_timeout_ms?", integer]
+        - ["total_timeout_ms?", integer]
+      doc: "Set url or endpoint plus path. GET and HEAD permit 0 to 3 retries. For disk transfers supply download_path and optionally the exact expected_bytes."
   codecs:
     encoders:
       - name: encode_community_profile
@@ -236,7 +281,30 @@ lua:
           - [nonempty_string, sha256, sha256]
           - [integer, bytes_received, bytes_received]
           - [nonempty_string_pair_map, headers, headers]
+          - [string_array, set_cookies, set_cookies]
+          - [integer, attempts, attempts]
+      - name: encode_net_progress
+        source: runtime/lua_projection/net_lua_bind.cpp
+        cpp_type: NetProgress
+        fields:
+          - [string, state, state]
+          - [integer, bytes_received, bytes_received]
+          - [integer, total_bytes, total_bytes]
+          - [number, fraction, fraction]
+          - [number, bytes_per_second, bytes_per_second]
+          - [integer, eta_ms, eta_ms]
+          - [integer, attempt, attempt]
+          - [integer, max_attempts, max_attempts]
+          - [integer, retry_in_ms, retry_in_ms]
     decoders:
+      - name: decode_net_credential
+        source: runtime/lua_projection/net_lua_bind.cpp
+        cpp_type: NetCredentialSpec
+        fields:
+          - [lstring, op, op]
+          - [lstring, origin, origin]
+          - [lstring, slot, slot]
+          - [lstring, value, value]
       - name: decode_net_request
         source: runtime/lua_projection/net_lua_bind.cpp
         cpp_type: NetRequest
@@ -255,6 +323,8 @@ lua:
           - [pos_u32, read_timeout_ms, read_timeout_ms]
           - [pos_u32, total_timeout_ms, total_timeout_ms]
           - [pos_size, max_body_bytes, max_body_bytes]
+          - [pos_size, expected_bytes, expected_bytes]
+          - [pos_u32, max_retries, max_retries]
   namespaces:
     - path: net
       since: "0.3"
@@ -334,7 +404,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkNetAPI.request
-          signature: "(spec: table, on_complete?: fun(resp: table, req_id: integer), on_progress?: fun(received: integer, total: integer, req_id: integer)) -> integer?, string?"
+          signature: "(spec: ArkHttpOptions, on_complete?: fun(resp: ArkHttpResponse, req_id: integer), on_progress?: fun(received: integer, total: integer, req_id: integer)) -> integer?, string?"
           doc: "Submit an async HTTP request (named endpoint, 'community', or dynamic non-official CDN url) with optional headers, redirects, timeouts, or disk streaming"
         - name: download
           bind:
@@ -379,7 +449,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkNetAPI.request
-          signature: "(spec: table, on_complete?: fun(resp: table, req_id: integer), on_progress?: fun(received: integer, total: integer, req_id: integer)) -> integer?, string?"
+          signature: "(spec: ArkHttpOptions, on_complete?: fun(resp: ArkHttpResponse, req_id: integer), on_progress?: fun(received: integer, total: integer, req_id: integer)) -> integer?, string?"
           doc: "Stream an async HTTP download directly to disk with atomic rename, optional SHA-256 verification, and progress callback"
         - name: cancel
           bind:
@@ -423,8 +493,79 @@ lua:
           since: "0.3"
           stability: stable
           auto_gate: false
-          signature: "(request_id: integer) -> table?, string?"
+          signature: "(request_id: integer) -> ArkHttpResponse?, string?"
           doc: "Poll for completion of an async HTTP request or download submitted without a completion callback"
+        - name: progress
+          bind:
+            service: NetService
+            method: progress
+            args:
+              - [mod_id]
+              - [u64, 1]
+            read_order: [2, 1]
+            before_service: 1
+            capability_guard: [ARK_CAP_NET_ROUTE, "net_route capability required"]
+            missing: "NetService unavailable"
+            result: nil_error_ref
+            nil_error_kind: encoder
+            encoder: encode_net_progress
+          c_fn: lua_net_progress
+          capability: ARK_CAP_NET_ROUTE
+          tier: privileged
+          thread: main_gl
+          since: "3.2.1"
+          stability: stable
+          auto_gate: false
+          signature: "(request_id: integer) -> ArkNetProgress?, string?"
+          doc: "Inspect a queued or active operation without consuming the response. Stops being available after delivery, poll or cancel."
+        - name: credential
+          bind:
+            service: NetService
+            method: credential
+            args:
+              - [mod_id]
+              - [move, [decoder, 1, decode_net_credential]]
+              - - lua_cb
+                - 2
+                - optional: true
+                  cpp_type: NetService::ResponseCallback
+                  error_label: "credential callback"
+                  params:
+                    - [uint64_t, req_id, null]
+                    - ["const NetResponse&", resp, [encoder, encode_net_response]]
+                  extra_pushes:
+                    - [param, req_id, integer]
+            read_order: [2, 1, 3]
+            before_service: 1
+            error_at: 2
+            capability_guard: [ARK_CAP_NET_ROUTE, "net_route capability required"]
+            missing: "NetService unavailable"
+            result: nil_error_ref
+            nil_error_kind: nonzero_u64
+          c_fn: lua_net_credential
+          capability: ARK_CAP_NET_ROUTE
+          tier: privileged
+          thread: main_gl
+          since: "3.2.1"
+          stability: stable
+          auto_gate: false
+          signature: "(spec: ArkNetCredentialSpec, on_complete?: fun(resp: ArkHttpResponse, req_id: integer)) -> integer?, string?"
+          doc: "Asynchronously access device credentials. Load returns status 200 and body or 404 if absent. Save and clear return 204. No network access or plaintext fallback."
+        - name: unix_time
+          bind:
+            service: NetService
+            method: unix_time
+            capability_guard: [ARK_CAP_NET_ROUTE]
+            result: integer
+          c_fn: lua_net_unix_time
+          capability: ARK_CAP_NET_ROUTE
+          tier: privileged
+          thread: main_gl
+          since: "3.2.1"
+          stability: stable
+          auto_gate: false
+          signature: "() -> integer"
+          doc: "Unix time in seconds for token and cookie expiry checks."
         - name: diagnostics
           bind:
             service: NetService

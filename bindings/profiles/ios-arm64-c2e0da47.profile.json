@@ -272,9 +272,12 @@
     "CocosWidgetSlots.TextLabelRendererOffset": 1064,
     "CocosWidgetSlots.TextTypeOffset": 1076,
     "CocosWidgetSlots.TouchEnabledOffset": 784,
+    "CustomSceneFactorySignatures.MainMenuSceneAllocSize": 944,
     "CustomSceneFactorySignatures.SceneAllocSize": 680,
+    "CustomSceneFactorySignatures.SongSelectSceneAllocSize": 1328,
     "CustomSceneFactorySignatures.StartSceneAllocSize": 960,
     "DirectorOffsets.NextScene": 328,
+    "DirectorOffsets.NotificationNode": 400,
     "DirectorOffsets.OpenGLView": 240,
     "DirectorOffsets.RunningScene": 320,
     "DirectorOffsets.ScenesStackBegin": 344,
@@ -914,6 +917,10 @@
     "LogicColor::releaseTouch": {
       "disabled": true
     },
+    "MainMenuScene::MainMenuScene": {
+      "rva": "0x420a8",
+      "bytes": "f6 57 bd a9 f4 4f 01 a9 fd 7b 02 a9 fd 83 00 91"
+    },
     "Mat4::invert": {
       "rva": "0xd53224",
       "bytes": "ff 83 02 d1 ef 3b 05 6d ed 33 06 6d eb 2b 07 6d"
@@ -1142,6 +1149,10 @@
       "rva": "0x80e984",
       "bytes": "e3 ff ff 17 00 a0 09 d1 e1 ff ff 17 00 e0 0f d1"
     },
+    "SongSelectScene::SongSelectScene": {
+      "rva": "0x4241c",
+      "bytes": "ff 03 02 d1 f8 5f 04 a9 f6 57 05 a9 f4 4f 06 a9"
+    },
     "SongSelectScene::onPackClick": {
       "disabled": true
     },
@@ -1191,6 +1202,10 @@
     },
     "TrackLayer::prepare_render": {
       "disabled": true
+    },
+    "TransitionShutter::createWithSong": {
+      "rva": "0x275c4",
+      "bytes": "ff 83 01 d1 f8 5f 02 a9 f6 57 03 a9 f4 4f 04 a9"
     },
     "UserData::isPackOwned": {
       "disabled": true
@@ -1402,6 +1417,7 @@
     "Song::getJacketPath": "inline",
     "SongListLayer::updateSongList": "inline",
     "SongListLayer::~SongListLayer": "inline",
-    "SongSelectionCell::setSong": "inline"
+    "SongSelectionCell::setSong": "inline",
+    "cocos2d::Director::replaceScene": "inline"
   }
 }

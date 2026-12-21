@@ -27,9 +27,14 @@
 @property (nonatomic, weak) UIView* scrimView;
 @property (nonatomic, weak) WKWebView* webView;
 @property (nonatomic, assign) BOOL revealed;
+@property (nonatomic, assign) BOOL revealedEventSent;
+@property (nonatomic, assign) BOOL desiredVisible;
+@property (nonatomic, assign) BOOL consumeTouches;
+@property (nonatomic, assign) BOOL paused;
 @property (nonatomic, assign) BOOL backdropDismiss;
 @property (nonatomic, assign) BOOL transparent;
 @property (nonatomic, copy) void (^onTerminateCleanup)(uint64_t handle);
+- (void)emitRevealedOnce;
 - (void)revealIfNeeded;
 - (void)handleBackdropTap:(UITapGestureRecognizer*)gr;
 @end
@@ -43,31 +48,51 @@ void push_ios_safe_area_to_webview(WKWebView* wv, UIView* refView);
 
 @implementation ArkIosWebViewDelegate
 
-- (void)revealIfNeeded {
-    if (self.revealed || !self.webView) return;
-    self.revealed = YES;
+- (void)emitRevealedOnce {
+    if (self.revealedEventSent || !self.revealed || !self.desiredVisible || !self.webView) return;
+    self.revealedEventSent = YES;
     WKWebView* wv = self.webView;
     ark::ios::push_ios_safe_area_to_webview(wv, self.scrimView ?: wv);
     ark::ios::ensure_ios_audio_session_mixable();
     NSString* revealJs = @"window.__arkWebReceive && window.__arkWebReceive({type:'event',event:'ark:revealed',payload:{}});";
-    if (self.transparent) {
-        wv.alpha = 1.0;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(0.055 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-                           if (self.webView) {
-                               ark::ios::push_ios_safe_area_to_webview(self.webView, self.scrimView ?: self.webView);
-                               [self.webView evaluateJavaScript:revealJs completionHandler:nil];
-                           }
-                       });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(0.055 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+                       if (self.webView) {
+                           ark::ios::push_ios_safe_area_to_webview(self.webView, self.scrimView ?: self.webView);
+                           [self.webView evaluateJavaScript:revealJs completionHandler:nil];
+                       }
+                   });
+}
+
+- (void)revealIfNeeded {
+    if (self.revealed || !self.webView) return;
+    self.revealed = YES;
+    WKWebView* wv = self.webView;
+    UIView* scrim = self.scrimView;
+    wv.alpha = 1.0;
+    ark::ios::push_ios_safe_area_to_webview(wv, scrim ?: wv);
+    ark::ios::ensure_ios_audio_session_mixable();
+    if (!self.desiredVisible) {
+        if (scrim) {
+            scrim.alpha = 0.0;
+            scrim.userInteractionEnabled = NO;
+        }
+        return;
+    }
+    if (scrim) {
+        scrim.userInteractionEnabled = (!self.paused && self.consumeTouches) ? YES : NO;
+        if (self.transparent) {
+            scrim.alpha = 1.0;
+            [self emitRevealedOnce];
+        } else {
+            [UIView animateWithDuration:0.14 animations:^{
+                scrim.alpha = 1.0;
+            } completion:^(BOOL) {
+                [self emitRevealedOnce];
+            }];
+        }
     } else {
-        [UIView animateWithDuration:0.14 animations:^{
-            wv.alpha = 1.0;
-        } completion:^(BOOL) {
-            if (self.webView) {
-                ark::ios::push_ios_safe_area_to_webview(self.webView, self.scrimView ?: self.webView);
-                [self.webView evaluateJavaScript:revealJs completionHandler:nil];
-            }
-        }];
+        [self emitRevealedOnce];
     }
 }
 
@@ -430,6 +455,11 @@ void bind_ios_webview_backend(runtime::WebViewService& service, core::ILogger* l
             del.handle = copy.handle;
             del.backdropDismiss = copy.backdrop_dismiss ? YES : NO;
             del.transparent = copy.transparent ? YES : NO;
+            del.desiredVisible = copy.initially_hidden ? NO : YES;
+            const bool isCard = (copy.mode == runtime::WebViewMode::Modal ||
+                                 copy.mode == runtime::WebViewMode::Panel);
+            del.consumeTouches = (isCard || copy.mode == runtime::WebViewMode::Fullscreen ||
+                                  copy.mode == runtime::WebViewMode::Scene || !copy.transparent) ? YES : NO;
             del.onTerminateCleanup = ^(uint64_t h) {
                 std::lock_guard lock(st->mutex);
                 st->slots.erase(h);
@@ -458,8 +488,6 @@ void bind_ios_webview_backend(runtime::WebViewService& service, core::ILogger* l
 
             UIView* scrim = [[UIView alloc] initWithFrame:hostView.bounds];
             scrim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-            const bool isCard = (copy.mode == runtime::WebViewMode::Modal ||
-                                 copy.mode == runtime::WebViewMode::Panel);
             if (copy.transparent && !isCard) {
                 scrim.backgroundColor = [UIColor clearColor];
             } else if (isCard) {
@@ -467,7 +495,10 @@ void bind_ios_webview_backend(runtime::WebViewService& service, core::ILogger* l
             } else {
                 scrim.backgroundColor = [UIColor colorWithRed:0.055 green:0.047 blue:0.094 alpha:1.0];
             }
-            scrim.userInteractionEnabled = YES;
+            // Keep scrim unhidden so WebKit lays out and renders offscreen; drive visibility via alpha + touch.
+            scrim.hidden = NO;
+            scrim.alpha = 0.0;
+            scrim.userInteractionEnabled = (!copy.initially_hidden && del.consumeTouches) ? YES : NO;
 
             if (copy.backdrop_dismiss && isCard) {
                 UITapGestureRecognizer* tap =
@@ -512,7 +543,8 @@ void bind_ios_webview_backend(runtime::WebViewService& service, core::ILogger* l
             if (@available(iOS 11.0, *)) {
                 webView.scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
             }
-            webView.alpha = 0.0;
+            // Scrim owns overall surface alpha so offscreen WKWebView snapshots render opaque content.
+            webView.alpha = 1.0;
 
             del.scrimView = scrim;
             del.webView = webView;
@@ -573,24 +605,53 @@ void bind_ios_webview_backend(runtime::WebViewService& service, core::ILogger* l
     backend.set_visible = [st](uint64_t handle, bool visible) {
         dispatch_async(dispatch_get_main_queue(), ^{
             UIView* scrim = nil;
+            ArkIosWebViewDelegate* del = nil;
             {
                 std::lock_guard lock(st->mutex);
                 const auto it = st->slots.find(handle);
-                if (it != st->slots.end()) scrim = it->second.scrim;
+                if (it != st->slots.end()) {
+                    scrim = it->second.scrim;
+                    del = it->second.delegate;
+                }
             }
-            if (scrim) scrim.hidden = visible ? NO : YES;
+            if (del) {
+                del.desiredVisible = visible ? YES : NO;
+            }
+            if (scrim) {
+                // Non-destructive toggle: keep hidden=NO so WebKit retains layout & snapshot capability.
+                scrim.hidden = NO;
+                const bool interactive = visible && (!del || (!del.paused && del.consumeTouches));
+                scrim.userInteractionEnabled = interactive ? YES : NO;
+                scrim.alpha = (visible && (!del || del.revealed)) ? 1.0 : 0.0;
+                if (!visible) {
+                    [scrim endEditing:YES];
+                }
+            }
+            if (visible && del && del.revealed) {
+                [del emitRevealedOnce];
+            }
         });
     };
 
     backend.set_paused = [st](uint64_t handle, bool paused) {
         dispatch_async(dispatch_get_main_queue(), ^{
             UIView* scrim = nil;
+            ArkIosWebViewDelegate* del = nil;
             {
                 std::lock_guard lock(st->mutex);
                 const auto it = st->slots.find(handle);
-                if (it != st->slots.end()) scrim = it->second.scrim;
+                if (it != st->slots.end()) {
+                    scrim = it->second.scrim;
+                    del = it->second.delegate;
+                }
             }
-            if (scrim) scrim.userInteractionEnabled = paused ? NO : YES;
+            if (del) {
+                del.paused = paused ? YES : NO;
+            }
+            if (scrim) {
+                const bool interactive = !paused && (!del || (del.desiredVisible && del.consumeTouches));
+                scrim.userInteractionEnabled = interactive ? YES : NO;
+            }
         });
     };
 
@@ -637,6 +698,137 @@ void bind_ios_webview_backend(runtime::WebViewService& service, core::ILogger* l
     };
 
     backend.read_host_bundle_asset = &read_ios_bundle_media_asset;
+
+    backend.capture_snapshot = [st](uint64_t handle,
+                                    uint64_t req_id,
+                                    const runtime::WebViewCaptureOptions& opts,
+                                    std::string& out_error) -> bool {
+        (void)out_error;
+        const std::string fmt = (opts.format == "png") ? "png" : "jpg";
+        const int32_t quality = std::clamp(opts.quality, 1, 100);
+        const float scale = std::clamp(opts.scale, 0.25f, 1.0f);
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            WKWebView* wv = nil;
+            {
+                std::lock_guard lock(st->mutex);
+                const auto it = st->slots.find(handle);
+                if (it != st->slots.end()) wv = it->second.webView;
+            }
+            if (!wv) {
+                if (auto svc = runtime::WebViewService::acquire_callback_target()) {
+                    svc->post_snapshot_captured(handle, req_id, false, "webview_closed", 0, 0);
+                }
+                return;
+            }
+            const CGRect bounds = wv.bounds;
+            if (bounds.size.width <= 1.0 || bounds.size.height <= 1.0) {
+                if (auto svc = runtime::WebViewService::acquire_callback_target()) {
+                    svc->post_snapshot_captured(handle, req_id, false, "webview_not_laid_out", 0, 0);
+                }
+                return;
+            }
+            if (@available(iOS 11.0, *)) {
+                WKSnapshotConfiguration* config = [[WKSnapshotConfiguration alloc] init];
+                config.rect = bounds;
+                const CGFloat targetW = std::max<CGFloat>(1.0, std::round(bounds.size.width * scale));
+                config.snapshotWidth = @(targetW);
+                if (@available(iOS 13.0, *)) {
+                    config.afterScreenUpdates = YES;
+                }
+                [wv takeSnapshotWithConfiguration:config
+                                completionHandler:^(UIImage* image, NSError* error) {
+                                    if (error || !image) {
+                                        if (auto svc = runtime::WebViewService::acquire_callback_target()) {
+                                            svc->post_snapshot_captured(
+                                                handle, req_id, false,
+                                                error ? from_ns(error.localizedDescription ?: @"snapshot_failed")
+                                                      : "snapshot_failed",
+                                                0, 0);
+                                        }
+                                        return;
+                                    }
+                                    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                                        @autoreleasepool {
+                                            NSArray<NSString*>* cachePaths = NSSearchPathForDirectoriesInDomains(
+                                                NSCachesDirectory, NSUserDomainMask, YES);
+                                            NSString* cacheDir = cachePaths.firstObject;
+                                            if (!cacheDir || cacheDir.length == 0) {
+                                                if (auto svc = runtime::WebViewService::acquire_callback_target()) {
+                                                    svc->post_snapshot_captured(handle, req_id, false,
+                                                                                "cache_dir_unavailable", 0, 0);
+                                                }
+                                                return;
+                                            }
+                                            const bool isPng = (fmt == "png");
+                                            NSData* bytes = isPng
+                                                ? UIImagePNGRepresentation(image)
+                                                : UIImageJPEGRepresentation(image, static_cast<CGFloat>(quality) / 100.0);
+                                            if (!bytes || bytes.length == 0) {
+                                                if (auto svc = runtime::WebViewService::acquire_callback_target()) {
+                                                    svc->post_snapshot_captured(handle, req_id, false,
+                                                                                "snapshot_encode_failed", 0, 0);
+                                                }
+                                                return;
+                                            }
+                                            NSString* filename = [NSString stringWithFormat:@"ark_wv_snap_%llu_%llu.%s",
+                                                                                            static_cast<unsigned long long>(handle),
+                                                                                            static_cast<unsigned long long>(req_id),
+                                                                                            isPng ? "png" : "jpg"];
+                                            NSString* fullPath = [cacheDir stringByAppendingPathComponent:filename];
+                                            NSError* writeErr = nil;
+                                            if (![bytes writeToFile:fullPath options:NSDataWritingAtomic error:&writeErr]) {
+                                                if (auto svc = runtime::WebViewService::acquire_callback_target()) {
+                                                    svc->post_snapshot_captured(
+                                                        handle, req_id, false,
+                                                        writeErr ? from_ns(writeErr.localizedDescription ?: @"snapshot_write_failed")
+                                                                 : "snapshot_write_failed",
+                                                        0, 0);
+                                                }
+                                                return;
+                                            }
+                                            const int32_t pw = static_cast<int32_t>(std::lround(image.size.width * image.scale));
+                                            const int32_t ph = static_cast<int32_t>(std::lround(image.size.height * image.scale));
+                                            if (auto svc = runtime::WebViewService::acquire_callback_target()) {
+                                                svc->post_snapshot_captured(handle, req_id, true, from_ns(fullPath), pw, ph);
+                                            }
+                                        }
+                                    });
+                                }];
+            } else {
+                if (auto svc = runtime::WebViewService::acquire_callback_target()) {
+                    svc->post_snapshot_captured(handle, req_id, false, "ios_version_unsupported", 0, 0);
+                }
+            }
+        });
+        return true;
+    };
+
+    backend.delete_snapshot_file = [](const std::string& path) {
+        if (path.empty()) return;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            @autoreleasepool {
+                namespace fs = std::filesystem;
+                NSArray<NSString*>* cachePaths =
+                    NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
+                NSString* cacheDir = cachePaths.firstObject;
+                if (!cacheDir || !cacheDir.UTF8String) return;
+                std::error_code ec;
+                const fs::path base = fs::weakly_canonical(fs::path(cacheDir.UTF8String), ec);
+                if (ec || base.empty()) return;
+                const fs::path target = fs::weakly_canonical(fs::path(path), ec);
+                if (ec || target.empty()) return;
+                const std::string fname = target.filename().string();
+                if (!fname.starts_with("ark_wv_snap_")) return;
+                auto bit = base.begin();
+                auto tit = target.begin();
+                for (; bit != base.end(); ++bit, ++tit) {
+                    if (tit == target.end() || *tit != *bit) return;
+                }
+                fs::remove(target, ec);
+            }
+        });
+    };
 
     service.bind_backend(std::move(backend));
     if (logger) {

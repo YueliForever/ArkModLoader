@@ -178,10 +178,13 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.director.send_cleanup_to_scene_offset = off("DirectorOffsets.SendCleanupToScene", DirectorOffsets::kSendCleanupToScene);
     b.director.scenes_stack_begin_offset = off("DirectorOffsets.ScenesStackBegin", DirectorOffsets::kScenesStackBegin);
     b.director.scenes_stack_end_offset = off("DirectorOffsets.ScenesStackEnd", DirectorOffsets::kScenesStackEnd);
+    b.director.notification_node_offset = off("DirectorOffsets.NotificationNode", DirectorOffsets::kNotificationNode);
     b.director.expected_slot_count = slot("DirectorSlots.ExpectedSlotCount", DirectorSlots::kExpectedSlotCount);
     b.director.main_loop_slot = slot("DirectorSlots.MainLoop", DirectorSlots::kMainLoop);
     b.director.scene_alloc_size = off("CustomSceneFactorySignatures.SceneAllocSize", CustomSceneFactorySignatures::kSceneAllocSize);
     b.director.start_scene_alloc_size = off("CustomSceneFactorySignatures.StartSceneAllocSize", CustomSceneFactorySignatures::kStartSceneAllocSize);
+    b.director.main_menu_scene_alloc_size = off("CustomSceneFactorySignatures.MainMenuSceneAllocSize", CustomSceneFactorySignatures::kMainMenuSceneAllocSize);
+    b.director.song_select_scene_alloc_size = off("CustomSceneFactorySignatures.SongSelectSceneAllocSize", CustomSceneFactorySignatures::kSongSelectSceneAllocSize);
     b.director.scene_init_slot = slot("CustomSceneFactorySignatures.SceneInitSlot", CustomSceneFactorySignatures::kSceneInitSlot);
 
     b.gl_view.expected_slot_count = slot("GLViewImplSlots.ExpectedSlotCount", GLViewImplSlots::kExpectedSlotCount);

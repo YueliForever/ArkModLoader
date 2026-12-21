@@ -58,7 +58,9 @@ ArkModLoader 内核提供原生离线 **WebView 子系统**（Android `android.w
 | `ark.webview.open_settings(mod_id?, title?, opts?)` | 打开内置离线 WebView 设置渲染器（支持全部 8 种控件、子菜单、搜索与文件选择） |
 | `ark.webview.close(handle, reason?)` | 关闭指定 WebView（同时自动退栈关联的自定义 Cocos 场景） |
 | `ark.webview.post_message(handle, event, payload?)` | 向页面推送事件（触发 `window.arkWeb.on(event, fn)`） |
-| `ark.webview.set_visible(handle, visible)` | 切换显隐 |
+| `ark.webview.set_visible(handle, visible)` | 非破坏性切换显隐（保留 DOM 与页面状态；打歌状态拦截统一收敛至 `set_visible(true)`） |
+| `ark.webview.capture(handle, opts?)` | 异步抓取当前可见 WebView 画面为临时 PNG 文件（Android / iOS 均已支持，便于自定义场景与转场冻结帧交接） |
+| `ark.webview.release_snapshot(path)` | 释放此前由 `ark.webview.capture` 生成的临时截帧文件 |
 | `ark.webview.reload(handle)` | 重新加载当前页面 |
 | `ark.webview.is_open(handle)` | 查询句柄是否仍打开 |
 
@@ -71,7 +73,8 @@ local handle, err = ark.webview.open({
     mode = "modal",               -- "modal" | "fullscreen" | "panel" | "scene" | "hybrid_scene"
     width_ratio = 0.86,           -- 仅 modal / panel 生效 (0.20 ~ 1.0)
     height_ratio = 0.82,
-    transparent = false,          -- hybrid_scene 默认为 true
+    transparent = false,          -- hybrid_scene / custom_scene 建议设为 true 避免底层闪色
+    hidden = false,               -- true 时允许在后台/转场期间离屏预热，就绪后再 set_visible(true)
     backdrop_dismiss = true,      -- modal 点击遮罩关闭
     close_on_back = false,        -- false 时返回键触发 JS 事件 "ark:back"
     close_on_gameplay = true,     -- 进入打歌界面时直接关闭（否则自动暂停隐藏）
@@ -148,9 +151,9 @@ python tools/ark_cli.py dev --watch examples/ark.webview_demo --token <PAIRING_T
 
 - **完整示例 Mod**：
   - [`examples/ark.webview_demo/`](../examples/ark.webview_demo/)（展示模态弹窗、双向 RPC、内置 WebView 配置页与透明混合场景）。
-  - [`examples/ark.chart_studio/`](../examples/ark.chart_studio/)（**星曜曲库 v1.3.0** — 纯离线 WebView 现代音游双层选包/选曲实战示例：浅/暗双主题 + 中英切换、自定义分区标签与曲包拖放排序、对角晶体转场幕帘、8 类可调音量合成音效、FMOD 试听进度条与小屏横屏/灵动岛安全区适配，可执行 `python tools/ark_cli.py preview-web examples/ark.chart_studio --entry web/index.html --open` 本地预览）。
-- **内置设置渲染器**：`SettingsUiInjector` 默认保持原生 CocosUI 配置页以兼容各类旧主题与低开销场景，并可通过 `ark.webview.open_settings()` 或工具箱切换至内置离线 WebView 设置渲染器（支持全部 8 类控件与实时保存）。
-- **内置 Mod 管理器**：`mods_builtin/ark.mod_manager` 默认使用经典 CocosUI，同时内置与原生 `Dialog.csb` 风格一致的现代 WebView 前端（`web/index.html`），可在工具箱顶部一键在 CocosUI 与 WebView 之间自由切换。
+  - [`examples/ark.chart_studio/`](../examples/ark.chart_studio/)（**星曜曲库** — 独立自定义 Cocos 场景 + 离线 WebView 双层选包/选曲实战示例：1:1 Cocos 对角水晶幕转场、离屏预热与冻结帧交接、退歌返回路由重定向、浅/暗双主题 + 中英切换、自定义分区标签与曲包拖放排序、晶莹音效与 FMOD 试听进度条，可执行 `python tools/ark_cli.py preview-web examples/ark.chart_studio --entry web/index.html --open` 本地预览）。
+- **内置设置渲染器**：`SettingsUiInjector` 默认保持原生 CocosUI 配置页以兼容旧主题与轻量运行，并可通过 `ark.webview.open_settings()` 或工具箱切换至离线 WebView 设置渲染器（支持全部 8 类控件、实时保存及随游戏自动切换简中/繁中/英文）。
+- **内置 Mod 管理器**：`mods_builtin/ark.mod_manager`（v1.3.0）默认使用经典 CocosUI，同时内置与原生 `Dialog.csb` 风格一致的现代 WebView 前端（`web/index.html`），支持在工具箱一键切换并自动跟随游戏内语言（简体中文 / 繁体中文 / 英文）。
 
 ## 管理与诊断面板的权限
 

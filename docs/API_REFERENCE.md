@@ -5,7 +5,7 @@
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
 - **C-ABI Version**: `v2.2` (frozen) — `35` versioned tables, `604` C functions
-- **Lua SDK**: `49` namespaces (including root `ark`), `900` functions (`767` stable / `133` experimental / `0` deprecated), `17` root constants
+- **Lua SDK**: `49` namespaces (including root `ark`), `917` functions (`784` stable / `133` experimental / `0` deprecated), `17` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
 
@@ -101,7 +101,7 @@
 | [`ark.live_art`](#arklive_art) | 15 | `0.6` | Dynamic Live-Art sprites, flipbooks, and Sprite3D backends |
 | [`ark.manager`](#arkmanager) | 34 | `0.1` | Built-in Mod Manager control, single-mod reload, and diagnostics |
 | [`ark.modes`](#arkmodes) | 33 | `0.6` | Custom courses and composable gameplay modifiers |
-| [`ark.net`](#arknet) | 19 | `0.3` | Sandboxed HTTP client, streaming downloads, community server routing, and official/community server detection |
+| [`ark.net`](#arknet) | 22 | `0.3` | Sandboxed HTTP client, streaming downloads, community server routing, and official/community server detection |
 | [`ark.notes`](#arknotes) | 5 | `0.4` | Composable custom AFF keywords, note types, and render transforms |
 | [`ark.object`](#arkobject) | 8 | `1.3` | Controlled managed/native object handle lifecycle (create, get/set field, construct, validate, atomic publish, release, inspect) |
 | [`ark.parser`](#arkparser) | 24 | `1.3` | Universal parser takeover (observe/transform/extend/replace), Unified IR, extension fields, validators & diagnostics |
@@ -113,7 +113,7 @@
 | [`ark.registry`](#arkregistry) | 11 | `0.2` | Typed descriptor registry, HostProfile, and API metadata introspection |
 | [`ark.replay`](#arkreplay) | 30 | `0.6` | Replay recording, playback, rewind, and ghost pace comparison |
 | [`ark.results`](#arkresults) | 5 | `0.2` | Independent Results scene snapshot and return routing |
-| [`ark.scenes`](#arkscenes) | 22 | `0.2` | Active scene stack inspection, custom scene types, and scene/cache lifecycle controls |
+| [`ark.scenes`](#arkscenes) | 34 | `0.2` | Active scene stack inspection, custom scene types, and scene/cache lifecycle controls |
 | [`ark.settings`](#arksettings) | 30 | `0.1` | Unified per-mod declarative & imperative configuration API (replaces legacy dual settings/mod_settings) |
 | [`ark.song_select`](#arksong_select) | 24 | `0.1` | SongSelect view model, sorting, filtering, and presentation takeover |
 | [`ark.storage`](#arkstorage) | 15 | `0.1` | Per-mod sandboxed persistent key-value storage |
@@ -126,7 +126,7 @@
 | [`ark.updater`](#arkupdater) | 7 | `1.2` | First-party Ed25519-verified community updater (L1 hot-updates + L2 Android APK / iOS IPA repacking) |
 | [`ark.vfs`](#arkvfs) | 16 | `0.1` | Virtual file system asset mounting and resolution |
 | [`ark.wasm`](#arkwasm) | 1 | `2.5` | Call a metered export in this Mod's WebAssembly instance with an optional binary payload |
-| [`ark.webview`](#arkwebview) | 12 | `1.2` | Sandboxed offline OS WebView surfaces for Mod popups, config UIs, and custom scenes |
+| [`ark.webview`](#arkwebview) | 14 | `1.2` | Sandboxed offline OS WebView surfaces for Mod popups, config UIs, and custom scenes |
 | [`ark.world`](#arkworld) | 18 | `0.3` | Offline custom World Mode chapters, maps, step formulas, and rewards |
 
 ## Root Constants
@@ -2846,6 +2846,20 @@ JSON-serializable Lua scalar, array, or object value exchanged across the WebVie
 
 `fun(handle: integer)`
 
+### `ArkWebViewCaptureOptions`
+
+Snapshot capture encoding and resolution scaling options.
+
+- `format?` (`'jpg'|'png'`)
+- `quality?` (`integer`)
+- `scale?` (`number`)
+
+### `ArkWebViewCaptureCallback`
+
+Main/GL thread completion callback receiving either a local cache image path loadable by ark.ui.create_sprite or an error string.
+
+`fun(ok: boolean, path_or_error: string, width: integer, height: integer)`
+
 ### `ArkWebViewOpenOptions`
 
 
@@ -2856,11 +2870,13 @@ JSON-serializable Lua scalar, array, or object value exchanged across the WebVie
 - `inline_html?` (`string`)
 - `title?` (`string`)
 - `scene_id?` (`string`)
+- `scene_root?` (`ArkNode`)
 - `mode?` (`ArkWebViewMode`)
 - `hybrid?` (`boolean`)
 - `width_ratio?` (`number`)
 - `height_ratio?` (`number`)
 - `transparent?` (`boolean`)
+- `hidden?` (`boolean`)
 - `backdrop_dismiss?` (`boolean`)
 - `close_on_back?` (`boolean`)
 - `close_on_gameplay?` (`boolean`)
@@ -3446,6 +3462,66 @@ Callback invoked when a replay finishes recording and is saved.
 
 `fun(summary: ArkReplaySummary)`
 
+### `ArkNetProgress`
+
+Per-attempt progress. Unknown total_bytes, fraction or eta_ms is -1. Completion requires the final response.
+
+- `state` (`'queued'|'running'|'retrying'|'finishing'|'completed'|'failed'`)
+- `bytes_received` (`integer`)
+- `total_bytes` (`integer`)
+- `fraction` (`number`)
+- `bytes_per_second` (`number`)
+- `eta_ms` (`integer`)
+- `attempt` (`integer`)
+- `max_attempts` (`integer`)
+- `retry_in_ms` (`integer`)
+
+### `ArkNetCredentialSpec`
+
+An opaque secret of up to 32768 bytes, scoped by caller, HTTPS origin and slot. Only save accepts a value.
+
+- `op` (`'save'|'load'|'clear'`)
+- `origin` (`string`)
+- `slot` (`string`)
+- `value?` (`string`)
+
+### `ArkHttpResponse`
+
+
+
+- `status` (`integer`)
+- `body` (`string`)
+- `error?` (`string`)
+- `headers?` (`table<string, string>`)
+- `set_cookies` (`string[]`)
+- `final_url?` (`string`)
+- `downloaded_path?` (`string`)
+- `sha256?` (`string`)
+- `bytes_received` (`integer`)
+- `attempts` (`integer`)
+
+### `ArkHttpOptions`
+
+Set url or endpoint plus path. GET and HEAD permit 0 to 3 retries. For disk transfers supply download_path and optionally the exact expected_bytes.
+
+- `url?` (`string`)
+- `endpoint?` (`string`)
+- `path?` (`string`)
+- `method?` (`string`)
+- `body?` (`string`)
+- `headers?` (`table<string, string>`)
+- `download_path?` (`string`)
+- `dest_path?` (`string`)
+- `expected_sha256?` (`string`)
+- `expected_bytes?` (`integer`)
+- `max_body_bytes?` (`integer`)
+- `max_retries?` (`integer`)
+- `follow_redirects?` (`boolean`)
+- `max_redirects?` (`integer`)
+- `connect_timeout_ms?` (`integer`)
+- `read_timeout_ms?` (`integer`)
+- `total_timeout_ms?` (`integer`)
+
 ### `ArkDiagnosticsStatus`
 
 Current first-party diagnostics session, crash detection, pending queue, and uploader status.
@@ -3786,6 +3862,9 @@ Mode defaults to 0. Gameplay overrides also require offline eligibility and time
 - `artist?` (`string`)
 - `difficulty_text?` (`string`)
 - `jacket?` (`string`)
+- `transition?` (`ArkSceneTransitionKind`)
+- `song_banner?` (`boolean`)
+- `shutter_style?` (`integer`)
 
 ### `ArkLaunchSpec`
 
@@ -3802,6 +3881,9 @@ Normal mode. Zero or omitted timeout uses 15000 ms. Reuse a key only with identi
 - `artist?` (`string`)
 - `difficulty_text?` (`string`)
 - `jacket?` (`string`)
+- `transition?` (`ArkSceneTransitionKind`)
+- `song_banner?` (`boolean`)
+- `shutter_style?` (`integer`)
 - `provider?` (`string`)
 - `asset_revision?` (`string`)
 - `expected_scene_generation?` (`integer`)
@@ -3934,6 +4016,107 @@ Generated play result, without confirmation of saving or delivery.
 
 
 `'none'|'pending'|'completed'|'cancelled'|'superseded'`
+
+### `ArkSceneTransitionKind`
+
+Scene transition presentation mode: 'none' swaps immediately (for custom Cocos/shader/WebView transitions); 'shutter' wraps with vanilla TransitionShutter.
+
+`'none'|'shutter'`
+
+### `ArkSceneRole`
+
+Structural role of a scene or layer (main scenes vs overlay layers like PauseLayer vs embedded children like TopBar).
+
+`'main'|'overlay'|'embedded'`
+
+### `ArkSceneOpenOptions`
+
+Presentation options for ark.scenes.open.
+
+- `mode?` (`'push'|'replace'`)
+- `transition?` (`ArkSceneTransitionKind`)
+- `shutter_style?` (`integer`)
+
+### `ArkNativeSceneOpenOptions`
+
+Presentation options for ark.scenes.open_native.
+
+- `transition?` (`ArkSceneTransitionKind`)
+- `shutter_style?` (`integer`)
+
+### `ArkNativeTransitionPhase`
+
+
+
+`'idle'|'closing'|'midpoint'|'opening'|'custom'`
+
+### `ArkNativeTransitionState`
+
+Live state of the kernel single-flight scene transition lock (vanilla shutter or mod-owned custom transition).
+
+- `active` (`boolean`)
+- `phase` (`ArkNativeTransitionPhase`)
+- `from_scene` (`string`)
+- `to_scene` (`string`)
+- `transition_id` (`integer`)
+- `shutter_style` (`integer`)
+- `used_shutter` (`boolean`)
+- `redirected` (`boolean`)
+- `custom_owned` (`boolean`)
+- `custom_owner_mod` (`string`)
+
+### `ArkSceneTransitionCapabilities`
+
+Runtime-probed scene and transition primitives supported on the current game binary.
+
+- `custom_scenes` (`boolean`)
+- `shutter_transition` (`boolean`)
+- `song_banner_shutter` (`boolean`)
+- `return_route_redirect` (`boolean`)
+- `persistent_overlay` (`boolean`)
+- `native_start_scene` (`boolean`)
+- `native_main_menu` (`boolean`)
+- `native_song_select` (`boolean`)
+
+### `ArkReturnRouteInterceptContext`
+
+Context passed to ArkReturnRouteSpec.on_intercept when deferring a native Director::replaceScene.
+
+- `route_id` (`integer`)
+- `from` (`string`)
+- `intercepted` (`string`)
+- `target` (`string`)
+- `transition` (`ArkSceneTransitionKind`)
+- `params?` (`unknown`)
+
+### `ArkReturnRouteSpec`
+
+Declarative kernel return route rule intercepting Director::replaceScene; set on_intercept to defer switching until a custom transition finishes.
+
+- `intercept` (`string|string[]`)
+- `from?` (`string|string[]`)
+- `keep_across?` (`string|string[]`)
+- `target?` (`string`)
+- `params?` (`unknown`)
+- `transition?` (`ArkSceneTransitionKind`)
+- `shutter_style?` (`integer`)
+- `once?` (`boolean`)
+- `on_intercept?` (`fun(ctx: ArkReturnRouteInterceptContext): boolean?`)
+
+### `ArkReturnRouteInfo`
+
+
+
+- `id` (`integer`)
+- `owner_mod_id` (`string`)
+- `intercept` (`string[]`)
+- `from` (`string[]`)
+- `keep_across` (`string[]`)
+- `target` (`string`)
+- `transition` (`ArkSceneTransitionKind`)
+- `shutter_style` (`integer`)
+- `once` (`boolean`)
+- `deferred?` (`boolean`)
 
 ### `ArkSceneState`
 
@@ -4649,10 +4832,13 @@ Sandboxed HTTP client, streaming downloads, community server routing, and offici
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
 | `ark.net.register_mock` | `stable` | `privileged` | `ARK_CAP_NET_ROUTE` | `main_gl` | `0.3` | - |  |
-| `ark.net.request` | `stable` | `privileged` | `ARK_CAP_NET_ROUTE` | `main_gl` | `0.3` | `ArkNetAPI.request` | `(spec: table, on_complete?: fun(resp: table, req_id: integer), on_progress?: fun(received: integer, total: integer, req_id: integer)) -> integer?, string?` — Submit an async HTTP request (named endpoint, 'community', or dynamic non-official CDN url) with optional headers, redirects, timeouts, or disk streaming |
-| `ark.net.download` | `stable` | `privileged` | `ARK_CAP_NET_ROUTE` | `main_gl` | `1.2` | `ArkNetAPI.request` | `(spec: table, on_complete?: fun(resp: table, req_id: integer), on_progress?: fun(received: integer, total: integer, req_id: integer)) -> integer?, string?` — Stream an async HTTP download directly to disk with atomic rename, optional SHA-256 verification, and progress callback |
+| `ark.net.request` | `stable` | `privileged` | `ARK_CAP_NET_ROUTE` | `main_gl` | `0.3` | `ArkNetAPI.request` | `(spec: ArkHttpOptions, on_complete?: fun(resp: ArkHttpResponse, req_id: integer), on_progress?: fun(received: integer, total: integer, req_id: integer)) -> integer?, string?` — Submit an async HTTP request (named endpoint, 'community', or dynamic non-official CDN url) with optional headers, redirects, timeouts, or disk streaming |
+| `ark.net.download` | `stable` | `privileged` | `ARK_CAP_NET_ROUTE` | `main_gl` | `1.2` | `ArkNetAPI.request` | `(spec: ArkHttpOptions, on_complete?: fun(resp: ArkHttpResponse, req_id: integer), on_progress?: fun(received: integer, total: integer, req_id: integer)) -> integer?, string?` — Stream an async HTTP download directly to disk with atomic rename, optional SHA-256 verification, and progress callback |
 | `ark.net.cancel` | `stable` | `privileged` | `ARK_CAP_NET_ROUTE` | `main_gl` | `1.2` | `ArkNetAPI.cancel_request` | `(request_id: integer) -> boolean` — Cancel an in-flight or queued HTTP request or download |
-| `ark.net.poll` | `stable` | `privileged` | `ARK_CAP_NET_ROUTE` | `main_gl` | `0.3` | - | `(request_id: integer) -> table?, string?` — Poll for completion of an async HTTP request or download submitted without a completion callback |
+| `ark.net.poll` | `stable` | `privileged` | `ARK_CAP_NET_ROUTE` | `main_gl` | `0.3` | - | `(request_id: integer) -> ArkHttpResponse?, string?` — Poll for completion of an async HTTP request or download submitted without a completion callback |
+| `ark.net.progress` | `stable` | `privileged` | `ARK_CAP_NET_ROUTE` | `main_gl` | `3.2.1` | - | `(request_id: integer) -> ArkNetProgress?, string?` — Inspect a queued or active operation without consuming the response. Stops being available after delivery, poll or cancel. |
+| `ark.net.credential` | `stable` | `privileged` | `ARK_CAP_NET_ROUTE` | `main_gl` | `3.2.1` | - | `(spec: ArkNetCredentialSpec, on_complete?: fun(resp: ArkHttpResponse, req_id: integer)) -> integer?, string?` — Asynchronously access device credentials. Load returns status 200 and body or 404 if absent. Save and clear return 204. No network access or plaintext fallback. |
+| `ark.net.unix_time` | `stable` | `privileged` | `ARK_CAP_NET_ROUTE` | `main_gl` | `3.2.1` | - | `() -> integer` — Unix time in seconds for token and cookie expiry checks. |
 | `ark.net.diagnostics` | `stable` | `privileged` | `ARK_CAP_NET_ROUTE` | `main_gl` | `0.3` | - |  |
 | `ark.net.native_diagnostics` | `stable` | `privileged` | `ARK_CAP_NET_ROUTE` | `main_gl` | `0.3` | - |  |
 | `ark.net.has_native_observer` | `stable` | `privileged` | `ARK_CAP_NET_ROUTE` | `main_gl` | `0.3` | - |  |
@@ -4916,7 +5102,8 @@ Active scene stack inspection, custom scene types, and scene/cache lifecycle con
 | `ark.scenes.register_type` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(local_name: string, spec: ArkSceneTypeSpec) -> string?, string?` — Register a mod-owned custom scene type |
 | `ark.scenes.unregister_type` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(type_id: string) -> boolean` — Unregister a mod-owned custom scene type |
 | `ark.scenes.list_types` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `() -> ArkSceneTypeInfo[]` — List all registered custom scene types |
-| `ark.scenes.open` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(type_id: string, params?: any, mode?: 'push' \| 'replace') -> table?, string?` — Instantiate and present a custom scene — The registered scene type defines its initialization data. |
+| `ark.scenes.open` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(type_id: string, params?: any, mode_or_opts?: 'push' \| 'replace' \| ArkSceneOpenOptions) -> table?, string?` — Instantiate and present a custom scene (direct or wrapped in vanilla TransitionShutter) — The registered scene type defines its initialization data. |
+| `ark.scenes.open_native` | `stable` | `standard` | - | `main_gl` | `3.3` | - | `(scene_name: 'MainMenuScene'\|'SongSelectScene'\|'StartScene', opts?: ArkNativeSceneOpenOptions) -> boolean, string?` — Transition to a native Arcaea scene (MainMenuScene, SongSelectScene, or StartScene) directly or via vanilla TransitionShutter |
 | `ark.scenes.close` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(scene_or_root?: ArkActiveScene \| integer) -> boolean` — Dismiss an active custom scene |
 | `ark.scenes.return_to_start` | `stable` | `standard` | - | `main_gl` | `2.1` | `ArkRuntimeServicesAPI.lifecycle_return_to_start_scene` | `(purge_caches?: boolean) -> boolean` — Safely transition to StartScene via verified Director::replaceScene |
 | `ark.scenes.purge_caches` | `stable` | `standard` | - | `main_gl` | `2.1` | `ArkRuntimeServicesAPI.lifecycle_purge_caches` | `() -> boolean` — Purge FileUtils VFS path cache and unused Cocos2d-x GPU textures |
@@ -4932,6 +5119,17 @@ Active scene stack inspection, custom scene types, and scene/cache lifecycle con
 | `ark.scenes.unsubscribe` | `experimental` | `standard` | - | `main_gl` | `3.2.1` | - | `(token: integer) -> boolean` |
 | `ark.scenes.resolve_mount` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `3.2.1` | - | `(slot: 'home'\|'song_select'\|'pause'\|'hud'\|'results') -> ArkBorrowedMount?, string?` |
 | `ark.scenes.release_mount` | `experimental` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `3.2.1` | - | `(token: integer) -> boolean` |
+| `ark.scenes.is_transitioning` | `stable` | `standard` | - | `main_gl` | `3.3` | - | `() -> boolean` — True while a native TransitionShutter, Director scene swap, or mod-owned custom transition lock is active |
+| `ark.scenes.transition_state` | `stable` | `standard` | - | `main_gl` | `3.3` | - | `() -> ArkNativeTransitionState` — Inspect the kernel single-flight scene transition FSM (active, phase, from_scene, to_scene, used_shutter, redirected, custom_owned) |
+| `ark.scenes.begin_custom_transition` | `stable` | `standard` | - | `main_gl` | `3.3` | - | `(to_scene?: string) -> integer?, string?` — Acquire the single-flight transition lock for a mod-drawn Cocos/shader/WebView transition (auto-released on mod unload or watchdog) |
+| `ark.scenes.end_custom_transition` | `stable` | `standard` | - | `main_gl` | `3.3` | - | `(token?: integer) -> boolean` — Release a custom transition lock previously acquired by begin_custom_transition |
+| `ark.scenes.on_transition_midpoint` | `stable` | `standard` | - | `main_gl` | `3.3` | - | `(cb: ArkSceneStateListener) -> integer` — Subscribe to the closed-door midpoint of a native TransitionShutter (after outgoing scene exit, before doors open) |
+| `ark.scenes.overlay_root` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `3.3` | - | `() -> ArkNode?` — Return the persistent cross-scene Cocos overlay root (Director::_notificationNode) that survives Director::replaceScene for custom Cocos/shader transitions |
+| `ark.scenes.capabilities` | `stable` | `standard` | - | `main_gl` | `3.3` | - | `() -> ArkSceneTransitionCapabilities` — Query which native scene factories, vanilla shutters, return route redirection, and overlay primitives are available on this game binary |
+| `ark.scenes.role` | `stable` | `standard` | - | `any` | `3.3` | - | `(scene_name: string) -> ArkSceneRole` — Classify a scene or layer name as 'main', 'overlay' (e.g. PauseLayer), or 'embedded' (e.g. TopBar) |
+| `ark.scenes.set_return_route` | `stable` | `standard` | - | `main_gl` | `3.3` | - | `(spec: ArkReturnRouteSpec) -> integer?, string?` — Register a declarative kernel return route rule that redirects Director::replaceScene (e.g. intercepting SongSelectScene on GameScene/ResultsScene exit) |
+| `ark.scenes.clear_return_route` | `stable` | `standard` | - | `main_gl` | `3.3` | - | `(route_id?: integer) -> boolean` — Clear one return route owned by the calling mod, or all of its routes when route_id is omitted |
+| `ark.scenes.get_return_routes` | `stable` | `standard` | - | `main_gl` | `3.3` | - | `(all?: boolean) -> ArkReturnRouteInfo[]` — List active return routes owned by the calling mod (or all mods when all is true) |
 
 ## `ark.settings`
 
@@ -5314,6 +5512,8 @@ Sandboxed offline OS WebView surfaces for Mod popups, config UIs, and custom sce
 | `ark.webview.reload` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `1.2` | `ArkWebViewAPI.reload` | `(handle: integer) -> boolean` — Reloads an open WebView's local entry document (useful during ark dev --watch hot reload). |
 | `ark.webview.is_open` | `stable` | `standard` | - | `any` | `1.2` | `ArkWebViewAPI.is_open` | `(handle: integer) -> boolean` — Returns true if the given WebView handle is currently open. |
 | `ark.webview.close_all` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `1.2` | `ArkWebViewAPI.close_all_for_mod` | `(reason?: string) -> integer` — Closes all open WebViews owned by the calling Mod and returns the count closed. |
+| `ark.webview.capture` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `3.3` | - | `(handle: integer, opts_or_cb: ArkWebViewCaptureOptions\|ArkWebViewCaptureCallback, cb?: ArkWebViewCaptureCallback) -> boolean, string?` — Asynchronously captures the current rendered frame of an open WebView (visible via PixelCopy or hidden via offscreen draw) to a local image file loadable by ark.ui.create_sprite. |
+| `ark.webview.release_snapshot` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `3.3` | - | `(path: string) -> boolean` — Deletes a temporary snapshot image previously returned by ark.webview.capture. |
 
 ## `ark.world`
 

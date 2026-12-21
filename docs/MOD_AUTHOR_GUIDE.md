@@ -1,6 +1,6 @@
 # ArkModLoader Mod 作者入门
 
-> 提示：ArkModLoader 当前处于 `3.2.1-beta` 测试阶段（新增内核离线 WebView UI 子系统，Android `arm64-v8a` 主力测试，iOS `arm64` 已提供初步可用性），SDK 行为与部分边缘接口仍可能微调。Lua Mod 可直接 `require("ark_stdlib.event_helpers")` / `layout_presets` / `ui_components` / `theme_kit` / `practice_kit` / `text_edits` / `data` / `parser_kit` 复用内置只读标准库；现代前端弹窗/配置/场景开发请参考 [WebView UI 开发指南](WEBVIEW_UI_GUIDE.md)；跨端高性能算力可优先选用纯解释态 [Wasm Mod](WASM_MODS.md)。
+> 提示：ArkModLoader 当前处于 `4.0.0-alpha-1` 版本（新增可组合自定义场景/原版闸门转场/返回路由重定向、WebView 离屏预热与截帧交接、并发流式下载与硬件加密凭据库、内置管理器英文支持），SDK 行为与部分边缘接口仍可能微调。Lua Mod 可直接 `require("ark_stdlib.*")` 复用 11 个内置只读标准库（`event_helpers` / `layout_presets` / `ui_components` / `theme_kit` / `practice_kit` / `text_edits` / `data` / `parser_kit` / `downloads` / `net_session`）；现代前端弹窗/配置/场景开发请参考 [WebView UI 开发指南](WEBVIEW_UI_GUIDE.md)；跨端高性能算力可优先选用纯解释态 [Wasm Mod](WASM_MODS.md)。
 
 使用 Lua 5.4 开发时，参见 [SDK 契约、LuaLS 配置与兼容示例](SDK_LUA_CONTRACTS.md)。其中说明可选扩展、权限、回调、选曲请求和逐局结果的判读方式。
 
@@ -12,7 +12,7 @@
 | [WebAssembly (C++20 / Rust)](WASM_MODS.md) | Manifest v2，`loader_api: ^1.2.0`（`ark new --wasm-cpp` / `--wasm-rust`） | `mod.wasm`（`wasm_entry`） |
 | [C++20](../tests/fixtures/starter_cpp_mod/) | Manifest v3，`loader_api: ^1.2.0`，`abi_min: 2.0` | `libark_starter_cpp.so` |
 
-仓库 [`examples/`](../examples/) 目录保留了 9 个示例 Mod（含星曜曲库 `ark.chart_studio` v1.5.0、离线 WebView 示例 `ark.webview_demo`、6 个 v2.0.0 Lua 示例及 1 个 Wasm 示例 `ark.wasm_visualizer`），可作为开发参考。
+仓库 [`examples/`](../examples/) 目录保留了 9 个示例 Mod（含星曜曲库 `ark.chart_studio`、离线 WebView 示例 `ark.webview_demo`、6 个 v2.0.0 Lua 示例及 1 个 Wasm 示例 `ark.wasm_visualizer`），可作为开发参考。
 
 需要先准备一个已集成 ArkModLoader 的 Android 测试包。启动后可用 `adb logcat -s 'ArkModLoader/Bootstrap:I'` 查看 `Ready` 行中的 `dir=`，即下文所说的加载器数据目录。
 
@@ -92,6 +92,11 @@ adb logcat -s "ArkModLoader/LuaHost:I"
 - **授权目录监听**（需 `file_import` 权限）：`ark.platform.watch_store(spec, callback)` 仅允许监听当前 Mod 自身授权范围（本 Mod 的 `ark.storage.data_dir()`、本 Mod 的 `asset_store` 命名空间，或导入暂存目录）；越界路径或跨 Mod 命名空间会立即拒绝。支持按 `key` 去重以避免热重载重复触发，并在 Mod 卸载时自动注销。返回批处理事件表 `{ watch_id, key, scope_kind, root, added, modified, removed, total_entries, polled_ms }`；可配合 `ark.platform.poll_store_watches(watch_id?)` 主动轮询与 `ark.platform.unwatch_store(watch_id)` 显式释放。
 - **资产来源查询与作用域失效**：`ark.vfs.describe_asset(virtual_path)` 返回资产解析来源（`exact_file` / `dir_overlay` / `asset_store` / `unmounted`）、是否覆盖原版、是否归属调用者、`scope`、`size_bytes`、`mtime_ms` 与 `mount_generation`（对非调用者所有的宿主路径自动脱敏）。`ark.vfs.invalidate_scope(scope, opts?)` 刷新指定作用域下的 VFS 路径缓存、`FileUtils` 缓存与 Cocos2d-x `TextureCache`（可选 `unmount = true`、`clear_rewrites = true`）。
 - **主题贴图缓存失效与 4K/6K 同步恢复**：主题切换/卸载自动清理旧主题涉及的贴图缓存与重定向规则；`ark.theme.restore(opts?)` 一键还原主题并同步检验与恢复 4K/6K 附加轨道（`img/track_extra_l*.png`、`img/track_extra_r*.png`）和判定线（`img/judgeline*.png`、`img/track_judgeline.png`）。
+
+### 自定义场景、转场控制与网络下载/登录会话
+
+- **可组合自定义场景与转场控制（`ark.scenes.*`）**：通过 `ark.scenes.open_custom_scene` / `close_custom_scene` 创建独立的 Cocos2d-x `Scene`（避免露出底层主菜单或抢占原版触摸/BGM）；支持原版闸门/曲绘转场（`transition = "shutter" | "song_banner" | "none"`）、跨场景常驻覆盖根 `ark.scenes.overlay_root()`（可自绘自定义转场幕帘）、单飞转场锁查询（`is_transitioning` / `transition_state`）、转场中点与完成事件（`on_transition_midpoint` / `on_transition_end`），以及返回路由重定向（`set_return_route` / `clear_return_route`，支持在 `on_intercept` 中延后退场以无缝播放闭幕动画后再返回 Mod 场景）。
+- **并发流式下载与加密会话（`ark.net.*` + `ark_stdlib.{downloads,net_session}`）**：`ark.net.download` 支持多任务并发流式落盘（单文件上限 1 GiB、按目标路径加锁防并发写冲突、自动重试、进度/速度/ETA 回调、取消、期望字节与 SHA-256 校验）；`ark.net.credential.{set,get,delete,has,list}` 基于 AndroidKeyStore AES-256-GCM 与 iOS Keychain 提供按 Mod 隔离的硬件加密凭据存储（不写入明文备份）；高层组合可直接 `require("ark_stdlib.downloads")`（批量并发队列 `downloads.batch`）与 `require("ark_stdlib.net_session")`（Cookie Jar + Bearer Token + 加密会话持久化）。
 
 ### 自选目录导出与模拟器自动化测试
 

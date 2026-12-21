@@ -2,6 +2,7 @@
 #include "net_service/net_service_internal.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -19,8 +20,8 @@ using namespace net_detail;
 
 namespace {
 
-constexpr size_t kMaxRequests = 64;
-constexpr size_t kMaxRequestsPerMod = 16;
+constexpr size_t kMaxRequests = 128;
+constexpr size_t kMaxRequestsPerMod = MainThreadDispatcher::kRequestsPerInstance;
 constexpr size_t kMaxMocksPerMod = 16;
 constexpr size_t kMaxDiagnosticsPerMod = 64;
 constexpr size_t kMaxHeaderBytes = 8192;
@@ -50,6 +51,41 @@ bool valid_request(const NetRequest& request) noexcept {
     return is_valid_registry_local_name(request.endpoint) && valid_path(request.path, true);
 }
 
+
+std::optional<std::chrono::milliseconds> retry_delay(const NetResponse& response, uint32_t attempt) {
+    if (!response.transient_error && response.status != 408 && response.status != 429 &&
+        response.status != 500 && response.status != 502 && response.status != 503 && response.status != 504)
+        return std::nullopt;
+    auto delay = std::chrono::milliseconds(500u << (attempt - 1));
+    for (const auto& [key, value] : response.headers) {
+        if (!equals_ascii_ci(key, "Retry-After")) continue;
+        uint32_t seconds = 0;
+        const auto end = value.data() + value.size();
+        const auto parsed = std::from_chars(value.data(), end, seconds);
+        // An unsupported HTTP-date must not cause an earlier retry.
+        if (parsed.ec != std::errc{} || parsed.ptr != end || seconds > NetService::kMaxTotalTimeoutMs / 1000)
+            return std::nullopt;
+        delay = std::max(delay, std::chrono::milliseconds(1000u * seconds));
+    }
+    return delay;
+}
+
+bool complete_download(const NetRequest& request, const NetResponse& response, uint64_t size) {
+    if (request.expected_bytes && size != request.expected_bytes) return false;
+    std::optional<uint64_t> expected;
+    bool encoded = false;
+    for (const auto& [key, value] : response.headers) {
+        if (equals_ascii_ci(key, "Content-Encoding") && !equals_ascii_ci(value, "identity")) encoded = true;
+        if (!equals_ascii_ci(key, "Content-Length")) continue;
+        uint64_t length = 0;
+        const auto end = value.data() + value.size();
+        const auto parsed = std::from_chars(value.data(), end, length);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || (expected && *expected != length)) return false;
+        expected = length;
+    }
+    // Native transports may return decoded bytes while retaining the wire length.
+    return encoded || !expected || size == *expected;
+}
 
 bool is_path_inside_root(const std::filesystem::path& target, const std::filesystem::path& root) {
     std::error_code ec;
@@ -136,6 +172,56 @@ uint64_t NetService::submit(std::string_view owner,
         error = "invalid endpoint, url, method, headers, path or request body";
         return 0;
     }
+    if (request.max_retries > kMaxRetries ||
+        (request.max_retries && request.method != "GET" && request.method != "HEAD")) {
+        error = "max_retries requires GET or HEAD and must be between 0 and 3";
+        return 0;
+    }
+    if (request.expected_bytes && (request.download_path.empty() ||
+                                   request.expected_bytes > download_limit(request.max_body_bytes))) {
+        error = "expected_bytes requires a download within the size limit";
+        return 0;
+    }
+    if (!request.download_path.empty() && request.method == "HEAD") {
+        error = "use request for HEAD metadata";
+        return 0;
+    }
+    return submit_impl(owner, std::move(request), error, std::move(on_complete), std::move(on_progress), {});
+}
+
+int64_t NetService::unix_time() noexcept {
+    return std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+uint64_t NetService::credential(std::string_view owner, NetCredentialSpec spec, std::string& error,
+                                ResponseCallback on_complete) {
+    if (!credentials_) {
+        error = "credential_store_unavailable";
+        return 0;
+    }
+    if (spec.origin.ends_with('/')) spec.origin.pop_back();
+    if (!is_valid_storage_mod_id(owner) || !spec.origin.starts_with("https://") ||
+        spec.origin.find_first_of("/?#", 8) != std::string::npos ||
+        !is_valid_dynamic_url(spec.origin) || !is_valid_registry_local_name(spec.slot) ||
+        (spec.op != "load" && spec.op != "save" && spec.op != "clear") ||
+        spec.value.size() > kMaxCredentialBytes || (spec.op == "save") != !spec.value.empty()) {
+        error = "invalid credential operation, HTTPS origin, slot or value";
+        return 0;
+    }
+    for (char& c : spec.origin) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
+    if (spec.origin.ends_with(":443")) spec.origin.resize(spec.origin.size() - 4);
+    const std::string scope = std::string(owner) + "\n" + spec.origin + "\n" + spec.slot;
+    NetRequest request;
+    request.method = std::move(spec.op);
+    request.body = std::move(spec.value);
+    return submit_impl(owner, std::move(request), error, std::move(on_complete), {},
+                       core::crypto::sha256_hex(scope.data(), scope.size()));
+}
+
+uint64_t NetService::submit_impl(std::string_view owner, NetRequest request, std::string& error,
+                                 ResponseCallback on_complete, ProgressCallback on_progress,
+                                 std::string credential_key) {
     const std::string mod_id(owner);
     const bool is_dynamic_url = !request.url.empty();
     const std::string mock_ep = is_dynamic_url ? std::string("__url__") : request.endpoint;
@@ -158,6 +244,25 @@ uint64_t NetService::submit(std::string_view owner,
         if (!validate_download_path_locked(request.download_path, error)) {
             return 0;
         }
+        std::string destination_key;
+        if (!request.download_path.empty()) {
+            std::error_code ec;
+            const auto path = std::filesystem::absolute(core::path_from_utf8(request.download_path), ec);
+            if (!ec) destination_key = core::path_to_generic_utf8(std::filesystem::weakly_canonical(path, ec));
+            if (ec || destination_key.empty()) {
+                error = "invalid download destination";
+                return 0;
+            }
+            // Normalize ASCII case for the concurrency lock key so case-insensitive
+            // filesystems cannot race on aliased destination paths.
+            for (char& c : destination_key) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
+            for (const auto& [_, item] : pending_) {
+                if (item.destination_key == destination_key && !item.request.terminal()) {
+                    error = "download_destination_busy";
+                    return 0;
+                }
+            }
+        }
         auto* dispatcher = main_thread_.load(std::memory_order_acquire);
         if ((on_complete || on_progress) && !dispatcher) {
             error = "MainThreadDispatcher is required for async network callbacks";
@@ -175,11 +280,14 @@ uint64_t NetService::submit(std::string_view owner,
             return 0;
         }
 
+        const auto fallback = request.download_path.empty() ? 120000u : 600000u;
+        request.total_timeout_ms = std::clamp(request.total_timeout_ms ? request.total_timeout_ms : fallback,
+                                               1000u, kMaxTotalTimeoutMs);
+        const auto budget = std::chrono::milliseconds(request.total_timeout_ms);
+        const auto deadline = Clock::now() + budget;
         auto admit = [&](bool routed) -> AsyncRequest {
             if (!track_owner(owner, error)) return {};
-            const auto deadline = std::clamp(request.total_timeout_ms ? request.total_timeout_ms : 120000u,
-                                             1000u, 600000u);
-            auto ticket = dispatcher->accept_request(owner, "net.http", std::chrono::milliseconds(deadline),
+            auto ticket = dispatcher->accept_request(owner, credential_key.empty() ? "net.http" : "net.credential", budget,
                                                      request.cancel_flag);
             if (!ticket) {
                 error = "Network completion capacity reached";
@@ -194,10 +302,25 @@ uint64_t NetService::submit(std::string_view owner,
                 error = "Network completion unavailable";
                 return {};
             }
-            pending_.emplace(ticket.id(), Pending{mod_id, routed, ticket, subscription, std::move(on_complete),
-                                                   std::move(on_progress), std::nullopt});
+            Pending entry{mod_id, routed, ticket, subscription, std::move(on_complete), std::move(on_progress),
+                          std::nullopt, !credential_key.empty(), std::move(destination_key), {}};
+            entry.progress.max_attempts = request.max_retries + 1;
+            if (request.expected_bytes) entry.progress.total_bytes = static_cast<int64_t>(request.expected_bytes);
+            pending_.emplace(ticket.id(), std::move(entry));
             return ticket;
         };
+
+        if (!credential_key.empty()) {
+            if (!ensure_workers_started_locked(true)) {
+                error = "credential_worker_unavailable";
+                return 0;
+            }
+            auto ticket = admit(false);
+            if (!ticket) return 0;
+            jobs_.push_back({ticket, {}, std::move(request), deadline, std::move(credential_key)});
+            wake_.notify_one();
+            return ticket.id();
+        }
 
         auto enqueue_live = [&](std::string target_url) -> uint64_t {
             if (!transport_) {
@@ -208,15 +331,16 @@ uint64_t NetService::submit(std::string_view owner,
                 error = "mod HTTP requests must NEVER target official lowiro.com hosts";
                 return 0;
             }
-            ensure_worker_started_locked();
+            if (!ensure_workers_started_locked(false)) {
+                error = "network_worker_unavailable";
+                return 0;
+            }
             const auto ticket = admit(true);
             if (!ticket) return 0;
-            if (pending_.at(ticket.id()).on_progress) {
-                request.on_progress = [this, ticket, alive = alive_](uint64_t received, int64_t total) {
-                    if (alive->load(std::memory_order_acquire)) enqueue_progress(ticket, received, total);
-                };
-            }
-            jobs_.push_back({ticket, std::move(target_url), std::move(request)});
+            request.on_progress = [this, ticket, alive = alive_](uint64_t received, int64_t total) {
+                if (alive->load(std::memory_order_acquire)) enqueue_progress(ticket, received, total);
+            };
+            jobs_.push_back({ticket, std::move(target_url), std::move(request), deadline, {}});
             wake_.notify_one();
             return ticket.id();
         };
@@ -310,10 +434,52 @@ void NetService::retire(PendingMap& retired) {
 
 void NetService::detach_routes_locked(bool routed, PendingMap& retired) {
     for (auto it = pending_.begin(); it != pending_.end();) {
-        if (it->second.routed == routed) retired.insert(pending_.extract(it++));
+        if (!it->second.credential && it->second.routed == routed) retired.insert(pending_.extract(it++));
         else ++it;
     }
-    if (routed) jobs_.clear();
+    if (routed) std::erase_if(jobs_, [](const Job& job) { return job.credential_key.empty(); });
+}
+
+std::optional<NetProgress> NetService::progress(std::string_view owner, uint64_t id, std::string& error) const {
+    std::lock_guard lock(mutex_);
+    const auto it = pending_.find(id);
+    if (it == pending_.end() || it->second.owner != owner || it->second.credential ||
+        !core::same_owner(it->second.request.owner()) || it->second.request.released()) {
+        error = "unknown_request";
+        return std::nullopt;
+    }
+    const auto& entry = it->second;
+    auto out = entry.progress;
+    const auto now = Clock::now();
+    if (entry.request.terminal()) {
+        const auto receipt = entry.request.receipt();
+        if (!receipt) {
+            error = "unknown_request";
+            return std::nullopt;
+        }
+        out.state = receipt->phase == RequestPhase::Succeeded && entry.response &&
+                    entry.response->status >= 200 && entry.response->status < 300 ? "completed" : "failed";
+    }
+    if (out.state == "retrying") {
+        out.retry_in_ms = std::max<int64_t>(0,
+            std::chrono::duration_cast<std::chrono::milliseconds>(entry.retry_at - now).count());
+    }
+    if (out.state == "running" && out.bytes_received > 0) {
+        const double elapsed = std::chrono::duration<double>(now - entry.started).count();
+        out.bytes_per_second = static_cast<double>(out.bytes_received) / std::max(0.001, elapsed);
+    }
+    if (out.state == "completed") {
+        out.fraction = 1.0;
+        out.eta_ms = 0;
+        if (out.total_bytes < 0) out.total_bytes = static_cast<int64_t>(out.bytes_received);
+    } else if (out.total_bytes > 0) {
+        out.fraction = std::min(1.0, static_cast<double>(out.bytes_received) / static_cast<double>(out.total_bytes));
+        if (out.bytes_per_second > 0.0 && out.bytes_received <= static_cast<uint64_t>(out.total_bytes)) {
+            const double left = static_cast<double>(out.total_bytes) - static_cast<double>(out.bytes_received);
+            out.eta_ms = static_cast<int64_t>(std::min(2147483647.0, left * 1000.0 / out.bytes_per_second));
+        }
+    }
+    return out;
 }
 
 std::optional<NetResponse> NetService::take_response(std::string_view owner, uint64_t id, std::string& state) {
@@ -425,22 +591,36 @@ void NetService::complete_locked(
         ticket.finish(phase, std::move(response.error));
         return;
     }
-    core::OwnerScope scope(ticket.owner());
-    auto& events = diagnostics_[core::resource_key(pending->second.owner)];
-    if (events.size() == kMaxDiagnosticsPerMod) events.pop_front();
-    const std::string diag_ep = request.url.empty() ? request.endpoint : std::string("url");
-    const std::string diag_path = request.url.empty()
-                                      ? request.path.substr(0, request.path.find('?'))
-                                      : redact_url(request.url);
-    events.push_back({id, diag_ep, request.method, diag_path, response.status, elapsed_ms, mocked});
+    auto& entry = pending->second;
+    auto& progress = entry.progress;
+    entry.destination_key.clear();
+    progress.state = "finishing";
+    progress.bytes_received = response.bytes_received ? response.bytes_received : response.body.size();
+    progress.attempt = response.attempts;
+    NetDiagnostic summary{};
+    summary.id = id;
+    if (!entry.credential) {
+        for (const auto& [key, value] : response.headers) {
+            if (equals_ascii_ci(key, "Set-Cookie")) response.set_cookies.push_back(value);
+        }
+        core::OwnerScope scope(ticket.owner());
+        auto& events = diagnostics_[core::resource_key(entry.owner)];
+        if (events.size() == kMaxDiagnosticsPerMod) events.pop_front();
+        const std::string diag_ep = request.url.empty() ? request.endpoint : std::string("url");
+        const std::string diag_path = request.url.empty()
+                                          ? request.path.substr(0, request.path.find('?'))
+                                          : redact_url(request.url);
+        summary = {id, diag_ep, request.method, diag_path, response.status, elapsed_ms, mocked};
+        events.push_back(summary);
+    }
     auto error = response.error;
     pending->second.response = std::move(response);
     if (pending->second.on_complete) {
-        ticket.complete(phase, std::move(error), events.back());
+        ticket.complete(phase, std::move(error), std::move(summary));
     } else {
         // The polling API has no mandatory frame pump. Offline mocks are
         // readable immediately and live results are consumed exactly once.
-        ticket.finish(phase, std::move(error), events.back());
+        ticket.finish(phase, std::move(error), std::move(summary));
     }
 }
 
@@ -464,13 +644,27 @@ void NetService::deliver_response(const RequestReceipt& receipt) {
 }
 
 void NetService::enqueue_progress(const AsyncRequest& ticket, uint64_t received, int64_t total) {
-    ticket.progress([this, alive = alive_, id = ticket.id(), received, total] {
+    uint32_t attempt = 0;
+    {
+        std::lock_guard lock(mutex_);
+        const auto it = pending_.find(ticket.id());
+        if (it == pending_.end() || !ticket.live()) return;
+        auto& progress = it->second.progress;
+        if (progress.state != "running") return;
+        progress.bytes_received = received;
+        if (total >= 0) progress.total_bytes = total;
+        if (!it->second.on_progress) return;
+        total = progress.total_bytes;
+        attempt = progress.attempt;
+    }
+    ticket.progress([this, alive = alive_, id = ticket.id(), received, total, attempt] {
         if (!alive->load(std::memory_order_acquire)) return;
         ProgressCallback callback;
         {
             std::lock_guard lock(mutex_);
             const auto it = pending_.find(id);
-            if (it == pending_.end() || !core::same_owner(it->second.request.owner())) return;
+            if (it == pending_.end() || !core::same_owner(it->second.request.owner()) ||
+                it->second.progress.attempt != attempt || it->second.progress.state == "retrying") return;
             callback = it->second.on_progress;
         }
         if (callback) callback(id, received, total);
@@ -486,6 +680,10 @@ NetResponse NetService::execute_job(Job& job) {
     };
     auto failure = [](std::string error) { return NetResponse{0, {}, std::move(error)}; };
     if (cancelled()) return failure("HTTP request cancelled");
+    if (!job.credential_key.empty()) {
+        if (request.method != "load" && !ticket.commit()) return failure("credential_cancelled");
+        return credentials_(job.credential_key, request.method, request.body);
+    }
 
     // Both native transports stream and rename to the supplied path. Confine
     // them to a new sibling staging directory so cancellation, verification
@@ -522,6 +720,11 @@ NetResponse NetService::execute_job(Job& job) {
     if (!downloading || !response.error.empty() || response.status < 200 || response.status >= 300) return response;
 
     if (cancelled()) return NetResponse{response.status, {}, "HTTP download cancelled"};
+    if (response.status == 204 || response.status == 205 ||
+        (response.status == 206 && std::none_of(request.headers.begin(), request.headers.end(),
+            [](const auto& header) { return equals_ascii_ci(header.first, "Range"); }))) {
+        return failure("Unexpected empty or partial download response");
+    }
     const auto temporary = staging.directory / "download";
     if (response.downloaded_path.empty()) {
         if (response.body.size() > request.max_body_bytes) return failure("HTTP download exceeds size limit");
@@ -540,40 +743,105 @@ NetResponse NetService::execute_job(Job& job) {
     const auto size = fs::file_size(temporary, ec);
     if (ec) return failure("Missing staged download");
     if (size > request.max_body_bytes) return failure("HTTP download exceeds size limit");
+    if (!complete_download(request, response, size)) return failure("Downloaded file size mismatch");
+    response.bytes_received = size;
     if (!request.expected_sha256.empty()) {
         if (response.sha256.empty()) response.sha256 = core::crypto::sha256_file(request.download_path).value_or("");
         if (!equals_ascii_ci(response.sha256, request.expected_sha256))
             return failure("Downloaded file SHA-256 verification failed");
     }
-    if (cancelled() || (!remote_write && !ticket.commit()))
-        return NetResponse{response.status, {}, "HTTP download cancelled"};
+    {
+        std::lock_guard lock(mutex_);
+        std::string validation_error;
+        const auto path = core::path_to_generic_utf8(destination);
+        if (stopping_ || !pending_.contains(ticket.id()) || cancelled() ||
+            !validate_download_path_locked(path, validation_error) || (!remote_write && !ticket.commit()))
+            return NetResponse{response.status, {}, "HTTP download cancelled"};
+    }
     fs::rename(temporary, destination, ec);
     if (ec) return failure("Failed finalizing downloaded file: " + ec.message());
     response.downloaded_path = core::path_to_generic_utf8(destination);
     return response;
 }
 
+bool NetService::take_job_locked(std::unique_lock<std::mutex>& lock, Job& job) {
+    while (!stopping_) {
+        const auto now = Clock::now();
+        auto next = Clock::time_point::max();
+        for (auto it = jobs_.begin(); it != jobs_.end();) {
+            const auto pending = pending_.find(it->ticket.id());
+            if (pending == pending_.end() || it->ticket.terminal()) {
+                it = jobs_.erase(it);
+                continue;
+            }
+            if (it->ready_at > now) {
+                next = std::min(next, it->ready_at);
+            } else if (it->credential_key.empty() || !credential_active_) {
+                job = std::move(*it);
+                jobs_.erase(it);
+                ++busy_workers_;
+                if (!job.credential_key.empty()) credential_active_ = true;
+                auto& entry = pending->second;
+                entry.started = now;
+                entry.progress.state = "running";
+                entry.progress.attempt = job.attempt;
+                return true;
+            }
+            ++it;
+        }
+        if (next == Clock::time_point::max()) wake_.wait(lock);
+        else wake_.wait_until(lock, next);
+    }
+    return false;
+}
+
 void NetService::worker_loop() {
     for (;;) {
         Job job;
-        {
-            std::unique_lock lock(mutex_);
-            wake_.wait(lock, [this] { return stopping_ || !jobs_.empty(); });
-            if (stopping_) return;
-            job = std::move(jobs_.front());
-            jobs_.pop_front();
-        }
+        std::unique_lock lock(mutex_);
+        if (!take_job_locked(lock, job)) return;
         MainThreadDispatcher::Activity activity(main_thread_.load(std::memory_order_acquire));
-        if (!activity.accepting()) return;
-        const auto start = std::chrono::steady_clock::now();
+        lock.unlock();
+        const auto start = Clock::now();
+        const auto destination = job.request.download_path;
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(job.deadline - start);
         NetResponse response;
         try {
-            response = execute_job(job);
+            if (!activity.accepting() || remaining.count() <= 0) {
+                response.error = "timeout";
+            } else {
+                job.request.total_timeout_ms = static_cast<uint32_t>(remaining.count());
+                response = execute_job(job);
+            }
         } catch (...) {
-            response.error = "network transport failed";
+            response.error = job.credential_key.empty() ? "network transport failed" : "credential_store_failed";
         }
-        const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start);
-        std::lock_guard lock(mutex_);
+        response.attempts = job.attempt;
+        const auto now = Clock::now();
+        const auto elapsed = std::chrono::duration<double, std::milli>(now - start);
+        lock.lock();
+        --busy_workers_;
+        if (!job.credential_key.empty()) credential_active_ = false;
+        wake_.notify_all();
+        const auto pending = pending_.find(job.ticket.id());
+        if (!stopping_ && activity.accepting() && job.attempt <= job.request.max_retries &&
+            job.ticket.live() && pending != pending_.end() && !job.request.cancel_flag->load()) {
+            const auto delay = retry_delay(response, job.attempt);
+            if (delay && now + *delay < job.deadline) {
+                // Backoff releases the worker and download slot. Each attempt
+                // gets a fresh staging file, using the original absolute deadline.
+                auto& entry = pending->second;
+                entry.progress.state = "retrying";
+                entry.progress.bytes_received = 0;
+                entry.progress.total_bytes = job.request.expected_bytes
+                                                 ? static_cast<int64_t>(job.request.expected_bytes) : -1;
+                job.ready_at = entry.retry_at = now + *delay;
+                ++job.attempt;
+                job.request.download_path = destination;
+                jobs_.push_back(std::move(job));
+                continue;
+            }
+        }
         complete_locked(job.ticket, job.request, std::move(response), elapsed.count(), false);
     }
 }

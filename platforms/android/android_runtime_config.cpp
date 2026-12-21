@@ -255,6 +255,8 @@ runtime::RuntimeHostConfig make_android_runtime_config(
         return dynamic_ok;
     };
     cfg.http_transport = make_http_transport(vm);
+    cfg.platform_adapters.set<runtime::NetCredentialStore>(
+        runtime::kNetCredentialStoreKey, make_android_credential_store(vm));
     cfg.platform_adapters.set<runtime::PlatformBridgeBinder>(
         runtime::kPlatformBridgeBinderKey,
         [vm](runtime::PlatformBridgeService& bridge,

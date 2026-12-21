@@ -122,6 +122,9 @@ lua:
         - ["artist?", string]
         - ["difficulty_text?", string]
         - ["jacket?", string]
+        - ["transition?", ArkSceneTransitionKind]
+        - ["song_banner?", boolean]
+        - ["shutter_style?", integer]
       doc: "Mode defaults to 0. Gameplay overrides also require offline eligibility and timeline_control."
     - name: ArkLaunchSpec
       fields:
@@ -136,6 +139,9 @@ lua:
         - ["artist?", string]
         - ["difficulty_text?", string]
         - ["jacket?", string]
+        - ["transition?", ArkSceneTransitionKind]
+        - ["song_banner?", boolean]
+        - ["shutter_style?", integer]
         - ["provider?", string]
         - ["asset_revision?", string]
         - ["expected_scene_generation?", integer]
@@ -169,6 +175,82 @@ lua:
       alias: "'preparing'|'committed'|'awaiting_confirmation'|'succeeded'|'failed'|'cancelled'|'timed_out'|'unconfirmed'"
     - name: ArkTransitionState
       alias: "'none'|'pending'|'completed'|'cancelled'|'superseded'"
+    - name: ArkSceneTransitionKind
+      alias: "'none'|'shutter'"
+      doc: "Scene transition presentation mode: 'none' swaps immediately (for custom Cocos/shader/WebView transitions); 'shutter' wraps with vanilla TransitionShutter."
+    - name: ArkSceneRole
+      alias: "'main'|'overlay'|'embedded'"
+      doc: "Structural role of a scene or layer (main scenes vs overlay layers like PauseLayer vs embedded children like TopBar)."
+    - name: ArkSceneOpenOptions
+      fields:
+        - ["mode?", "'push'|'replace'"]
+        - ["transition?", ArkSceneTransitionKind]
+        - ["shutter_style?", integer]
+      doc: "Presentation options for ark.scenes.open."
+    - name: ArkNativeSceneOpenOptions
+      fields:
+        - ["transition?", ArkSceneTransitionKind]
+        - ["shutter_style?", integer]
+      doc: "Presentation options for ark.scenes.open_native."
+    - name: ArkNativeTransitionPhase
+      alias: "'idle'|'closing'|'midpoint'|'opening'|'custom'"
+    - name: ArkNativeTransitionState
+      fields:
+        - ["active", boolean]
+        - ["phase", ArkNativeTransitionPhase]
+        - ["from_scene", string]
+        - ["to_scene", string]
+        - ["transition_id", integer]
+        - ["shutter_style", integer]
+        - ["used_shutter", boolean]
+        - ["redirected", boolean]
+        - ["custom_owned", boolean]
+        - ["custom_owner_mod", string]
+      doc: "Live state of the kernel single-flight scene transition lock (vanilla shutter or mod-owned custom transition)."
+    - name: ArkSceneTransitionCapabilities
+      fields:
+        - ["custom_scenes", boolean]
+        - ["shutter_transition", boolean]
+        - ["song_banner_shutter", boolean]
+        - ["return_route_redirect", boolean]
+        - ["persistent_overlay", boolean]
+        - ["native_start_scene", boolean]
+        - ["native_main_menu", boolean]
+        - ["native_song_select", boolean]
+      doc: "Runtime-probed scene and transition primitives supported on the current game binary."
+    - name: ArkReturnRouteInterceptContext
+      fields:
+        - ["route_id", integer]
+        - ["from", string]
+        - ["intercepted", string]
+        - ["target", string]
+        - ["transition", ArkSceneTransitionKind]
+        - ["params?", unknown]
+      doc: "Context passed to ArkReturnRouteSpec.on_intercept when deferring a native Director::replaceScene."
+    - name: ArkReturnRouteSpec
+      fields:
+        - ["intercept", "string|string[]"]
+        - ["from?", "string|string[]"]
+        - ["keep_across?", "string|string[]"]
+        - ["target?", string]
+        - ["params?", unknown]
+        - ["transition?", ArkSceneTransitionKind]
+        - ["shutter_style?", integer]
+        - ["once?", boolean]
+        - ["on_intercept?", "fun(ctx: ArkReturnRouteInterceptContext): boolean?"]
+      doc: "Declarative kernel return route rule intercepting Director::replaceScene; set on_intercept to defer switching until a custom transition finishes."
+    - name: ArkReturnRouteInfo
+      fields:
+        - ["id", integer]
+        - ["owner_mod_id", string]
+        - ["intercept", "string[]"]
+        - ["from", "string[]"]
+        - ["keep_across", "string[]"]
+        - ["target", string]
+        - ["transition", ArkSceneTransitionKind]
+        - ["shutter_style", integer]
+        - ["once", boolean]
+        - ["deferred?", boolean]
     - name: ArkSceneState
       fields:
         - ["name", "string"]
@@ -2162,9 +2244,19 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
-          signature: "(type_id: string, params?: any, mode?: 'push' | 'replace') -> table?, string?"
-          doc: "Instantiate and present a custom scene"
+          signature: "(type_id: string, params?: any, mode_or_opts?: 'push' | 'replace' | ArkSceneOpenOptions) -> table?, string?"
+          doc: "Instantiate and present a custom scene (direct or wrapped in vanilla TransitionShutter)"
           dynamic: "The registered scene type defines its initialization data."
+        - name: open_native
+          c_fn: lua_scenes_open_native
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.3"
+          stability: stable
+          auto_gate: false
+          signature: "(scene_name: 'MainMenuScene'|'SongSelectScene'|'StartScene', opts?: ArkNativeSceneOpenOptions) -> boolean, string?"
+          doc: "Transition to a native Arcaea scene (MainMenuScene, SongSelectScene, or StartScene) directly or via vanilla TransitionShutter"
         - name: close
           c_fn: lua_scenes_close
           capability: ARK_CAP_NONE
@@ -2305,6 +2397,116 @@ lua:
           stability: experimental
           auto_gate: false
           signature: "(token: integer) -> boolean"
+        - name: is_transitioning
+          c_fn: lua_scenes_is_transitioning
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.3"
+          stability: stable
+          auto_gate: false
+          signature: "() -> boolean"
+          doc: "True while a native TransitionShutter, Director scene swap, or mod-owned custom transition lock is active"
+        - name: transition_state
+          c_fn: lua_scenes_transition_state
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.3"
+          stability: stable
+          auto_gate: false
+          signature: "() -> ArkNativeTransitionState"
+          doc: "Inspect the kernel single-flight scene transition FSM (active, phase, from_scene, to_scene, used_shutter, redirected, custom_owned)"
+        - name: begin_custom_transition
+          c_fn: lua_scenes_begin_custom_transition
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.3"
+          stability: stable
+          auto_gate: false
+          signature: "(to_scene?: string) -> integer?, string?"
+          doc: "Acquire the single-flight transition lock for a mod-drawn Cocos/shader/WebView transition (auto-released on mod unload or watchdog)"
+        - name: end_custom_transition
+          c_fn: lua_scenes_end_custom_transition
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.3"
+          stability: stable
+          auto_gate: false
+          signature: "(token?: integer) -> boolean"
+          doc: "Release a custom transition lock previously acquired by begin_custom_transition"
+        - name: on_transition_midpoint
+          c_fn: lua_scenes_on_transition_midpoint
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.3"
+          stability: stable
+          auto_gate: false
+          signature: "(cb: ArkSceneStateListener) -> integer"
+          doc: "Subscribe to the closed-door midpoint of a native TransitionShutter (after outgoing scene exit, before doors open)"
+        - name: overlay_root
+          c_fn: lua_scenes_overlay_root
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "3.3"
+          stability: stable
+          auto_gate: false
+          signature: "() -> ArkNode?"
+          doc: "Return the persistent cross-scene Cocos overlay root (Director::_notificationNode) that survives Director::replaceScene for custom Cocos/shader transitions"
+        - name: capabilities
+          c_fn: lua_scenes_capabilities
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.3"
+          stability: stable
+          auto_gate: false
+          signature: "() -> ArkSceneTransitionCapabilities"
+          doc: "Query which native scene factories, vanilla shutters, return route redirection, and overlay primitives are available on this game binary"
+        - name: role
+          c_fn: lua_scenes_role
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "3.3"
+          stability: stable
+          auto_gate: false
+          signature: "(scene_name: string) -> ArkSceneRole"
+          doc: "Classify a scene or layer name as 'main', 'overlay' (e.g. PauseLayer), or 'embedded' (e.g. TopBar)"
+        - name: set_return_route
+          c_fn: lua_scenes_set_return_route
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.3"
+          stability: stable
+          auto_gate: false
+          signature: "(spec: ArkReturnRouteSpec) -> integer?, string?"
+          doc: "Register a declarative kernel return route rule that redirects Director::replaceScene (e.g. intercepting SongSelectScene on GameScene/ResultsScene exit)"
+        - name: clear_return_route
+          c_fn: lua_scenes_clear_return_route
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.3"
+          stability: stable
+          auto_gate: false
+          signature: "(route_id?: integer) -> boolean"
+          doc: "Clear one return route owned by the calling mod, or all of its routes when route_id is omitted"
+        - name: get_return_routes
+          c_fn: lua_scenes_get_return_routes
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.3"
+          stability: stable
+          auto_gate: false
+          signature: "(all?: boolean) -> ArkReturnRouteInfo[]"
+          doc: "List active return routes owned by the calling mod (or all mods when all is true)"
     - path: history
       since: "0.2"
       doc: "Offline play history, best scores, and clear lamps"

@@ -173,6 +173,7 @@ capability_binding_keys:
     - symbol:AffTokenizer::parse
     - symbol:CameraController::reset
     - symbol:GameLoadingScene::create
+    - symbol:TransitionShutter::createWithSong
     - symbol:GameModel::create
     - symbol:GameModel::setPaused
     - symbol:GameScene::GameScene

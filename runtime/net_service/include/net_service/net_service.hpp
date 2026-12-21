@@ -3,6 +3,7 @@
 #include "ark/core/activation.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -30,6 +31,32 @@
 #include "host/net_transport.hpp"
 
 namespace ark::runtime {
+
+struct NetCredentialSpec {
+    std::string op;
+    std::string origin;
+    std::string slot;
+    std::string value;
+};
+
+// Runs on a worker, serialized in submission order. Only an opaque storage key
+// and the caller's own value reach platform code. No HTTP transport is involved.
+using NetCredentialStore = std::function<NetResponse(const std::string& key, const std::string& op,
+                                                      const std::string& value)>;
+inline constexpr std::string_view kNetCredentialStoreKey = "ark.net.credentials";
+inline constexpr size_t kMaxCredentialBytes = 32768;
+
+struct NetProgress {
+    std::string state = "queued";
+    uint64_t bytes_received = 0;
+    int64_t total_bytes = -1;
+    double fraction = -1.0;
+    double bytes_per_second = 0.0;
+    int64_t eta_ms = -1;
+    uint32_t attempt = 0;
+    uint32_t max_attempts = 1;
+    int64_t retry_in_ms = 0;
+};
 
 struct NetDiagnostic {
     uint64_t id = 0;
@@ -97,10 +124,17 @@ struct CommunityServerProfile {
 class NetService {
 public:
     static constexpr size_t kMaxBodyBytes = 16u << 20;            /* 16 MiB default for in-memory HTTP responses */
-    static constexpr size_t kMaxDownloadBytes = 128u << 20;
+    static constexpr size_t kMaxDownloadBytes = 1u << 30;
+    static constexpr size_t kDefaultDownloadBytes = 512u << 20;
+    static constexpr uint32_t kMaxTotalTimeoutMs = 1800000;
+    // Each transfer uses a blocking platform transport. Grow with demand across
+    // mods. Per-instance admission is shared with other async host services.
+    static constexpr size_t kMaxWorkers = 2 * MainThreadDispatcher::kRequestsPerInstance;
+    static constexpr uint32_t kMaxRetries = 3;
 
     [[nodiscard]] static constexpr size_t download_limit(size_t requested) noexcept {
-        return requested != 0 && requested < kMaxDownloadBytes ? requested : kMaxDownloadBytes;
+        if (requested == 0) return kDefaultDownloadBytes;
+        return requested < kMaxDownloadBytes ? requested : kMaxDownloadBytes;
     }
     static constexpr size_t kMaxNativeDiagnostics = 64;
     static constexpr size_t kMaxBackendRoutesPerMod = 16;
@@ -117,7 +151,8 @@ public:
 
     explicit NetService(std::string_view config_file,
                         Transport transport = {},
-                        MainThreadDispatcher* main_thread = nullptr);
+                        MainThreadDispatcher* main_thread = nullptr,
+                        NetCredentialStore credentials = {});
     ~NetService();
 
     NetService(const NetService&) = delete;
@@ -153,6 +188,7 @@ public:
     [[nodiscard]] static bool is_official_url(std::string_view url) noexcept;
     [[nodiscard]] static bool is_valid_base_url(std::string_view url) noexcept;
     [[nodiscard]] static bool is_valid_dynamic_url(std::string_view url) noexcept;
+    [[nodiscard]] static bool may_forward_header(std::string_view name) noexcept;
     [[nodiscard]] static bool is_allowed_redirect(std::string_view initial_url, std::string_view next_url) noexcept;
 
     bool register_mock(std::string_view owner, NetRequest request, NetResponse response, std::string& error);
@@ -161,7 +197,11 @@ public:
                     std::string& error,
                     ResponseCallback on_complete = {},
                     ProgressCallback on_progress = {});
+    uint64_t credential(std::string_view owner, NetCredentialSpec spec, std::string& error,
+                        ResponseCallback on_complete = {});
+    [[nodiscard]] static int64_t unix_time() noexcept;
     bool cancel_request(std::string_view owner, uint64_t id);
+    [[nodiscard]] std::optional<NetProgress> progress(std::string_view owner, uint64_t id, std::string& error) const;
     std::optional<NetResponse> take_response(std::string_view owner, uint64_t id, std::string& state);
     [[nodiscard]] std::vector<NetDiagnostic> diagnostics(std::string_view owner) const;
     void unregister_mod(std::string_view owner);
@@ -213,6 +253,9 @@ private:
         error = "Invalid network resource owner";
         return false;
     }
+    uint64_t submit_impl(std::string_view owner, NetRequest request, std::string& error,
+                         ResponseCallback on_complete, ProgressCallback on_progress, std::string credential_key);
+    using Clock = std::chrono::steady_clock;
     struct Pending {
         std::string owner;
         bool routed;
@@ -223,6 +266,11 @@ private:
         // Transport data is retained through the callback or the first poll.
         // The longer-lived host receipt contains only the diagnostic summary.
         std::optional<NetResponse> response;
+        bool credential = false;
+        std::string destination_key;
+        NetProgress progress;
+        Clock::time_point started{};
+        Clock::time_point retry_at{};
     };
     using PendingMap = std::unordered_map<uint64_t, Pending>;
 
@@ -230,10 +278,15 @@ private:
         AsyncRequest ticket;
         std::string target_url;
         NetRequest request;
+        Clock::time_point deadline;
+        std::string credential_key;
+        Clock::time_point ready_at{};
+        uint32_t attempt = 1;
     };
 
     void worker_loop();
-    void ensure_worker_started_locked();
+    bool ensure_workers_started_locked(bool credential);
+    bool take_job_locked(std::unique_lock<std::mutex>& lock, Job& job);
     void sync_community_routes_locked();
     bool validate_download_path_locked(std::string_view path, std::string& error) const;
     void complete_locked(const AsyncRequest& ticket, const NetRequest& request, NetResponse response,
@@ -249,6 +302,8 @@ private:
     struct DetourSlots;
 
     Transport transport_;
+    NetCredentialStore credentials_;
+    bool credential_active_ = false;
     std::atomic<MainThreadDispatcher*> main_thread_{nullptr};
     std::shared_ptr<std::atomic<bool>> alive_;
     std::map<EndpointKey, std::string> endpoints_;
@@ -279,7 +334,8 @@ private:
     std::deque<Job> jobs_;
     mutable std::mutex mutex_;
     std::condition_variable wake_;
-    std::thread worker_;
+    std::vector<std::thread> workers_;
+    size_t busy_workers_ = 0;
     bool stopping_ = false;
     ArkSandboxMode mode_ = ARK_SANDBOX_STANDARD;
 

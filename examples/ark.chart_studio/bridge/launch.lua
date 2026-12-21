@@ -15,11 +15,16 @@ function M.capture(song_id, diff)
     return target
 end
 
-function M.submit(target)
+function M.submit(target, opts)
     if active then return nil, "已有开局请求" end
+    if type(opts) == "table" then
+        for k, v in pairs(opts) do
+            target[k] = v
+        end
+    end
     if not ark.play or not ark.play.request_launch then
         if not (ark.play and ark.play.launch) then return nil, "缺少开局接口" end
-        return ark.play.launch(target.song_id, target.diff)
+        return ark.play.launch(target.song_id, target.diff, target)
     end
     target.expected_scene_generation = ark.scenes.generation()
     local id, err = ark.play.request_launch(target.song_id, target.diff, target)

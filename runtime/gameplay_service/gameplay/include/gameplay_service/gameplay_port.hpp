@@ -421,10 +421,23 @@ public:
     [[nodiscard]] virtual bool matches_launch_reservation(uint64_t token, uint64_t generation) const = 0;
     virtual void cancel_launch_options(uint64_t token) = 0;
     virtual bool confirm_launch_options(uint64_t token, uint64_t generation) = 0;
+    struct NativeGameLaunchTransition {
+        bool use_shutter = true;
+        bool show_song_banner = true;
+        int32_t shutter_style = 0;
+    };
     virtual bool launch_native_game_scene(void* song_ptr,
                                           int32_t difficulty,
                                           std::string* out_error = nullptr,
                                           bool blank = false) = 0;
+    virtual bool launch_native_game_scene_ex(void* song_ptr,
+                                             int32_t difficulty,
+                                             const NativeGameLaunchTransition& tr,
+                                             std::string* out_error = nullptr,
+                                             bool blank = false) {
+        (void)tr;
+        return launch_native_game_scene(song_ptr, difficulty, out_error, blank);
+    }
 };
 
 } // namespace ark::runtime

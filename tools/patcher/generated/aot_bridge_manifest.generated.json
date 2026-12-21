@@ -87,7 +87,8 @@
     "SettingsLayerV2::appendPage",
     "PauseLayer::createOverlay",
     "CSLoader::createNode",
-    "Cocos2dxAccelerometer::onSensorChanged"
+    "Cocos2dxAccelerometer::onSensorChanged",
+    "cocos2d::Director::replaceScene"
   ],
   "code_patch_gates": [
     "ChartCompile.authored_arctap_gate",

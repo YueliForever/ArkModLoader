@@ -43,6 +43,7 @@ struct WebSettingsSession {
     std::string mod_id;
     std::string title;
     std::string theme;
+    std::string locale;
     std::function<void()> on_close;
     std::function<void(const std::string&, std::function<void(bool, const std::string&)>)> file_picker;
     std::function<std::string(std::string_view)> localize_text;
@@ -132,6 +133,7 @@ struct WebSettingsSession {
         root.emplace_back("title", JsonVal{tr(title)});
         root.emplace_back("mod_id", JsonVal{mod_id});
         root.emplace_back("theme", JsonVal{theme});
+        root.emplace_back("locale", JsonVal{locale});
         root.emplace_back("target", JsonVal{std::string(target == SettingTarget::ModConfig ? "mod" : "native")});
         root.emplace_back("active_category", JsonVal{active_category});
         root.emplace_back("categories", JsonVal{std::move(cat_arr)});
@@ -143,7 +145,8 @@ struct WebSettingsSession {
 };
 
 const char* settings_html_template() {
-    return R"ARKHTML(<!doctype html>
+    static const std::string kHtml =
+        std::string(R"ARKHTML(<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -243,7 +246,8 @@ body[data-theme="studio_dark"] .header .icon-btn{background:rgba(115,136,255,.14
   padding:8px 16px;border-radius:999px;font-size:12px;font-weight:700;opacity:0;pointer-events:none;transition:opacity .18s;}
 .toast.show{opacity:1;}
 </style>
-</head>
+</head>)ARKHTML") +
+        R"ARKHTML(
 <body>
 <div class="app">
   <div class="header">
@@ -261,6 +265,18 @@ body[data-theme="studio_dark"] .header .icon-btn{background:rgba(115,136,255,.14
 <script>
 (function(){
   var state = null, filterText = '', toastTimer = null;
+  function langMode(){
+    var loc = String((state && state.locale) || '*').toLowerCase();
+    if(loc.indexOf('zh-hant') === 0 || loc.indexOf('zh_hant') === 0 ||
+       loc.indexOf('zh-tw') === 0 || loc.indexOf('zh_tw') === 0 ||
+       loc.indexOf('zh-hk') === 0 || loc.indexOf('zh_hk') === 0) return 'zh-Hant';
+    if(!loc || loc === '*' || loc.indexOf('zh') === 0) return 'zh-Hans';
+    return 'en';
+  }
+  function tr(sc, tc, en){
+    var m = langMode();
+    return m === 'en' ? en : (m === 'zh-Hant' ? tc : sc);
+  }
   function showToast(msg){
     var el = document.getElementById('toast');
     el.textContent = msg; el.classList.add('show');
@@ -270,6 +286,8 @@ body[data-theme="studio_dark"] .header .icon-btn{background:rgba(115,136,255,.14
   function fmtNum(v, isInt){ return isInt ? String(Math.round(v)) : Number(v).toFixed(2); }
   function render(){
     if(!state) return;
+    var lm = langMode();
+    document.documentElement.lang = lm === 'en' ? 'en' : (lm === 'zh-Hant' ? 'zh-Hant' : 'zh-CN');
     if(state.theme === 'studio_light' || state.theme === 'studio_dark'){
       document.body.setAttribute('data-theme', state.theme);
     } else {
@@ -278,7 +296,11 @@ body[data-theme="studio_dark"] .header .icon-btn{background:rgba(115,136,255,.14
     var sub = state.submenu_stack || [];
     var titleEl = document.getElementById('title');
     var backBtn = document.getElementById('backBtn');
-    titleEl.textContent = sub.length ? (state.title + ' / ' + sub[sub.length-1].title) : (state.title || '配置');
+    var closeBtn = document.getElementById('closeBtn');
+    backBtn.textContent = '\u2190 ' + tr('返回', '返回', 'Back');
+    closeBtn.textContent = tr('关闭', '關閉', 'Close') + ' \u00d7';
+    document.getElementById('searchInput').placeholder = tr('搜索设置项...', '搜尋設定項...', 'Search settings...');
+    titleEl.textContent = sub.length ? (state.title + ' / ' + sub[sub.length-1].title) : (state.title || tr('配置', '設定', 'Config'));
     backBtn.style.display = sub.length ? 'inline-block' : 'none';
 
     var tabsEl = document.getElementById('tabs');
@@ -309,7 +331,9 @@ body[data-theme="studio_dark"] .header .icon-btn{background:rgba(115,136,255,.14
     if(!items.length){
       var empty = document.createElement('div');
       empty.className = 'empty';
-      empty.textContent = q ? '没有匹配的设置项' : '暂无可配置项';
+      empty.textContent = q
+        ? tr('没有匹配的设置项', '沒有符合的設定項', 'No matching settings')
+        : tr('暂无可配置项', '暫無可設定項', 'No settings available');
       listEl.appendChild(empty);
       return;
     }
@@ -334,7 +358,7 @@ body[data-theme="studio_dark"] .header .icon-btn{background:rgba(115,136,255,.14
       if(it.requires_restart){
         var badge = document.createElement('span');
         badge.className = 'badge-restart';
-        badge.textContent = '需重启';
+        badge.textContent = tr('需重启', '需重啟', 'Restart');
         t.appendChild(badge);
       }
       meta.appendChild(t);
@@ -349,7 +373,7 @@ body[data-theme="studio_dark"] .header .icon-btn{background:rgba(115,136,255,.14
       if(it.type === 'toggle'){
         var seg = document.createElement('div');
         seg.className = 'seg';
-        var opts = (it.options && it.options.length) ? it.options : ['关闭','开启'];
+        var opts = (it.options && it.options.length) ? it.options : [tr('关闭','關閉','Off'), tr('开启','開啟','On')];
         opts.forEach(function(label, idx){
           var b = document.createElement('button');
           b.className = 'seg-btn' + (idx === it.cur_option ? ' active' : '');
@@ -379,14 +403,14 @@ body[data-theme="studio_dark"] .header .icon-btn{background:rgba(115,136,255,.14
       } else if(it.type === 'action'){
         var ab = document.createElement('button');
         ab.className = 'action-btn';
-        ab.textContent = (it.options && it.options[0]) ? it.options[0] : '执行';
-        ab.onclick = function(){ invokeAndRender('trigger_action', {id: it.id}); showToast('已执行: ' + it.title); };
+        ab.textContent = (it.options && it.options[0]) ? it.options[0] : tr('执行', '執行', 'Run');
+        ab.onclick = function(){ invokeAndRender('trigger_action', {id: it.id}); showToast(tr('已执行: ', '已執行: ', 'Executed: ') + it.title); };
         top.appendChild(ab);
         card.appendChild(top);
       } else if(it.type === 'submenu'){
         var sb = document.createElement('button');
         sb.className = 'icon-btn';
-        sb.textContent = ((it.options && it.options[0]) ? it.options[0] : '进入') + ' ›';
+        sb.textContent = ((it.options && it.options[0]) ? it.options[0] : tr('进入', '進入', 'Open')) + ' ›';
         sb.onclick = function(){ invokeAndRender('enter_submenu', {id: it.id, submenu_id: it.target_submenu_id, title: it.title}); };
         top.appendChild(sb);
         card.appendChild(top);
@@ -394,7 +418,7 @@ body[data-theme="studio_dark"] .header .icon-btn{background:rgba(115,136,255,.14
         card.appendChild(top);
         var pill = document.createElement('div');
         pill.className = 'display-pill';
-        pill.textContent = it.cur_text || '(空)';
+        pill.textContent = it.cur_text || tr('(空)', '(空)', '(empty)');
         card.appendChild(pill);
       } else if(it.type === 'text_input'){
         card.appendChild(top);
@@ -406,8 +430,8 @@ body[data-theme="studio_dark"] .header .icon-btn{background:rgba(115,136,255,.14
         ti.placeholder = it.hint || '';
         var save = document.createElement('button');
         save.className = 'action-btn';
-        save.textContent = '保存';
-        var commit = function(){ invokeAndRender('set_text', {id: it.id, value: ti.value}); showToast('已保存'); };
+        save.textContent = tr('保存', '保存', 'Save');
+        var commit = function(){ invokeAndRender('set_text', {id: it.id, value: ti.value}); showToast(tr('已保存', '已保存', 'Saved')); };
         save.onclick = commit;
         ti.onkeydown = function(e){ if(e.key === 'Enter') commit(); };
         tw.appendChild(ti); tw.appendChild(save);
@@ -415,7 +439,7 @@ body[data-theme="studio_dark"] .header .icon-btn{background:rgba(115,136,255,.14
       } else if(it.type === 'file_picker'){
         var pb = document.createElement('button');
         pb.className = 'action-btn';
-        pb.textContent = '选择文件';
+        pb.textContent = tr('选择文件', '選擇檔案', 'Choose File');
         pb.onclick = function(){ invokeAndRender('pick_file', {id: it.id, mime: it.file_mime || '*/*'}); };
         top.appendChild(pb);
         card.appendChild(top);
@@ -463,6 +487,7 @@ body[data-theme="studio_dark"] .header .icon-btn{background:rgba(115,136,255,.14
 </script>
 </body>
 </html>)ARKHTML";
+    return kHtml.c_str();
 }
 
 } // namespace
@@ -487,9 +512,15 @@ WebSettingsOpenResult open_web_settings_view(IWebViewPort& webview,
     session->settings = &settings;
     session->target = opts.target;
     session->mod_id = opts.mod_id;
+    session->locale = opts.locale.empty() ? std::string("*") : opts.locale;
+    const bool en_default = !session->locale.empty() && session->locale != "*" &&
+                            !(session->locale.size() >= 2 &&
+                              (session->locale[0] == 'z' || session->locale[0] == 'Z') &&
+                              (session->locale[1] == 'h' || session->locale[1] == 'H'));
     session->title = opts.title.empty()
-                         ? (opts.target == SettingTarget::ModConfig ? (opts.mod_id + " · 配置")
-                                                                    : std::string("ArkModLoader · Mod 设定"))
+                         ? (opts.target == SettingTarget::ModConfig
+                                ? (opts.mod_id + (en_default ? " · Config" : " · 配置"))
+                                : std::string(en_default ? "ArkModLoader · Mod Settings" : "ArkModLoader · Mod 设定"))
                          : opts.title;
     session->on_close = core::owned_callback(std::move(opts.on_close));
     session->file_picker = std::move(opts.file_picker);

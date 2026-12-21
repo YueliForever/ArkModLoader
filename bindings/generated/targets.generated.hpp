@@ -469,10 +469,15 @@ struct CustomSceneFactorySignatures {
 #ifndef ARK_RUNTIME_FORBID_RAW_BINDING_OFFSETS
     static constexpr size_t kSceneAllocSize = 0x2E8;
     static constexpr size_t kStartSceneAllocSize = 0x420;
+    static constexpr size_t kMainMenuSceneAllocSize = 0x400;
+    static constexpr size_t kSongSelectSceneAllocSize = 0x590;
     static constexpr size_t kSceneInitSlot = 155;
 #endif
     static constexpr core::VerifiedEntry kSceneCtor{"cocos2d::Scene::Scene"};
     static constexpr core::VerifiedEntry kStartSceneCtor{"StartScene::StartScene"};
+    static constexpr core::VerifiedEntry kMainMenuSceneCtor{"MainMenuScene::MainMenuScene"};
+    static constexpr core::VerifiedEntry kSongSelectSceneCtor{"SongSelectScene::SongSelectScene"};
+    static constexpr core::VerifiedEntry kTransitionShutterCreateWithSong{"TransitionShutter::createWithSong"};
     static constexpr core::VerifiedEntry kDirectorPushScene{"cocos2d::Director::pushScene"};
     static constexpr core::VerifiedEntry kTextureCacheGet{"Gfx::texture_cache_get"};
     static constexpr core::VerifiedEntry kTextureCacheRemoveUnused{"cocos2d::TextureCache::removeUnusedTextures"};

@@ -160,7 +160,7 @@ runtime::NetResponse send_http(JavaVM* vm, const std::string& initial_url, const
     const jint read_ms = static_cast<jint>(std::clamp<uint32_t>(
         request.read_timeout_ms == 0 ? 30000u : request.read_timeout_ms, 500u, 120000u));
     const uint32_t total_ms = std::clamp<uint32_t>(
-        request.total_timeout_ms == 0 ? 120000u : request.total_timeout_ms, 1000u, 600000u);
+        request.total_timeout_ms == 0 ? 120000u : request.total_timeout_ms, 1u, runtime::NetService::kMaxTotalTimeoutMs);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(total_ms);
 
     const uint32_t max_hops = request.follow_redirects ? std::min<uint32_t>(request.max_redirects, 10u) : 0u;
@@ -217,8 +217,7 @@ runtime::NetResponse send_http(JavaVM* vm, const std::string& initial_url, const
 
         // Credentials are scoped to the original origin.
         for (const auto& [hk, hv] : request.headers) {
-            if (strip_auth && (equals_ascii_ci(hk, "Authorization") || equals_ascii_ci(hk, "Cookie") ||
-                               equals_ascii_ci(hk, "Proxy-Authorization"))) continue;
+            if (strip_auth && !runtime::NetService::may_forward_header(hk)) continue;
             jstring jk = new_jni_utf8_string(env, hk);
             jstring jv = new_jni_utf8_string(env, hv);
             if (!jk || !jv || env->ExceptionCheck()) return transport_error;
@@ -249,7 +248,11 @@ runtime::NetResponse send_http(JavaVM* vm, const std::string& initial_url, const
         }
 
         const jint code = env->CallIntMethod(connection, status);
-        if (code < 100 || env->ExceptionCheck()) return transport_error;
+        if (code < 100 || env->ExceptionCheck()) {
+            auto error = transport_error;
+            error.transient_error = true;
+            return error;
+        }
 
         // Handle HTTP 301/302/303/307/308 redirects safely.
         if (request.follow_redirects && is_redirect_code(code)) {
@@ -280,7 +283,7 @@ runtime::NetResponse send_http(JavaVM* vm, const std::string& initial_url, const
                 return make_err_response(code, "HTTP redirect target blocked by security policy");
             }
             const auto next_origin = extract_origin(next_url);
-            if ((code == 307 || code == 308) && send_body && !request.body.empty() &&
+            if (send_body && code != 303 && !((code == 301 || code == 302) && current_method == "POST") &&
                 next_origin != extract_origin(current_url)) {
                 return make_err_response(code, "Cross-origin redirect cannot replay request body");
             }
@@ -299,6 +302,7 @@ runtime::NetResponse send_http(JavaVM* vm, const std::string& initial_url, const
 
         // Collect response headers (capped at 64 entries) and Content-Length.
         int64_t content_length = -1;
+        bool encoded = false;
         for (jint idx = 0; idx < 64; ++idx) {
             auto jval = static_cast<jstring>(env->CallObjectMethod(connection, header_val_at, idx));
             auto jkey = static_cast<jstring>(env->CallObjectMethod(connection, header_key_at, idx));
@@ -310,6 +314,7 @@ runtime::NetResponse send_http(JavaVM* vm, const std::string& initial_url, const
             if (jkey && jval) {
                 std::string k = jstring_to_utf8(env, jkey);
                 std::string v = jstring_to_utf8(env, jval);
+                if (equals_ascii_ci(k, "Content-Encoding") && !equals_ascii_ci(v, "identity")) encoded = true;
                 if (equals_ascii_ci(k, "Content-Length")) {
                     char* endp = nullptr;
                     const long long parsed = std::strtoll(v.c_str(), &endp, 10);
@@ -323,6 +328,7 @@ runtime::NetResponse send_http(JavaVM* vm, const std::string& initial_url, const
             if (jval) env->DeleteLocalRef(jval);
         }
 
+        if (encoded) content_length = -1;
         if (current_method == "HEAD") {
             return response;
         }
@@ -332,7 +338,11 @@ runtime::NetResponse send_http(JavaVM* vm, const std::string& initial_url, const
             response.error = "Android HTTP response body unavailable";
             return response;
         }
-        if (!input) return response;
+        if (!input) {
+            if (!request.download_path.empty() && code >= 200 && code < 300)
+                response.error = "Android HTTP download stream unavailable";
+            return response;
+        }
         CloseJavaResource close(env, input, close_input);
 
         const bool streaming_to_disk = !request.download_path.empty() && code >= 200 && code < 300;
@@ -346,6 +356,10 @@ runtime::NetResponse send_http(JavaVM* vm, const std::string& initial_url, const
         std::ofstream ofs;
         core::crypto::Sha256 sha;
         if (streaming_to_disk) {
+            if (content_length > static_cast<int64_t>(runtime::NetService::download_limit(request.max_body_bytes))) {
+                response.error = "HTTP download exceeds size limit";
+                return response;
+            }
             dst_path = std::filesystem::path(request.download_path);
             tmp_path = std::filesystem::path(request.download_path + ".ark_tmp");
             std::error_code ec;
@@ -360,8 +374,8 @@ runtime::NetResponse send_http(JavaVM* vm, const std::string& initial_url, const
         }
 
         const size_t mem_limit = std::clamp<size_t>(
-            request.max_body_bytes == 0 ? runtime::NetService::kMaxBodyBytes : request.max_body_bytes,
-            1024u, 64u << 20);
+            request.max_body_bytes == 0 || !request.download_path.empty() ? runtime::NetService::kMaxBodyBytes : request.max_body_bytes,
+            1u, 64u << 20);
         const uint64_t disk_limit = runtime::NetService::download_limit(request.max_body_bytes);
 
         auto last_progress_tp = std::chrono::steady_clock::now();
@@ -390,6 +404,7 @@ runtime::NetResponse send_http(JavaVM* vm, const std::string& initial_url, const
             if (env->ExceptionCheck()) {
                 cleanup_tmp();
                 response.error = "Android HTTP response read failed";
+                response.transient_error = true;
                 return response;
             }
             if (read_count < 0) break;
@@ -443,7 +458,7 @@ runtime::NetResponse send_http(JavaVM* vm, const std::string& initial_url, const
             ofs.flush();
             const bool good = ofs.good();
             ofs.close();
-            if (!good) {
+            if (!good || ofs.fail()) {
                 cleanup_tmp();
                 response.error = "Failed flushing downloaded file";
                 return response;
@@ -481,6 +496,66 @@ runtime::NetResponse send_http(JavaVM* vm, const std::string& initial_url, const
 runtime::NetService::Transport make_http_transport(JavaVM* vm) {
     return [vm](const std::string& url, const runtime::NetRequest& request) {
         return send_http(vm, url, request);
+    };
+}
+
+runtime::NetCredentialStore make_android_credential_store(JavaVM* vm) {
+    return [vm](const std::string& key, const std::string& op, const std::string& value) -> runtime::NetResponse {
+        const auto unavailable = make_err_response(0, "credential_store_unavailable");
+        if (!vm) return unavailable;
+        JniFrame frame(vm);
+        auto* env = frame.env();
+        if (!env) return unavailable;
+        // An attached native worker has the boot class loader. Resolve the
+        // bridge through the application, as it lives in the app's secondary dex.
+        const auto thread = env->FindClass("android/app/ActivityThread");
+        if (!thread || env->ExceptionCheck()) return unavailable;
+        const auto current = env->GetStaticMethodID(thread, "currentApplication", "()Landroid/app/Application;");
+        if (!current || env->ExceptionCheck()) return unavailable;
+        const auto app = env->CallStaticObjectMethod(thread, current);
+        if (!app || env->ExceptionCheck()) return unavailable;
+        const auto app_class = env->GetObjectClass(app);
+        if (!app_class || env->ExceptionCheck()) return unavailable;
+        const auto get_loader = env->GetMethodID(app_class, "getClassLoader", "()Ljava/lang/ClassLoader;");
+        if (!get_loader || env->ExceptionCheck()) return unavailable;
+        const auto loader = env->CallObjectMethod(app, get_loader);
+        if (!loader || env->ExceptionCheck()) return unavailable;
+        const auto loader_class = env->GetObjectClass(loader);
+        if (!loader_class || env->ExceptionCheck()) return unavailable;
+        const auto load = env->GetMethodID(loader_class, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
+        if (!load || env->ExceptionCheck()) return unavailable;
+        const auto name = env->NewStringUTF("org.arkmodloader.bridge.ArkNetCredentials");
+        if (!name || env->ExceptionCheck()) return unavailable;
+        const auto cls = static_cast<jclass>(env->CallObjectMethod(loader, load, name));
+        if (!cls || env->ExceptionCheck()) return unavailable;
+        const auto access = env->GetStaticMethodID(cls, "access",
+            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;[B)[B");
+        if (!access || env->ExceptionCheck()) return unavailable;
+        const auto scope = env->NewStringUTF(key.c_str());
+        if (!scope || env->ExceptionCheck()) return unavailable;
+        const auto operation = env->NewStringUTF(op.c_str());
+        if (!operation || env->ExceptionCheck()) return unavailable;
+        const auto bytes = env->NewByteArray(static_cast<jsize>(value.size()));
+        if (!bytes || env->ExceptionCheck()) return unavailable;
+        if (!value.empty()) {
+            env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(value.size()),
+                                    reinterpret_cast<const jbyte*>(value.data()));
+            if (env->ExceptionCheck()) return unavailable;
+        }
+        auto result = static_cast<jbyteArray>(env->CallStaticObjectMethod(cls, access, app, scope, operation, bytes));
+        if (env->ExceptionCheck()) return make_err_response(0, "credential_store_failed");
+        if (!result) return make_err_response(404, {});
+        runtime::NetResponse response{};
+        response.status = op == "load" ? 200 : 204;
+        const auto len = env->GetArrayLength(result);
+        if (env->ExceptionCheck() || len < 0 || static_cast<size_t>(len) > runtime::kMaxCredentialBytes)
+            return unavailable;
+        if (len > 0) {
+            response.body.resize(static_cast<size_t>(len));
+            env->GetByteArrayRegion(result, 0, len, reinterpret_cast<jbyte*>(response.body.data()));
+            if (env->ExceptionCheck()) return unavailable;
+        }
+        return response;
     };
 }
 

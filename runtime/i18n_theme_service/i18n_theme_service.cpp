@@ -59,7 +59,17 @@ std::string_view detect_locale_from_native_lookup(std::string_view key, std::str
         return "ko";
     }
     if (value == key && (key == "Fragments" || key == "FRAGMENTS" ||
-                         key == "Memories" || key == "Customize")) {
+                         key == "Memories" || key == "Customize" ||
+                         key == "Play" || key == "PLAY" ||
+                         key == "World" || key == "WORLD" ||
+                         key == "Story" || key == "STORY" ||
+                         key == "Network" || key == "NETWORK" ||
+                         key == "Settings" || key == "SETTINGS" ||
+                         key == "Partner" || key == "Course" ||
+                         key == "Link Play" || key == "Audio" ||
+                         key == "Visual" || key == "Language" ||
+                         key == "Touch to Start" || key == "Guest" ||
+                         key == "Music Play")) {
         return "en";
     }
     return {};

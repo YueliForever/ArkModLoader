@@ -1,6 +1,6 @@
 # ADR-010: Four-Tier Resource Budgets, Backpressure & In-Process Memory Boundary
 
-已采纳。适用于 3.2.1-beta 代码线，公开兼容范围见 [ADR-006](ADR-006-runtime-compatibility.md)。
+已采纳。适用于 3.2.1-beta 及 4.0.0-alpha-1+ 代码线，公开兼容范围见 [ADR-006](ADR-006-runtime-compatibility.md)。
 
 ## 决策
 

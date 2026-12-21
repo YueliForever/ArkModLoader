@@ -61,6 +61,7 @@ struct WebViewOpenSpec {
     float width_ratio = 0.86f;
     float height_ratio = 0.84f;
     bool transparent = false;
+    bool initially_hidden = false;
     bool backdrop_dismiss = true;
     bool close_on_back = true;
     bool close_on_gameplay = false;
@@ -99,6 +100,15 @@ struct WebViewOpenResult {
     std::string error;
 };
 
+struct WebViewCaptureOptions {
+    std::string format = "jpg"; /* "jpg" | "png" */
+    int32_t quality = 85;       /* 1..100 (JPEG quality) */
+    float scale = 1.0f;         /* 0.25..1.0 render scale */
+};
+
+using WebViewCaptureCallback =
+    std::function<void(bool ok, const std::string& path_or_error, int32_t width, int32_t height)>;
+
 struct WebViewBackendOpenRequest {
     uint64_t handle = 0;
     std::string owner_mod_id;
@@ -109,6 +119,7 @@ struct WebViewBackendOpenRequest {
     float width_ratio = 0.86f;
     float height_ratio = 0.84f;
     bool transparent = false;
+    bool initially_hidden = false;
     bool backdrop_dismiss = true;
     bool close_on_back = true;
 };
@@ -122,6 +133,9 @@ struct WebViewBackend {
     std::function<void(uint64_t handle)> reload;
     std::function<WebViewSafeAreaInsets()> get_safe_area;
     std::function<bool(std::string_view asset_path, std::string& out_bytes)> read_host_bundle_asset;
+    std::function<bool(uint64_t handle, uint64_t req_id, const WebViewCaptureOptions& opts, std::string& out_error)>
+        capture_snapshot;
+    std::function<void(const std::string& path)> delete_snapshot_file;
 };
 
 /**
@@ -156,6 +170,20 @@ public:
                                     std::string_view rel_path,
                                     std::string content,
                                     std::string_view mime_type = {}) = 0;
+    virtual bool capture_snapshot(uint64_t handle,
+                                  const WebViewCaptureOptions& opts,
+                                  WebViewCaptureCallback on_complete,
+                                  std::string* out_error = nullptr) {
+        (void)handle;
+        (void)opts;
+        (void)on_complete;
+        if (out_error) *out_error = "WebView snapshot capture is unsupported";
+        return false;
+    }
+    virtual bool release_snapshot(std::string_view snapshot_path) {
+        (void)snapshot_path;
+        return false;
+    }
 };
 
 } // namespace ark::runtime

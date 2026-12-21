@@ -123,10 +123,15 @@ constants targets CustomSceneFactorySignatures {
     guard
     size_t kSceneAllocSize = 0x2E8;
     size_t kStartSceneAllocSize = 0x420;
+    size_t kMainMenuSceneAllocSize = 0x400;
+    size_t kSongSelectSceneAllocSize = 0x590;
     size_t kSceneInitSlot = 155;
     endguard
     symbol kSceneCtor "cocos2d::Scene::Scene";
     symbol kStartSceneCtor "StartScene::StartScene";
+    symbol kMainMenuSceneCtor "MainMenuScene::MainMenuScene";
+    symbol kSongSelectSceneCtor "SongSelectScene::SongSelectScene";
+    symbol kTransitionShutterCreateWithSong "TransitionShutter::createWithSong";
     symbol kDirectorPushScene "cocos2d::Director::pushScene";
     symbol kTextureCacheGet "Gfx::texture_cache_get";
     symbol kTextureCacheRemoveUnused "cocos2d::TextureCache::removeUnusedTextures";

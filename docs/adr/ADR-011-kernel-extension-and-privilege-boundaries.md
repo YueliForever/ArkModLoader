@@ -1,6 +1,6 @@
 # ADR-011: Kernel vs First-Party Extension Boundaries, Privilege Authority & Backup Security
 
-已采纳。适用于 3.2.1-beta 代码线。兼容和退场条件见[维护边界](../MAINTENANCE_BOUNDARIES.md)。
+已采纳。适用于 3.2.1-beta 及 4.0.0-alpha-1+ 代码线。兼容和退场条件见[维护边界](../MAINTENANCE_BOUNDARIES.md)。
 
 ## 决策
 

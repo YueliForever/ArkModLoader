@@ -62,6 +62,16 @@ bool is_traditional_chinese_locale(std::string_view raw_locale) noexcept {
            lower.starts_with("zh-hk") || lower.starts_with("zh_hk");
 }
 
+bool is_english_locale_code(std::string_view raw_locale) noexcept {
+    if (raw_locale.empty() || raw_locale == "*") return false;
+    std::string lower;
+    lower.reserve(std::min<size_t>(raw_locale.size(), 12u));
+    for (size_t i = 0; i < raw_locale.size() && i < 12u; ++i) {
+        lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(raw_locale[i]))));
+    }
+    return !lower.starts_with("zh");
+}
+
 struct S2tCodepointPair {
     uint32_t sc;
     uint32_t tc;
@@ -443,7 +453,7 @@ void SettingsUiInjector::on_scene_enter(std::string_view scene_name, ArkNodeHand
         bridge_.set_position(entry_btn_, local_bx, local_by);
 
         // Attach label as sibling on the same animated container so typography never distorts
-        entry_lbl_ = bridge_.create_label(kOwnerId, entry_parent, localize_text("Mod 设定"), 0.56f, 181);
+        entry_lbl_ = bridge_.create_label(kOwnerId, entry_parent, ui_tr("Mod 设定", "Mod Settings"), 0.56f, 181);
         if (entry_lbl_ != kInvalidNodeHandle) {
             bridge_.set_anchor(entry_lbl_, 0.5f, 0.5f);
             bridge_.set_position(entry_lbl_, local_bx, local_by);
@@ -551,9 +561,23 @@ std::string SettingsUiInjector::current_submenu() const {
     return submenu_stack_.empty() ? std::string{} : submenu_stack_.back().id;
 }
 
+std::string SettingsUiInjector::current_locale() const {
+    return locale_provider_ ? locale_provider_() : std::string("*");
+}
+
+bool SettingsUiInjector::is_english_locale() const {
+    return is_english_locale_code(current_locale());
+}
+
+std::string SettingsUiInjector::ui_tr(std::string_view zh_hans, std::string_view en) const {
+    if (is_english_locale()) return std::string(en);
+    return localize_text(zh_hans);
+}
+
 std::string SettingsUiInjector::localize_text(std::string_view text) const {
     if (text.empty() || !locale_provider_) return std::string(text);
-    if (is_traditional_chinese_locale(locale_provider_())) {
+    const std::string loc = locale_provider_();
+    if (is_traditional_chinese_locale(loc)) {
         return simplified_to_traditional(text);
     }
     return std::string(text);
@@ -567,11 +591,13 @@ bool SettingsUiInjector::is_modal_open() const noexcept {
 bool SettingsUiInjector::open_modal() {
     if (core::current_owner() && !core::is_manager()) return false;
     core::OwnerScope host({});
+    const std::string modal_title = ui_tr("ArkModLoader · Mod 设定", "ArkModLoader · Mod Settings");
     if (prefer_webview_ && webview_ && webview_->is_backend_available()) {
         if (is_modal_open()) close_modal(false);
         WebSettingsOpenOptions opts;
         opts.target = SettingTarget::NativeSettings;
-        opts.title = "ArkModLoader · Mod 设定";
+        opts.title = modal_title;
+        opts.locale = current_locale();
         opts.file_picker = file_pick_handler_;
         opts.localize_text = [this](std::string_view s) { return localize_text(s); };
         opts.on_close = [this]() {
@@ -589,7 +615,7 @@ bool SettingsUiInjector::open_modal() {
         }
     }
     return open_modal_internal(settings_root_, SettingTarget::NativeSettings, {},
-                               "ArkModLoader · Mod 设定", nullptr);
+                               modal_title, nullptr);
 }
 
 bool SettingsUiInjector::open_mod_config(std::string_view mod_id,
@@ -608,7 +634,8 @@ bool SettingsUiInjector::open_mod_config(std::string_view mod_id,
     if (is_modal_open()) close_modal(false);
     modal_owner_ = owner;
     const std::string title =
-        (display_name.empty() ? std::string(mod_id) : std::string(display_name)) + " · 配置";
+        (display_name.empty() ? std::string(mod_id) : std::string(display_name)) +
+        ui_tr(" · 配置", " · Config");
 
     if (prefer_webview_ && webview_ && webview_->is_backend_available()) {
         auto close_cb = on_close;
@@ -616,6 +643,7 @@ bool SettingsUiInjector::open_mod_config(std::string_view mod_id,
         opts.target = SettingTarget::ModConfig;
         opts.mod_id = std::string(mod_id);
         opts.title = title;
+        opts.locale = current_locale();
         opts.file_picker = file_pick_handler_;
         opts.localize_text = [this](std::string_view s) { return localize_text(s); };
         opts.on_close = [this, cb = std::move(close_cb)]() mutable {
@@ -792,7 +820,7 @@ bool SettingsUiInjector::open_modal_internal(ArkNodeHandle host_root,
         const float csx = close_sc ? close_sc->x : 1.0f;
         const float csy = close_sc ? close_sc->y : 1.0f;
 
-        ArkNodeHandle close_lbl = bridge_.create_label(kOwnerId, panel_base_, localize_text("关闭"), 0.66f, 27);
+        ArkNodeHandle close_lbl = bridge_.create_label(kOwnerId, panel_base_, ui_tr("关闭", "Close"), 0.66f, 27);
         if (close_lbl != kInvalidNodeHandle) {
             bridge_.set_anchor(close_lbl, 0.5f, 0.5f);
             bridge_.set_position(close_lbl, close_x, close_y);
@@ -874,7 +902,7 @@ void SettingsUiInjector::rebuild_tabs() {
             tab_nodes_.push_back(back_btn);
         }
         const float back_lbl_scale = 0.56f;
-        ArkNodeHandle back_lbl = bridge_.create_label(kOwnerId, panel_base_, "< 返回", back_lbl_scale, 16);
+        ArkNodeHandle back_lbl = bridge_.create_label(kOwnerId, panel_base_, ui_tr("< 返回", "< Back"), back_lbl_scale, 16);
         if (back_lbl != kInvalidNodeHandle) {
             bridge_.set_anchor(back_lbl, 0.5f, 0.5f);
             bridge_.set_position(back_lbl, back_x, tab_y);
@@ -943,7 +971,7 @@ void SettingsUiInjector::rebuild_tabs() {
             std::string label;
         };
         std::vector<TabDef> tabs;
-        tabs.push_back({"", "全部"});
+        tabs.push_back({"", ui_tr("全部", "All")});
         for (const auto& c : non_empty) {
             if (tabs.size() >= 6) break;
             tabs.push_back({c.id, c.label.empty() ? c.id : c.label});
@@ -1028,6 +1056,15 @@ void SettingsUiInjector::rebuild_tabs() {
 
 void SettingsUiInjector::update_subtitle(size_t item_count) {
     if (subtitle_lbl_ == kInvalidNodeHandle || !bridge_.is_valid(subtitle_lbl_)) return;
+    if (is_english_locale()) {
+        std::string text = std::to_string(item_count) + (item_count == 1 ? " setting" : " settings");
+        if (max_scroll_ > 0.5f) {
+            text += "  |  Scroll to browse";
+        }
+        text += "  |  Auto-saved";
+        bridge_.set_text(subtitle_lbl_, text);
+        return;
+    }
     std::string text = "共 " + std::to_string(item_count) + " 项设定";
     if (max_scroll_ > 0.5f) {
         text += "  |  上下滑动列表浏览";
@@ -1053,7 +1090,8 @@ void SettingsUiInjector::rebuild_rows() {
     update_subtitle(items.size());
 
     if (items.empty()) {
-        ArkNodeHandle empty_lbl = bridge_.create_label(kOwnerId, panel_base_, localize_text("暂无已注册的 Mod 设定"), 0.62f, 16);
+        ArkNodeHandle empty_lbl = bridge_.create_label(
+            kOwnerId, panel_base_, ui_tr("暂无已注册的 Mod 设定", "No registered mod settings"), 0.62f, 16);
         if (empty_lbl != kInvalidNodeHandle) {
             bridge_.set_anchor(empty_lbl, 0.5f, 0.5f);
             bridge_.set_position(empty_lbl, base_w_ * 0.5f, (list_top_ + list_bot_) * 0.5f);
@@ -1150,8 +1188,10 @@ void SettingsUiInjector::rebuild_rows() {
                                                                   : 150.0f;
         const float text_max_px = std::max(220.0f, (right_edge - ctrl_reserved_w) - text_x - 12.0f);
         const size_t max_text_cols = is_header ? 44u : ((snap.spec.type == SettingControlType::Slider) ? 28u : 34u);
-        const std::string display_title = localize_text(
-            (!is_header && snap.spec.requires_restart) ? (snap.spec.title + " [需重启]") : snap.spec.title);
+        const std::string display_title =
+            (!is_header && snap.spec.requires_restart)
+                ? (localize_text(snap.spec.title) + ui_tr(" [需重启]", " [Restart]"))
+                : localize_text(snap.spec.title);
         const float title_scale = is_header ? 0.68f : 0.66f;
         ArkNodeHandle title_lbl = bridge_.create_label(
             kOwnerId, panel_base_, display_title, title_scale, 16);
@@ -1342,7 +1382,8 @@ void SettingsUiInjector::rebuild_rows() {
             const float bx = right_edge - bw * 0.5f;
             const std::string display = !snap.cur_text.empty()
                                             ? snap.cur_text
-                                            : localize_text(!snap.spec.hint.empty() ? snap.spec.hint : std::string("编辑"));
+                                            : (!snap.spec.hint.empty() ? localize_text(snap.spec.hint)
+                                                                       : ui_tr("编辑", "Edit"));
             ArkNodeHandle btn = bridge_.create_sprite(
                 kOwnerId, panel_base_, "img/1080/ark_mod_manager/btn_secondary.png", 18);
             float sx = 1.0f, sy = 1.0f;
@@ -1405,7 +1446,8 @@ void SettingsUiInjector::rebuild_rows() {
             const float bx = right_edge - bw * 0.5f;
             const std::string display = !snap.cur_text.empty()
                                             ? basename_display(snap.cur_text)
-                                            : localize_text(!snap.spec.hint.empty() ? snap.spec.hint : std::string("选择文件"));
+                                            : (!snap.spec.hint.empty() ? localize_text(snap.spec.hint)
+                                                                       : ui_tr("选择文件", "Choose File"));
             ArkNodeHandle btn = bridge_.create_sprite(
                 kOwnerId, panel_base_, "img/1080/ark_mod_manager/btn_secondary.png", 18);
             float sx = 1.0f, sy = 1.0f;
@@ -1470,8 +1512,8 @@ void SettingsUiInjector::rebuild_rows() {
             const float bx = right_edge - bw * 0.5f;
             const std::string sub_text =
                 (!snap.spec.options.empty() && !snap.spec.options.front().empty())
-                    ? snap.spec.options.front()
-                    : std::string("进入 >");
+                    ? localize_text(snap.spec.options.front())
+                    : ui_tr("进入 >", "Open >");
             ArkNodeHandle btn = bridge_.create_sprite(
                 kOwnerId, panel_base_, "img/1080/ark_mod_manager/btn_primary.png", 18);
             float sx = 1.0f, sy = 1.0f;
@@ -1520,8 +1562,8 @@ void SettingsUiInjector::rebuild_rows() {
             const float bx = right_edge - bw * 0.5f;
             const std::string action_text =
                 (!snap.spec.options.empty() && !snap.spec.options.front().empty())
-                    ? snap.spec.options.front()
-                    : std::string("执行");
+                    ? localize_text(snap.spec.options.front())
+                    : ui_tr("执行", "Run");
 
             ArkNodeHandle btn = bridge_.create_sprite(kOwnerId, panel_base_,
                                                       "img/1080/ark_mod_manager/btn_primary.png", 18);

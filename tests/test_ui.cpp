@@ -1652,6 +1652,201 @@ void test_activation_ui_input_and_scene_ownership() {
     ARK_CHECK(!ui.is_valid(new_panel) && fx.active_count() == 0);
 }
 
+void test_scene_transitions_overlay_lock_and_return_routes() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+
+    auto ops = std::make_unique<MockNodeOps>();
+    MockNodeOps* ops_raw = ops.get();
+    CocosBridge ui(std::move(ops));
+    TweenEngine fx(ui);
+    DummyBinaryImage img;
+    RttiResolver resolver(img);
+    WritableVTableHookBackend hooks;
+    NativeHookRegistry hook_reg(&img, &hooks);
+    SceneLifecycleService scenes(resolver, hook_reg, ui, fx);
+
+    ark::tests::TestLuaBindings bindings;
+    bindings.ui = &ui;
+    bindings.fx = &fx;
+    bindings.scenes = &scenes;
+    ark::tests::TestLuaHost lua(std::move(bindings));
+    lua.set_mod_capabilities("demo.studio", ARK_CAP_HUD_OVERLAY);
+    lua.set_mod_capabilities("demo.other", ARK_CAP_NONE);
+
+    std::string err;
+    // 1. Role classification, capabilities, and persistent overlay root
+    ARK_CHECK(lua.execute_script("demo.studio", 0, R"LUA(
+        assert(ark.scenes.role("TopBar") == "embedded")
+        assert(ark.scenes.role("PauseLayer") == "overlay")
+        assert(ark.scenes.role("SongSelectScene") == "main")
+        assert(ark.scenes.role("demo.studio:studio") == "main")
+
+        local caps = ark.scenes.capabilities()
+        assert(type(caps) == "table" and type(caps.shutter_transition) == "boolean")
+
+        local ov = ark.scenes.overlay_root()
+        assert(ov ~= nil and ov ~= 0)
+        _G.overlay_node = ark.ui.create_draw_node(ov, 100)
+        assert(_G.overlay_node ~= 0 and ark.ui.is_valid(_G.overlay_node))
+    )LUA", &err));
+
+    // Overlay root must reject mods without HUD_OVERLAY capability
+    ARK_CHECK(lua.execute_script("demo.other", 0, R"LUA(
+        assert(ark.scenes.overlay_root() == nil)
+    )LUA", &err));
+
+    // Persistent overlay child survives regular scene cleanup!
+    auto* fake_menu = ops_raw->alloc_node("MainMenuScene");
+    const auto menu_root = ui.register_scene_root(fake_menu, "MainMenuScene");
+    scenes.enter_root("MainMenuScene", menu_root, true);
+    ui.cleanup_scene(fake_menu, true);
+    ARK_CHECK(lua.execute_script("demo.studio", 0, R"LUA(
+        assert(ark.ui.is_valid(_G.overlay_node))
+    )LUA", &err));
+
+    // 2. Single-flight custom transition lock blocks other mods, allows owner, and releases cleanly
+    ARK_CHECK(lua.execute_script("demo.studio", 0, R"LUA(
+        _G.entered_params = nil
+        local tid, rerr = ark.scenes.register_type("studio", {
+            description = "Test Studio Scene",
+            on_enter = function(scene, params)
+                _G.entered_root = scene.root
+                _G.entered_params = params
+            end,
+        })
+        assert(tid == "demo.studio:studio", tostring(rerr))
+
+        local tok, berr = ark.scenes.begin_custom_transition("demo.studio:studio")
+        assert(tok ~= nil and tok > 0, tostring(berr))
+        assert(ark.scenes.is_transitioning() == true)
+        local ts = ark.scenes.transition_state()
+        assert(ts.active == true and ts.phase == "custom" and ts.custom_owned == true)
+        assert(ts.custom_owner_mod == "demo.studio")
+        _G.custom_tok = tok
+    )LUA", &err));
+
+    // Other mod cannot begin another transition or open a scene while lock is held
+    ARK_CHECK(lua.execute_script("demo.other", 0, R"LUA(
+        local t2, e2 = ark.scenes.begin_custom_transition("other")
+        assert(t2 == nil and e2 == "transition_in_progress")
+        local p, pe = ark.scenes.open("demo.studio:studio", {}, { mode = "replace", transition = "none" })
+        assert(p == nil and pe == "transition_in_progress")
+    )LUA", &err));
+
+    // Owner CAN open a scene while holding its own lock, then release the lock
+    ARK_CHECK(lua.execute_script("demo.studio", 0, R"LUA(
+        local p, pe = ark.scenes.open("studio", { view = "packs" }, { mode = "replace", transition = "none" })
+        assert(p ~= nil and p.valid == true, tostring(pe))
+        assert(_G.entered_params and _G.entered_params.view == "packs")
+        assert(ark.scenes.end_custom_transition(_G.custom_tok) == true)
+        assert(ark.scenes.is_transitioning() == false)
+    )LUA", &err));
+
+    // 3. Return route redirection survives GameScene retry + ResultsScene via keep_across,
+    //    then intercepts SongSelectScene and constructs demo.studio:studio with params!
+    ARK_CHECK(lua.execute_script("demo.studio", 0, R"LUA(
+        _G.entered_params = nil
+        local rid, rerr = ark.scenes.set_return_route({
+            intercept = { "SongSelectScene" },
+            from = { "GameScene", "ResultsScene" },
+            keep_across = { "GameScene", "ResultsScene" },
+            target = "studio",
+            params = { view = "songs", auto_preview = true },
+            transition = "shutter",
+            once = true,
+        })
+        assert(rid ~= nil and rid > 0, tostring(rerr))
+        local list = ark.scenes.get_return_routes()
+        assert(#list == 1 and list[1].target == "demo.studio:studio" and list[1].once == true)
+    )LUA", &err));
+
+    // Enter GameScene, retry GameScene, then move to NormalGameResultScene -> route remains armed!
+    auto* fake_game = ops_raw->alloc_node("GameScene");
+    const auto game_root = ui.register_scene_root(fake_game, "GameScene");
+    scenes.enter_root("GameScene", game_root, true);
+    ARK_CHECK(!scenes.simulate_native_replace_scene("GameScene", true));
+    ARK_CHECK(!scenes.simulate_native_replace_scene("NormalGameResultScene", true));
+    ARK_CHECK(scenes.list_return_routes("demo.studio").size() == 1);
+
+    // Move presentation to NormalGameResultScene and exit toward SongSelectScene -> REDIRECTED!
+    auto* fake_res = ops_raw->alloc_node("NormalGameResultScene");
+    const auto res_root = ui.register_scene_root(fake_res, "NormalGameResultScene");
+    scenes.enter_root("NormalGameResultScene", res_root, true);
+    ARK_CHECK(scenes.simulate_native_replace_scene("SongSelectScene", true));
+    ARK_CHECK(scenes.native_transition_state().redirected == true);
+    ARK_CHECK(scenes.native_transition_state().to_scene == "demo.studio:studio");
+    // One-shot route auto-consumed
+    ARK_CHECK(scenes.list_return_routes("demo.studio").empty());
+
+    ARK_CHECK(lua.execute_script("demo.studio", 0, R"LUA(
+        assert(_G.entered_params ~= nil)
+        assert(_G.entered_params.view == "songs" and _G.entered_params.auto_preview == true)
+    )LUA", &err));
+
+    // Subsequent SongSelectScene replace is NOT intercepted
+    ARK_CHECK(!scenes.simulate_native_replace_scene("SongSelectScene", true));
+
+    // 3b. Deferred return-route intercept callback (`on_intercept`) keeps outgoing scene alive
+    //     so the mod can close a custom Cocos curtain before calling ark.scenes.open!
+    ARK_CHECK(lua.execute_script("demo.studio", 0, R"LUA(
+        _G.intercept_ctx = nil
+        local rid, rerr = ark.scenes.set_return_route({
+            intercept = { "SongSelectScene" },
+            from = { "GameScene", "ResultsScene" },
+            keep_across = { "GameScene", "ResultsScene" },
+            target = "studio",
+            params = { view = "songs", deferred_ok = true },
+            transition = "none",
+            once = true,
+            on_intercept = function(ctx)
+                _G.intercept_ctx = ctx
+                return true
+            end,
+        })
+        assert(rid ~= nil and rid > 0, tostring(rerr))
+        local list = ark.scenes.get_return_routes()
+        assert(#list == 1 and list[1].deferred == true)
+    )LUA", &err));
+    scenes.enter_root("GameScene", game_root, true);
+    ARK_CHECK(scenes.simulate_native_replace_scene("SongSelectScene", true));
+    ARK_CHECK(scenes.list_return_routes("demo.studio").empty());
+    ARK_CHECK(lua.execute_script("demo.studio", 0, R"LUA(
+        assert(_G.intercept_ctx ~= nil)
+        assert(_G.intercept_ctx.from == "GameScene")
+        assert(_G.intercept_ctx.intercepted == "SongSelectScene")
+        assert(_G.intercept_ctx.target == "demo.studio:studio")
+        assert(_G.intercept_ctx.transition == "none")
+        assert(_G.intercept_ctx.params and _G.intercept_ctx.params.deferred_ok == true)
+        -- Explicit `false` return declines interception so original replaceScene proceeds
+        _G.declined_fired = false
+        assert(ark.scenes.set_return_route({
+            intercept = "SongSelectScene",
+            from = "GameScene",
+            once = true,
+            on_intercept = function()
+                _G.declined_fired = true
+                return false
+            end,
+        }) ~= nil)
+    )LUA", &err));
+    ARK_CHECK(!scenes.simulate_native_replace_scene("SongSelectScene", true));
+    ARK_CHECK(lua.execute_script("demo.studio", 0, R"LUA(
+        assert(_G.declined_fired == true)
+    )LUA", &err));
+
+    // 4. Unloading a mod auto-releases custom transition locks & return routes
+    ARK_CHECK(lua.execute_script("demo.studio", 0, R"LUA(
+        assert(ark.scenes.begin_custom_transition("x") ~= nil)
+        assert(ark.scenes.set_return_route({ intercept = "SongSelectScene", target = "MainMenuScene" }) ~= nil)
+    )LUA", &err));
+    ARK_CHECK(scenes.is_transitioning());
+    ARK_CHECK(scenes.list_return_routes("demo.studio").size() == 1);
+    lua.remove_callbacks_for_mod("demo.studio");
+    ARK_CHECK(!scenes.is_transitioning());
+    ARK_CHECK(scenes.list_return_routes("demo.studio").empty());
+}
+
 ARK_REGISTER_TEST(ui_ipc, test_activation_ui_input_and_scene_ownership);
 ARK_REGISTER_TEST(ui_ipc, test_cocos_bridge_handles_bar_and_scene_cleanup);
 ARK_REGISTER_TEST(ui_ipc, test_tween_engine_easings_effects_and_scene_cancel);
@@ -1663,5 +1858,6 @@ ARK_REGISTER_TEST(ui_ipc, test_settings_ui_injector_and_extended_settings_lua);
 ARK_REGISTER_TEST(ui_ipc, test_lifetime_bound_scene_handles_and_canonical_properties);
 ARK_REGISTER_TEST(ui_ipc, test_separate_native_vs_mod_private_settings_ui);
 ARK_REGISTER_TEST(ui_ipc, test_touch_drag_passthrough_blank_exit_and_settings_mod_manager);
+ARK_REGISTER_TEST(ui_ipc, test_scene_transitions_overlay_lock_and_return_routes);
 
 } // namespace ark::tests

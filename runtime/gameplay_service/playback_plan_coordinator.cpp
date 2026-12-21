@@ -79,26 +79,26 @@ void GameplayTimingService::enter_held_failure_locked(uint64_t scene_gen,
 void GameplayTimingService::record_plan_locked(PlanRecord rec) {
     const uint64_t pid = rec.receipt.plan_id;
     active_plan_id_ = pid;
+    if (rec.awaiting_restart) pending_restart_plan_id_ = pid;
     plan_records_[pid] = std::move(rec);
     plan_records_order_.push_back(pid);
     while (plan_records_order_.size() > kRetainedPlanRecords) {
-        const uint64_t evict = plan_records_order_.front();
-        plan_records_order_.pop_front();
-        if (auto it = plan_records_.find(evict);
-            it != plan_records_.end() && it->second.receipt.terminal && evict != active_plan_id_) {
-            plan_records_.erase(it);
-        }
+        // Keep the outstanding restart in the retention queue until it settles.
+        const auto evict = std::find_if(plan_records_order_.begin(), plan_records_order_.end(),
+            [this](uint64_t id) { return id != pending_restart_plan_id_ && id != active_plan_id_; });
+        if (evict == plan_records_order_.end()) break;
+        plan_records_.erase(*evict);
+        plan_records_order_.erase(evict);
     }
 }
 
 void GameplayTimingService::tick_active_plan_timeout() {
-    uint64_t timed_out_plan = 0;
     uint64_t pause_gen = 0;
     uint64_t pause_run = 0;
     AsyncRequest timed_out_req;
     {
         std::lock_guard lock(mutex_);
-        auto it = plan_records_.find(active_plan_id_);
+        auto it = plan_records_.find(pending_restart_plan_id_);
         if (it == plan_records_.end()) return;
         auto& rec = it->second;
         if (!rec.awaiting_restart || rec.receipt.terminal || rec.deadline_ms <= 0) return;
@@ -110,14 +110,14 @@ void GameplayTimingService::tick_active_plan_timeout() {
         rec.receipt.terminal = true;
         rec.receipt.error_code = "restart_timed_out";
         rec.receipt.settled_ms = chart_time_ms_.load(std::memory_order_acquire);
-        timed_out_plan = rec.receipt.plan_id;
+        pending_restart_plan_id_ = 0;
         pause_gen = rec.origin_scene_gen;
         pause_run = rec.origin_run_id;
         timed_out_req = rec.request;
     }
-    (void)timed_out_plan;
     if (timed_out_req && !timed_out_req.terminal()) {
-        (void)timed_out_req.finish(RequestPhase::TimedOut, "restart_timed_out");
+        // A dispatched restart has committed. Its effect is unknown after the observation deadline.
+        (void)timed_out_req.finish(RequestPhase::Unconfirmed, "restart_timed_out");
     }
     if (timing_scene_ && pause_gen != 0) {
         // Safely pause only if still on the exact originating run; never pause a newer run.
@@ -129,10 +129,11 @@ void GameplayTimingService::on_restart_request_terminal(RequestPhase phase,
                                                         std::string_view error,
                                                         const RestartScene* confirmed_scene) {
     std::lock_guard lock(mutex_);
-    auto it = plan_records_.find(active_plan_id_);
+    auto it = plan_records_.find(pending_restart_plan_id_);
     if (it == plan_records_.end()) return;
     auto& rec = it->second;
-    if (!rec.awaiting_restart || rec.receipt.terminal) return;
+    if (!rec.awaiting_restart || rec.receipt.terminal || rec.request.id() != restart_.id()) return;
+    pending_restart_plan_id_ = 0;
     rec.awaiting_restart = false;
     rec.receipt.terminal = true;
     rec.receipt.settled_ms = chart_time_ms_.load(std::memory_order_acquire);
@@ -630,7 +631,11 @@ PlaybackPlanReceipt GameplayTimingService::apply_playback_plan(const PlaybackPla
                            : (spec.rate_op == PlaybackFieldOp::Clear ? 1.0f : prior_rate);
     const bool new_scroll = (spec.preserve_scroll_op == PlaybackFieldOp::Set) ? spec.preserve_scroll_value
                             : (spec.preserve_scroll_op == PlaybackFieldOp::Clear ? false : prior_scroll);
-    const int32_t new_a = (spec.range_op == PlaybackFieldOp::Set) ? spec.range_a_ms
+    const bool preparing_segment = spec.action == PlaybackAction::PrepareSegment;
+    const int32_t segment_start = spec.range_op == PlaybackFieldOp::Set && spec.range_a_ms != INT32_MIN
+                                      ? spec.range_a_ms : spec.target_ms;
+    const int32_t new_a = preparing_segment ? (spec.suppress_until_start ? segment_start : INT32_MIN)
+                          : (spec.range_op == PlaybackFieldOp::Set) ? spec.range_a_ms
                           : (spec.range_op == PlaybackFieldOp::Clear ? INT32_MIN : prior_a);
     const int32_t new_b = (spec.range_op == PlaybackFieldOp::Set) ? spec.range_b_ms
                           : (spec.range_op == PlaybackFieldOp::Clear ? INT32_MAX : prior_b);
@@ -641,7 +646,7 @@ PlaybackPlanReceipt GameplayTimingService::apply_playback_plan(const PlaybackPla
         return finish_reject(ARK_TIMING_ERR_INVALID_ARG, "invalid_ab_range");
     }
 
-    const bool any_logic_op = (spec.rate_op != PlaybackFieldOp::Unchanged) ||
+    const bool any_logic_op = preparing_segment || (spec.rate_op != PlaybackFieldOp::Unchanged) ||
                               (spec.preserve_scroll_op != PlaybackFieldOp::Unchanged) ||
                               (spec.range_op != PlaybackFieldOp::Unchanged);
     if (any_logic_op) {
@@ -787,13 +792,10 @@ PlaybackPlanReceipt GameplayTimingService::apply_playback_plan(const PlaybackPla
         if (check_fault_for_test(PlaybackFaultStage::RenderConfirm)) {
             return compensate_and_fail("prepare_segment_confirm_failed", ARK_TIMING_ERR_FAILED, diag_code);
         }
-        const int32_t seg_start = (spec.range_op == PlaybackFieldOp::Set && spec.range_a_ms != INT32_MIN)
-                                      ? spec.range_a_ms
-                                      : spec.target_ms;
         const std::optional<int32_t> strict_end =
             (new_b != INT32_MAX) ? std::optional<int32_t>(new_b) : std::nullopt;
         if (!timing_scene_ ||
-            !timing_scene_->prepare_segment_scene(seg_start,
+            !timing_scene_->prepare_segment_scene(segment_start,
                                                   spec.preroll_real_ms,
                                                   spec.freeze_enwiden,
                                                   spec.suppress_until_start,
@@ -899,6 +901,7 @@ PlaybackPlanReceipt GameplayTimingService::cancel_playback_plan(uint64_t plan_id
             // Single terminal state: late cancel returns the existing terminal receipt without overwriting it!
             return rec.receipt;
         }
+        if (pending_restart_plan_id_ == id) pending_restart_plan_id_ = 0;
         rec.awaiting_restart = false;
         rec.receipt.state = PlaybackPlanState::Cancelled;
         rec.receipt.status_code = ARK_TIMING_ERR_CANCELLED;
@@ -910,7 +913,7 @@ PlaybackPlanReceipt GameplayTimingService::cancel_playback_plan(uint64_t plan_id
     }
     if (to_finish && !to_finish.terminal()) {
         if (to_finish.cancel() != RequestCancel::Cancelled) {
-            (void)to_finish.finish(RequestPhase::Cancelled, "cancelled");
+            (void)to_finish.finish(RequestPhase::Unconfirmed, "restart_observation_cancelled");
         }
     }
     return out;

@@ -2,16 +2,16 @@
 
 ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/audit_sdk_static.py` 对常见越层引用进行静态检查，尽量减少游戏偏移、底层 Hook、运行时服务与脚本引擎之间的耦合。
 
-> 注：本项目处于 `3.2.1-beta` 测试阶段，以下文档描述的是当前仓库的实现结构；Android `arm64-v8a` 为主力测试平台，iOS `arm64` 已提供初步可用性（完成核心架构、原生离线 WebView 子系统、静态 FMOD 音频引擎、AOT 静态虚表桥、免越狱 IPA 注入打包流程与 vPhone iOS 27.0.1 联调验证）。
+> 注：本项目处于 `4.0.0-alpha-1` 阶段，以下文档描述的是当前仓库的实现结构；Android `arm64-v8a` 为主力测试平台，iOS `arm64` 已同步补齐场景构造符号、离线 WebView 离屏预热/截帧、Keychain 加密凭据、静态 FMOD 音频引擎、AOT 静态虚表桥与免越狱 IPA 注入打包流程。
 
 ## 一、四层单向依赖结构
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
-│  生态层：用户 Lua/Wasm Mod · 内置 ark.mod_manager v1.2.1 · 8 个 C-ABI 扩展 │
+│  生态层：用户 Lua/Wasm Mod · 内置 ark.mod_manager v1.3.0 · 8 个 C-ABI 扩展 │
 ├─────────────────────────────────────────────────────────────────────────┤
-│  双端 SDK 层：ark_lua_projection (49 NS / 900 API) │ C-ABI v2.2 + ark_sdk_cpp │
-│              LuaScriptHost + ark_stdlib + WAMR 解释器│ (仅依赖 sdk/c_api/)      │
+│  双端 SDK 层：ark_lua_projection (49 NS / 917 API) │ C-ABI v2.2 + ark_sdk_cpp │
+│              LuaScriptHost + ark_stdlib + WAMR 解释器│ (32 头文件 / 35 表)       │
 ├─────────────────────────────────────────────────────────────────────────┤
 │  运行时宿主层 (runtime/)：RuntimeHost · ModuleRegistry (DAG) · TypedEventBus │
 │  三层领域治理 (mechanism / game_adaptation / composition) · 32 个接口 Port   │
@@ -106,5 +106,5 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 长期架构边界与治理约束沉淀于 `docs/adr/ADR-001` 至 `ADR-012`（涵盖异步请求、实例排空、单一领域写入者、四层资源预算、三层权限权威、备份凭据隔离及统一只读诊断视图 `IHostDiagnosticsPort`）。
 
 脚本与字节码宿主包含两套纯解释态运行时：
-- **`runtime/script_host/`**：内嵌纯 ANSI C 实现的 **Lua 5.4.7** 解释器（无 JIT），为每个用户 Mod 创建独立 Lua VM（默认 16 MiB，可通过 `lua_memory_limit_mb` 声明 32 MiB，用户合计上限 80 MiB；内置 `ark.mod_manager` 使用独立 16 MiB VM）、沙盒 `require()`、只读 `ark.*` 代理表、内置只读 `ark_stdlib`（9 模块，含 `text_edits` / `data` / `parser_kit`）与 50 万指令执行上限。
+- **`runtime/script_host/`**：内嵌纯 ANSI C 实现的 **Lua 5.4.7** 解释器（无 JIT），为每个用户 Mod 创建独立 Lua VM（默认 16 MiB，可通过 `lua_memory_limit_mb` 声明 32 MiB，用户合计上限 80 MiB；内置 `ark.mod_manager` 使用独立 16 MiB VM）、沙盒 `require()`、只读 `ark.*` 代理表、内置只读 `ark_stdlib`（**11 模块**，含 `text_edits` / `data` / `parser_kit` / `downloads` / `net_session`）与 50 万指令执行上限。
 - **`runtime/wasm_host/`**：内嵌纯解释态 **WebAssembly Micro Runtime (WAMR) 2.4.6**（严格关闭 JIT/AOT/WASI，零可执行内存页），为每个 Wasm Mod 提供燃料计量看门狗（默认 200 万指令）、按 Mod 线性内存硬顶（默认 16 MiB、进程上限 64 MiB）、Trap 隔离以及与同一 Mod Lua 脚本共享的 `ark.wasm.call` 二进制交换通道。

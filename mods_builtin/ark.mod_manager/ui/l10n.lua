@@ -212,6 +212,29 @@ local CHAR_MAP = {
 
 local s2t_cache = {}
 
+local EN_EXACT = {
+    ["Mod 管理"] = "Mods",
+    ["安全模式"] = "Safe Mode",
+    ["关闭"] = "Close",
+    ["配置"] = "Config",
+    ["详情"] = "Details",
+    ["启用"] = "Enable",
+    ["禁用"] = "Disable",
+    ["重试"] = "Retry",
+    ["不兼容"] = "Incompat.",
+    ["授权启用"] = "Grant",
+    ["确认授权"] = "Confirm",
+    ["工具箱"] = "Toolbox",
+    ["热重载"] = "Reload",
+    ["导入 Mod"] = "Import",
+    ["隐藏"] = "Hide",
+    ["显示"] = "Show",
+    ["取消"] = "Cancel",
+    ["拒绝"] = "Deny",
+    ["同意授权"] = "Allow",
+    ["清理纹理"] = "Purge Tex",
+}
+
 function M.current_locale()
     if ark and ark.i18n and ark.i18n.status then
         local ok, st = pcall(ark.i18n.status)
@@ -222,14 +245,31 @@ function M.current_locale()
     return "*"
 end
 
-function M.is_traditional_chinese()
+function M.lang()
     local loc = string.lower(M.current_locale())
-    return loc:sub(1, 7) == "zh-hant"
+    if loc == "" or loc == "*" then
+        return "zh-Hans"
+    end
+    if loc:sub(1, 7) == "zh-hant"
         or loc:sub(1, 7) == "zh_hant"
         or loc:sub(1, 5) == "zh-tw"
         or loc:sub(1, 5) == "zh_tw"
         or loc:sub(1, 5) == "zh-hk"
-        or loc:sub(1, 5) == "zh_hk"
+        or loc:sub(1, 5) == "zh_hk" then
+        return "zh-Hant"
+    end
+    if loc:sub(1, 2) == "zh" then
+        return "zh-Hans"
+    end
+    return "en"
+end
+
+function M.is_traditional_chinese()
+    return M.lang() == "zh-Hant"
+end
+
+function M.is_english()
+    return M.lang() == "en"
 end
 
 function M.to_traditional(text)
@@ -268,10 +308,27 @@ function M.to_traditional(text)
     return res
 end
 
+function M.pick(zh_hans, en)
+    local mode = M.lang()
+    if mode == "en" then
+        return en or zh_hans
+    elseif mode == "zh-Hant" then
+        return M.to_traditional(zh_hans)
+    end
+    return zh_hans
+end
+
+function M.fmt(zh_hans, en, ...)
+    return string.format(M.pick(zh_hans, en), ...)
+end
+
 function M.t(text)
     if type(text) ~= "string" or text == "" then return text end
-    if M.is_traditional_chinese() then
+    local mode = M.lang()
+    if mode == "zh-Hant" then
         return M.to_traditional(text)
+    elseif mode == "en" then
+        return EN_EXACT[text] or text
     end
     return text
 end

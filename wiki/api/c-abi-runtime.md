@@ -1,25 +1,683 @@
-# C-ABI v2.2：运行时服务接口表 (12 表)
+# C-ABI v2.2：运行时服务接口表 (16 表)
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **12 张接口表 / 326 个 C 方法**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **16 张接口表 / 402 个 C 方法**。
 
-ArkModLoader 模块化运行时宿主通过 ModBus 导出的 12 张领域服务接口表，涵盖玩法遥测、3D 几何、谱面管线、曲库、输入管线、UI 树、图形媒体、平台桥接、离线 WebView UI（`ArkWebViewAPI`）、本地化/主题、综合运行时服务与沙箱网络。
+ArkModLoader 模块化运行时宿主通过 ModBus 导出的 16 张领域服务接口表，涵盖音频、时钟、玩法遥测、场景生命周期、选曲、3D 几何、谱面管线、曲库、输入管线、UI 树、图形媒体、平台桥接、离线 WebView UI（`ArkWebViewAPI`）、本地化/主题、综合运行时服务与沙箱网络。
 
 ## 接口表索引
 
 | 接口表 | 头文件 (`sdk/c_api/`) | ModBus ID | 版本 | 方法数 |
 | :--- | :--- | :--- | :---: | :---: |
+| [`ArkAudioAPI`](#arkaudioapi) | `ark_audio_api.h` | `ark:audio` | `1.0` | 16 |
+| [`ArkTimingAPI`](#arktimingapi) | `ark_timing_api.h` | `ark:timing` | `1.0` | 12 |
 | [`ArkGameplayAPI`](#arkgameplayapi) | `ark_gameplay_api.h` | `ark:gameplay` | `1.6` | 32 |
-| [`ArkGeometryAPI`](#arkgeometryapi) | `ark_geometry_api.h` | `ark:geometry` | `1.0` | 16 |
+| [`ArkSceneAPI`](#arksceneapi) | `ark_scene_api.h` | `ark:scene` | `1.0` | 12 |
+| [`ArkSongSelectAPI`](#arksongselectapi) | `ark_song_select_api.h` | `ark:song_select` | `1.0` | 18 |
+| [`ArkGeometryAPI`](#arkgeometryapi) | `ark_geometry_api.h` | `ark:geometry` | `1.1` | 21 |
 | [`ArkChartPipelineAPI`](#arkchartpipelineapi) | `ark_chart_pipeline_api.h` | `ark:chart_pipeline` | `1.1` | 24 |
-| [`ArkLiveCatalogAPI`](#arklivecatalogapi) | `ark_live_catalog_api.h` | `ark:live_catalog` | `1.2` | 19 |
+| [`ArkLiveCatalogAPI`](#arklivecatalogapi) | `ark_live_catalog_api.h` | `ark:live_catalog` | `1.3` | 28 |
 | [`ArkInputPipelineAPI`](#arkinputpipelineapi) | `ark_input_pipeline_api.h` | `ark:input_pipeline` | `1.3` | 20 |
 | [`ArkUiTreeAPI`](#arkuitreeapi) | `ark_ui_tree_api.h` | `ark:ui_tree` | `1.5` | 70 |
 | [`ArkGraphicsMediaAPI`](#arkgraphicsmediaapi) | `ark_graphics_media_api.h` | `ark:graphics_media` | `1.1` | 25 |
-| [`ArkPlatformBridgeAPI`](#arkplatformbridgeapi) | `ark_platform_bridge_api.h` | `ark:platform_bridge` | `1.5` | 26 |
+| [`ArkPlatformBridgeAPI`](#arkplatformbridgeapi) | `ark_platform_bridge_api.h` | `ark:platform_bridge` | `1.6` | 27 |
 | [`ArkWebViewAPI`](#arkwebviewapi) | `ark_webview_api.h` | `ark:webview` | `1.0` | 11 |
 | [`ArkI18nThemeAPI`](#arki18nthemeapi) | `ark_i18n_theme_api.h` | `ark:i18n_theme` | `1.0` | 11 |
-| [`ArkRuntimeServicesAPI`](#arkruntimeservicesapi) | `ark_runtime_services_api.h` | `ark:runtime_services` | `1.8` | 60 |
+| [`ArkRuntimeServicesAPI`](#arkruntimeservicesapi) | `ark_runtime_services_api.h` | `ark:runtime_services` | `1.10` | 63 |
 | [`ArkNetAPI`](#arknetapi) | `ark_net_api.h` | `ark:net` | `1.0` | 12 |
+
+---
+
+## `ArkAudioAPI`
+
+- **头文件**：`sdk/c_api/ark_audio_api.h`
+- **版本**：`v1.0`
+- **说明**：Unified Audio Source Ownership, Rate/Pitch Control, Waveform Decoding & State Subscriptions (ark:audio)
+- **ModBus 发现**：`host->import_mod_api("ark", "audio", min_ver, &exp)`
+
+### 方法列表（16 项）
+
+| 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
+| :--- | :--- | :--- | :--- |
+| `get_status` | `int32_t` | `const ArkModContext* ctx, ArkAudioStatus* out_status` | `ark.audio.get_status` |
+| `get_rate_status` | `int32_t` | `const ArkModContext* ctx, ArkAudioRateStatus* out_status` | `ark.audio.get_rate_status` |
+| `acquire_bgm_control` | `int32_t` | `const ArkModContext* ctx, uint32_t flags` | `ark.audio.acquire_bgm_control` |
+| `release_bgm_control` | `int32_t` | `const ArkModContext* ctx` | `ark.audio.release_bgm_control` |
+| `control_bgm` | `int32_t` | `const ArkModContext* ctx, const ArkAudioBgmCommand* cmd, ArkAudioBgmReceipt* out_receipt` | `ark.audio.play_bgm` |
+| `set_song_rate_policy` | `int32_t` | `const ArkModContext* ctx, const ArkAudioRateRequest* req, ArkAudioRateStatus* out_status` | `ark.audio.set_pitch_preserve` |
+| `play_sfx` | `int32_t` | `const ArkModContext* ctx, const ArkAudioSfxCommand* cmd` | `ark.audio.play_sfx_file` |
+| `register_bgm_source_override` | `int32_t` | `const ArkModContext* ctx, const ArkAudioSourceOverrideSpec* spec` | `ark.audio.set_bgm_source_override` |
+| `clear_bgm_source_override` | `int32_t` | `const ArkModContext* ctx, const char* song_id, size_t song_id_len, int32_t difficulty` | - |
+| `register_sfx_resolver` | `int32_t` | `const ArkModContext* ctx, ArkAudioSfxResolverFn cb, void* user_data, int32_t priority, uint64_t* out_handle` | `ark.audio.add_sfx_resolver` |
+| `unregister_sfx_resolver` | `int32_t` | `const ArkModContext* ctx, uint64_t handle` | `ark.audio.remove_sfx_resolver` |
+| `request_waveform` | `int32_t` | `const ArkModContext* ctx, const ArkAudioWaveformRequest* req, ArkAudioWaveformCallback cb, void* user_data, uint64_t* out_request_id` | `ark.audio.extract_waveform` |
+| `cancel_waveform` | `int32_t` | `const ArkModContext* ctx, uint64_t request_id` | `ark.audio.cancel_waveform` |
+| `get_waveform_status` | `int32_t` | `const ArkModContext* ctx, uint64_t request_id, ArkAudioWaveformStatus* out_status` | `ark.audio.get_waveform_status` |
+| `subscribe_audio_state` | `int32_t` | `const ArkModContext* ctx, ArkAudioStateCallback cb, void* user_data, uint64_t* out_handle` | `ark.audio.on_state_changed` |
+| `unsubscribe_audio_state` | `int32_t` | `const ArkModContext* ctx, uint64_t handle` | `ark.audio.off_state_changed` |
+
+### `ark_audio_api.h` 枚举定义（6 项）
+
+#### `enum ArkAudioStatusCode`
+
+```c
+typedef enum ArkAudioStatusCode {
+    ARK_AUDIO_OK = 0,
+    ARK_AUDIO_DEGRADED = 1,
+    ARK_AUDIO_PENDING = 2,
+    ARK_AUDIO_ERR_INVALID_ARG = -1,
+    ARK_AUDIO_ERR_UNAUTHORIZED = -2,
+    ARK_AUDIO_ERR_PERMISSION_DENIED = -3,
+    ARK_AUDIO_ERR_UNAVAILABLE = -4,
+    ARK_AUDIO_ERR_NOT_OFFLINE = -5,
+    ARK_AUDIO_ERR_CONFLICT = -6,
+    ARK_AUDIO_ERR_STALE_GENERATION = -7,
+    ARK_AUDIO_ERR_NOT_FOUND = -8,
+    ARK_AUDIO_ERR_FAILED = -9,
+    ARK_AUDIO_ERR_CANCELLED = -10,
+    ARK_AUDIO_ERR_TIMED_OUT = -11,
+    ARK_AUDIO_ERR_BUFFER_TOO_SMALL = -12,
+    ARK_AUDIO_ERR_WRONG_THREAD = -13,
+    ARK_AUDIO_ERR_QUEUE_FULL = -14,
+    ARK_AUDIO_ERR_INTERRUPTED = -15,
+} ArkAudioStatusCode;
+```
+
+#### `enum ArkAudioScope`
+
+```c
+typedef enum ArkAudioScope {
+    ARK_AUDIO_SCOPE_UNKNOWN = 0,
+    ARK_AUDIO_SCOPE_MENU_BGM = 1,
+    ARK_AUDIO_SCOPE_GAMEPLAY_SONG = 2,
+    ARK_AUDIO_SCOPE_PREVIEW = 3,
+    ARK_AUDIO_SCOPE_UI_SFX = 4,
+} ArkAudioScope;
+```
+
+#### `enum ArkAudioStateEventKind`
+
+```c
+typedef enum ArkAudioStateEventKind {
+    ARK_AUDIO_EVENT_NONE = 0,
+    ARK_AUDIO_EVENT_SOURCE_CHANGED = 1,
+    ARK_AUDIO_EVENT_CHANNEL_REBUILT = 2,
+    ARK_AUDIO_EVENT_INTERRUPTED = 3,
+    ARK_AUDIO_EVENT_RECOVERED = 4,
+    ARK_AUDIO_EVENT_RATE_CHANGED = 5,
+    ARK_AUDIO_EVENT_DEGRADED = 6,
+    ARK_AUDIO_EVENT_CONTROL_CHANGED = 7,
+} ArkAudioStateEventKind;
+```
+
+#### `enum ArkAudioBgmOp`
+
+```c
+typedef enum ArkAudioBgmOp {
+    ARK_AUDIO_BGM_LOAD = 0,
+    ARK_AUDIO_BGM_PLAY = 1,
+    ARK_AUDIO_BGM_PAUSE = 2,
+    ARK_AUDIO_BGM_RESUME = 3,
+    ARK_AUDIO_BGM_UNLOAD = 4,
+    ARK_AUDIO_BGM_SEEK = 5,
+    ARK_AUDIO_BGM_SET_VOLUME = 6,
+    ARK_AUDIO_BGM_GET_POSITION = 7,
+} ArkAudioBgmOp;
+```
+
+#### `enum ArkAudioSfxOp`
+
+```c
+typedef enum ArkAudioSfxOp {
+    ARK_AUDIO_SFX_UI_ID = 0,
+    ARK_AUDIO_SFX_PRELOAD_FILE = 1,
+    ARK_AUDIO_SFX_PLAY_FILE = 2,
+    ARK_AUDIO_SFX_STOP_FILE = 3,
+    ARK_AUDIO_SFX_SET_FILE_VOLUME = 4,
+} ArkAudioSfxOp;
+```
+
+#### `enum ArkAudioWaveformState`
+
+```c
+typedef enum ArkAudioWaveformState {
+    ARK_AUDIO_WAVEFORM_UNKNOWN = 0,
+    ARK_AUDIO_WAVEFORM_QUEUED = 1,
+    ARK_AUDIO_WAVEFORM_DECODING = 2,
+    ARK_AUDIO_WAVEFORM_SUCCEEDED = 3,
+    ARK_AUDIO_WAVEFORM_FAILED = 4,
+    ARK_AUDIO_WAVEFORM_CANCELLED = 5,
+    ARK_AUDIO_WAVEFORM_TIMED_OUT = 6,
+} ArkAudioWaveformState;
+```
+
+### `ark_audio_api.h` 结构体定义（11 项）
+
+#### `struct ArkAudioStatus`
+
+```c
+typedef struct ArkAudioStatus {
+    uint32_t struct_size;
+    uint32_t scope;
+    uint64_t source_generation;
+    int64_t monotonic_ms;
+    int32_t position_ms;
+    int32_t length_ms;
+    int32_t active_bgm_channel;
+    uint32_t mixer_resume_swallowed;
+    uint8_t backend_ready;
+    uint8_t provider_ready;
+    uint8_t channel_resolved;
+    uint8_t interrupted;
+    uint8_t playing;
+    uint8_t paused;
+    uint8_t bgm_control_busy;
+    uint8_t bgm_control_owned;
+    uint8_t song_control_busy;
+    uint8_t song_control_owned;
+    uint8_t _pad0[6];
+} ArkAudioStatus;
+```
+
+#### `struct ArkAudioRateStatus`
+
+```c
+typedef struct ArkAudioRateStatus {
+    uint32_t struct_size;
+    uint32_t pitch_dsp_stages;
+    uint64_t source_generation;
+    uint64_t write_version;
+    float requested_rate;
+    float applied_rate;
+    float measured_rate;
+    float source_rate;
+    uint8_t has_applied_rate;
+    uint8_t has_measured_rate;
+    uint8_t source_override;
+    uint8_t pitch_preserve;
+    uint8_t fallback_active;
+    uint8_t interrupted;
+    uint8_t channel_resolved;
+    uint8_t _pad0;
+    char diagnostic_code[64];
+} ArkAudioRateStatus;
+```
+
+#### `struct ArkAudioBgmCommand`
+
+```c
+typedef struct ArkAudioBgmCommand {
+    uint32_t struct_size;
+    uint32_t op;
+    int32_t channel;
+    int32_t position_ms;
+    float volume;
+    uint32_t flags;
+    const char* path;
+    size_t path_len;
+} ArkAudioBgmCommand;
+```
+
+#### `struct ArkAudioBgmReceipt`
+
+```c
+typedef struct ArkAudioBgmReceipt {
+    uint32_t struct_size;
+    int32_t status_code;
+    uint64_t source_generation;
+    int32_t position_ms;
+    int32_t length_ms;
+    uint8_t paused;
+    uint8_t playing;
+    uint8_t _pad0[6];
+} ArkAudioBgmReceipt;
+```
+
+#### `struct ArkAudioRateRequest`
+
+```c
+typedef struct ArkAudioRateRequest {
+    uint32_t struct_size;
+    uint32_t flags;
+    float rate;
+    uint32_t _pad0;
+    uint64_t expected_source_generation;
+} ArkAudioRateRequest;
+```
+
+#### `struct ArkAudioSfxCommand`
+
+```c
+typedef struct ArkAudioSfxCommand {
+    uint32_t struct_size;
+    uint32_t op;
+    int32_t sfx_id;
+    float volume;
+    uint8_t loop;
+    uint8_t _pad0[7];
+    const char* path;
+    size_t path_len;
+} ArkAudioSfxCommand;
+```
+
+#### `struct ArkAudioSourceOverrideSpec`
+
+```c
+typedef struct ArkAudioSourceOverrideSpec {
+    uint32_t struct_size;
+    int32_t difficulty;
+    float rate;
+    uint32_t _pad0;
+    const char* song_id;
+    size_t song_id_len;
+    const char* host_audio_path;
+    size_t host_audio_path_len;
+} ArkAudioSourceOverrideSpec;
+```
+
+#### `struct ArkAudioWaveformRequest`
+
+```c
+typedef struct ArkAudioWaveformRequest {
+    uint32_t struct_size;
+    uint32_t flags;
+    int32_t difficulty;
+    int32_t bins;
+    int32_t start_ms;
+    int32_t end_ms;
+    uint32_t timeout_ms;
+    uint32_t _pad0;
+    const char* song_id;
+    size_t song_id_len;
+    const char* explicit_path;
+    size_t explicit_path_len;
+    const char* cache_key_hint;
+    size_t cache_key_hint_len;
+} ArkAudioWaveformRequest;
+```
+
+#### `struct ArkAudioWaveformResult`
+
+```c
+typedef struct ArkAudioWaveformResult {
+    uint32_t struct_size;
+    uint32_t state;
+    uint64_t request_id;
+    int32_t status_code;
+    int32_t duration_ms;
+    int32_t sample_rate;
+    int32_t channels;
+    uint8_t ok;
+    uint8_t cache_hit;
+    uint8_t _pad0[6];
+    const float* bins;
+    size_t bin_count;
+    char error[128];
+} ArkAudioWaveformResult;
+```
+
+#### `struct ArkAudioWaveformStatus`
+
+```c
+typedef struct ArkAudioWaveformStatus {
+    uint32_t struct_size;
+    uint32_t state;
+    uint64_t request_id;
+    int32_t status_code;
+    int32_t duration_ms;
+    uint8_t ok;
+    uint8_t cache_hit;
+    uint8_t terminal;
+    uint8_t _pad0[5];
+    char error[128];
+} ArkAudioWaveformStatus;
+```
+
+#### `struct ArkAudioStateEvent`
+
+```c
+typedef struct ArkAudioStateEvent {
+    uint32_t struct_size;
+    uint32_t event_kind;
+    uint64_t sequence;
+    uint64_t source_generation;
+    int64_t monotonic_ms;
+    uint32_t scope;
+    uint32_t _pad0;
+    float applied_rate;
+    float measured_rate;
+    uint8_t has_measured_rate;
+    uint8_t interrupted;
+    uint8_t fallback_active;
+    uint8_t channel_resolved;
+    uint8_t _pad1[4];
+    char diagnostic_code[64];
+} ArkAudioStateEvent;
+```
+
+### `ark_audio_api.h` 回调与类型定义
+
+```c
+```
+
+### `ark_audio_api.h` 关键常量宏
+
+| 宏名 | 值 |
+| :--- | :--- |
+| `ARK_AUDIO_API_MOD_ID` | `"ark"` |
+| `ARK_AUDIO_API_NAME` | `"audio"` |
+| `ARK_AUDIO_API_VERSION` | `0x00010000u` |
+
+---
+
+## `ArkTimingAPI`
+
+- **头文件**：`sdk/c_api/ark_timing_api.h`
+- **版本**：`v1.0`
+- **说明**：Unified Chart Timeline, Clock Sync, Control Leases & Recoverable Playback Plans (ark:timing)
+- **ModBus 发现**：`host->import_mod_api("ark", "timing", min_ver, &exp)`
+
+### 方法列表（12 项）
+
+| 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
+| :--- | :--- | :--- | :--- |
+| `get_clock_sample` | `int32_t` | `const ArkModContext* ctx, ArkTimingClockSample* out_sample` | `ark.game.get_clock_sample` |
+| `get_timeline_status` | `int32_t` | `const ArkModContext* ctx, ArkTimelineStatus* out_status` | `ark.game.get_timeline_status` |
+| `get_timing_policy` | `int32_t` | `const ArkModContext* ctx, ArkTimingPolicy* out_policy` | `ark.game.get_timing_policy` |
+| `set_timing_policy` | `int32_t` | `const ArkModContext* ctx, const ArkTimingPolicyPatch* patch` | `ark.game.set_timing_policy` |
+| `acquire_control` | `int32_t` | `const ArkModContext* ctx, uint32_t flags, ArkTimingControlReceipt* out_receipt` | - |
+| `release_control` | `int32_t` | `const ArkModContext* ctx, uint64_t lease_id` | - |
+| `apply_playback_plan` | `int32_t` | `const ArkModContext* ctx, const ArkPlaybackPlanSpec* spec, ArkPlaybackPlanReceipt* out_receipt` | `ark.game.apply_playback` |
+| `get_playback_plan_status` | `int32_t` | `const ArkModContext* ctx, uint64_t plan_id, ArkPlaybackPlanReceipt* out_receipt` | `ark.game.get_playback_status` |
+| `cancel_playback_plan` | `int32_t` | `const ArkModContext* ctx, uint64_t plan_id, ArkPlaybackPlanReceipt* out_receipt` | `ark.game.cancel_playback` |
+| `recover_playback` | `int32_t` | `const ArkModContext* ctx, uint32_t flags, ArkPlaybackPlanReceipt* out_receipt` | `ark.game.recover_playback` |
+| `request_restart` | `int32_t` | `const ArkModContext* ctx, int32_t start_ms, uint64_t expected_scene_generation, uint32_t timeout_ms, ArkPlaybackPlanReceipt* out_receipt` | `ark.game.request_restart` |
+| `seek` | `int32_t` | `const ArkModContext* ctx, const ArkTimingSeekRequest* req, ArkTimingSeekReceipt* out_receipt` | `ark.game.seek` |
+
+### `ark_timing_api.h` 枚举定义（5 项）
+
+#### `enum ArkTimingStatusCode`
+
+```c
+typedef enum ArkTimingStatusCode {
+    ARK_TIMING_OK = 0,
+    ARK_TIMING_DEGRADED = 1,
+    ARK_TIMING_PENDING = 2,
+    ARK_TIMING_ERR_INVALID_ARG = -1,
+    ARK_TIMING_ERR_UNAUTHORIZED = -2,
+    ARK_TIMING_ERR_PERMISSION_DENIED = -3,
+    ARK_TIMING_ERR_UNAVAILABLE = -4,
+    ARK_TIMING_ERR_NOT_OFFLINE = -5,
+    ARK_TIMING_ERR_CONFLICT = -6,
+    ARK_TIMING_ERR_STALE_GENERATION = -7,
+    ARK_TIMING_ERR_NOT_FOUND = -8,
+    ARK_TIMING_ERR_FAILED = -9,
+    ARK_TIMING_ERR_CANCELLED = -10,
+    ARK_TIMING_ERR_TIMED_OUT = -11,
+    ARK_TIMING_ERR_UNCONFIRMED = -12,
+    ARK_TIMING_ERR_HELD_FAILURE = -13,
+    ARK_TIMING_ERR_WRONG_THREAD = -14,
+    ARK_TIMING_ERR_NOT_ELIGIBLE = -15,
+} ArkTimingStatusCode;
+```
+
+#### `enum ArkTimingClockStatus`
+
+```c
+typedef enum ArkTimingClockStatus {
+    ARK_CLOCK_STATUS_NEVER = 0,
+    ARK_CLOCK_STATUS_RESET = 1,
+    ARK_CLOCK_STATUS_MISSING = 2,
+    ARK_CLOCK_STATUS_INTERRUPTED = 3,
+    ARK_CLOCK_STATUS_SOURCE_CHANGED = 4,
+    ARK_CLOCK_STATUS_REJECTED = 5,
+    ARK_CLOCK_STATUS_VALID = 6,
+} ArkTimingClockStatus;
+```
+
+#### `enum ArkTimingFieldOp`
+
+```c
+typedef enum ArkTimingFieldOp {
+    ARK_TIMING_FIELD_UNCHANGED = 0,
+    ARK_TIMING_FIELD_SET = 1,
+    ARK_TIMING_FIELD_CLEAR = 2,
+} ArkTimingFieldOp;
+```
+
+#### `enum ArkPlaybackAction`
+
+```c
+typedef enum ArkPlaybackAction {
+    ARK_PLAYBACK_ACTION_APPLY_ONLY = 0,
+    ARK_PLAYBACK_ACTION_SEEK = 1,
+    ARK_PLAYBACK_ACTION_PREPARE_SEGMENT = 2,
+    ARK_PLAYBACK_ACTION_RESTART = 3,
+} ArkPlaybackAction;
+```
+
+#### `enum ArkPlaybackPlanState`
+
+```c
+typedef enum ArkPlaybackPlanState {
+    ARK_PLAYBACK_PLAN_NONE = 0,
+    ARK_PLAYBACK_PLAN_REJECTED = 1,
+    ARK_PLAYBACK_PLAN_ACCEPTED = 2,
+    ARK_PLAYBACK_PLAN_APPLYING = 3,
+    ARK_PLAYBACK_PLAN_ACTIVE = 4,
+    ARK_PLAYBACK_PLAN_DEGRADED = 5,
+    ARK_PLAYBACK_PLAN_FAILED = 6,
+    ARK_PLAYBACK_PLAN_CANCELLED = 7,
+    ARK_PLAYBACK_PLAN_TIMED_OUT = 8,
+    ARK_PLAYBACK_PLAN_UNCONFIRMED = 9,
+    ARK_PLAYBACK_PLAN_HELD_FAILURE = 10,
+} ArkPlaybackPlanState;
+```
+
+### `ark_timing_api.h` 结构体定义（9 项）
+
+#### `struct ArkTimingClockSample`
+
+```c
+typedef struct ArkTimingClockSample {
+    uint32_t struct_size;
+    uint32_t status;
+    uint64_t sequence;
+    int64_t monotonic_ms;
+    int64_t drift_ms;
+    uint64_t source_generation;
+    uint64_t run_id;
+    int32_t chart_ms;
+    int32_t audio_ms;
+    int32_t audio_origin_ms;
+    int32_t correction_ms;
+    uint8_t rejected;
+    uint8_t valid;
+    uint8_t _pad0[6];
+} ArkTimingClockSample;
+```
+
+#### `struct ArkTimelineStatus`
+
+```c
+typedef struct ArkTimelineStatus {
+    uint32_t struct_size;
+    uint32_t active_plan_state;
+    uint64_t scene_generation;
+    uint64_t run_id;
+    uint64_t chart_revision;
+    uint64_t source_generation;
+    uint64_t write_version;
+    uint64_t active_plan_id;
+    uint64_t control_lease_id;
+    float clock_rate;
+    int32_t chart_time_ms;
+    int32_t range_a_ms;
+    int32_t range_b_ms;
+    uint8_t active;
+    uint8_t clock_hooked;
+    uint8_t scroll_speed_hooked;
+    uint8_t preserve_scroll_speed;
+    uint8_t has_range_a;
+    uint8_t has_range_b;
+    uint8_t relaunching;
+    uint8_t restart_pending;
+    uint8_t held_failure;
+    uint8_t control_busy;
+    uint8_t control_owned_by_caller;
+    uint8_t _pad0[5];
+    char held_failure_reason[64];
+} ArkTimelineStatus;
+```
+
+#### `struct ArkTimingPolicy`
+
+```c
+typedef struct ArkTimingPolicy {
+    uint32_t struct_size;
+    int32_t sample_interval_ms;
+    int32_t deadband_ms;
+    int32_t max_step_ms;
+    int32_t hard_sync_ms;
+    int32_t reject_drift_ms;
+    uint8_t scale_device_offset;
+    uint8_t smooth_audio_sync;
+    uint8_t sample_at_unity;
+    uint8_t _pad0[5];
+} ArkTimingPolicy;
+```
+
+#### `struct ArkTimingPolicyPatch`
+
+```c
+typedef struct ArkTimingPolicyPatch {
+    uint32_t struct_size;
+    uint32_t field_mask;
+    int32_t sample_interval_ms;
+    int32_t deadband_ms;
+    int32_t max_step_ms;
+    int32_t hard_sync_ms;
+    int32_t reject_drift_ms;
+    uint8_t scale_device_offset;
+    uint8_t smooth_audio_sync;
+    uint8_t sample_at_unity;
+    uint8_t _pad0;
+} ArkTimingPolicyPatch;
+```
+
+#### `struct ArkTimingControlReceipt`
+
+```c
+typedef struct ArkTimingControlReceipt {
+    uint32_t struct_size;
+    int32_t status_code;
+    uint64_t lease_id;
+    uint64_t scene_generation;
+    uint64_t run_id;
+    uint8_t owns_timeline;
+    uint8_t owns_audio;
+    uint8_t _pad0[6];
+} ArkTimingControlReceipt;
+```
+
+#### `struct ArkPlaybackPlanSpec`
+
+```c
+typedef struct ArkPlaybackPlanSpec {
+    uint32_t struct_size;
+    uint32_t flags;
+    uint32_t action;
+    uint32_t timeout_ms;
+    uint64_t expected_scene_generation;
+    uint64_t expected_run_id;
+    uint64_t expected_chart_revision;
+    uint64_t expected_source_generation;
+    uint8_t rate_op;
+    uint8_t preserve_scroll_op;
+    uint8_t pitch_preserve_op;
+    uint8_t range_op;
+    uint8_t preserve_scroll_value;
+    uint8_t pitch_preserve_value;
+    uint8_t _pad0[2];
+    float rate_value;
+    int32_t range_a_ms;
+    int32_t range_b_ms;
+    int32_t preroll_real_ms;
+    int32_t target_ms;
+    int32_t _pad1;
+} ArkPlaybackPlanSpec;
+```
+
+#### `struct ArkPlaybackPlanReceipt`
+
+```c
+typedef struct ArkPlaybackPlanReceipt {
+    uint32_t struct_size;
+    uint32_t state;
+    int32_t status_code;
+    int32_t settled_ms;
+    uint64_t plan_id;
+    uint64_t request_id;
+    uint64_t scene_generation;
+    uint64_t run_id;
+    uint64_t chart_revision;
+    uint64_t source_generation;
+    uint64_t write_version;
+    float requested_rate;
+    float applied_rate;
+    float measured_rate;
+    uint32_t _pad_rate;
+    uint8_t ok;
+    uint8_t terminal;
+    uint8_t degraded;
+    uint8_t rolled_back;
+    uint8_t held_failure;
+    uint8_t not_saved_latched;
+    uint8_t has_measured_rate;
+    uint8_t _pad0;
+    char error_code[64];
+    char diagnostic_code[64];
+} ArkPlaybackPlanReceipt;
+```
+
+#### `struct ArkTimingSeekRequest`
+
+```c
+typedef struct ArkTimingSeekRequest {
+    uint32_t struct_size;
+    int32_t target_ms;
+    uint64_t expected_scene_generation;
+    uint64_t expected_chart_revision;
+    uint8_t with_audio;
+    uint8_t reset_notes;
+    uint8_t reset_score;
+    uint8_t _pad0[5];
+} ArkTimingSeekRequest;
+```
+
+#### `struct ArkTimingSeekReceipt`
+
+```c
+typedef struct ArkTimingSeekReceipt {
+    uint32_t struct_size;
+    int32_t status_code;
+    uint64_t scene_generation;
+    uint64_t run_id;
+    uint64_t chart_revision;
+    int32_t settled_ms;
+    uint8_t ok;
+    uint8_t not_saved_latched;
+    uint8_t _pad0[2];
+    char error_code[64];
+} ArkTimingSeekReceipt;
+```
+
+### `ark_timing_api.h` 关键常量宏
+
+| 宏名 | 值 |
+| :--- | :--- |
+| `ARK_TIMING_API_MOD_ID` | `"ark"` |
+| `ARK_TIMING_API_NAME` | `"timing"` |
+| `ARK_TIMING_API_VERSION` | `0x00010000u` |
 
 ---
 
@@ -341,14 +999,380 @@ typedef struct ArkGameplayPreviewResult {
 
 ---
 
+## `ArkSceneAPI`
+
+- **头文件**：`sdk/c_api/ark_scene_api.h`
+- **版本**：`v1.0`
+- **说明**：ArkSceneAPI v1.0
+- **ModBus 发现**：`host->import_mod_api("ark", "scene", min_ver, &exp)`
+
+### 方法列表（12 项）
+
+| 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
+| :--- | :--- | :--- | :--- |
+| `get_current_scene` | `int32_t` | `const ArkModContext* ctx, ArkSceneSnapshot* out` | `ark.scenes.snapshot` |
+| `is_scene_ready` | `int32_t` | `const ArkModContext* ctx, bool* out` | `ark.scenes.is_ready` |
+| `is_scene_interactive` | `int32_t` | `const ArkModContext* ctx, bool* out` | `ark.scenes.is_interactive` |
+| `subscribe_scene_ready` | `int32_t` | `const ArkModContext* ctx, ArkSceneObserver cb, void* user_data, uint64_t* token` | `ark.scenes.on_ready` |
+| `subscribe_transition_begin` | `int32_t` | `const ArkModContext* ctx, ArkSceneObserver cb, void* user_data, uint64_t* token` | `ark.scenes.on_transition_begin` |
+| `subscribe_transition_end` | `int32_t` | `const ArkModContext* ctx, ArkSceneObserver cb, void* user_data, uint64_t* token` | `ark.scenes.on_transition_end` |
+| `get_scene_generation` | `int32_t` | `const ArkModContext* ctx, uint64_t root, uint64_t* generation` | `ark.scenes.generation` |
+| `subscribe_interactivity_changed` | `int32_t` | `const ArkModContext* ctx, ArkSceneObserver cb, void* user_data, uint64_t* token` | `ark.scenes.on_interactivity_changed` |
+| `unsubscribe` | `int32_t` | `const ArkModContext* ctx, uint64_t token` | `ark.scenes.unsubscribe` |
+| `resolve_mount` | `int32_t` | `const ArkModContext* ctx, const char* slot, ArkSceneMount* out` | `ark.scenes.resolve_mount` |
+| `release_mount` | `int32_t` | `const ArkModContext* ctx, uint64_t token` | `ark.scenes.release_mount` |
+| `subscribe_mount_lost` | `int32_t` | `const ArkModContext* ctx, ArkSceneObserver cb, void* user_data, uint64_t* token` | `ark.scenes.on_mount_lost` |
+
+### `ark_scene_api.h` 枚举定义（4 项）
+
+#### `enum ArkSceneStatusCode`
+
+```c
+typedef enum ArkSceneStatusCode {
+    ARK_SCENE_OK = 0,
+    ARK_SCENE_INVALID_ARGUMENT = 1,
+    ARK_SCENE_UNAUTHORIZED = 2,
+    ARK_SCENE_WRONG_THREAD = 3,
+    ARK_SCENE_UNAVAILABLE = 4,
+    ARK_SCENE_DENIED = 5,
+    ARK_SCENE_BUSY = 6,
+    ARK_SCENE_UNSUPPORTED = 7,
+    ARK_SCENE_STALE_REVISION = 8,
+    ARK_SCENE_TOO_LATE = 9,
+    ARK_SCENE_NOT_FOUND = 10,
+    ARK_SCENE_REJECTED = 11,
+} ArkSceneStatusCode;
+```
+
+#### `enum ArkScenePhase`
+
+```c
+typedef enum ArkScenePhase {
+    ARK_SCENE_ABSENT = 0,
+    ARK_SCENE_ENTERED = 1,
+    ARK_SCENE_POSTED = 2,
+    ARK_SCENE_VISIBLE = 3,
+    ARK_SCENE_READY = 4,
+    ARK_SCENE_EXITED = 5,
+} ArkScenePhase;
+```
+
+#### `enum ArkSceneTransitionState`
+
+```c
+typedef enum ArkSceneTransitionState {
+    ARK_SCENE_NONE = 0,
+    ARK_SCENE_PENDING = 1,
+    ARK_SCENE_COMPLETED = 2,
+    ARK_SCENE_CANCELLED = 3,
+    ARK_SCENE_SUPERSEDED = 4,
+} ArkSceneTransitionState;
+```
+
+#### `enum ArkSceneFocusBlock`
+
+```c
+typedef enum ArkSceneFocusBlock {
+    ARK_SCENE_FOCUS_NONE = 0,
+    ARK_SCENE_FOCUS_UNKNOWN = 1,
+    ARK_SCENE_BACKGROUND = 2,
+    ARK_SCENE_PICKER = 3,
+    ARK_SCENE_WEBVIEW = 4,
+    ARK_SCENE_MODAL = 5,
+    ARK_SCENE_LAYER = 6,
+    ARK_SCENE_NOT_READY = 7,
+} ArkSceneFocusBlock;
+```
+
+### `ark_scene_api.h` 结构体定义（2 项）
+
+#### `struct ArkSceneSnapshot`
+
+```c
+typedef struct ArkSceneSnapshot {
+    uint32_t struct_size;
+    uint64_t sequence;
+    uint64_t generation;
+    uint64_t top_generation;
+    uint64_t main_root;
+    uint64_t top_root;
+    uint64_t transition_id;
+    uint64_t from_root;
+    uint64_t to_root;
+    uint32_t phase;
+    uint32_t transition_state;
+    uint32_t blocked;
+    uint8_t ready;
+    uint8_t interactive;
+    uint8_t paused;
+    char name[160];
+    char top_name[160];
+} ArkSceneSnapshot;
+```
+
+#### `struct ArkSceneMount`
+
+```c
+typedef struct ArkSceneMount {
+    uint32_t struct_size;
+    uint64_t token;
+    uint64_t root;
+    uint64_t generation;
+} ArkSceneMount;
+```
+
+### `ark_scene_api.h` 回调与类型定义
+
+```c
+```
+
+### `ark_scene_api.h` 关键常量宏
+
+| 宏名 | 值 |
+| :--- | :--- |
+| `ARK_SCENE_API_MOD_ID` | `"ark"` |
+| `ARK_SCENE_API_NAME` | `"scene"` |
+| `ARK_SCENE_API_VERSION` | `0x00010000u` |
+
+---
+
+## `ArkSongSelectAPI`
+
+- **头文件**：`sdk/c_api/ark_song_select_api.h`
+- **版本**：`v1.0`
+- **说明**：ArkSongSelectAPI v1.0
+- **ModBus 发现**：`host->import_mod_api("ark", "song_select", min_ver, &exp)`
+
+### 方法列表（18 项）
+
+| 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
+| :--- | :--- | :--- | :--- |
+| `get_selection` | `int32_t` | `const ArkModContext* ctx, ArkSongSelection* out` | `ark.song_select.get_selection` |
+| `select_song` | `int32_t` | `const ArkModContext* ctx, const char* song_id, int32_t difficulty, bool preview` | `ark.song_select.select_song` |
+| `select_pack` | `int32_t` | `const ArkModContext* ctx, const char* pack_id` | `ark.song_select.select_pack` |
+| `set_difficulty` | `int32_t` | `const ArkModContext* ctx, int32_t difficulty` | `ark.song_select.set_difficulty` |
+| `get_visible_songs` | `int32_t` | `const ArkModContext* ctx, ArkSelectionPage* page, ArkSongRow* rows` | `ark.song_select.get_visible_songs` |
+| `get_visible_packs` | `int32_t` | `const ArkModContext* ctx, ArkSelectionPage* page, ArkPackRow* rows` | `ark.song_select.get_visible_packs` |
+| `set_filter` | `int32_t` | `const ArkModContext* ctx, const ArkSongSelectFilter* filter` | `ark.song_select.set_filter` |
+| `set_sort` | `int32_t` | `const ArkModContext* ctx, const ArkSongSelectSort* sort` | `ark.song_select.set_sort` |
+| `subscribe_selection_changed` | `int32_t` | `const ArkModContext* ctx, ArkSelectionObserver cb, void* user_data, uint64_t* token` | `ark.song_select.on_selection_changed` |
+| `request_launch` | `int32_t` | `const ArkModContext* ctx, const ArkSongLaunchSpec* spec, uint64_t* request_id` | `ark.play.request_launch` |
+| `cancel_launch` | `int32_t` | `const ArkModContext* ctx, uint64_t request_id` | `ark.play.cancel_launch` |
+| `get_launch_status` | `int32_t` | `const ArkModContext* ctx, uint64_t request_id, ArkSongLaunchStatus* out` | `ark.play.get_launch_status` |
+| `get_filter` | `int32_t` | `const ArkModContext* ctx, ArkSongSelectFilter* out` | `ark.song_select.get_filter` |
+| `clear_filter` | `int32_t` | `const ArkModContext* ctx` | `ark.song_select.clear_filter` |
+| `get_sort` | `int32_t` | `const ArkModContext* ctx, ArkSongSelectSort* out` | `ark.song_select.get_sort` |
+| `unsubscribe_selection_changed` | `int32_t` | `const ArkModContext* ctx, uint64_t token` | `ark.song_select.off_selection_changed` |
+| `clear_sort` | `int32_t` | `const ArkModContext* ctx` | - |
+| `get_last_launch_id` | `int32_t` | `const ArkModContext* ctx, uint64_t* request_id` | - |
+
+### `ark_song_select_api.h` 枚举定义（3 项）
+
+#### `enum ArkSongSelectStatusCode`
+
+```c
+typedef enum ArkSongSelectStatusCode {
+    ARK_SONG_SELECT_OK = 0,
+    ARK_SONG_SELECT_INVALID_ARGUMENT = 1,
+    ARK_SONG_SELECT_UNAUTHORIZED = 2,
+    ARK_SONG_SELECT_WRONG_THREAD = 3,
+    ARK_SONG_SELECT_UNAVAILABLE = 4,
+    ARK_SONG_SELECT_DENIED = 5,
+    ARK_SONG_SELECT_BUSY = 6,
+    ARK_SONG_SELECT_UNSUPPORTED = 7,
+    ARK_SONG_SELECT_STALE_REVISION = 8,
+    ARK_SONG_SELECT_TOO_LATE = 9,
+    ARK_SONG_SELECT_NOT_FOUND = 10,
+    ARK_SONG_SELECT_REJECTED = 11,
+} ArkSongSelectStatusCode;
+```
+
+#### `enum ArkSongSelectSortKey`
+
+```c
+typedef enum ArkSongSelectSortKey {
+    ARK_SONG_SELECT_DEFAULT = 0,
+    ARK_SONG_SELECT_TITLE = 1,
+    ARK_SONG_SELECT_ARTIST = 2,
+    ARK_SONG_SELECT_RATING = 3,
+    ARK_SONG_SELECT_DATE = 4,
+    ARK_SONG_SELECT_SCORE = 5,
+    ARK_SONG_SELECT_CLEAR_LAMP = 6,
+} ArkSongSelectSortKey;
+```
+
+#### `enum ArkSongLaunchPhase`
+
+```c
+typedef enum ArkSongLaunchPhase {
+    ARK_SONG_SELECT_PREPARING = 0,
+    ARK_SONG_SELECT_COMMITTED = 1,
+    ARK_SONG_SELECT_AWAITING_CONFIRMATION = 2,
+    ARK_SONG_SELECT_SUCCEEDED = 3,
+    ARK_SONG_SELECT_FAILED = 4,
+    ARK_SONG_SELECT_CANCELLED = 5,
+    ARK_SONG_SELECT_TIMED_OUT = 6,
+    ARK_SONG_SELECT_UNCONFIRMED = 7,
+} ArkSongLaunchPhase;
+```
+
+### `ark_song_select_api.h` 结构体定义（8 项）
+
+#### `struct ArkSongSelection`
+
+```c
+typedef struct ArkSongSelection {
+    uint32_t struct_size;
+    uint64_t scene_generation;
+    uint64_t selection_seq;
+    uint64_t catalog_revision;
+    uint64_t model_revision;
+    int32_t difficulty;
+    int32_t partner_id;
+    uint8_t active;
+    uint8_t catalog_loaded;
+    uint8_t programmatic;
+    char song_id[129];
+    char pack_id[129];
+} ArkSongSelection;
+```
+
+#### `struct ArkSongSelectFilter`
+
+```c
+typedef struct ArkSongSelectFilter {
+    uint32_t struct_size;
+    char pack_id[129];
+    char query[256];
+    int32_t side;
+    int32_t min_rating;
+    int32_t max_rating;
+    int32_t difficulty;
+    uint8_t custom_only;
+    uint8_t cleared_only;
+    uint8_t uncleared_only;
+} ArkSongSelectFilter;
+```
+
+#### `struct ArkSongSelectSort`
+
+```c
+typedef struct ArkSongSelectSort {
+    uint32_t struct_size;
+    uint32_t key;
+    uint8_t ascending;
+} ArkSongSelectSort;
+```
+
+#### `struct ArkSelectionPage`
+
+```c
+typedef struct ArkSelectionPage {
+    uint32_t struct_size;
+    uint64_t revision;
+    uint64_t cursor;
+    uint64_t total;
+    uint32_t capacity;
+    uint32_t count;
+} ArkSelectionPage;
+```
+
+#### `struct ArkSongRow`
+
+```c
+typedef struct ArkSongRow {
+    uint32_t struct_size;
+    char song_id[129];
+    char pack_id[129];
+    char title[256];
+    char artist[256];
+    char jacket[512];
+    uint32_t difficulty_mask;
+    int32_t best_score;
+    uint8_t unlocked;
+} ArkSongRow;
+```
+
+#### `struct ArkPackRow`
+
+```c
+typedef struct ArkPackRow {
+    uint32_t struct_size;
+    char pack_id[129];
+    char name[256];
+    uint64_t visible_song_count;
+    uint64_t cleared_song_count;
+} ArkPackRow;
+```
+
+#### `struct ArkSongLaunchSpec`
+
+```c
+typedef struct ArkSongLaunchSpec {
+    uint32_t struct_size;
+    const char* song_id;
+    int32_t difficulty;
+    const char* provider;
+    const char* asset_revision;
+    const char* idempotency_key;
+    uint64_t expected_catalog_revision;
+    uint64_t expected_scene_generation;
+    uint32_t timeout_ms;
+    int32_t game_mode;
+    uint8_t has_partner;
+    int32_t partner_id;
+    uint8_t has_scroll_speed;
+    float scroll_speed;
+    const char* aff_override;
+    const char* title;
+} ArkSongLaunchSpec;
+```
+
+#### `struct ArkSongLaunchStatus`
+
+```c
+typedef struct ArkSongLaunchStatus {
+    uint32_t struct_size;
+    uint64_t request_id;
+    uint64_t run_id;
+    uint64_t scene_generation;
+    uint64_t game_generation;
+    uint64_t source_generation;
+    uint64_t catalog_revision;
+    uint64_t asset_epoch;
+    int32_t difficulty;
+    uint32_t phase;
+    uint8_t retryable;
+    char song_id[129];
+    char provider[129];
+    char asset_revision[129];
+    char diagnostic[128];
+} ArkSongLaunchStatus;
+```
+
+### `ark_song_select_api.h` 回调与类型定义
+
+```c
+```
+
+### `ark_song_select_api.h` 关键常量宏
+
+| 宏名 | 值 |
+| :--- | :--- |
+| `ARK_SONG_SELECT_API_MOD_ID` | `"ark"` |
+| `ARK_SONG_SELECT_API_NAME` | `"song_select"` |
+| `ARK_SONG_SELECT_API_VERSION` | `0x00010000u` |
+
+---
+
 ## `ArkGeometryAPI`
 
 - **头文件**：`sdk/c_api/ark_geometry_api.h`
-- **版本**：`v1.0`
+- **版本**：`v1.1`
 - **说明**：3D Camera Projection, Tilted Track Lanes, Meshes & Custom Note Types
 - **ModBus 发现**：`host->import_mod_api("ark", "geometry", min_ver, &exp)`
 
-### 方法列表（16 项）
+### 方法列表（21 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -368,8 +1392,13 @@ typedef struct ArkGameplayPreviewResult {
 | `register_track_mesh_3d` | `uint64_t` | `uint64_t track, const char* mod_id, const char* mesh_id` | - |
 | `set_track_mesh_3d` | `bool` | `const char* mod_id, uint64_t mesh, const ArkTrackMesh3DVertex* vertices, size_t count` | - |
 | `unregister_track_mesh_3d` | `bool` | `const char* mod_id, uint64_t mesh` | - |
+| `get_frame_geometry` | `int32_t` | `const ArkModContext* ctx, ArkFrameGeometry* out_geometry` | `ark.game.frame_geometry` |
+| `project_batch` | `int32_t` | `const ArkModContext* ctx, uint64_t expected_scene_generation, const ArkVec3* world_points, size_t count, ArkProjectedPoint* out_points, size_t* out_written` | `ark.game.project_points` |
+| `unproject_batch` | `int32_t` | `const ArkModContext* ctx, uint64_t expected_scene_generation, const ArkScreenPoint* screen_points, size_t count, ArkWorldRay* out_rays, size_t* out_written` | `ark.game.unproject_points` |
+| `subscribe_viewport_changed` | `int32_t` | `const ArkModContext* ctx, ArkViewportChangedFn callback, void* user_data, uint64_t* out_token` | `ark.game.on_viewport_changed` |
+| `unsubscribe_viewport_changed` | `int32_t` | `const ArkModContext* ctx, uint64_t token` | `ark.game.off_viewport_changed` |
 
-### `ark_geometry_api.h` 枚举定义（3 项）
+### `ark_geometry_api.h` 枚举定义（10 项）
 
 #### `enum ArkNodeTransform3D`
 
@@ -402,7 +1431,78 @@ typedef enum ArkCustomNoteCarrier {
 } ArkCustomNoteCarrier;
 ```
 
-### `ark_geometry_api.h` 结构体定义（15 项）
+#### `enum ArkGeometryStatus`
+
+```c
+typedef enum ArkGeometryStatus {
+    ARK_GEOMETRY_OK = 0,
+    ARK_GEOMETRY_INVALID_ARGUMENT = 1,
+    ARK_GEOMETRY_UNAVAILABLE = 2,
+    ARK_GEOMETRY_WRONG_THREAD = 3,
+    ARK_GEOMETRY_UNAUTHORIZED = 4,
+    ARK_GEOMETRY_NOT_INVERTIBLE = 5,
+    ARK_GEOMETRY_STALE_GENERATION = 6,
+    ARK_GEOMETRY_NOT_FOUND = 7,
+    ARK_GEOMETRY_BUSY = 8,
+    ARK_GEOMETRY_BUDGET_EXCEEDED = 9,
+} ArkGeometryStatus;
+```
+
+#### `enum ArkCoordOrigin`
+
+```c
+typedef enum ArkCoordOrigin {
+    ARK_COORD_ORIGIN_BOTTOM_LEFT = 0,
+    ARK_COORD_ORIGIN_TOP_LEFT = 1,
+} ArkCoordOrigin;
+```
+
+#### `enum ArkCoordUnits`
+
+```c
+typedef enum ArkCoordUnits {
+    ARK_COORD_UNITS_DESIGN_POINTS = 0,
+    ARK_COORD_UNITS_SURFACE_PIXELS = 1,
+    ARK_COORD_UNITS_NORMALIZED = 2,
+} ArkCoordUnits;
+```
+
+#### `enum ArkHandedness`
+
+```c
+typedef enum ArkHandedness {
+    ARK_HANDEDNESS_RIGHT = 0,
+    ARK_HANDEDNESS_LEFT = 1,
+} ArkHandedness;
+```
+
+#### `enum ArkMatrixOrder`
+
+```c
+typedef enum ArkMatrixOrder {
+    ARK_MATRIX_COLUMN_MAJOR = 0,
+    ARK_MATRIX_ROW_MAJOR = 1,
+} ArkMatrixOrder;
+```
+
+#### `enum ArkClipSpace`
+
+```c
+typedef enum ArkClipSpace {
+    ARK_CLIP_SPACE_OPENGL_NEG1_TO_1 = 0,
+    ARK_CLIP_SPACE_ZERO_TO_ONE_Z = 1,
+} ArkClipSpace;
+```
+
+#### `enum ArkTransformDirection`
+
+```c
+typedef enum ArkTransformDirection {
+    ARK_TRANSFORM_WORLD_TO_CLIP = 0,
+} ArkTransformDirection;
+```
+
+### `ark_geometry_api.h` 结构体定义（19 项）
 
 #### `struct ArkVec3`
 
@@ -619,6 +1719,77 @@ typedef struct ArkCustomNoteTypeDesc {
 } ArkCustomNoteTypeDesc;
 ```
 
+#### `struct ArkViewportRect`
+
+```c
+typedef struct ArkViewportRect {
+    float x;
+    float y;
+    float width;
+    float height;
+} ArkViewportRect;
+```
+
+#### `struct ArkGeometrySafeArea`
+
+```c
+typedef struct ArkGeometrySafeArea {
+    float top;
+    float bottom;
+    float left;
+    float right;
+} ArkGeometrySafeArea;
+```
+
+#### `struct ArkScreenPoint`
+
+```c
+typedef struct ArkScreenPoint {
+    float x;
+    float y;
+} ArkScreenPoint;
+```
+
+#### `struct ArkFrameGeometry`
+
+```c
+typedef struct ArkFrameGeometry {
+    uint32_t struct_size;
+    uint32_t flags;
+    uint64_t frame_id;
+    uint64_t run_id;
+    uint64_t scene_generation;
+    uint64_t viewport_generation;
+    uint64_t geometry_revision;
+    uint64_t timing_group_transform_version;
+    float design_width;
+    float design_height;
+    float surface_width;
+    float surface_height;
+    ArkViewportRect viewport;
+    ArkViewportRect visible_rect;
+    ArkGeometrySafeArea safe_area_insets;
+    ArkGeometrySafeArea safe_area_norm;
+    float glview_scale_x;
+    float glview_scale_y;
+    float pixel_ratio;
+    int32_t resolution_policy;
+    uint8_t coord_origin;
+    uint8_t coord_units;
+    uint8_t handedness;
+    uint8_t matrix_order;
+    uint8_t clip_space;
+    uint8_t transform_direction;
+    uint16_t track_camera_mask;
+    float cam_z;
+    float cam_scale;
+    float z_reference;
+    uint32_t reserved;
+    float view_proj[16];
+    float inv_view_proj[16];
+} ArkFrameGeometry;
+```
+
 ### `ark_geometry_api.h` 回调与类型定义
 
 ```c
@@ -630,7 +1801,7 @@ typedef struct ArkCustomNoteTypeDesc {
 | :--- | :--- |
 | `ARK_GEOMETRY_API_MOD_ID` | `"ark"` |
 | `ARK_GEOMETRY_API_NAME` | `"geometry"` |
-| `ARK_GEOMETRY_API_VERSION` | `0x00010000u` |
+| `ARK_GEOMETRY_API_VERSION` | `0x00010001u` |
 
 ---
 
@@ -741,11 +1912,11 @@ typedef struct ArkChartTimeRange {
 ## `ArkLiveCatalogAPI`
 
 - **头文件**：`sdk/c_api/ark_live_catalog_api.h`
-- **版本**：`v1.2`
+- **版本**：`v1.3`
 - **说明**：Live SongDatabase & PackList Hot Registration
 - **ModBus 发现**：`host->import_mod_api("ark", "live_catalog", min_ver, &exp)`
 
-### 方法列表（19 项）
+### 方法列表（28 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -768,8 +1939,76 @@ typedef struct ArkChartTimeRange {
 | `hot_update_pack` | `int32_t` | `const char* owner_mod_id, const ArkLivePackSpec* spec, const char* cover_path, const char* custom_category, char* out_err, size_t out_err_cap` | `ark.catalog.hot_update_pack` |
 | `move_custom_song` | `int32_t` | `const char* owner_mod_id, const char* song_id, const char* target_pack_id, char* out_err, size_t out_err_cap` | `ark.catalog.move_custom_song` |
 | `set_pack_cover` | `int32_t` | `const char* owner_mod_id, const char* pack_id, const char* host_image_path, char* out_err, size_t out_err_cap` | `ark.catalog.set_pack_cover` |
+| `get_catalog_revision` | `uint64_t` | `void` | `ark.catalog.get_revision` |
+| `resolve_song_ref` | `int32_t` | `const ArkSongRef* ref, ArkResolvedSong* out_resolved` | `ark.catalog.resolve_song` |
+| `publish_songs_batch_v2` | `int32_t` | `const ArkCatalogPublishBatchRequest* req, ArkCatalogPublishReceipt* out_receipt` | `ark.catalog.publish_batch` |
+| `get_publish_receipt` | `int32_t` | `uint64_t receipt_id, ArkCatalogPublishReceipt* out_receipt` | `ark.catalog.publish_status` |
+| `subscribe_catalog_changed` | `uint64_t` | `const char* owner_mod_id, ArkCatalogRevisionCallbackFn cb, void* user_data` | `ark.catalog.on_revision_changed` |
+| `unsubscribe_catalog_changed` | `int32_t` | `uint64_t handle` | `ark.catalog.off_revision_changed` |
+| `pin_song_snapshot` | `int32_t` | `const ArkSongPinRequest* req, uint64_t* out_pin_handle, ArkResolvedSong* out_resolved` | `ark.catalog.pin_song` |
+| `release_song_snapshot` | `int32_t` | `uint64_t pin_handle` | `ark.catalog.release_song_pin` |
+| `reclaim_retired_resources` | `int32_t` | `ArkCatalogReclaimReport* out_report` | `ark.catalog.reclaim_retired` |
 
-### `ark_live_catalog_api.h` 结构体定义（3 项）
+### `ark_live_catalog_api.h` 枚举定义（4 项）
+
+#### `enum ArkCatalogStatusCode`
+
+```c
+typedef enum ArkCatalogStatusCode {
+    ARK_CATALOG_OK = 0,
+    ARK_CATALOG_PENDING = 1,
+    ARK_CATALOG_IDEMPOTENT = 2,
+    ARK_CATALOG_ERR_INVALID_ARG = -1,
+    ARK_CATALOG_ERR_NOT_FOUND = -2,
+    ARK_CATALOG_ERR_CONFLICT = -3,
+    ARK_CATALOG_ERR_COLLISION = -4,
+    ARK_CATALOG_ERR_STALE_REVISION = -5,
+    ARK_CATALOG_ERR_UNAUTHORIZED = -6,
+    ARK_CATALOG_ERR_UNAVAILABLE = -7,
+    ARK_CATALOG_ERR_PREFLIGHT = -8,
+    ARK_CATALOG_ERR_STAGE_FAILED = -9,
+    ARK_CATALOG_ERR_NATIVE_FAILED = -10,
+} ArkCatalogStatusCode;
+```
+
+#### `enum ArkCatalogSongOrigin`
+
+```c
+typedef enum ArkCatalogSongOrigin {
+    ARK_CATALOG_ORIGIN_UNKNOWN = 0,
+    ARK_CATALOG_ORIGIN_OFFICIAL = 1,
+    ARK_CATALOG_ORIGIN_CUSTOM = 2,
+} ArkCatalogSongOrigin;
+```
+
+#### `enum ArkCatalogNativeApplyState`
+
+```c
+typedef enum ArkCatalogNativeApplyState {
+    ARK_CATALOG_NATIVE_NOT_APPLICABLE = 0,
+    ARK_CATALOG_NATIVE_PENDING = 1,
+    ARK_CATALOG_NATIVE_APPLIED = 2,
+    ARK_CATALOG_NATIVE_FAILED = 3,
+} ArkCatalogNativeApplyState;
+```
+
+#### `enum ArkCatalogPublishStage`
+
+```c
+typedef enum ArkCatalogPublishStage {
+    ARK_CATALOG_STAGE_NONE = 0,
+    ARK_CATALOG_STAGE_PARSED = 1,
+    ARK_CATALOG_STAGE_PREFLIGHT_FAILED = 2,
+    ARK_CATALOG_STAGE_STAGED = 3,
+    ARK_CATALOG_STAGE_COMMITTED = 4,
+    ARK_CATALOG_STAGE_NATIVE_PENDING = 5,
+    ARK_CATALOG_STAGE_NATIVE_APPLIED = 6,
+    ARK_CATALOG_STAGE_NATIVE_FAILED = 7,
+    ARK_CATALOG_STAGE_ROLLED_BACK = 8,
+} ArkCatalogPublishStage;
+```
+
+### `ark_live_catalog_api.h` 结构体定义（11 项）
 
 #### `struct ArkLivePackSpec`
 
@@ -818,6 +2057,152 @@ typedef struct ArkLiveCatalogStatus {
 } ArkLiveCatalogStatus;
 ```
 
+#### `struct ArkSongRef`
+
+```c
+typedef struct ArkSongRef {
+    uint32_t struct_size;
+    int32_t difficulty;
+    uint32_t flags;
+    uint32_t reserved;
+    char song_id[128];
+    char provider_mod_id[128];
+    char asset_revision[64];
+} ArkSongRef;
+```
+
+#### `struct ArkResolvedSong`
+
+```c
+typedef struct ArkResolvedSong {
+    uint32_t struct_size;
+    int32_t found;
+    uint64_t catalog_revision;
+    uint64_t asset_epoch;
+    uint32_t origin;
+    uint32_t native_state;
+    int32_t playable;
+    int32_t deactivated;
+    int32_t difficulty;
+    int32_t rating_class;
+    uint32_t declared_class_mask;
+    uint32_t pinned_count;
+    char song_id[128];
+    char provider_mod_id[128];
+    char pack_id[128];
+    char asset_revision[64];
+    char content_digest[64];
+    char directory[512];
+    char aff_path[512];
+    char audio_path[512];
+    char preview_audio_path[512];
+    char jacket_path[512];
+    char small_jacket_path[512];
+    char background_path[512];
+    char native_diagnostic[128];
+} ArkResolvedSong;
+```
+
+#### `struct ArkLiveSongSpecV2`
+
+```c
+typedef struct ArkLiveSongSpecV2 {
+    uint32_t struct_size;
+    uint32_t flags;
+    const ArkLiveSongSpec* base;
+    const char* preview_audio_filename;
+    const char* bg_day_filename;
+    const char* bg_night_filename;
+    int32_t keep_local_scores;
+    uint32_t reserved;
+} ArkLiveSongSpecV2;
+```
+
+#### `struct ArkCatalogPublishBatchRequest`
+
+```c
+typedef struct ArkCatalogPublishBatchRequest {
+    uint32_t struct_size;
+    uint32_t flags;
+    uint64_t expected_catalog_revision;
+    const char* owner_mod_id;
+    const ArkLiveSongSpecV2* specs;
+    size_t spec_count;
+} ArkCatalogPublishBatchRequest;
+```
+
+#### `struct ArkCatalogPublishReceipt`
+
+```c
+typedef struct ArkCatalogPublishReceipt {
+    uint32_t struct_size;
+    uint32_t stage;
+    uint64_t receipt_id;
+    uint64_t previous_catalog_revision;
+    uint64_t catalog_revision;
+    uint32_t native_state;
+    uint32_t committed_count;
+    uint32_t idempotent_count;
+    uint32_t failed_count;
+    uint32_t native_pending_count;
+    uint32_t native_applied_count;
+    uint32_t native_failed_count;
+    int32_t ok;
+    int32_t playable;
+    int32_t atomic_batch;
+    uint32_t reserved;
+    char diagnostic_code[64];
+    char error[256];
+} ArkCatalogPublishReceipt;
+```
+
+#### `struct ArkCatalogRevisionEvent`
+
+```c
+typedef struct ArkCatalogRevisionEvent {
+    uint32_t struct_size;
+    uint32_t reserved;
+    uint64_t catalog_revision;
+    uint32_t song_count;
+    uint32_t pack_count;
+    int32_t metadata_changed;
+    int32_t covers_changed;
+    int32_t assets_changed;
+    int32_t song_select_changed;
+    char first_song_id[128];
+    char first_asset_revision[64];
+} ArkCatalogRevisionEvent;
+```
+
+#### `struct ArkSongPinRequest`
+
+```c
+typedef struct ArkSongPinRequest {
+    uint32_t struct_size;
+    int32_t difficulty;
+    uint64_t run_id;
+    uint64_t scene_generation;
+    uint64_t chart_revision;
+    char owner_mod_id[128];
+    char song_id[128];
+} ArkSongPinRequest;
+```
+
+#### `struct ArkCatalogReclaimReport`
+
+```c
+typedef struct ArkCatalogReclaimReport {
+    uint32_t struct_size;
+    uint32_t reclaimed_snapshots;
+    uint32_t reclaimed_dirs;
+    uint32_t reclaimed_index_buffers;
+    uint32_t deferred_pinned_snapshots;
+    uint32_t reserved;
+    uint64_t reclaimed_index_bytes;
+    uint64_t remaining_retired_index_bytes;
+} ArkCatalogReclaimReport;
+```
+
 ### `ark_live_catalog_api.h` 回调与类型定义
 
 ```c
@@ -829,7 +2214,7 @@ typedef struct ArkLiveCatalogStatus {
 | :--- | :--- |
 | `ARK_LIVE_CATALOG_API_MOD_ID` | `"ark"` |
 | `ARK_LIVE_CATALOG_API_NAME` | `"live_catalog"` |
-| `ARK_LIVE_CATALOG_API_VERSION` | `0x00010002u` |
+| `ARK_LIVE_CATALOG_API_VERSION` | `0x00010003u` |
 
 ---
 
@@ -1285,11 +2670,11 @@ typedef struct ArkQuadVertex3D {
 ## `ArkPlatformBridgeAPI`
 
 - **头文件**：`sdk/c_api/ark_platform_bridge_api.h`
-- **版本**：`v1.5`
+- **版本**：`v1.6`
 - **说明**：Native OS Dialogs, SAF Pickers, Asset Import & Key-Value Storage
 - **ModBus 发现**：`host->import_mod_api("ark", "platform_bridge", min_ver, &exp)`
 
-### 方法列表（26 项）
+### 方法列表（27 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -1319,8 +2704,9 @@ typedef struct ArkQuadVertex3D {
 | `repackage_and_install_update` | `uint64_t` | `const char* owner_mod_id, const char* spec_json, ArkPackageUpdateProgressFn on_progress, ArkPackageUpdateResultFn on_complete, void* user_data` | - |
 | `get_safe_area_insets` | `int32_t` | `ArkSafeAreaInsets* out_insets` | `ark.platform.get_safe_area_insets` |
 | `export_file_to_directory` | `uint64_t` | `const char* owner_mod_id, const char* src_path, const char* suggested_name, const char* mime_type, ArkPickerResultFn cb, void* user_data` | `ark.platform.export_file_to_directory` |
+| `get_capabilities` | `int32_t` | `ArkPlatformCapabilities* out_caps` | `ark.platform.capabilities` |
 
-### `ark_platform_bridge_api.h` 结构体定义（7 项）
+### `ark_platform_bridge_api.h` 结构体定义（8 项）
 
 #### `struct ArkFormFieldSpec`
 
@@ -1431,6 +2817,20 @@ typedef struct ArkSafeAreaInsets {
 } ArkSafeAreaInsets;
 ```
 
+#### `struct ArkPlatformCapabilities`
+
+```c
+typedef struct ArkPlatformCapabilities {
+    uint32_t struct_size;
+    uint32_t supported_mask;
+    uint32_t file_storage_mask;
+    uint32_t system_ui_mask;
+    uint32_t lifecycle_input_mask;
+    uint32_t background_task_mask;
+    char platform[32];
+} ArkPlatformCapabilities;
+```
+
 ### `ark_platform_bridge_api.h` 回调与类型定义
 
 ```c
@@ -1442,7 +2842,7 @@ typedef struct ArkSafeAreaInsets {
 | :--- | :--- |
 | `ARK_PLATFORM_BRIDGE_API_MOD_ID` | `"ark"` |
 | `ARK_PLATFORM_BRIDGE_API_NAME` | `"platform_bridge"` |
-| `ARK_PLATFORM_BRIDGE_API_VERSION` | `0x00010005u` |
+| `ARK_PLATFORM_BRIDGE_API_VERSION` | `0x00010006u` |
 
 ---
 
@@ -1588,11 +2988,11 @@ typedef struct ArkWebViewCallbacks {
 ## `ArkRuntimeServicesAPI`
 
 - **头文件**：`sdk/c_api/ark_runtime_services_api.h`
-- **版本**：`v1.8`
+- **版本**：`v1.10`
 - **说明**：Kernel Storage, Descriptor Registry, Hook Arbitration, Settings, Catalog, Audio & Game String Services
 - **ModBus 发现**：`host->import_mod_api("ark", "runtime_services", min_ver, &exp)`
 
-### 方法列表（60 项）
+### 方法列表（63 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -1656,6 +3056,9 @@ typedef struct ArkWebViewCallbacks {
 | `settings_mod_get_option` | `bool` | `const char* mod_id, const char* item_id, int32_t* out_option` | - |
 | `settings_mod_get_float` | `bool` | `const char* mod_id, const char* item_id, float* out_value` | - |
 | `settings_mod_set_option` | `bool` | `const char* mod_id, const char* item_id, int32_t option_index` | - |
+| `manager_import_async` | `uint64_t` | `const char* path, const char* display_name, bool profile, ArkPackageResultFn callback, void* user_data` | `ark.manager.import_async` |
+| `can_manage_device` | `bool` | `void` | - |
+| `diagnostics_get_snapshot_json` | `bool` | `bool shareable_redacted, char* out_json, size_t out_cap, size_t* out_len` | `ark.registry.diagnostics_snapshot` |
 
 ### `ark_runtime_services_api.h` 结构体定义（4 项）
 
@@ -1723,7 +3126,7 @@ typedef struct ArkCrashStatusSnapshot {
 | :--- | :--- |
 | `ARK_RUNTIME_SERVICES_API_MOD_ID` | `"ark"` |
 | `ARK_RUNTIME_SERVICES_API_NAME` | `"runtime_services"` |
-| `ARK_RUNTIME_SERVICES_API_VERSION` | `0x00010008u` |
+| `ARK_RUNTIME_SERVICES_API_VERSION` | `0x0001000Au` |
 
 ---
 

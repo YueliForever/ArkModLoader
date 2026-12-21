@@ -6,18 +6,18 @@
   "arch": "arm64",
   "build_id": "e0598f23b9ad36739b2f86feeeea682a",
   "baseline_elf_sha256": "81d1383f8ee4147c9cb18772153adbbf8596f5931bcf96beb67bde9360b16de7",
-  "layout_digest_sha256": "3fb8db627e306c0b8e4485eab620dc32a5b29958c62f4f581f2ba53e19d04a81",
+  "layout_digest_sha256": "037cca2c20fd6334b14e7cd53766fd84b8a7b4ea7987ebfd2021299b73c5cb73",
   "counts": {
     "total_rtti_classes": 1008,
     "special_scene_count": 30,
     "core_target_names": 68,
     "vn_script_classes": 17,
-    "profile_symbols": 263,
+    "profile_symbols": 266,
     "code_patches": 5,
     "vtable_slots": 169,
-    "struct_offsets": 364,
+    "struct_offsets": 367,
     "data_rvas": 23,
-    "inline_hooked_entries": 10,
+    "inline_hooked_entries": 11,
     "relocation_seeds": 0
   },
   "rtti_classes": {
@@ -1183,6 +1183,11 @@
       "prologue_sha256": "3d26a269cc069148899d066289d057c6ddead0d811c2ecd2c367796b2456ea25",
       "inline_safe": true
     },
+    "MainMenuScene::MainMenuScene": {
+      "rva": "0x55154",
+      "prologue_sha256": "9793e5bb7f221e3b08e9c1072036fee6d8b6757bd0b6574757a5b2ed2397f93e",
+      "inline_safe": true
+    },
     "Mat4::invert": {
       "rva": "0xee4698",
       "prologue_sha256": "b46b8a52534940278fbf50e299739f43c6db22d7f9d76658cab3c89630ee8b66",
@@ -1533,6 +1538,11 @@
       "prologue_sha256": "422c28f7323f265b84ea9078edacd4988d9ba52a66baa32d3858e4d5b3e021e4",
       "inline_safe": false
     },
+    "SongSelectScene::SongSelectScene": {
+      "rva": "0x5549c",
+      "prologue_sha256": "eef1cfb2ad3202f3270684f24c06a6337cb9ad06e81ac694c020df8000ad77ee",
+      "inline_safe": true
+    },
     "SongSelectScene::onPackClick": {
       "rva": "0xb3ee54",
       "prologue_sha256": "ac95b2ff495869eabf8c3cee7cf8bbeafe2b6181b515050faff1424e370fd481",
@@ -1591,6 +1601,11 @@
     "TrackLayer::prepare_render": {
       "rva": "0xb4b8c0",
       "prologue_sha256": "dee04435e0acb8ba26a725d15e9b20de683561883303c8ab2e7952d2f26164a6",
+      "inline_safe": true
+    },
+    "TransitionShutter::createWithSong": {
+      "rva": "0x31240",
+      "prologue_sha256": "fbe683e9e276dcb4a3da4a8d09495d6eaeb9863cf16f8eb20e5c02507b663995",
       "inline_safe": true
     },
     "UserData::isPackOwned": {

@@ -88,24 +88,24 @@ Offline custom World Mode chapters, maps, step formulas, and rewards *（引入�
 
 | 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
-| `ark.world.register_chapter` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.world.register_map` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.world.list_chapters` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.world.list_maps` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.world.get_map` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.world.select_chapter` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.world.select_map` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.world.select_step` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.world.get_progress` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.world.reset_progress` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.world.compute_step` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.world.start_attempt` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.world.cancel_pending_attempt` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.world.render_map_overlay` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.world.clear_map_overlay` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.world.play_step_animation` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.world.set_native_map_hidden` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.world.get_presentation_state` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.world.register_chapter` | `(spec: ArkWorldChapterInput) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.world.register_map` | `(spec: ArkWorldMapInput) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.world.list_chapters` | `() -> ArkWorldChapter[]` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.world.list_maps` | `(chapter_id?: string) -> ArkWorldMap[]` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.world.get_map` | `(map_id: string) -> ArkWorldMap?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.world.select_chapter` | `(chapter_id: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.world.select_map` | `(map_id: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.world.select_step` | `(step_index: integer) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.world.get_progress` | `(map_id: string) -> ArkWorldProgress?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.world.reset_progress` | `(map_id: string) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.world.compute_step` | `(ctx: ArkWorldStepFormulaInput) -> number?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.world.start_attempt` | `(map_id: string, song_id: string, difficulty: integer) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.world.cancel_pending_attempt` | `() -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.world.render_map_overlay` | `(opts?: ArkWorldMapOverlayOptions) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.world.clear_map_overlay` | `() -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.world.play_step_animation` | `(from_step: integer, to_step: integer, duration_sec?: number, reverse?: boolean) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.world.set_native_map_hidden` | `(hidden?: boolean) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.world.get_presentation_state` | `() -> ArkWorldPresentationState` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 
 ---
 
@@ -143,39 +143,39 @@ Custom courses and composable gameplay modifiers *（引入版本：`0.6`，所�
 
 | 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
-| `ark.modes.is_ready` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | `ArkModesAPI.is_ready` | - |
-| `ark.modes.register_course` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.unregister_course` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.list_courses` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.get_course` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.select_course` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.get_selected_course` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.get_course_progress` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.reset_course_progress` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.start_course` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | `ArkModesAPI.start_course` | - |
-| `ark.modes.advance_stage` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.abort_course` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | `ArkModesAPI.abort_course` | - |
-| `ark.modes.get_active_course` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.get_last_course` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.render_course_overlay` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.clear_course_overlay` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.set_native_course_ui_hidden` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.get_course_presentation` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.register_modifier` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.unregister_modifier` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.list_modifiers` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.get_modifier` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.get_active_modifiers` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.set_modifier_enabled` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | `ArkModesAPI.set_modifier_enabled` | - |
-| `ark.modes.is_modifier_enabled` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | `ArkModesAPI.is_modifier_enabled` | - |
-| `ark.modes.has_gameplay_modifiers` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.list_conflicts` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.set_modifier_config` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | `ArkModesAPI.set_modifier_config` | - |
-| `ark.modes.get_modifier_config` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | `ArkModesAPI.get_modifier_config` | - |
-| `ark.modes.on_modifiers_changed` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.off_modifiers_changed` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.on_course_event` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
-| `ark.modes.off_course_event` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.is_ready` | `() -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | `ArkModesAPI.is_ready` | - |
+| `ark.modes.register_course` | `(spec: ArkCourseInput) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.unregister_course` | `(course_id: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.list_courses` | `() -> ArkCourseSpec[]` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.get_course` | `(course_id: string) -> ArkCourseSpec?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.select_course` | `(course_id: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.get_selected_course` | `() -> string` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.get_course_progress` | `(course_id: string) -> ArkCourseProgress?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.reset_course_progress` | `(course_id: string) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.start_course` | `(course_id: string, opts?: ArkCourseStartOptions) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | `ArkModesAPI.start_course` | - |
+| `ark.modes.advance_stage` | `() -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.abort_course` | `(reason?: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | `ArkModesAPI.abort_course` | - |
+| `ark.modes.get_active_course` | `() -> ArkCourseRun?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.get_last_course` | `() -> ArkCourseRun?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.render_course_overlay` | `(opts?: ArkCourseOverlayOptions) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.clear_course_overlay` | `() -> void` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.set_native_course_ui_hidden` | `(hidden?: boolean) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.get_course_presentation` | `() -> ArkCoursePresentationState` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.register_modifier` | `(spec: ArkModifierInput) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.unregister_modifier` | `(modifier_id: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.list_modifiers` | `(category?: string) -> ArkModifierState[]` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.get_modifier` | `(modifier_id: string) -> ArkModifierState?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.get_active_modifiers` | `() -> string[]` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.set_modifier_enabled` | `(modifier_id: string, enabled?: boolean, auto_resolve_conflicts?: boolean) -> boolean, ArkModifierToggleDetails\|string` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | `ArkModesAPI.set_modifier_enabled` | - |
+| `ark.modes.is_modifier_enabled` | `(modifier_id: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | `ArkModesAPI.is_modifier_enabled` | - |
+| `ark.modes.has_gameplay_modifiers` | `() -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.list_conflicts` | `(modifier_id: string) -> string[]` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.set_modifier_config` | `(modifier_id: string, key: string, value: string\|number\|boolean) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | `ArkModesAPI.set_modifier_config` | - |
+| `ark.modes.get_modifier_config` | `(modifier_id: string, key: string) -> string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | `ArkModesAPI.get_modifier_config` | - |
+| `ark.modes.on_modifiers_changed` | `(callback: ArkModifiersChangedCallback) -> integer` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.off_modifiers_changed` | `(handle: integer) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.on_course_event` | `(callback: ArkCourseEventCallback) -> integer` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
+| `ark.modes.off_course_event` | `(handle: integer) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `custom_chart` | `main_gl` | - | - |
 
 ---
 
@@ -185,34 +185,34 @@ Replay recording, playback, rewind, and ghost pace comparison *（引入版本�
 
 | 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
-| `ark.replay.is_ready` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.is_ready` | - |
-| `ark.replay.set_auto_record` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.set_auto_record` | - |
-| `ark.replay.is_auto_record` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.is_auto_record_enabled` | - |
-| `ark.replay.is_recording` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.is_recording` | - |
-| `ark.replay.start_recording` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.start_recording` | - |
-| `ark.replay.stop_recording` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.stop_and_save_recording` | - |
-| `ark.replay.list` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.replay.get` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.replay.delete` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.replay.get_pb` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.get_pb_replay_id` | - |
-| `ark.replay.start_playback` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.start_playback` | - |
-| `ark.replay.stop_playback` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.stop_playback` | - |
-| `ark.replay.seek_playback` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.seek_playback` | - |
-| `ark.replay.set_free_camera` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.set_free_camera` | - |
-| `ark.replay.set_free_camera_pose` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.replay.get_playback_state` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.get_playback_snapshot` | - |
-| `ark.replay.get_judgement_counts` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.replay.set_judgement_hud_enabled` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.replay.is_judgement_hud_enabled` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.replay.set_auto_pb_ghost` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.set_auto_pb_ghost` | - |
-| `ark.replay.is_auto_pb_ghost` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.replay.set_ghost_hud_enabled` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.set_ghost_hud_enabled` | - |
-| `ark.replay.is_ghost_hud_enabled` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.replay.load_ghost` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.load_ghost` | - |
-| `ark.replay.clear_ghost` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.clear_ghost` | - |
-| `ark.replay.get_ghost_pace` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.get_ghost_pace` | - |
-| `ark.replay.on_ghost_update` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.replay.off_ghost_update` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.replay.on_replay_recorded` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.replay.off_replay_recorded` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.replay.is_ready` | `() -> boolean?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.is_ready` | Provider presence only. After unload a captured closure returns nil and an error. |
+| `ark.replay.set_auto_record` | `(enabled?: boolean) -> void` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.set_auto_record` | - |
+| `ark.replay.is_auto_record` | `() -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.is_auto_record_enabled` | - |
+| `ark.replay.is_recording` | `() -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.is_recording` | - |
+| `ark.replay.start_recording` | `(song_id: string, difficulty?: integer, chart_revision?: integer) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.start_recording` | - |
+| `ark.replay.stop_recording` | `(save?: boolean) -> ArkReplaySummary?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.stop_and_save_recording` | - |
+| `ark.replay.list` | `(song_id?: string, difficulty?: integer) -> ArkReplaySummary[]` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.replay.get` | `(replay_id: string) -> ArkReplayRecord?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.replay.delete` | `(replay_id: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.replay.get_pb` | `(song_id: string, difficulty?: integer) -> string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.get_pb_replay_id` | - |
+| `ark.replay.start_playback` | `(replay_id: string, opts?: ArkReplayPlaybackOptions) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.start_playback` | - |
+| `ark.replay.stop_playback` | `() -> void` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.stop_playback` | No results while live. Resolve ark.replay again after unload. |
+| `ark.replay.seek_playback` | `(target_ms: integer) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.seek_playback` | - |
+| `ark.replay.set_free_camera` | `(enabled?: boolean) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.set_free_camera` | - |
+| `ark.replay.set_free_camera_pose` | `(pose: ArkFreeCameraPose) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.replay.get_playback_state` | `() -> ArkReplayPlaybackState` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.get_playback_snapshot` | - |
+| `ark.replay.get_judgement_counts` | `() -> ArkReplayJudgementCounts` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.replay.set_judgement_hud_enabled` | `(enabled?: boolean) -> void` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.replay.is_judgement_hud_enabled` | `() -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.replay.set_auto_pb_ghost` | `(enabled?: boolean) -> void` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.set_auto_pb_ghost` | - |
+| `ark.replay.is_auto_pb_ghost` | `() -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.replay.set_ghost_hud_enabled` | `(enabled?: boolean) -> void` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.set_ghost_hud_enabled` | - |
+| `ark.replay.is_ghost_hud_enabled` | `() -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.replay.load_ghost` | `(replay_id: string, label?: string) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.load_ghost` | - |
+| `ark.replay.clear_ghost` | `() -> void` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.clear_ghost` | - |
+| `ark.replay.get_ghost_pace` | `() -> ArkGhostPaceSnapshot` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.get_ghost_pace` | - |
+| `ark.replay.on_ghost_update` | `(callback: ArkGhostUpdateCallback) -> integer` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.replay.off_ghost_update` | `(handle: integer) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.replay.on_replay_recorded` | `(callback: ArkReplayRecordedCallback) -> integer` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.replay.off_replay_recorded` | `(handle: integer) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 

@@ -2,7 +2,7 @@
 
 ArkModLoader 支持 **Lua 5.4.7 脚本 Mod**、**纯解释态 WebAssembly（WAMR 2.4.6）Mod**、**C11 / C++20 原生 Mod** 以及 **混合（Lua + Wasm / Native + Lua）Mod**，统一通过 Mod 根目录下的 `mod.json` 声明元数据。
 
-> 提示：项目当前对应 `3.2.1-beta` 版本，部分实验性接口和边缘行为仍可能微调，编写 Mod 时建议对返回值与能力可用性做好判空处理。Lua Mod 可直接通过 `require("ark_stdlib.*")` 复用 9 个内置只读标准库模块（`ark_stdlib` / `event_helpers` / `layout_presets` / `ui_components` / `theme_kit` / `practice_kit` / `text_edits` / `data` / `parser_kit`）；构建现代前端弹窗、设置面板与场景可直接参考 [离线 WebView UI 前端开发](/guide/webview-ui)。
+> 提示：项目当前对应 `4.0.0-alpha-1` 版本，部分实验性接口和边缘行为仍可能微调，编写 Mod 时建议对返回值与能力可用性做好判空处理。Lua Mod 可直接通过 `require("ark_stdlib.*")` 复用 **11 个**内置只读标准库模块（`ark_stdlib` / `event_helpers` / `layout_presets` / `ui_components` / `theme_kit` / `practice_kit` / `text_edits` / `data` / `parser_kit` / `downloads` / `net_session`）；构建现代前端弹窗、设置面板与场景可直接参考 [离线 WebView UI 前端开发](/guide/webview-ui)。
 
 ---
 
@@ -115,6 +115,8 @@ ark.log("info", "Hello Ark loaded!")
 - **曲库事务与高层数据封装**：使用 `require("ark_stdlib.data")`（底层复用 `ark.catalog.{get_revision,hot_update_song,validate_changes,apply_changes,undo_changes,invalidate}`）进行 `open`/`schema`/`query`/`begin_transaction`/`insert`/`update`/`patch`（支持 `data.DELETE` 与 `data.NULL`）/`commit`/`undo`，提交失败自动回滚并保留未知字段。
 - **解析器接管与受控对象**：使用 `ark.parser.*`（`observe`/`transform`/`extend`/`replace` 四种模式、统一 IR、`register_field`/`on_field_apply` 与 7 层诊断）、`ark.object.*` 代次句柄与 `require("ark_stdlib.parser_kit")` 的 `define_extension()` + 单次 `dispose()`。
 - **授权资源监听、资产来源与主题恢复**：`ark.platform.{watch_store,unwatch_store,poll_store_watches}` 监听本 Mod 授权目录并按 `key` 去重防热重载重复触发；`ark.vfs.{describe_asset,invalidate_scope}` 查询资产来源与按作用域刷新 `FileUtils`/`TextureCache`；`ark.theme.restore(opts?)` 一键还原主题并同步检验/恢复 4K/6K 附加轨道与判定线；`ark.platform.export_file_to_directory()` 呼起系统目录选择器（Android SAF / iOS 文件）导出文件。
+- **可组合自定义场景、原版转场与返回路由**：使用 `ark.scenes.{open_custom_scene,close_custom_scene,overlay_root,is_transitioning,set_return_route,clear_return_route}` 创建独立自定义场景、调用原版闸门/曲绘转场或在持久覆盖层自绘转场幕帘，并通过返回路由在打歌退出后自动回到原 Mod 场景。
+- **并发流式下载与硬件加密会话**：使用 `ark.net.download`、`ark.net.credential.*` 以及 `require("ark_stdlib.downloads")` / `require("ark_stdlib.net_session")` 实现多任务并发下载（含目标路径互斥锁、进度/取消与 SHA-256 校验）与基于 AndroidKeyStore / iOS Keychain 的安全登录会话持久化。
 - 将 `sdk/lua_meta` 加入 VSCode LuaLS（`sumneko.lua`）的 `Lua.workspace.library` 即可获得 `ark.*` 补全与类型提示。
 - 可通过 `pip install .` 离线安装 `arkmodloader-tools` 后在仓库外或只读环境运行 `ark new` / `ark verify` / `ark pack`（用户清单错误返回退出码 `1`，安装资源损坏返回退出码 `3`）。
 

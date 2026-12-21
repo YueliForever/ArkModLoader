@@ -192,7 +192,7 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override, force
 
     local function open_mod_config_ui(m)
         local mod_id       = m.id
-        local mod_name     = m.name or m.id
+        local mod_name     = common.display_mod_name(m)
         local saved_scroll = state.scroll_offset
         local saved_detail = state.detail_mod_id
         local saved_list_s = state.saved_list_scroll
@@ -208,25 +208,25 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override, force
         end
         local ok = ark.settings.open_config(mod_id, cur_root, common.t(mod_name), reopen_after_cfg)
         if not ok then
-            state.status_text = "无法打开 " .. mod_name .. " 配置界面"
+            state.status_text = common.trf("无法打开 %s 配置界面", "Unable to open %s settings", mod_name)
             reopen_after_cfg()
         end
     end
 
     local function build_toggle_spec(m)
         local mod_id        = m.id
-        local mod_name      = m.name or m.id
+        local mod_name      = common.display_mod_name(m)
         local pending_perms = m.pending_permissions or {}
         local needs_consent = (m.awaiting_consent == true) or
                               ((not m.enabled) and type(pending_perms) == "table" and #pending_perms > 0)
         local target_en          = m.quarantined or not m.enabled
         local confirming_consent = (state.pending_consent_id == mod_id)
         local is_primary_tog     = (not m.enabled) or m.quarantined or needs_consent
-        local toggle_txt = m.incompatible_api and "不兼容"
-            or (confirming_consent and "确认授权")
-            or (needs_consent and "授权启用")
-            or (m.quarantined and "重试")
-            or (m.enabled and "禁用" or "启用")
+        local toggle_txt = m.incompatible_api and common.tr("不兼容", "Incompat.")
+            or (confirming_consent and common.tr("确认授权", "Confirm"))
+            or (needs_consent and common.tr("授权启用", "Grant"))
+            or (m.quarantined and common.tr("重试", "Retry"))
+            or (m.enabled and common.tr("禁用", "Disable") or common.tr("启用", "Enable"))
         local tog_style = m.incompatible_api and "locked"
             or (confirming_consent and "danger_solid")
             or (is_primary_tog and "primary" or "secondary")
@@ -235,15 +235,22 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override, force
         local function grant_and_enable()
             local ok, err = ark.manager.grant_permissions(mod_id, nil, false)
             if ok then ok, err = ark.manager.set_enabled(mod_id, true) end
-            state.status_text = ok and (mod_name .. (m.is_native and " 已授权，重启后生效" or " 已授权并启用"))
-                or ("授权启用 " .. mod_name .. " 失败" .. (err and (" · " .. err) or ""))
+            if ok then
+                state.status_text = m.is_native
+                    and common.trf("%s 已授权，重启后生效", "%s granted; restart game to apply", mod_name)
+                    or common.trf("%s 已授权并启用", "%s granted and enabled", mod_name)
+            else
+                state.status_text = common.trf("授权启用 %s 失败", "Failed to grant & enable %s", mod_name)
+                    .. (err and (" · " .. err) or "")
+            end
         end
 
         local function on_toggle()
             state.pending_delete_id = nil
             if m.incompatible_api then
                 state.pending_consent_id = nil
-                state.status_text = mod_name .. " API 不兼容: " .. common.truncate_str(m.last_error or "", 42)
+                state.status_text = common.trf("%s API 不兼容: %s", "%s API incompatible: %s",
+                    mod_name, common.truncate_str(m.last_error or "", 42))
                 if state.status_label ~= 0 and ark.ui.is_valid(state.status_label) then
                     common.fit_label_text(state.status_label, state.status_text, 0.54, bw - 64.0, 54)
                 end
@@ -253,24 +260,34 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override, force
                 local pst = (ark.platform and ark.platform.status) and ark.platform.status() or nil
                 if pst and pst.jni_bridge_available and ark.platform.show_confirm then
                     state.pending_consent_id = nil
-                    local body = string.format(
+                    local body = common.trf(
                         "Mod「%s」(%s) 请求以下高危权限，确认后将持久授权并启用：\n\n%s",
+                        "Mod '%s' (%s) requests the following high-risk permissions. Confirm to grant persistently and enable:\n\n%s",
                         mod_name, mod_id, common.format_pending_permissions(pending_perms))
-                    ark.platform.show_confirm(common.t("高危权限授权确认"), common.t(body), common.t("同意授权"), common.t("拒绝"), function(accepted)
-                        if accepted then
-                            grant_and_enable()
-                        else
-                            state.status_text = "已拒绝 " .. mod_name .. " 的高危权限请求"
-                        end
-                        common.update_entry_badge()
-                        if state.panel_open then M.rebuild_panel(true) end
-                    end)
+                    ark.platform.show_confirm(
+                        common.tr("高危权限授权确认", "High-Risk Permission Consent"),
+                        body,
+                        common.tr("同意授权", "Allow"),
+                        common.tr("拒绝", "Deny"),
+                        function(accepted)
+                            if accepted then
+                                grant_and_enable()
+                            else
+                                state.status_text = common.trf(
+                                    "已拒绝 %s 的高危权限请求",
+                                    "Denied high-risk permissions for %s", mod_name)
+                            end
+                            common.update_entry_badge()
+                            if state.panel_open then M.rebuild_panel(true) end
+                        end)
                     return
                 end
                 if state.pending_consent_id ~= mod_id then
                     state.pending_consent_id = mod_id
-                    state.status_text = "再次点击「确认授权」同意 " .. mod_name .. " 请求权限: " ..
-                                        table.concat(pending_perms, ", ")
+                    state.status_text = common.trf(
+                        "再次点击「确认授权」同意 %s 请求权限: %s",
+                        "Tap 'Confirm' again to grant %s: %s",
+                        mod_name, table.concat(pending_perms, ", "))
                     M.rebuild_panel(true)
                     return
                 end
@@ -283,13 +300,16 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override, force
             state.pending_consent_id = nil
             local ok, err = ark.manager.set_enabled(mod_id, target_en)
             if ok and m.is_native then
-                state.status_text = mod_name .. " 设置已保存，重启后生效"
+                state.status_text = common.trf("%s 设置已保存，重启后生效", "%s saved; restart game to apply", mod_name)
             elseif ok and target_en and m.risk_warning and type(m.risk_reason) == "string" and m.risk_reason ~= "" then
-                state.status_text = "风险提醒: " .. m.risk_reason
+                state.status_text = common.trf("风险提醒: %s", "Risk warning: %s", m.risk_reason)
+            elseif ok then
+                state.status_text = target_en
+                    and common.trf("%s 已启用并热重载", "%s enabled & reloaded", mod_name)
+                    or common.trf("%s 已禁用并卸载", "%s disabled & unloaded", mod_name)
             else
-                state.status_text = ok
-                    and (mod_name .. (target_en and " 已启用并热重载" or " 已禁用并卸载"))
-                    or ("无法更改 " .. mod_name .. " 状态" .. (err and (" · " .. err) or ""))
+                state.status_text = common.trf("无法更改 %s 状态", "Failed to toggle %s", mod_name)
+                    .. (err and (" · " .. err) or "")
             end
             common.update_entry_badge()
             M.rebuild_panel(true)
@@ -392,8 +412,10 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override, force
 
     -- VIEW B: Spacious Mod List View
     local srv_info = (ark.manager.server_info and ark.manager.server_info()) or { is_official = true, mode = "official" }
-    local srv_tag  = (srv_info.mode == "offline") and "离线" or (srv_info.is_official and "官方服" or "社区服")
-    local mode_tag = safe_mode and "安全模式" or ((ark.get_sandbox_mode() == "offline") and "离线沙盒" or "标准模式")
+    local srv_tag  = (srv_info.mode == "offline") and common.tr("离线", "Offline")
+        or (srv_info.is_official and common.tr("官方服", "Official") or common.tr("社区服", "Community"))
+    local mode_tag = safe_mode and common.tr("安全模式", "Safe Mode")
+        or ((ark.get_sandbox_mode() == "offline") and common.tr("离线沙盒", "Offline Sandbox") or common.tr("标准模式", "Standard"))
     local header_title = "ArkModLoader " .. ver .. "  [" .. srv_tag .. " · " .. mode_tag .. "]"
     local title_lbl = common.create_label(base, header_title, 0.80, 15)
     if title_lbl ~= 0 then
@@ -418,19 +440,37 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override, force
 
     local summary_text
     if safe_mode and exit_scheduled then
-        summary_text = "已计划下次启动退出安全模式：当前进程仍处于安全模式，请重启游戏生效"
+        summary_text = common.tr(
+            "已计划下次启动退出安全模式：当前进程仍处于安全模式，请重启游戏生效",
+            "Safe Mode exit scheduled for next launch — restart the game to apply")
     elseif safe_mode then
         summary_text = ext_count > 0
-            and string.format("安全模式：已保留 %d 个运维扩展可配置/导日志，处理异常后退出重启", ext_count)
-            or "检测到启动崩溃保护：已暂停扩展与用户 Mod，处理异常项后退出并重启"
+            and common.trf(
+                "安全模式：已保留 %d 个运维扩展可配置/导日志，处理异常后退出重启",
+                "Safe Mode: %d maintenance ext(s) active; resolve issues then exit & restart", ext_count)
+            or common.tr(
+                "检测到启动崩溃保护：已暂停扩展与用户 Mod，处理异常项后退出并重启",
+                "Boot crash protection active: extensions & user mods paused; fix then restart")
     elseif ext_count > 0 and hidden_ext_count > 0 then
-        summary_text = string.format("第一方扩展 %d（已隐藏 %d） · 用户 Mod %d  |  点击卡片看详情", ext_count, hidden_ext_count, user_count)
+        summary_text = common.trf(
+            "第一方扩展 %d（已隐藏 %d） · 用户 Mod %d  |  点击卡片看详情",
+            "Official Ext %d (%d hidden) · User Mods %d  |  Tap card for details",
+            ext_count, hidden_ext_count, user_count)
     elseif ext_count > 0 then
-        summary_text = string.format("第一方扩展 %d · 用户 Mod %d  |  运行中 %d  |  点击卡片看详情", ext_count, user_count, active_count)
+        summary_text = common.trf(
+            "第一方扩展 %d · 用户 Mod %d  |  运行中 %d  |  点击卡片看详情",
+            "Official Ext %d · User Mods %d  |  Running %d  |  Tap card for details",
+            ext_count, user_count, active_count)
     elseif hidden_ext_count > 0 then
-        summary_text = string.format("共 %d 个 Mod（已隐藏 %d 个扩展）  |  运行中 %d  |  可在内置管理器配置中开启显示", #mods, hidden_ext_count, active_count)
+        summary_text = common.trf(
+            "共 %d 个 Mod（已隐藏 %d 个扩展）  |  运行中 %d  |  可在内置管理器配置中开启显示",
+            "%d Mods (%d hidden ext)  |  Running %d  |  Toggle visibility in Manager Config",
+            #mods, hidden_ext_count, active_count)
     else
-        summary_text = string.format("共 %d 个 Mod（用户 %d）  |  运行中 %d  |  点击卡片查看详情", #mods, user_count, active_count)
+        summary_text = common.trf(
+            "共 %d 个 Mod（用户 %d）  |  运行中 %d  |  点击卡片查看详情",
+            "%d Mods (%d user)  |  Running %d  |  Tap a card for details",
+            #mods, user_count, active_count)
     end
     local summary_lbl = common.create_label(base, summary_text, 0.62, 12)
     if summary_lbl ~= 0 then
@@ -441,10 +481,15 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override, force
     end
 
     local ipc_pair = (ark.ipc and ark.ipc.pairing_info) and ark.ipc.pairing_info() or nil
-    local default_hint = "点击 Mod 卡片查看完整详情、风险说明与删除  |  上下滑动列表浏览"
+    local default_hint = common.tr(
+        "点击 Mod 卡片查看完整详情、风险说明与删除  |  上下滑动列表浏览",
+        "Tap a mod card for details, risk info & uninstall  |  Scroll to browse")
     if ipc_pair and ipc_pair.running and type(ipc_pair.token_short) == "string" and ipc_pair.token_short ~= "" then
-        default_hint = string.format("IPC :%d | 令牌: %s | 开发模式: %s | 点击卡片看详情",
-            ipc_pair.port or 0, ipc_pair.token_short, ipc_pair.developer_mode and "开" or "关")
+        default_hint = common.trf(
+            "IPC :%d | 令牌: %s | 开发模式: %s | 点击卡片看详情",
+            "IPC :%d | Token: %s | Dev Mode: %s | Tap card for details",
+            ipc_pair.port or 0, ipc_pair.token_short,
+            ipc_pair.developer_mode and common.tr("开", "ON") or common.tr("关", "OFF"))
     end
     local status_msg = (state.status_text ~= "" and state.status_text) or default_hint
     local status_lbl = common.create_label(base, status_msg, 0.54, 12)
@@ -514,7 +559,7 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override, force
             or (bw - 246.0)
         local text_max_px = math.max(240.0, right_buttons_left_x - left_x - 14.0)
 
-        local full_title = (m.name or m.id) .. "  v" .. (m.version or "0.0.0")
+        local full_title = common.display_mod_name(m) .. "  v" .. (m.version or "0.0.0")
         local t_lbl = common.create_label(base, full_title, 0.66, 16)
         if t_lbl ~= 0 then
             ark.ui.set_anchor(t_lbl, 0.0, 0.5)
@@ -536,7 +581,7 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override, force
                 local cfg_btn = common.create_panel_button({
                     parent = base, x = bw - 208.0, y = vp_cy,
                     w = 92.0, h = 38.0, z = 18,
-                    style = "primary", text = "配置", font_scale = 0.58,
+                    style = "primary", text = common.tr("配置", "Config"), font_scale = 0.58,
                     on_click = function()
                         state.pending_delete_id = nil
                         open_mod_config_ui(m)
@@ -549,7 +594,7 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override, force
                 parent = base, x = has_cfg and (bw - 98.0) or (bw - 104.0), y = vp_cy,
                 w = has_cfg and 112.0 or 128.0, h = 38.0, z = 18,
                 style = "locked",
-                text = m.is_first_party_extension and "扩展详情" or "核心详情",
+                text = m.is_first_party_extension and common.tr("扩展详情", "Ext Info") or common.tr("核心详情", "Core Info"),
                 font_scale = 0.52, text_color = common.COL_BADGE_CORE,
                 on_click = open_detail,
             })
@@ -568,7 +613,7 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override, force
                 local cfg_btn = common.create_panel_button({
                     parent = base, x = bw - 90.0, y = vp_cy,
                     w = 92.0, h = 38.0, z = 18,
-                    style = "primary", text = "配置", font_scale = 0.58,
+                    style = "primary", text = common.tr("配置", "Config"), font_scale = 0.58,
                     on_click = function()
                         state.pending_delete_id = nil
                         state.pending_consent_id = nil
@@ -580,7 +625,7 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override, force
                 local detail_btn = common.create_panel_button({
                     parent = base, x = bw - 90.0, y = vp_cy,
                     w = 92.0, h = 38.0, z = 18,
-                    style = "locked", text = "详情", font_scale = 0.56,
+                    style = "locked", text = common.tr("详情", "Details"), font_scale = 0.56,
                     text_color = common.COL_BADGE_CORE, on_click = open_detail,
                 })
                 if detail_btn then table.insert(row.buttons, detail_btn) end
@@ -592,7 +637,10 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override, force
 
     if user_count == 0 and #state.row_widgets <= 1 then
         local empty_lbl = common.create_label(
-            base, "暂无外部 Mod · 点击下方「导入 Mod」选择 ZIP 压缩包导入", 0.54, 14)
+            base,
+            common.tr("暂无外部 Mod · 点击下方「导入 Mod」选择 ZIP 压缩包导入",
+                      "No external mods yet · Tap 'Import' below to install a ZIP/.amod package"),
+            0.54, 14)
         if empty_lbl ~= 0 then
             ark.ui.set_anchor(empty_lbl, 0.5, 0.5)
             ark.ui.set_pos(empty_lbl, bw * 0.5, state.list_top - 134.0)
@@ -628,20 +676,24 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override, force
         state.pending_delete_id = nil
         local res = ark.manager.reload_all()
         if res and res.busy then
-            state.status_text = "其他操作正在进行，本次未重载，请稍后重试"
+            state.status_text = common.tr("其他操作正在进行，本次未重载，请稍后重试", "Another operation is in progress; retry shortly")
         elseif res and res.safe_mode then
             state.status_text = res.safe_mode_exit_scheduled
-                and "当前仍处于安全模式，请重启游戏以完成退出并加载 Mod"
-                or "当前处于安全模式，用户 Mod 已暂停；请先退出安全模式并重启"
+                and common.tr("当前仍处于安全模式，请重启游戏以完成退出并加载 Mod",
+                              "Still in Safe Mode; restart the game to finish exiting and load mods")
+                or common.tr("当前处于安全模式，用户 Mod 已暂停；请先退出安全模式并重启",
+                             "Safe Mode active (user mods paused); exit Safe Mode and restart first")
         elseif res and res.error and res.error ~= "" then
-            state.status_text = "重载未完成，" .. common.truncate_str(res.error, 50)
+            state.status_text = common.trf("重载未完成，%s", "Reload incomplete: %s", common.truncate_str(res.error, 50))
         elseif res and res.requires_restart then
-            state.status_text = "需要重启后才能完成热重载"
+            state.status_text = common.tr("需要重启后才能完成热重载", "Restart required to complete reload")
         elseif res then
-            state.status_text = string.format("热重载完成：已加载 %d/%d（隔离 %d）",
+            state.status_text = common.trf(
+                "热重载完成：已加载 %d/%d（隔离 %d）",
+                "Reloaded: %d/%d loaded (%d quarantined)",
                 res.loaded or 0, res.discovered or 0, res.quarantined or 0)
         else
-            state.status_text = "未收到重载结果"
+            state.status_text = common.tr("未收到重载结果", "No reload result returned")
         end
         common.update_entry_badge()
         M.rebuild_panel(true)
@@ -651,13 +703,15 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override, force
         state.pending_delete_id = nil
         local res = ark.manager.exit_safe_mode()
         if not res then
-            state.status_text = "未收到退出安全模式的结果"
+            state.status_text = common.tr("未收到退出安全模式的结果", "No response from exit_safe_mode")
         elseif res.busy then
-            state.status_text = "其他操作正在进行，未退出安全模式，请稍后重试"
+            state.status_text = common.tr("其他操作正在进行，未退出安全模式，请稍后重试", "Busy; could not exit Safe Mode, retry shortly")
         elseif res.requires_restart then
-            state.status_text = "已计划下次启动退出安全模式，请重启游戏生效（已隔离 Mod 仍保持隔离）"
+            state.status_text = common.tr(
+                "已计划下次启动退出安全模式，请重启游戏生效（已隔离 Mod 仍保持隔离）",
+                "Safe Mode exit scheduled for next launch; restart to apply (quarantined mods remain isolated)")
         else
-            state.status_text = "已重置安全模式状态并重新加载用户 Mod"
+            state.status_text = common.tr("已重置安全模式状态并重新加载用户 Mod", "Safe Mode cleared and user mods reloaded")
         end
         common.update_entry_badge()
         M.rebuild_panel(false)
@@ -674,11 +728,11 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override, force
 
     if safe_mode then
         local sf_actions = {
-            { style = "footer_primary",   text = exit_scheduled and "待重启退出" or "退出安全模式", font = 0.48, cb = on_exit_safe },
-            { style = "footer_secondary", text = "导入 Mod", font = 0.54, cb = on_import },
-            { style = "footer_secondary", text = "工具箱",   font = 0.54, cb = on_open_toolbox },
-            { style = "footer_primary",   text = "热重载",   font = 0.54, cb = on_reload },
-            { style = "footer_secondary", text = "关闭",     font = 0.54, cb = M.close_panel },
+            { style = "footer_primary",   text = exit_scheduled and common.tr("待重启退出", "Restart to Exit") or common.tr("退出安全模式", "Exit Safe Mode"), font = 0.48, cb = on_exit_safe },
+            { style = "footer_secondary", text = common.tr("导入 Mod", "Import"), font = 0.54, cb = on_import },
+            { style = "footer_secondary", text = common.tr("工具箱", "Toolbox"),  font = 0.54, cb = on_open_toolbox },
+            { style = "footer_primary",   text = common.tr("热重载", "Reload"),   font = 0.54, cb = on_reload },
+            { style = "footer_secondary", text = common.tr("关闭", "Close"),      font = 0.54, cb = M.close_panel },
         }
         local n_sf    = #sf_actions
         local bw_btn  = 140.0
@@ -695,19 +749,19 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override, force
     else
         common.create_panel_button({
             parent = base, x = bw * 0.160, y = footer_y, w = 170.0, h = footer_h, z = 25,
-            style = "footer_secondary", text = "导入 Mod", font_scale = 0.60, on_click = on_import,
+            style = "footer_secondary", text = common.tr("导入 Mod", "Import Mod"), font_scale = 0.60, on_click = on_import,
         })
         common.create_panel_button({
             parent = base, x = bw * 0.387, y = footer_y, w = 170.0, h = footer_h, z = 25,
-            style = "footer_secondary", text = "工具箱", font_scale = 0.60, on_click = on_open_toolbox,
+            style = "footer_secondary", text = common.tr("工具箱", "Toolbox"), font_scale = 0.60, on_click = on_open_toolbox,
         })
         common.create_panel_button({
             parent = base, x = bw * 0.613, y = footer_y, w = 170.0, h = footer_h, z = 25,
-            style = "footer_primary", text = "热重载", font_scale = 0.60, on_click = on_reload,
+            style = "footer_primary", text = common.tr("热重载", "Hot Reload"), font_scale = 0.60, on_click = on_reload,
         })
         common.create_panel_button({
             parent = base, x = bw * 0.840, y = footer_y, w = 170.0, h = footer_h, z = 25,
-            style = "footer_secondary", text = "关闭", font_scale = 0.60, on_click = M.close_panel,
+            style = "footer_secondary", text = common.tr("关闭", "Close"), font_scale = 0.60, on_click = M.close_panel,
         })
     end
 
