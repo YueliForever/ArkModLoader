@@ -137,7 +137,6 @@ public:
 
     virtual void provide_raw(std::type_index type, void* instance) = 0;
     virtual void provide_port_raw(std::string_view port_name, std::type_index type, void* instance) = 0;
-    virtual void set_flag(std::string_view key, bool value) = 0;
     // This notification may outlive the callback. It can only update an existing
     // capability of the requesting module in this boot.
     [[nodiscard]] virtual std::function<void(bool)> readiness_sink(std::string_view capability) = 0;

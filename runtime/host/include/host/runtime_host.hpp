@@ -15,6 +15,7 @@
 #include "ark/core/loader.hpp"
 #include "ark/core/loader_facets.hpp"
 #include "host/c_abi_event_projection.hpp"
+#include "host/host_diagnostics_service.hpp"
 #include "host/host_registrations.hpp"
 #include "host/main_thread_dispatcher.hpp"
 #include "host/module_registry.hpp"
@@ -213,6 +214,7 @@ private:
     std::optional<PlatformUiRegistration> platform_ui_;
     std::optional<WasmEnvironment> wasm_;
     std::optional<ManagerCommands> manager_;
+    std::optional<HostDiagnosticsService> diagnostics_;
     std::optional<DeveloperToolsRegistration> developer_tools_;
     bool dispatching_frame_ = false;
     TypedEventBus::FastChannel<PreFrameEvent> pre_frame_ch_;

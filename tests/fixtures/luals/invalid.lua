@@ -93,3 +93,24 @@ ark.theme.register("demo", "not_a_spec") -- expect param-type-mismatch
 ark.webview.open("not_opts") -- expect param-type-mismatch
 ark.webview.open({ mode = "invalid_mode" }) -- expect assign-type-mismatch
 ark.webview.status(1) -- expect redundant-parameter
+ark.registry.diagnostics_snapshot("bad_opts") -- expect param-type-mismatch
+ark.registry.register(123, "id") -- expect param-type-mismatch
+local reg_desc_bad = ark.registry.get("kind", "id")
+print(reg_desc_bad.owner_mod_id) -- expect need-check-nil
+ark.hooks.observe("pt", 42) -- expect param-type-mismatch
+ark.hooks.release("bad_handle") -- expect param-type-mismatch
+ark.manager.set_enabled(123, true) -- expect param-type-mismatch
+ark.manager.import_async("a.amod", 123) -- expect param-type-mismatch
+ark.manager.crash_status(1) -- expect redundant-parameter
+ark.replay.start_recording(123) -- expect param-type-mismatch
+ark.replay.seek_playback("halfway") -- expect param-type-mismatch
+local rep_pb_bad = ark.replay.get("r1")
+print(rep_pb_bad.touch_count) -- expect need-check-nil
+ark.modes.register_course("not_a_course") -- expect param-type-mismatch
+ark.modes.set_modifier_enabled(123, true) -- expect param-type-mismatch
+local mod_bad = ark.modes.get_modifier("m1")
+print(mod_bad.enabled) -- expect need-check-nil
+ark.world.register_chapter("not_a_chapter") -- expect param-type-mismatch
+ark.world.start_attempt("m1", "s1", "hard") -- expect param-type-mismatch
+ark.diagnostics.status(1) -- expect redundant-parameter
+ark.updater.status(1) -- expect redundant-parameter

@@ -1097,17 +1097,22 @@ def render_cmake(ordered: Sequence[ModuleSpec]) -> str:
         if i > 0:
             out.append("")
         out.extend(_emit_cmake_module_call(m))
-    out.extend(["endfunction()", "", "function(ark_define_presentation_extension_modules)"])
-    for i, m in enumerate(pres):
-        if i > 0:
-            out.append("")
-        out.extend(_emit_cmake_module_call(m))
-    out.extend(["endfunction()", "", "function(ark_define_play_extension_modules)"])
-    for i, m in enumerate(play):
-        if i > 0:
-            out.append("")
-        out.extend(_emit_cmake_module_call(m))
-    out.extend(["endfunction()", "", "function(ark_define_composition_libraries)"])
+    out.extend(["endfunction()"])
+    if pres:
+        out.extend(["", "function(ark_define_presentation_extension_modules)"])
+        for i, m in enumerate(pres):
+            if i > 0:
+                out.append("")
+            out.extend(_emit_cmake_module_call(m))
+        out.append("endfunction()")
+    if play:
+        out.extend(["", "function(ark_define_play_extension_modules)"])
+        for i, m in enumerate(play):
+            if i > 0:
+                out.append("")
+            out.extend(_emit_cmake_module_call(m))
+        out.append("endfunction()")
+    out.extend(["", "function(ark_define_composition_libraries)"])
     for i, m in enumerate(comp):
         if i > 0:
             out.append("")

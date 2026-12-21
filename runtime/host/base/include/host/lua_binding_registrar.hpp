@@ -135,14 +135,6 @@ public:
         return services().get<T>();
     }
 
-    void set_flag(std::string_view key, bool value) {
-        services().set_flag(key, value);
-    }
-
-    [[nodiscard]] bool flag(std::string_view key) const noexcept {
-        return services().flag(key);
-    }
-
     [[nodiscard]] virtual std::vector<LuaBindingMetaEntry> list_bindings(
         std::string_view ns_filter = {}) const = 0;
 };

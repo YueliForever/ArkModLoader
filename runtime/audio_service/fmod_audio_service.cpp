@@ -1077,6 +1077,18 @@ AudioStatusSnapshot FmodAudioService::audio_status() const {
     return snap;
 }
 
+std::string FmodAudioService::bgm_control_owner() const {
+    std::lock_guard lock(bgm_control_mutex_);
+    if (!bgm_control_active_.load(std::memory_order_acquire)) return {};
+    if (!bgm_control_owner_.empty()) return bgm_control_owner_;
+    return bgm_controller_ ? bgm_controller_->mod_id : std::string{};
+}
+
+std::string FmodAudioService::song_control_owner() const {
+    std::lock_guard lock(bgm_control_mutex_);
+    return (song_controller_ && song_controller_->active()) ? song_controller_->mod_id : std::string{};
+}
+
 uint64_t FmodAudioService::subscribe_audio_state(std::string_view owner_mod_id, AudioStateCallbackFn cb) {
     if (!cb || owner_mod_id.empty()) return 0;
     const auto caller = core::current_owner();

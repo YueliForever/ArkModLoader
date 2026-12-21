@@ -683,11 +683,6 @@ void FmodAudioService::set_native_bgm_suppressed(bool suppressed) {
     }
 }
 
-std::string FmodAudioService::bgm_control_owner() const {
-    std::lock_guard lock(bgm_control_mutex_);
-    return bgm_control_owner_;
-}
-
 bool FmodAudioService::stop_all_bgm() {
     if (!may_control_bgm()) return false;
     SdkBgmCallGuard guard;

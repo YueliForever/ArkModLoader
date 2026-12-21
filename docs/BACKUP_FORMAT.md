@@ -9,9 +9,9 @@ Every backup archive is a standard ZIP file containing `ARK_BACKUP_MANIFEST.json
 | Archive Root / Path | Live Destination (Host-Configured) | Optional Flag in Manifest | Restore Semantics |
 | :--- | :--- | :--- | :--- |
 | `mods/` | `mods_root_dir` | *(always required as root)* | Replaces user mods; preserves local top-level dotfiles (`.metadata`, etc.) and protected `ark.mod_manager`. |
-| `state/mods_state.dat` | `state_file_path` | `has_mods_state` | Replaces toggle/consent state; unbundled native opt-in is sanitized against local host policy before publication. |
-| `config/settings.cfg` | `<base_files_dir>/settings.cfg` | `has_settings` | Replaces settings file when `has_settings == true`; absent flag retains local file. |
-| `mod_data/` | `<base_files_dir>/mod_data` | `has_mod_data` | Replaces `mod_data/` when `has_mod_data == true`; absent flag retains local directory. |
+| `state/mods_state.dat` | `state_file_path` | `has_mods_state` | Imports enable preferences. Consent and provenance are device-specific. Local policy determines the native opt-in. |
+| `config/settings.cfg` | `<base_files_dir>/settings.cfg` | `has_settings` | Restores portable settings if present and retains local device policy. |
+| `mod_data/` | `<base_files_dir>/mod_data` | `has_mod_data` | Restores supplied buckets and retains omitted local files, including protected data. |
 | `profiles/` | `profiles_dir` (or `<base_files_dir>/profiles`) | `has_profiles` | Restores backup profiles and preserves non-conflicting local profiles. |
 
 Paths outside these roots, absolute paths, `..` traversal segments, symlinks, and backslashes are rejected before any live directory is modified.
@@ -22,6 +22,14 @@ The following paths are intentionally excluded by policy from unsigned full back
 - Top-level hidden entries starting with `.`
 - Protected built-in manager `ark.mod_manager`
 - Executable / native shared-library binaries (`.so`, `.dylib`, `.dll`, `.dex`, `.odex`, `.vdex`, `.apk`, `.jar`), which must be re-installed from signed `.amod` packages so Ed25519 attestations and `0400` private DCL staging remain bound to the device.
+
+### Device-Private Credential & Trust Isolation (`config/settings.cfg` & `mod_data/`)
+
+The [privilege policy](adr/ADR-011-kernel-extension-and-privilege-boundaries.md) applies at export and again before restore. Both paths use case-insensitive names.
+
+- In `mod_data/` the protected directories are `ark.diagnostics` and `ark.updater`. Their `.dat` documents and related sidecars are device-local. Legacy `.legacy.bak` files remain local. A separate user directory such as `ark.updater.notes` stays portable.
+- In `settings.cfg` the `ark.diagnostics|` and `ark.updater|` key prefixes are private in global and per-Mod domains. This applies to versioned ARKDOC documents and legacy I/F/S and MI/MF/MS lines. The live writer stores private values only in the extension bucket. Restore preserves local values and fails before committing an unsafe merge.
+- A diagnostic export may include `host_diagnostics.json` for troubleshooting. It is read-only and has no role in restore. Review separately supplied attachments before sharing.
 
 ### Empty Directory Semantics
 

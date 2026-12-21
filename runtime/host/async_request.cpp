@@ -343,6 +343,53 @@ void MainThreadDispatcher::sweep_requests(bool shutdown) {
     for (auto& r : retired) r.release();
 }
 
+AsyncRequestDiagnostics MainThreadDispatcher::request_diagnostics(size_t max_entries) const {
+    AsyncRequestDiagnostics out{};
+    if (!requests_) return out;
+    const auto now = Clock::now();
+    std::vector<AsyncRequestSummary> all;
+    {
+        std::lock_guard lock(requests_->mutex);
+        all.reserve(requests_->entries.size());
+        for (const auto& [_, r] : requests_->entries) {
+            if (!r || r->released) continue;
+            const auto phase = r->phase.load();
+            if (r->outcome && !r->task && r->expires <= now) continue;
+            if (final_phase(phase)) ++out.terminal_retained_count;
+            else ++out.active_count;
+            switch (phase) {
+                case Phase::Preparing: ++out.preparing; break;
+                case Phase::Committed: ++out.committed; break;
+                case Phase::AwaitingConfirmation: ++out.awaiting_confirmation; break;
+                case Phase::Succeeded: ++out.succeeded; break;
+                case Phase::Failed: ++out.failed; break;
+                case Phase::Cancelled: ++out.cancelled; break;
+                case Phase::TimedOut: ++out.timed_out; break;
+                case Phase::Unconfirmed: ++out.unconfirmed; break;
+            }
+            AsyncRequestSummary item{};
+            item.id = r->id;
+            item.domain = r->domain.substr(0, 48);
+            item.mod_id = r->mod;
+            item.phase = phase;
+            if (r->outcome) {
+                item.retryable = r->outcome->retryable;
+                item.error = r->outcome->error.substr(0, 64);
+            }
+            all.push_back(std::move(item));
+        }
+    }
+    std::sort(all.begin(), all.end(), [](const AsyncRequestSummary& a, const AsyncRequestSummary& b) {
+        return a.id > b.id;
+    });
+    if (all.size() > max_entries) {
+        out.truncated = true;
+        all.resize(max_entries);
+    }
+    out.entries = std::move(all);
+    return out;
+}
+
 uint64_t AsyncRequest::id() const noexcept { return record_ ? record_->id : 0; }
 core::OwnerToken AsyncRequest::owner() const noexcept { return record_ ? record_->owner : nullptr; }
 RequestPhase AsyncRequest::phase() const noexcept { return record_ ? record_->phase.load() : Phase::Cancelled; }

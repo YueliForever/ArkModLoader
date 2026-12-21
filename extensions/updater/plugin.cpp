@@ -11,6 +11,7 @@
  *    or iOS unsigned IPA repack + Share Sheet / SideStore / AltStore / TrollStore handoff
  */
 
+#include "ark_sdk.hpp"
 #include "updater_engine.hpp"
 
 #include <charconv>
@@ -140,6 +141,10 @@ bool capi_configure(const char* manifest_url, const char* pubkey_hex,
         copy_cstr(out_err, out_err_cap, "Updater extension unavailable");
         return false;
     }
+    if (!ext->can_manage_device()) {
+        copy_cstr(out_err, out_err_cap, "Device management authority required");
+        return false;
+    }
     std::string err;
     const bool ok = ext->configure(
         manifest_url ? manifest_url : "",
@@ -157,6 +162,10 @@ bool capi_configure_android_signing(const char* ks_path, const char* alias,
     auto ext = g_ext.acquire();
     if (!ext) {
         copy_cstr(out_err, out_err_cap, "Updater extension unavailable");
+        return false;
+    }
+    if (!ext->can_manage_device()) {
+        copy_cstr(out_err, out_err_cap, "Device management authority required");
         return false;
     }
     std::string err;
@@ -197,6 +206,10 @@ bool capi_apply_update(bool allow_downgrade, char* out_err, size_t out_err_cap) 
         copy_cstr(out_err, out_err_cap, "Updater extension unavailable");
         return false;
     }
+    if (!ext->can_manage_device()) {
+        copy_cstr(out_err, out_err_cap, "Device management authority required");
+        return false;
+    }
     std::string err;
     const bool ok = ext->apply_update(allow_downgrade, &err);
     if (!ok) copy_cstr(out_err, out_err_cap, err);
@@ -205,7 +218,7 @@ bool capi_apply_update(bool allow_downgrade, char* out_err, size_t out_err_cap) 
 
 uint32_t capi_cleanup_temp_packages() {
     auto ext = g_ext.acquire();
-    return ext ? ext->cleanup_temp_packages() : 0u;
+    return ext && ext->can_manage_device() ? ext->cleanup_temp_packages() : 0u;
 }
 
 } // namespace
@@ -291,11 +304,7 @@ bool StandaloneUpdaterExtension::initialize(const ArkModContext* ctx, const ArkH
         exp.api_table && exp.struct_size >= sizeof(ArkNetAPI)) {
         net_ = static_cast<const ArkNetAPI*>(exp.api_table);
     }
-    exp = {};
-    if (host->import_mod_api("ark", "runtime_services", ARK_RUNTIME_SERVICES_API_VERSION, &exp) &&
-        exp.api_table) {
-        services_ = static_cast<const ArkRuntimeServicesAPI*>(exp.api_table);
-    }
+    services_ = ark::sdk::import_api<ArkRuntimeServicesAPI>(host);
 
     data_dir_ = fs::path(dir);
     std::error_code ec;

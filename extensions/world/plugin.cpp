@@ -33,7 +33,7 @@ constexpr uint32_t kTweenPropScale = 1u;
 constexpr uint32_t kEaseOutCubic = 5u;
 constexpr uint32_t kEaseOutBack = 8u;
 
-std::atomic<StandaloneWorldExtension*> g_ext{nullptr};
+ark::sdk::ExtensionCallGate<StandaloneWorldExtension> g_ext;
 std::unique_ptr<StandaloneWorldExtension> g_owned_ext;
 
 bool is_world_scene(std::string_view name) noexcept {
@@ -145,8 +145,8 @@ constexpr ArkModMetadata kMetadata{
 
 } // namespace
 
-StandaloneWorldExtension* active_extension() noexcept {
-    return g_ext.load(std::memory_order_acquire);
+ark::sdk::ExtensionCallGate<StandaloneWorldExtension>::Lease active_extension() noexcept {
+    return g_ext.acquire();
 }
 
 bool StandaloneWorldExtension::init(const ArkModContext* ctx, const ArkHostAPI* host) {
@@ -156,9 +156,7 @@ bool StandaloneWorldExtension::init(const ArkModContext* ctx, const ArkHostAPI* 
                                                 ARK_GAMEPLAY_API_VERSION);
     ui_tree_ = sdk_.import_api<ArkUiTreeAPI>(ARK_UI_TREE_API_MOD_ID, ARK_UI_TREE_API_NAME,
                                              ARK_UI_TREE_API_VERSION);
-    services_ = sdk_.import_api<ArkRuntimeServicesAPI>(ARK_RUNTIME_SERVICES_API_MOD_ID,
-                                                       ARK_RUNTIME_SERVICES_API_NAME,
-                                                       ARK_RUNTIME_SERVICES_API_VERSION);
+    services_ = sdk_.runtime_services();
 
     sandbox_mode_.store(sdk_.sandbox_mode(), std::memory_order_release);
 
@@ -1184,9 +1182,9 @@ ARK_SDK_PLUGIN_EXPORT bool ark_mod_init(const ArkModContext* ctx,
     }
 
     auto inst = std::make_unique<ark_world_ext::StandaloneWorldExtension>();
-    ark_world_ext::g_ext.store(inst.get(), std::memory_order_release);
+    ark_world_ext::g_ext.publish(inst.get());
     if (!inst->init(ctx, host)) {
-        ark_world_ext::g_ext.store(nullptr, std::memory_order_release);
+        ark_world_ext::g_ext.close_and_wait();
         return false;
     }
     ark_world_ext::g_owned_ext = std::move(inst);
@@ -1196,7 +1194,7 @@ ARK_SDK_PLUGIN_EXPORT bool ark_mod_init(const ArkModContext* ctx,
 
 ARK_SDK_PLUGIN_EXPORT void ark_mod_shutdown(void) {
     auto inst = std::move(ark_world_ext::g_owned_ext);
-    ark_world_ext::g_ext.store(nullptr, std::memory_order_release);
+    ark_world_ext::g_ext.close_and_wait();
     if (inst) {
         inst->shutdown();
     }

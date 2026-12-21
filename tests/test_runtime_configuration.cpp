@@ -370,7 +370,7 @@ void test_extension_manifest_v3_and_unified_topo_loader() {
                 ARK_CHECK(mf.dependencies.size() == 1u && mf.dependencies[0].id == "ark.live_art");
                 ARK_CHECK(!mf.required_binding_keys.empty());
             } else if (mf.id == "ark.replay") {
-                ARK_CHECK(mf.dependencies.size() == 1u && mf.dependencies[0].id == "ark.modes");
+                ARK_CHECK(mf.dependencies.empty());
             } else if (mf.id == "ark.partners") {
                 ARK_CHECK(!mf.required_binding_keys.empty());
             }
@@ -794,7 +794,6 @@ void test_module_stage_rollback_and_restart() {
             ARK_EXPECT(!registry.is_module_active(id()));
             ARK_EXPECT(!registry.start(ctx).ok);
             ctx.publish->provide_service(&marker);
-            ctx.publish->set_flag("probe.flag", true);
             subs.subscribe<FrameTickEvent>(*ctx.events, [this](const auto&) { ++seen.ticks; });
             if (seen.fault == Fault::Init) throw std::runtime_error("bad init");
             if (seen.fault == Fault::Cancel) registry.shutdown();
@@ -821,7 +820,7 @@ void test_module_stage_rollback_and_restart() {
         void shutdown() override {
             ARK_EXPECT(registry.stage(id()) == ModuleStage::Stopping);
             ARK_EXPECT(!registry.is_started() && !registry.is_module_active(id()));
-            ARK_EXPECT(!registry.service<Consumer>() && !registry.flag("probe.flag"));
+            ARK_EXPECT(!registry.service<Consumer>());
             if (id() == "consumer") {
                 ARK_EXPECT(borrowed && borrowed == registry.service<Provider>() && borrowed->value == 71);
                 borrowed = nullptr;
@@ -867,7 +866,7 @@ void test_module_stage_rollback_and_restart() {
             ARK_CHECK(reg.stage("provider") == ModuleStage::Initialized);
             ARK_CHECK(reg.stage("consumer") == ModuleStage::Deferred);
             ARK_CHECK(!reg.is_module_active("provider") && !reg.is_module_active("consumer"));
-            ARK_CHECK(reg.service<Consumer>() && reg.flag("probe.flag"));
+            ARK_CHECK(reg.service<Consumer>());
             reg.notify_gl_ready(ctx);
             ARK_CHECK(state.gl == 0 && state.hooks == 0);
             bool threw = false;
@@ -898,7 +897,7 @@ void test_module_stage_rollback_and_restart() {
         ARK_CHECK(state.stopped == "CP" && !reg.has_pending_deferred_hooks());
         ARK_CHECK(reg.stage("consumer") == (fault == Fault::None ? ModuleStage::Stopped : ModuleStage::Failed));
         ARK_CHECK(reg.events().total_subscriptions() == 0 && !reg.service<Consumer>() && !reg.service<Provider>());
-        ARK_CHECK(!reg.flag("probe.flag") && !reg.is_module_active("consumer"));
+        ARK_CHECK(!reg.is_module_active("consumer"));
     }
 
     // Retire a pending boot, including a dispatch copied before shutdown.

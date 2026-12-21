@@ -33,6 +33,7 @@
 #include "ark_live_catalog_api.h"
 #include "ark_net_api.h"
 #include "ark_platform_bridge_api.h"
+#include "ark_runtime_services_api.h"
 #include "ark_scene_api.h"
 #include "ark_song_select_api.h"
 #include "ark_timing_api.h"
@@ -143,6 +144,14 @@ struct ApiTraits<ArkPlatformBridgeAPI> {
     static constexpr const char* kName = ARK_PLATFORM_BRIDGE_API_NAME;
     static constexpr uint32_t kMinVersion = 0x00010000u;
     static constexpr size_t kMinSize = offsetof(ArkPlatformBridgeAPI, show_form);
+};
+
+template <>
+struct ApiTraits<ArkRuntimeServicesAPI> {
+    static constexpr const char* kModId = ARK_RUNTIME_SERVICES_API_MOD_ID;
+    static constexpr const char* kName = ARK_RUNTIME_SERVICES_API_NAME;
+    static constexpr uint32_t kMinVersion = 0x00010000u;
+    static constexpr size_t kMinSize = offsetof(ArkRuntimeServicesAPI, registry_has_capability);
 };
 
 template <>
@@ -1456,6 +1465,7 @@ public:
         geometry_ = ark::sdk::import_api<ArkGeometryAPI>(host_);
         live_catalog_ = ark::sdk::import_api<ArkLiveCatalogAPI>(host_);
         platform_ = ark::sdk::import_api<ArkPlatformBridgeAPI>(host_);
+        runtime_services_ = ark::sdk::import_api<ArkRuntimeServicesAPI>(host_);
         return true;
     }
 
@@ -1477,6 +1487,7 @@ public:
         songs_ = nullptr;
         live_catalog_ = nullptr;
         platform_ = nullptr;
+        runtime_services_ = nullptr;
     }
 
     [[nodiscard]] bool bound() const noexcept { return ctx_ != nullptr && host_ != nullptr; }
@@ -1544,6 +1555,21 @@ public:
     [[nodiscard]] const ArkGeometryAPI* geometry() const noexcept { return geometry_; }
     [[nodiscard]] const ArkLiveCatalogAPI* live_catalog() const noexcept { return live_catalog_; }
     [[nodiscard]] const ArkPlatformBridgeAPI* platform() const noexcept { return platform_; }
+    [[nodiscard]] const ArkRuntimeServicesAPI* runtime_services() const noexcept { return runtime_services_; }
+
+    [[nodiscard]] std::optional<std::string> diagnostics_snapshot_json(bool shareable_redacted = false) const {
+        if (!ARK_API_HAS_FIELD(runtime_services_, ArkRuntimeServicesAPI, diagnostics_get_snapshot_json) ||
+            !runtime_services_->diagnostics_get_snapshot_json) {
+            return std::nullopt;
+        }
+        // Size probing would take a second, potentially different snapshot.
+        std::string buf(65536u + 1, '\0');
+        size_t written = 0;
+        if (!runtime_services_->diagnostics_get_snapshot_json(shareable_redacted, buf.data(), buf.size(), &written) ||
+            !written || written >= buf.size()) return std::nullopt;
+        buf.resize(written);
+        return buf;
+    }
 
     [[nodiscard]] std::optional<ArkPlatformCapabilities> platform_capabilities() const noexcept {
         if (!ARK_API_HAS_FIELD(platform_, ArkPlatformBridgeAPI, get_capabilities) ||
@@ -1958,6 +1984,7 @@ private:
     const ArkSongSelectAPI* songs_ = nullptr;
     const ArkLiveCatalogAPI* live_catalog_ = nullptr;
     const ArkPlatformBridgeAPI* platform_ = nullptr;
+    const ArkRuntimeServicesAPI* runtime_services_ = nullptr;
 };
 
 } // namespace ark::sdk

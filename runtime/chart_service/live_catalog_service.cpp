@@ -819,6 +819,28 @@ LiveCatalogStatus LiveCatalogService::status() const {
     return st;
 }
 
+LiveCatalogDiagnosticsSummary LiveCatalogService::diagnostics_summary(size_t max_receipts) const {
+    LiveCatalogDiagnosticsSummary out{};
+    std::lock_guard lock(data_mutex_);
+    out.catalog_revision = revision_;
+    out.active_custom_songs = static_cast<uint32_t>(active_songs_.size());
+    out.active_custom_packs = static_cast<uint32_t>(registered_packs_.size());
+    out.pinned_snapshot_count = static_cast<uint32_t>(active_pins_.size());
+    out.deferred_retired_count = static_cast<uint32_t>(deferred_retired_songs_.size());
+    out.retired_index_bytes = retired_index_bytes_;
+    out.collision_count = collision_count_;
+    out.index_swaps = index_swaps_;
+    if (receipt_order_.size() > max_receipts) {
+        out.truncated = true;
+    }
+    for (auto it = receipt_order_.rbegin(); it != receipt_order_.rend() && out.recent_receipts.size() < max_receipts; ++it) {
+        if (auto found = publish_receipts_.find(*it); found != publish_receipts_.end()) {
+            out.recent_receipts.push_back(found->second);
+        }
+    }
+    return out;
+}
+
 std::vector<std::string> LiveCatalogService::list_live_custom_song_ids() const {
     std::lock_guard lock(data_mutex_);
     std::vector<std::string> ids;

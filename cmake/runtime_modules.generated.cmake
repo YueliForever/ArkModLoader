@@ -477,12 +477,6 @@ function(ark_define_kernel_modules)
     )
 endfunction()
 
-function(ark_define_presentation_extension_modules)
-endfunction()
-
-function(ark_define_play_extension_modules)
-endfunction()
-
 function(ark_define_composition_libraries)
     ark_add_runtime_library(
         ID lua_anomaly
@@ -826,6 +820,7 @@ function(ark_define_composition_libraries)
             runtime/host/shadow_vtable_registration.cpp
             runtime/host/runtime_host.cpp
             runtime/host/host_capabilities.cpp
+            runtime/host/host_diagnostics_service.cpp
             runtime/host/wasm_host_imports.cpp
             runtime/kernel_modules.cpp
         GENERATED_SOURCES ARK_BUILTIN_BUNDLE_CPP ARK_BUILTIN_FONT_BLOB_CPP

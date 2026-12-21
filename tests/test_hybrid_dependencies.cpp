@@ -633,8 +633,8 @@ void test_partial_dependency_resolution_and_host_provided_extensions() {
         ARK_CHECK(std::ranges::find(r_modes.unaffected_ids, "user.unrelated") != r_modes.unaffected_ids.end());
 
         // Mark boot stable, then quarantine ark.modes for next boot check.
-        std::string err;
-        ARK_CHECK(host.lua_host()->execute_script("ark.mod_manager", 0, "assert(ark.manager.mark_boot_stable())", &err));
+        ARK_CHECK(host.crash_guard());
+        host.crash_guard()->mark_boot_stable();
         host.shutdown();
     }
 

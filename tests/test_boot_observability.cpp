@@ -36,7 +36,7 @@ void test_crash_guard_boot_stability_handoff() {
     const auto& tmp = workspace.path();
 
     auto make_cfg = [&]() {
-        auto cfg = make_test_runtime_config(tmp);
+        auto cfg = make_test_runtime_config(tmp, {.auto_provision_builtin_manager = true});
         return cfg;
     };
 

@@ -124,6 +124,8 @@ public:
     [[nodiscard]] virtual bool interrupted() const noexcept { return false; }
     [[nodiscard]] virtual AudioScope active_scope() const noexcept { return AudioScope::Unknown; }
     [[nodiscard]] virtual AudioStatusSnapshot audio_status() const { return {}; }
+    [[nodiscard]] virtual std::string bgm_control_owner() const { return {}; }
+    [[nodiscard]] virtual std::string song_control_owner() const { return {}; }
     virtual void forget_song() = 0;
     virtual void set_pitch_preserve(bool enabled) noexcept = 0;
     [[nodiscard]] virtual bool is_pitch_preserve() const noexcept { return false; }

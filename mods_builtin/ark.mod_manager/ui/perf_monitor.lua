@@ -41,7 +41,16 @@ function M.refresh()
         end
     end
 
-    local vm_kb = (ark.manager and ark.manager.vm_memory_kb) and (tonumber(ark.manager.vm_memory_kb()) or 0.0) or 0.0
+    local vm_bytes = (ark.manager and ark.manager.vm_memory_bytes) and (tonumber(ark.manager.vm_memory_bytes()) or 0) or 0
+    local vm_kb = vm_bytes / 1024.0
+    local diag = nil
+    if ark.registry and ark.registry.diagnostics_snapshot then
+        local ok_d, snap = pcall(ark.registry.diagnostics_snapshot)
+        if ok_d and type(snap) == "table" then diag = snap end
+    end
+    local needs_restart = diag and diag.host and diag.host.requires_restart == true
+    local throttled_ev = diag and diag.resource_budget and (tonumber(diag.resource_budget.total_throttled_events) or 0) or 0
+    local pending_mt = diag and diag.async and diag.async.main_thread and (tonumber(diag.async.main_thread.pending) or 0) or 0
     local tex   = (ark.ui and ark.ui.get_texture_stats) and ark.ui.get_texture_stats() or nil
     local tex_bytes  = tex and (tonumber(tex.total_bytes) or 0) or 0
     local tex_budget = tex and (tonumber(tex.budget_bytes) or (64 * 1024 * 1024)) or (64 * 1024 * 1024)
@@ -108,10 +117,14 @@ function M.refresh()
     end
 
     if pm.lbl_vram ~= 0 and ark.ui.is_valid(pm.lbl_vram) then
-        local line3 = string.format("纹理显存: %s / %s MB  |  纹理 %d (图集 %d · 活跃 %d)  |  GC %d 次",
-            fmt_mb(tex_bytes), fmt_mb(tex_budget), tex_count, atlas_cnt, active_cnt, gc_runs)
+        local extra = ""
+        if needs_restart then extra = extra .. " | 需重启" end
+        if throttled_ev > 0 then extra = extra .. string.format(" | 限流 %d", throttled_ev) end
+        if pending_mt > 0 then extra = extra .. string.format(" | 队列 %d", pending_mt) end
+        local line3 = string.format("纹理显存: %s / %s MB  |  纹理 %d (图集 %d · 活跃 %d)  |  GC %d 次%s",
+            fmt_mb(tex_bytes), fmt_mb(tex_budget), tex_count, atlas_cnt, active_cnt, gc_runs, extra)
         common.fit_label_text(pm.lbl_vram, line3, 0.44, pm.text_max_w, 68)
-        if tex_budget > 0 and tex_bytes >= tex_budget * 0.85 then
+        if needs_restart or throttled_ev > 0 or (tex_budget > 0 and tex_bytes >= tex_budget * 0.85) then
             ark.ui.set_color(pm.lbl_vram, 255, 196, 98)
         else
             ark.ui.set_color(pm.lbl_vram, 178, 224, 255)

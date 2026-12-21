@@ -889,6 +889,389 @@ lua:
     - name: ArkDispatchHandler
       alias: "fun(payload: any): any"
       doc: "Synchronous JSON request and one JSON response. Encode opaque identifiers as decimal strings for JS consumers."
+    - name: ArkModInfo
+      result: ark.manager.list_mods
+      doc: "Discovered or running mod state returned by ark.manager.list_mods."
+    - name: ArkReloadSummary
+      encoder: push_reload_summary_table
+      doc: "Summary returned by ark.manager.reload_all and ark.manager.exit_safe_mode."
+    - name: ArkSingleReloadResult
+      result: ark.manager.reload_mod
+      doc: "Single-mod reload outcome and affected dependency lists."
+    - name: ArkImportAsyncCallback
+      alias: "fun(imported_count: integer, error: string, requires_restart: boolean, stage: string)"
+      doc: "Completion callback for ark.manager.import_async."
+    - name: ArkModMetrics
+      encoder: push_mod_metrics_table
+      doc: "Per-mod callback timing, error counts, and Lua allocator deltas."
+    - name: ArkCrashStatus
+      result: ark.manager.crash_status
+      types:
+        quarantined_count: integer
+      doc: "CrashGuard boot sentinel, culprit attribution, and quarantine state."
+    - name: ArkServerInfo
+      result: ark.manager.server_info
+      doc: "Detected official vs. community server environment."
+    - name: ArkAmodVerifyResult
+      result: ark.manager.verify_amod
+      doc: "Verification report for a signed .amod mod or profile archive."
+    - name: ArkProfileInstallResult
+      result: ark.manager.install_profile
+      doc: "Installation receipt for a signed binding profile package."
+    - name: ArkBackupArchiveResult
+      result: ark.manager.export_backup
+      doc: "Portable backup export archive receipt."
+    - name: ArkRestoreBackupResult
+      result: ark.manager.restore_backup
+      doc: "Portable backup restore outcome."
+    - name: ArkExportLogsResult
+      result: ark.manager.export_logs
+      doc: "Diagnostic boot and crash log bundle export receipt."
+    - name: ArkPlatformSecurityStatus
+      result: ark.manager.platform_security_status
+      doc: "Android 0400 DCL and iOS CS_DEBUGGED / AOT bridge security posture."
+    - name: ArkDescriptorInput
+      fields:
+        - ["base?", string]
+        - ["base_id?", string]
+        - ["version?", string]
+        - ["description?", string]
+        - ["access_tier?", "'standard'|'offline'|'capability'"]
+        - ["capability?", string]
+        - ["required_capability?", string]
+        - ["attributes?", "table<string, string>"]
+      doc: "Descriptor specification accepted by ark.registry.register."
+    - name: ArkTypeDescriptor
+      encoder: push_type_descriptor
+      doc: "Registered descriptor entry returned by ark.registry.get and ark.registry.list."
+    - name: ArkCapabilityStatus
+      encoder: encode_capability_status
+      types:
+        coverage_ratio: number
+      doc: "Capability binding coverage and activation status."
+    - name: ArkModuleCapability
+      encoder: encode_module_capability
+      types:
+        active: boolean
+        coverage_ratio: number
+      fields:
+        - [capability_statuses, "table<string, ArkCapabilityStatus>"]
+      doc: "Per-module capability and lifecycle stage summary."
+    - name: ArkHostProfile
+      encoder: encode_host_profile_base
+      fields:
+        - [module_capabilities, "table<string, ArkModuleCapability>"]
+        - [capability_statuses, "table<string, ArkCapabilityStatus>"]
+      doc: "Host capability, binding profile, and environment profile."
+    - name: ArkApiMetadataEntry
+      fields:
+        - [namespace, string]
+        - [name, string]
+        - [full_name, string]
+        - [capability, integer]
+        - [tier, string]
+        - [thread, string]
+        - [stability, string]
+        - [signature, string]
+        - [since, string]
+        - [doc, string]
+      doc: "Declarative Lua API binding metadata entry."
+    - name: ArkDiagnosticsSnapshotOptions
+      fields:
+        - ["shareable?", boolean]
+      doc: "Optional view mode for ark.registry.diagnostics_snapshot (non-manager callers always receive shareable redacted snapshots)."
+    - name: ArkDiagHostInfo
+      fields:
+        - [build_id, string]
+        - [binding_profile_id, string]
+        - [binding_profile_source, string]
+        - [healthy, boolean]
+        - [safe_mode, boolean]
+        - [sandbox_mode, string]
+        - [network_mode, string]
+        - [server_is_official, boolean]
+        - [native_bridge, boolean]
+        - [inline_hooks_ok, boolean]
+        - [requires_restart, boolean]
+        - [restart_reasons, "string[]"]
+    - name: ArkDiagCrashGuard
+      fields:
+        - [safe_mode, boolean]
+        - [safe_mode_exit_scheduled, boolean]
+        - [consecutive_crashes, integer]
+        - [last_crash_signal, integer]
+        - [targeted_quarantine_applied, boolean]
+        - [quarantined_count, integer]
+        - [last_culprit_mod, string]
+        - [last_crash_phase, string]
+        - [safe_mode_reason, string]
+    - name: ArkDiagPlatformSecurity
+      fields:
+        - [platform, string]
+        - [native_abi, string]
+        - [private_dcl_available, boolean]
+        - [allow_unbundled_native_extensions, boolean]
+        - [staged_dcl_count, integer]
+        - [ios_cs_debugged, boolean]
+        - [ios_execution_mode, string]
+        - [aot_static_bridge, boolean]
+    - name: ArkDiagInstanceEntry
+      fields:
+        - [mod_id, string]
+        - [instance_id, integer]
+        - [stage, string]
+        - [enabled, boolean]
+        - [loaded, boolean]
+        - [protected, boolean]
+        - ["quarantined?", boolean]
+        - [is_native, boolean]
+        - [native_active, boolean]
+        - ["staged?", boolean]
+        - [requires_restart, boolean]
+        - ["cleanup_failures?", integer]
+        - ["installed_version?", string]
+        - ["desired_version?", string]
+        - ["running_version?", string]
+        - ["resident_version?", string]
+        - ["blocked_stage?", string]
+        - ["blocking_reason?", string]
+        - ["posture?", string]
+        - ["strikes?", integer]
+        - ["last_budget_reject?", string]
+    - name: ArkDiagMainThreadStats
+      fields:
+        - [pending, integer]
+        - [posted_total, integer]
+        - [executed_total, integer]
+        - [cancelled_total, integer]
+        - [dropped_total, integer]
+        - [exceptions_caught, integer]
+    - name: ArkDiagAsyncRequestEntry
+      fields:
+        - [id, integer]
+        - [domain, string]
+        - [mod_id, string]
+        - [phase, string]
+        - [retryable, boolean]
+        - [error, string]
+    - name: ArkDiagAsyncRequests
+      fields:
+        - [active_count, integer]
+        - [terminal_retained_count, integer]
+        - [preparing, integer]
+        - [committed, integer]
+        - [awaiting_confirmation, integer]
+        - [succeeded, integer]
+        - [failed, integer]
+        - [cancelled, integer]
+        - [timed_out, integer]
+        - [unconfirmed, integer]
+        - [truncated, boolean]
+        - [recent, "ArkDiagAsyncRequestEntry[]"]
+    - name: ArkDiagAsyncState
+      fields:
+        - [main_thread, ArkDiagMainThreadStats]
+        - [requests, ArkDiagAsyncRequests]
+    - name: ArkDiagSceneState
+      fields:
+        - [name, string]
+        - [top_name, string]
+        - [phase, string]
+        - [sequence, integer]
+        - [scene_generation, integer]
+        - [top_generation, integer]
+        - [initialized, boolean]
+        - [mounted, boolean]
+        - [visible, boolean]
+        - [paused, boolean]
+        - [interactive, boolean]
+        - [blocked_reason, string]
+        - [transition_state, string]
+        - [transition_id, integer]
+    - name: ArkDiagGameplayState
+      fields:
+        - [active, boolean]
+        - [run_id, integer]
+        - [game_generation, integer]
+        - [scene_generation, integer]
+        - [phase, string]
+        - [song_id, string]
+        - [difficulty, integer]
+        - [chart_revision, integer]
+        - [catalog_revision, integer]
+        - [asset_revision, string]
+        - [provider_mod_id, string]
+        - [asset_epoch, integer]
+        - [snapshot_pinned, boolean]
+        - [settled, boolean]
+        - [isolation_ready, boolean]
+        - [not_saved_latched, boolean]
+        - [offline, boolean]
+        - [mode_name, string]
+        - [deny_code, string]
+        - [deny_reason, string]
+    - name: ArkDiagSongSelectState
+      fields:
+        - [active, boolean]
+        - [song_id, string]
+        - [pack_id, string]
+        - [difficulty, integer]
+        - [scene_generation, integer]
+        - [selection_seq, integer]
+        - [catalog_revision, integer]
+        - [asset_revision, integer]
+        - [launch_in_progress, boolean]
+        - [last_launch_request_id, integer]
+    - name: ArkDiagSessionState
+      fields:
+        - [scene, ArkDiagSceneState]
+        - [gameplay, ArkDiagGameplayState]
+        - [song_select, ArkDiagSongSelectState]
+    - name: ArkDiagPublishReceipt
+      fields:
+        - [receipt_id, integer]
+        - [owner_mod_id, string]
+        - [ok, boolean]
+        - [catalog_revision, integer]
+        - [stage, string]
+        - [native_state, string]
+        - [committed_count, integer]
+        - [failed_count, integer]
+        - [diagnostic_code, string]
+        - [error, string]
+    - name: ArkDiagCatalogState
+      fields:
+        - [catalog_revision, integer]
+        - [vfs_mount_count, integer]
+        - [active_custom_songs, integer]
+        - [active_custom_packs, integer]
+        - [pinned_snapshot_count, integer]
+        - [deferred_retired_count, integer]
+        - [retired_index_bytes, integer]
+        - [collision_count, integer]
+        - [index_swaps, integer]
+        - [recent_publish_receipts, "ArkDiagPublishReceipt[]"]
+    - name: ArkDiagCapabilityItem
+      fields:
+        - [capability, string]
+        - [owner_module, string]
+        - [active, boolean]
+        - [supported, boolean]
+        - [ready, boolean]
+        - ["permitted?", boolean]
+        - ["eligible?", boolean]
+        - ["busy?", boolean]
+        - [reason, string]
+        - [binding_coverage, number]
+        - [missing_bindings, "string[]"]
+        - [missing_prerequisites, "string[]"]
+    - name: ArkDiagCapabilitiesState
+      fields:
+        - [version, integer]
+        - [scene_generation, integer]
+        - [scene_active, boolean]
+        - [binding_enforcement_active, boolean]
+        - [binding_coverage_ratio, number]
+        - [total_count, integer]
+        - [degraded_count, integer]
+        - [items, "ArkDiagCapabilityItem[]"]
+    - name: ArkDiagHookClaim
+      fields:
+        - [point_id, string]
+        - [owner_mod_id, string]
+        - [priority, integer]
+        - [reason, string]
+    - name: ArkDiagResourceOwners
+      fields:
+        - [timeline_preview, string]
+        - [gameplay_no_fail, string]
+        - [gameplay_pause, string]
+        - [gameplay_finish, string]
+        - [gameplay_gates, string]
+        - [gameplay_blank, string]
+        - [gameplay_gauge, string]
+        - [audio_bgm_control, string]
+        - [audio_song_control, string]
+        - [audio_scope, string]
+        - [audio_interrupted, boolean]
+        - [modal_input_id, string]
+        - [modal_input_owner, string]
+        - [game_input_blocked, boolean]
+        - [external_focus, boolean]
+        - [hook_replacements, "ArkDiagHookClaim[]"]
+    - name: ArkDiagConstrainedInstance
+      fields:
+        - [mod_id, string]
+        - [instance_id, integer]
+        - [posture, string]
+        - [strikes, integer]
+        - [throttle_divisor, integer]
+        - [last_reject, string]
+        - [total_rejections, integer]
+    - name: ArkDiagResourceBudget
+      fields:
+        - [total_throttled_events, integer]
+        - [total_paused_events, integer]
+        - [native_heap_unbounded_caveat, boolean]
+        - [native_heap_boundary, string]
+        - [buckets, "table<string, ArkBudgetCounter>"]
+        - [constrained_instances, "ArkDiagConstrainedInstance[]"]
+    - name: ArkHostDiagnosticsSnapshot
+      fields:
+        - [schema_version, integer]
+        - [shareable_redacted, boolean]
+        - [truncated, boolean]
+        - [max_json_bytes, integer]
+        - ["host?", ArkDiagHostInfo]
+        - ["crash_guard?", ArkDiagCrashGuard]
+        - ["platform_security?", ArkDiagPlatformSecurity]
+        - ["instances?", "ArkDiagInstanceEntry[]"]
+        - ["async?", ArkDiagAsyncState]
+        - ["session?", ArkDiagSessionState]
+        - ["catalog?", ArkDiagCatalogState]
+        - ["capabilities?", ArkDiagCapabilitiesState]
+        - ["owners?", ArkDiagResourceOwners]
+        - ["resource_budget?", ArkDiagResourceBudget]
+      doc: "Unified bounded redacted read-only host diagnostic snapshot aggregating A01-A14 state."
+    - name: ArkHookPayload
+      alias: "table<string, unknown>|string|number|boolean|nil"
+      doc: "Payload forwarded through hook observers, modifiers, and replacements."
+    - name: ArkHookObserverCallback
+      alias: "fun(payload: ArkHookPayload)"
+    - name: ArkHookModifierCallback
+      alias: "fun(payload: ArkHookPayload): ArkHookPayload"
+    - name: ArkHookReplaceCallback
+      alias: "fun(payload: ArkHookPayload): ArkHookPayload"
+    - name: ArkHookReleaseCallback
+      alias: "fun(reason: string)"
+    - name: ArkHookModes
+      fields:
+        - [observe, boolean]
+        - [modify, boolean]
+        - [replace, boolean]
+    - name: ArkHookActiveClaim
+      encoder: push_active_claim_table
+      doc: "Active exclusive replacement claim on a hook point."
+    - name: ArkHookPointStatus
+      encoder: push_hook_point_status
+      types:
+        modes: ArkHookModes
+      doc: "Hook arbitration point metadata, listener counts, and active replacement claim."
+    - name: ArkHookClaimOptions
+      fields:
+        - ["priority?", integer]
+        - ["conflict?", "'reject'|'priority'"]
+        - ["reason?", string]
+        - ["on_release?", ArkHookReleaseCallback]
+      doc: "Options for ark.hooks.claim_replace."
+    - name: ArkHookClaimResult
+      fields:
+        - [ok, boolean]
+        - ["handle?", integer]
+        - ["active_owner?", string]
+        - ["superseded_owner?", string]
+        - ["reason?", string]
+      doc: "Claim outcome returned by ark.hooks.claim_replace."
   codecs:
     encoders:
       - name: push_reload_summary_table
@@ -1665,6 +2048,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkModInfo[]"
+          doc: "List all discovered and loaded mods along with version, lifecycle, consent, and sandbox state."
         - name: set_enabled
           bind:
             service: HotReloadManager
@@ -1673,28 +2058,34 @@ lua:
               - [cstr, 1]
               - [bool, 2]
             before_service: 2
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "set_enabled is restricted to ark.mod_manager"]
             result: bool_error
             missing: false
           c_fn: lua_manager_set_enabled
           capability: ARK_CAP_NONE
-          tier: standard
+          tier: privileged
           thread: main_gl
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(mod_id: string, enabled: boolean) -> boolean, string?"
+          doc: "Enable or disable a user mod and trigger transactional activation or retirement (ark.mod_manager only)."
         - name: reload_all
           bind:
             service: "HotReloadManager"
             method: "reload_all_mods"
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "reload_all is restricted to ark.mod_manager"]
             result: "custom"
             pusher: "push_reload_summary_table"
           c_fn: lua_manager_reload_all
           capability: ARK_CAP_NONE
-          tier: standard
+          tier: privileged
           thread: main_gl
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkReloadSummary"
+          doc: "Reload all enabled user mods and return the reload summary (ark.mod_manager only)."
         - name: reload_mod
           bind:
             service: HotReloadManager
@@ -1702,6 +2093,7 @@ lua:
             args:
               - [cstr, 1]
             before_service: 1
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "reload_mod is restricted to ark.mod_manager"]
             missing_record_fields:
               - [bool, ok, false]
               - [cstr, error, "Manager unavailable"]
@@ -1721,11 +2113,13 @@ lua:
               - [string_array, unaffected_ids, unaffected_ids]
           c_fn: lua_manager_reload_mod
           capability: ARK_CAP_NONE
-          tier: standard
+          tier: privileged
           thread: main_gl
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(mod_id: string) -> ArkSingleReloadResult"
+          doc: "Reload a single mod and its transitive dependents without disturbing unrelated mods (ark.mod_manager only)."
         - name: vm_memory_bytes
           bind:
             host_method: "vm_memory_bytes"
@@ -1737,6 +2131,8 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> integer"
+          doc: "Return current Lua VM memory usage in bytes."
         - name: import_mod
           bind:
             service: "HotReloadManager"
@@ -1744,16 +2140,19 @@ lua:
             args:
               - ["cstr", 1]
             before_service: 1
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "import_mod is restricted to ark.mod_manager"]
             result: "bool_error"
             error_encoding: "c_string"
             missing: "Manager unavailable"
           c_fn: lua_manager_import_mod
           capability: ARK_CAP_NONE
-          tier: standard
+          tier: privileged
           thread: main_gl
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(source_dir: string) -> boolean, string?"
+          doc: "Import a mod from an extracted directory into the managed mods root (ark.mod_manager only)."
         - name: import_archive
           bind:
             service: HotReloadManager
@@ -1762,6 +2161,7 @@ lua:
               - [cstr, 1]
               - [cstr, 2, ""]
             before_service: 2
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "import_archive is restricted to ark.mod_manager"]
             result: tuple
             fields:
               - [integer, imported_count]
@@ -1771,24 +2171,29 @@ lua:
             missing: [0, "Manager unavailable", [], ""]
           c_fn: lua_manager_import_archive
           capability: ARK_CAP_NONE
-          tier: standard
+          tier: privileged
           thread: main_gl
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(archive_path: string, display_name?: string) -> integer, string, string[], string"
+          doc: "Import a .amod or .zip package archive synchronously (ark.mod_manager only)."
         - name: import_pending
           bind:
             service: HotReloadManager
             method: import_pending_mods
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "import_pending is restricted to ark.mod_manager"]
             result: int_error
             missing: "Manager unavailable"
           c_fn: lua_manager_import_pending
           capability: ARK_CAP_NONE
-          tier: standard
+          tier: privileged
           thread: main_gl
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> integer, string?"
+          doc: "Import all pending archives from the inbox directory (ark.mod_manager only)."
         - name: import_async
           c_fn: lua_manager_import_async
           capability: ARK_CAP_NONE
@@ -1797,7 +2202,7 @@ lua:
           since: "3.3"
           stability: stable
           auto_gate: false
-          signature: "(path: string, callback: function) -> integer, string?"
+          signature: "(path: string, callback: ArkImportAsyncCallback) -> integer, string?"
           doc: "Import a staged archive or the inbox for an empty path. Callback receives count, error, restart and stage (ark.mod_manager only)."
         - name: clear_mod_data
           bind:
@@ -1817,6 +2222,8 @@ lua:
           since: "3.3"
           stability: stable
           auto_gate: false
+          signature: "(mod_id: string) -> boolean, string?"
+          doc: "Clear a mod's persistent storage and user data files while preserving settings (ark.mod_manager only)."
         - name: delete_mod
           bind:
             service: "HotReloadManager"
@@ -1824,16 +2231,19 @@ lua:
             args:
               - ["cstr", 1]
             before_service: 1
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "delete_mod is restricted to ark.mod_manager"]
             result: "bool_error"
             error_encoding: "c_string"
             missing: "Manager unavailable"
           c_fn: lua_manager_delete_mod
           capability: ARK_CAP_NONE
-          tier: standard
+          tier: privileged
           thread: main_gl
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(mod_id: string) -> boolean, string?"
+          doc: "Unload and delete a user mod from disk (ark.mod_manager only)."
         - name: in_safe_mode
           bind:
             service: HotReloadManager
@@ -1846,19 +2256,24 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean"
+          doc: "Return true if the current boot is running in CrashGuard Safe Mode."
         - name: exit_safe_mode
           bind:
             service: "HotReloadManager"
             method: "reset_safe_mode_and_reload"
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "exit_safe_mode is restricted to ark.mod_manager"]
             result: "custom"
             pusher: "push_reload_summary_table"
           c_fn: lua_manager_exit_safe_mode
           capability: ARK_CAP_NONE
-          tier: standard
+          tier: privileged
           thread: main_gl
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkReloadSummary"
+          doc: "Clear Safe Mode latches and schedule normal startup or reload (ark.mod_manager only)."
         - name: clear_quarantine
           bind:
             service: CrashGuard
@@ -1866,50 +2281,62 @@ lua:
             args:
               - [cstr, 1]
             before_service: 1
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "clear_quarantine is restricted to ark.mod_manager"]
             result: bool
           c_fn: lua_manager_clear_quarantine
           capability: ARK_CAP_NONE
-          tier: standard
+          tier: privileged
           thread: main_gl
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "(mod_id: string) -> boolean"
+          doc: "Remove a mod from CrashGuard quarantine (ark.mod_manager only)."
         - name: get_mods_dir
           bind:
             service: "HotReloadManager"
             method: "mods_root_dir"
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "get_mods_dir is restricted to ark.mod_manager"]
             result: "c_string"
           c_fn: lua_manager_get_mods_dir
           capability: ARK_CAP_NONE
-          tier: standard
+          tier: privileged
           thread: main_gl
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> string"
+          doc: "Return the managed mods root directory path (ark.mod_manager only)."
         - name: get_import_dir
           bind:
             service: "HotReloadManager"
             method: "import_dir"
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "get_import_dir is restricted to ark.mod_manager"]
             result: "c_string"
           c_fn: lua_manager_get_import_dir
           capability: ARK_CAP_NONE
-          tier: standard
+          tier: privileged
           thread: main_gl
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> string"
+          doc: "Return the package import inbox directory path (ark.mod_manager only)."
         - name: mark_boot_stable
           bind:
             service: "CrashGuard"
             method: "mark_boot_stable"
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "mark_boot_stable is restricted to ark.mod_manager"]
             result: "success"
           c_fn: lua_manager_mark_boot_stable
           capability: ARK_CAP_NONE
-          tier: standard
+          tier: privileged
           thread: main_gl
           since: "0.1"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean"
+          doc: "Mark the current boot session as healthy in CrashGuard (ark.mod_manager only)."
         - name: grant_permissions
           bind:
             service: HotReloadManager
@@ -1977,23 +2404,24 @@ lua:
           since: "1.0"
           stability: stable
           auto_gate: false
-          signature: "(mod_id?: string) -> table|table[]|nil"
+          signature: "(mod_id?: string) -> ArkModMetrics|ArkModMetrics[]|nil"
           doc: "Query per-mod callback timing, call count, error count, and approximate Lua allocation deltas"
         - name: reset_mod_metrics
           bind:
             host_method: "reset_mod_metrics"
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "reset_mod_metrics is restricted to ark.mod_manager"]
             result: "bool"
             args:
               - ["cstr", 1, ""]
           c_fn: lua_manager_reset_mod_metrics
           capability: ARK_CAP_NONE
-          tier: standard
+          tier: privileged
           thread: any
           since: "1.0"
           stability: stable
           auto_gate: false
           signature: "(mod_id?: string) -> boolean"
-          doc: "Reset accumulated per-mod resource accounting metrics for one mod or all mods"
+          doc: "Reset accumulated per-mod resource accounting metrics for one mod or all mods (ark.mod_manager only)"
         - name: crash_status
           bind:
             service: CrashGuard
@@ -2017,8 +2445,7 @@ lua:
           since: "1.0"
           stability: stable
           auto_gate: false
-          signature: "() -> table"
-          doc: "Query CrashGuard boot status, last attributed culprit mod/phase/signal, and targeted quarantine state"
+          signature: "() -> ArkCrashStatus"
         - name: server_info
           bind:
             service: HotReloadManager
@@ -2044,7 +2471,7 @@ lua:
           since: "1.2"
           stability: stable
           auto_gate: false
-          signature: "() -> table"
+          signature: "() -> ArkServerInfo"
           doc: "Query detected official vs. community server environment used for fine-grained sandbox & risk policy"
         - name: verify_amod
           bind:
@@ -2088,7 +2515,7 @@ lua:
           since: "1.0"
           stability: stable
           auto_gate: false
-          signature: "(path: string, require_trusted?: boolean) -> table"
+          signature: "(path: string, require_trusted?: boolean) -> ArkAmodVerifyResult"
           doc: "Verify a signed .amod package archive (mod or profile: Ed25519 signature, SHA-256 inventory, Manifest v2 / BindingProfile & loader_api compatibility)"
         - name: install_profile
           bind:
@@ -2100,6 +2527,7 @@ lua:
               - [cstr, 3, ""]
               - [cstr, 4, ""]
             before_service: 4
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "install_profile is restricted to ark.mod_manager"]
             missing_record_fields:
               - [bool, ok, false]
               - [cstr, error, "Manager unavailable"]
@@ -2118,12 +2546,12 @@ lua:
               - [string, error, error]
           c_fn: lua_manager_install_profile
           capability: ARK_CAP_NONE
-          tier: standard
+          tier: privileged
           thread: main_gl
           since: "1.0"
           stability: stable
           auto_gate: false
-          signature: "(path: string, expected_platform?: string, expected_arch?: string, expected_build_id?: string) -> table"
+          signature: "(path: string, expected_platform?: string, expected_arch?: string, expected_build_id?: string) -> ArkProfileInstallResult"
           doc: "Verify and atomically install a signed package_type='profile' .amod binding profile into profiles_dir for next-boot activation without rebuilding the loader"
         - name: export_backup
           bind:
@@ -2151,7 +2579,7 @@ lua:
           since: "1.5"
           stability: stable
           auto_gate: false
-          signature: "(dest_zip_path?: string) -> table"
+          signature: "(dest_zip_path?: string) -> ArkBackupArchiveResult"
           doc: "Package all user mods, enable state, settings.cfg, mod_data, and binding profiles into a portable backup ZIP (ark.mod_manager only)"
         - name: restore_backup
           bind:
@@ -2181,7 +2609,7 @@ lua:
           since: "1.5"
           stability: stable
           auto_gate: false
-          signature: "(src_zip_path: string) -> table"
+          signature: "(src_zip_path: string) -> ArkRestoreBackupResult"
           doc: "Validate and restore a portable ArkModLoader backup ZIP (mods, enable state, settings, mod_data, profiles) and hot-reload (ark.mod_manager only)"
         - name: export_logs
           bind:
@@ -2208,7 +2636,7 @@ lua:
           since: "1.5"
           stability: stable
           auto_gate: false
-          signature: "(dest_zip_path?: string) -> table"
+          signature: "(dest_zip_path?: string) -> ArkExportLogsResult"
           doc: "Export loader logs, CrashGuard sentinels, and active mod status into a diagnostic ZIP archive (ark.mod_manager only)"
         - name: disable_recent_mod
           c_fn: lua_manager_disable_recent_mod
@@ -2304,7 +2732,7 @@ lua:
           since: "2.6"
           stability: stable
           auto_gate: false
-          signature: "() -> table"
+          signature: "() -> ArkPlatformSecurityStatus"
           doc: "Inspect platform runtime security boundaries: Android 0400 private DCL opt-in/cache count and iOS CS_DEBUGGED adaptive execution mode (ark.mod_manager only)"
     - path: registry
       since: "0.2"
@@ -2346,6 +2774,8 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(kind: string, id: string, spec?: ArkDescriptorInput) -> string?, string?"
+          doc: "Register a typed descriptor owned by the calling mod."
         - name: unregister
           bind:
             service: IRegistryPort
@@ -2363,6 +2793,8 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(kind: string, id: string) -> boolean"
+          doc: "Unregister a descriptor owned by the calling mod."
         - name: get
           bind:
             service: "IRegistryPort"
@@ -2380,6 +2812,8 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(kind: string, id: string) -> ArkTypeDescriptor?"
+          doc: "Look up a registered descriptor by kind and id."
         - name: describe
           c_fn: lua_registry_get
           capability: ARK_CAP_NONE
@@ -2388,6 +2822,8 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(kind: string, id: string) -> ArkTypeDescriptor?"
+          doc: "Alias for ark.registry.get."
         - name: has
           bind:
             service: IRegistryPort
@@ -2404,6 +2840,8 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(kind: string, id: string) -> boolean"
+          doc: "Return true if a descriptor with the given kind and id exists."
         - name: list
           bind:
             service: "IRegistryPort"
@@ -2420,6 +2858,8 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(kind?: string) -> ArkTypeDescriptor[]"
+          doc: "List all registered descriptors, optionally filtered by kind."
         - name: kinds
           bind:
             service: "IRegistryPort"
@@ -2433,6 +2873,8 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "() -> string[]"
+          doc: "List all descriptor kinds currently registered."
         - name: host_profile
           c_fn: lua_registry_host_profile
           capability: ARK_CAP_NONE
@@ -2441,7 +2883,7 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
-          signature: "() -> table"
+          signature: "() -> ArkHostProfile"
           doc: "Return host diagnostics, binding_profile_id/source, binding_coverage_ratio, active capabilities, degraded_capabilities, degraded_modules, and per-module module_capabilities"
         - name: api_metadata
           c_fn: lua_registry_api_metadata
@@ -2451,7 +2893,7 @@ lua:
           since: "0.7"
           stability: stable
           auto_gate: false
-          signature: "(namespace?: string, stability?: string) -> table[]"
+          signature: "(namespace?: string, stability?: string) -> ArkApiMetadataEntry[]?, string?"
           doc: "List declarative Lua API binding metadata entries (filterable by namespace and stability tier)"
         - name: resource_budget
           c_fn: lua_registry_resource_budget
@@ -2463,6 +2905,17 @@ lua:
           auto_gate: false
           signature: "() -> ArkResourceBudgetSnapshot"
           doc: "Read-only snapshot of tiered per-instance and global resource budgets, peak usage, rejections, throttling posture, and native heap boundary disclosure (ADR-003 experimental)."
+        - name: diagnostics_snapshot
+          c_fn: lua_registry_diagnostics_snapshot
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "2.4"
+          stability: experimental
+          auto_gate: false
+          signature: "(opts?: ArkDiagnosticsSnapshotOptions) -> ArkHostDiagnosticsSnapshot"
+          doc: "Read-only bounded redacted unified host diagnostic snapshot aggregating instances, async requests, scene/run state, catalog revisions, capability statuses, exclusive resource owners, and tiered budgets (ADR-003 experimental)."
+          c_equiv: ArkRuntimeServicesAPI.diagnostics_get_snapshot_json
     - path: hooks
       since: "0.2"
       doc: "Observer, modifier, and exclusive replacement hook arbitration"
@@ -2486,6 +2939,8 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkHookPointStatus[]"
+          doc: "List all registered hook arbitration points and their active claims."
         - name: describe
           bind:
             service: "IHookArbitrationPort"
@@ -2502,6 +2957,8 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(point_id: string) -> ArkHookPointStatus?"
+          doc: "Describe a single hook arbitration point by id."
         - name: active_claim
           bind:
             service: "IHookArbitrationPort"
@@ -2518,6 +2975,8 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(point_id: string) -> ArkHookActiveClaim?"
+          doc: "Return the active exclusive replacement claim on a hook point, if any."
         - name: observe
           c_fn: lua_hooks_observe
           capability: ARK_CAP_NONE
@@ -2526,6 +2985,8 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(point_id: string, callback: ArkHookObserverCallback, priority?: integer) -> integer?, string?"
+          doc: "Register a read-only observer callback on a hook point."
         - name: modify
           c_fn: lua_hooks_modify
           capability: ARK_CAP_NONE
@@ -2534,6 +2995,8 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(point_id: string, callback: ArkHookModifierCallback, priority?: integer) -> integer?, string?"
+          doc: "Register a payload modifier callback on a hook point."
         - name: claim_replace
           c_fn: lua_hooks_claim_replace
           capability: ARK_CAP_NONE
@@ -2542,6 +3005,8 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(point_id: string, callback: ArkHookReplaceCallback, opts?: ArkHookClaimOptions) -> ArkHookClaimResult"
+          doc: "Claim exclusive replacement ownership for a hook point."
         - name: release
           bind:
             service: IHookArbitrationPort
@@ -2558,6 +3023,8 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(handle: integer) -> boolean"
+          doc: "Release a previously registered observer, modifier, or replacement hook handle."
         - name: dispatch_observers
           c_fn: lua_hooks_dispatch_observers
           capability: ARK_CAP_NONE
@@ -2566,6 +3033,8 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(point_id: string, payload?: ArkHookPayload) -> integer"
+          doc: "Dispatch all observers registered on a hook point and return invocation count."
         - name: run_modifiers
           c_fn: lua_hooks_run_modifiers
           capability: ARK_CAP_NONE
@@ -2574,6 +3043,8 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(point_id: string, payload?: ArkHookPayload) -> ArkHookPayload, integer"
+          doc: "Run modifier callbacks on a payload and return the transformed payload and modifier count."
         - name: invoke_replacement
           c_fn: lua_hooks_invoke_replacement
           capability: ARK_CAP_NONE
@@ -2582,6 +3053,8 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+          signature: "(point_id: string, payload?: ArkHookPayload) -> boolean, ArkHookPayload"
+          doc: "Invoke the active exclusive replacement handler on a hook point."
 
 wasm_imports:
   - name: dispatch_read

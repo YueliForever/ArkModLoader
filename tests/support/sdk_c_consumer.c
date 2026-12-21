@@ -5,6 +5,7 @@
 #include "ark_live_catalog_api.h"
 #include "ark_platform_bridge_api.h"
 #include "ark_replay_api.h"
+#include "ark_runtime_services_api.h"
 #include "ark_timing_api.h"
 #include "ark_scene_api.h"
 #include "ark_song_select_api.h"
@@ -545,5 +546,38 @@ int ark_test_c_a14_geometry_and_platform(const ArkHostAPI* host,
     if (caps.supported_mask != combined) return 19;
     if ((caps.supported_mask & ARK_PLATFORM_CAP_TOAST) == 0u && plat->show_toast("a14", 0) != 0) return 20;
 
+    return 0;
+}
+
+_Static_assert(sizeof(void*) != 8 || sizeof(ArkRuntimeServicesAPI) == 512, "runtime services v1.10 ABI");
+
+int ark_test_c_a15_diagnostics_snapshot(const ArkHostAPI* host,
+                                        bool shareable_redacted,
+                                        char* out_buf,
+                                        size_t out_cap,
+                                        size_t* out_len) {
+    ArkModApiExport exp = {0};
+    if (!host || !ARK_API_HAS_FIELD(host, ArkHostAPI, import_mod_api) || !host->import_mod_api) return 1;
+    if (!host->import_mod_api(ARK_RUNTIME_SERVICES_API_MOD_ID, ARK_RUNTIME_SERVICES_API_NAME,
+                              ARK_RUNTIME_SERVICES_API_VERSION, &exp) ||
+        !exp.api_table || exp.struct_size < sizeof(ArkRuntimeServicesAPI)) return 2;
+    const ArkRuntimeServicesAPI* svc = (const ArkRuntimeServicesAPI*)exp.api_table;
+    if (svc->api_version != exp.api_version || svc->struct_size > exp.struct_size ||
+        !ARK_API_HAS_FIELD(svc, ArkRuntimeServicesAPI, diagnostics_get_snapshot_json) ||
+        !svc->diagnostics_get_snapshot_json) return 3;
+
+    /* Small buffer must truncate cleanly and never overflow. */
+    char tiny[32];
+    memset(tiny, 0x5A, sizeof(tiny));
+    size_t tiny_len = 0;
+    if (svc->diagnostics_get_snapshot_json(shareable_redacted, tiny, sizeof(tiny), &tiny_len) ||
+        tiny_len < sizeof(tiny) || tiny[sizeof(tiny) - 1] != '\0') return 4;
+
+    /* Full snapshot must be non-empty, valid JSON object, and NUL-terminated within capacity. */
+    if (!out_buf || out_cap < 128u) return 5;
+    size_t n = 0;
+    if (!svc->diagnostics_get_snapshot_json(shareable_redacted, out_buf, out_cap, &n)) return 6;
+    if (n == 0u || n >= out_cap || out_buf[n] != '\0' || out_buf[0] != '{' || out_buf[n - 1u] != '}') return 6;
+    if (out_len) *out_len = n;
     return 0;
 }

@@ -442,6 +442,7 @@ void RuntimeHost::shutdown() {
     runtime_ctx_.effective_sandbox_mode = {};
     // Embedders may also open VMs outside the package manager.
     if (auto* lua = lua_host(); lua && lua->mod_env_count()) lua->reset_vm();
+    diagnostics_.reset();
     manager_.reset();
     wasm_.reset();
     if (loader_) {
@@ -631,6 +632,9 @@ void RuntimeHost::wire_script_and_hot_reload(BootPorts& ports, HotReloadConfig&&
     hrc.wasm_host = wasm_->get();
     hrc.crash_guard = crash_guard_.get();
     hrc.logger = logger_raw_;
+    hrc.host_diagnostics = [this](bool shareable_redacted) -> std::string {
+        return diagnostics_ ? diagnostics_->collect_snapshot_json(shareable_redacted) : std::string{};
+    };
     configure_manager_callbacks(hrc, *lua_host(), provision_builtin, *loader_, *image_raw_,
                                 modules_.service<IVfsCachePort>(), ui, modules_.service<ISettingsPort>(), storage,
                                 first_party_extensions_);
@@ -638,6 +642,8 @@ void RuntimeHost::wire_script_and_hot_reload(BootPorts& ports, HotReloadConfig&&
         std::lock_guard lock(platform_commands_mutex_);
         manager_.emplace(modules_.services(), modules_.service<IRuntimeServicesRegistryPort>(), std::move(hrc));
     }
+    diagnostics_.emplace(modules_.services(), modules_.service<IRuntimeServicesRegistryPort>(), summary_,
+                         loader_.get(), modules_, main_thread_.get(), crash_guard_.get(), manager_->weak_manager());
     wasm_->bind_trap_recovery(manager_->weak_manager());
     runtime_ctx_.effective_sandbox_mode = [weak = manager_->weak_manager()] {
         const auto manager = weak.lock();
@@ -645,7 +651,8 @@ void RuntimeHost::wire_script_and_hot_reload(BootPorts& ports, HotReloadConfig&&
     };
 
     if (auto* ipc = modules_.service<IpcBridgeService>()) {
-        developer_tools_.emplace(*ipc, *main_thread_, loader_->mod_bus(), manager_->weak_manager(), tree, ui);
+        developer_tools_.emplace(*ipc, *main_thread_, loader_->mod_bus(), manager_->weak_manager(), tree, ui,
+                                 diagnostics_ ? &(*diagnostics_) : nullptr);
     }
     register_kernel_lua_projections(modules_, *lua_host());
     modules_.register_lua_bindings(*lua_host(), [this] { shutdown(); });

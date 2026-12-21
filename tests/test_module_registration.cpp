@@ -54,7 +54,6 @@ public:
     bool on_init(runtime::RuntimeContext& ctx) override {
         probe_ = std::make_unique<ProbeService>();
         ctx.publish->provide_service(probe_.get());
-        ctx.publish->set_flag("custom_probe_flag", true);
         return true;
     }
 
@@ -258,8 +257,6 @@ void test_independent_kernel_modules_and_unified_locator() {
     ARK_CHECK(probe_from_registry == probe_from_lua);
     ARK_CHECK(probe_from_lua->magic == 801);
     ARK_CHECK(&host.module_registry().services() == &host.lua_host()->services());
-    ARK_CHECK(host.lua_host()->flag("custom_probe_flag"));
-    ARK_CHECK(!host.lua_host()->flag("nonexistent_flag"));
 
     // Custom module capability automatically propagated into HostProfile via RegistryModule::on_runtime_ready()
     ARK_CHECK(host.registry_service() != nullptr);

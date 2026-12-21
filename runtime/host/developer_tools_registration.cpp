@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cmath>
 #include "ark/core/mod_bus.hpp"
+#include "host/host_diagnostics_port.hpp"
 #include "host/main_thread_dispatcher.hpp"
 #include "ipc_service/ipc_bridge_service.hpp"
 #include "mod_discovery/hot_reload_manager.hpp"
@@ -14,10 +15,11 @@ namespace ark::runtime {
 
 DeveloperToolsRegistration::DeveloperToolsRegistration(
     IpcBridgeService& ipc, MainThreadDispatcher& main_thread, core::ModBus& bus,
-    std::weak_ptr<HotReloadManager> manager, IUiTreePort* tree, IUiBridgePort* ui)
+    std::weak_ptr<HotReloadManager> manager, IUiTreePort* tree, IUiBridgePort* ui,
+    const IHostDiagnosticsPort* diagnostics)
     : ipc_(ipc), main_thread_(main_thread), ui_(ui), outline_(std::make_shared<uint64_t>(0)) {
     ipc.rpc_router().bind_developer_tools(
-        [&ipc, &main_thread, &bus, manager, tree, ui, outline = outline_](
+        [&ipc, &main_thread, &bus, manager, tree, ui, diagnostics, outline = outline_](
             std::string_view method, std::string_view mod_id, const core::json::JsonVal& params) {
             using Router = IpcJsonRpcRouter;
             using core::json::JsonArray;
@@ -71,6 +73,11 @@ DeveloperToolsRegistration::DeveloperToolsRegistration(
                     {"unconfirmed", JsonVal{result.unconfirmed}},
                     {"stage", JsonVal{result.stage}},
                     {"reload_error", JsonVal{result.ok ? std::string{} : result.error}}}});
+            }
+            if (method == "dev.diagnostics_snapshot") {
+                if (!diagnostics) return fail("Host diagnostics unavailable", Router::kErrInternalError);
+                // Pairing grants a Mod scope, not local access to other identities.
+                return ok(diagnostics->collect_snapshot(true));
             }
             if (method == "events.trace_snapshot") {
                 const auto* value = params.find("topic");

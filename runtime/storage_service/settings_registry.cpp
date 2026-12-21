@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -14,6 +15,7 @@
 #include "ark/core/signature_resolver.hpp"
 #include "cocos312/node_abi.hpp"
 #include "data/atomic_document_store.hpp"
+#include "data/settings_document.hpp"
 
 namespace ark::runtime {
 
@@ -554,6 +556,7 @@ void SettingsRegistry::set_persistence_path(std::string path) {
 }
 
 void SettingsRegistry::set_writes_paused(bool paused) {
+    std::lock_guard file_lock(file_mutex_);
     std::lock_guard lock(mutex_);
     writes_paused_.store(paused, std::memory_order_release);
 }
@@ -833,10 +836,12 @@ bool SettingsRegistry::set_mod_option(std::string_view mod_id, std::string_view 
         const int32_t max_idx = std::max<int32_t>(0, static_cast<int32_t>(it->spec.options.size()) - 1);
         clamped = std::clamp(option_index, 0, max_idx);
         it->cur_option = clamped;
-        mod_store_.persisted_options[mod_store_.persist_key(it->spec.owner_mod_id, it->spec.id)] = clamped;
+        if (!it->activation || it->activation->authority != core::Authority::FirstParty) {
+            mod_store_.persisted_options[mod_store_.persist_key(it->spec.owner_mod_id, it->spec.id)] = clamped;
+            persist_path = persistence_path_;
+        }
         cur_f = it->cur_float;
         cb = it->spec.on_option_changed;
-        persist_path = persistence_path_;
         for (const auto& sub : mod_store_.change_subs) {
             if (sub.cb && sub.owner_mod_id == mod_id && (sub.item_id.empty() || sub.item_id == item_id)) {
                 listeners.push_back(sub.cb);
@@ -870,10 +875,12 @@ bool SettingsRegistry::set_mod_float(std::string_view mod_id, std::string_view i
         if (it == mod_store_.items.end() || it->spec.type != SettingControlType::Slider) return false;
         clamped = normalize_slider_value(it->spec, value);
         it->cur_float = clamped;
-        mod_store_.persisted_floats[mod_store_.persist_key(it->spec.owner_mod_id, it->spec.id)] = clamped;
+        if (!it->activation || it->activation->authority != core::Authority::FirstParty) {
+            mod_store_.persisted_floats[mod_store_.persist_key(it->spec.owner_mod_id, it->spec.id)] = clamped;
+            persist_path = persistence_path_;
+        }
         cur_opt = it->cur_option;
         cb = it->spec.on_float_changed;
-        persist_path = persistence_path_;
         for (const auto& sub : mod_store_.change_subs) {
             if (sub.cb && sub.owner_mod_id == mod_id && (sub.item_id.empty() || sub.item_id == item_id)) {
                 listeners.push_back(sub.cb);
@@ -906,7 +913,8 @@ bool SettingsRegistry::set_mod_text(std::string_view mod_id, std::string_view it
         auto it = mod_store_.find_item(mod_id, item_id);
         if (it == mod_store_.items.end() || !is_readable_text_control(it->spec.type)) return false;
         it->cur_text = val_copy;
-        if (is_persisted_text_control(it->spec.type)) {
+        if (is_persisted_text_control(it->spec.type) &&
+            (!it->activation || it->activation->authority != core::Authority::FirstParty)) {
             mod_store_.persisted_texts[mod_store_.persist_key(it->spec.owner_mod_id, it->spec.id)] = val_copy;
             persist_path = persistence_path_;
         }
@@ -955,18 +963,31 @@ size_t SettingsRegistry::mod_item_count(std::string_view mod_id) const {
 
 bool SettingsRegistry::save_to_file(std::string_view path) const {
     if (path.empty() || writes_paused_.load(std::memory_order_acquire)) return false;
+    std::lock_guard file_lock(file_mutex_);
+    if (writes_paused_.load(std::memory_order_acquire)) return false;
     core::json::JsonObject root;
     {
         std::lock_guard lock(mutex_);
-        auto merge_store = [](const DomainStore& st,
-                              std::unordered_map<std::string, int32_t>& opts,
-                              std::unordered_map<std::string, float>& flts,
-                              std::unordered_map<std::string, std::string>& txts) {
-            opts = st.persisted_options;
-            flts = st.persisted_floats;
-            txts = st.persisted_texts;
+        auto merge_store = [&](const DomainStore& st,
+                               std::unordered_map<std::string, int32_t>& opts,
+                               std::unordered_map<std::string, float>& flts,
+                               std::unordered_map<std::string, std::string>& txts) {
+            for (const auto& [k, v] : st.persisted_options) {
+                if (!data::device_private_setting(k)) opts[k] = v;
+            }
+            for (const auto& [k, v] : st.persisted_floats) {
+                if (!data::device_private_setting(k)) flts[k] = v;
+            }
+            for (const auto& [k, v] : st.persisted_texts) {
+                if (!data::device_private_setting(k)) txts[k] = v;
+            }
             for (const auto& item : st.items) {
+                // First-party ModConfig controls project their bucket. Keep
+                // existing legacy preferences readable until the bucket exists.
+                if (st.scoped_by_mod && item.activation &&
+                    item.activation->authority == core::Authority::FirstParty) continue;
                 const std::string pkey = st.persist_key(item.spec.owner_mod_id, item.spec.id);
+                if (data::device_private_setting(pkey)) continue;
                 if (item.spec.type == SettingControlType::Toggle) {
                     opts[pkey] = item.cur_option;
                 } else if (item.spec.type == SettingControlType::Slider) {
@@ -1026,24 +1047,30 @@ bool SettingsRegistry::save_to_file(std::string_view path) const {
 
 bool SettingsRegistry::load_from_file(std::string_view path) {
     if (path.empty()) return false;
-    const auto doc = data::load_versioned_document(
+    std::lock_guard file_lock(file_mutex_);
+    auto doc = data::load_versioned_document(
         core::path_from_utf8(path), "settings", /*current_schema_version=*/1);
-    if (doc.ok() && doc.payload.is_obj()) {
+    if (doc.status == data::DocumentLoadStatus::LegacyFormat) {
+        doc.payload = data::decode_legacy_settings(doc.legacy_bytes).payload;
+    } else if (!doc.ok()) {
+        return false;
+    }
+    if (doc.payload.is_obj()) {
         std::lock_guard lock(mutex_);
         auto load_domain = [&](DomainStore& st, const char* o_key, const char* f_key, const char* t_key) {
             if (const auto* o = doc.payload.find(o_key); o && o->is_obj()) {
                 for (const auto& [k, v] : *o->as_obj()) {
-                    if (v.is_num()) st.apply_persisted_option(k, static_cast<int32_t>(v.as_int()));
+                    if (!data::device_private_setting(k) && v.is_num()) st.apply_persisted_option(k, static_cast<int32_t>(v.as_int()));
                 }
             }
             if (const auto* f = doc.payload.find(f_key); f && f->is_obj()) {
                 for (const auto& [k, v] : *f->as_obj()) {
-                    if (v.is_num()) st.apply_persisted_float(k, static_cast<float>(v.as_num()));
+                    if (!data::device_private_setting(k) && v.is_num()) st.apply_persisted_float(k, static_cast<float>(v.as_num()));
                 }
             }
             if (const auto* t = doc.payload.find(t_key); t && t->is_obj()) {
                 for (const auto& [k, v] : *t->as_obj()) {
-                    if (v.is_str()) st.apply_persisted_text(k, v.as_str());
+                    if (!data::device_private_setting(k) && v.is_str()) st.apply_persisted_text(k, v.as_str());
                 }
             }
         };
@@ -1051,40 +1078,7 @@ bool SettingsRegistry::load_from_file(std::string_view path) {
         load_domain(mod_store_, "mod_options", "mod_floats", "mod_texts");
         return true;
     }
-    if (doc.status != data::DocumentLoadStatus::LegacyFormat) return false;
-
-    // Seamless read fallback for legacy `I:/F:/MI:/MF:` line format
-    std::ifstream ifs(core::path_from_utf8(path), std::ios::binary);
-    if (!ifs) return false;
-    std::lock_guard lock(mutex_);
-    std::string line;
-    while (std::getline(ifs, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.size() >= 5 && line[0] == 'M' && (line[1] == 'I' || line[1] == 'F') && line[2] == ':') {
-            const size_t eq = line.find('=', 3);
-            if (eq == std::string::npos) continue;
-            const std::string pkey = line.substr(3, eq - 3);
-            const std::string val = line.substr(eq + 1);
-            if (line[1] == 'I') {
-                mod_store_.apply_persisted_option(pkey, static_cast<int32_t>(std::atoi(val.c_str())));
-            } else {
-                mod_store_.apply_persisted_float(pkey, static_cast<float>(std::atof(val.c_str())));
-            }
-            continue;
-        }
-        if (line.size() < 4 || line[1] != ':') continue;
-        const size_t eq = line.find('=', 2);
-        if (eq == std::string::npos) continue;
-        const char kind = line[0];
-        const std::string key = line.substr(2, eq - 2);
-        const std::string val = line.substr(eq + 1);
-        if (kind == 'I') {
-            global_store_.apply_persisted_option(key, static_cast<int32_t>(std::atoi(val.c_str())));
-        } else if (kind == 'F') {
-            global_store_.apply_persisted_float(key, static_cast<float>(std::atof(val.c_str())));
-        }
-    }
-    return true;
+    return false;
 }
 
 size_t SettingsRegistry::item_count() const {

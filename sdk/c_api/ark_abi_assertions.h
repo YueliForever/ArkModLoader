@@ -419,8 +419,10 @@ ARK_STATIC_ASSERT(sizeof(ArkLiveArtAPI) == 96, "ArkLiveArtAPI v1.1 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkLiveArtAPI, unregister_mod) == 56, "ArkLiveArtAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkLiveArtAPI, trigger_motion) == 88, "ArkLiveArtAPI v1.1 tail offset lock");
 
-ARK_STATIC_ASSERT(sizeof(ArkRuntimeServicesAPI) == 496, "ArkRuntimeServicesAPI v1.9 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkRuntimeServicesAPI) == 512, "ArkRuntimeServicesAPI v1.10 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, manager_import_async) == 488, "ArkRuntimeServicesAPI v1.9 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, can_manage_device) == 496, "ArkRuntimeServicesAPI v1.10 authority offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, diagnostics_get_snapshot_json) == 504, "ArkRuntimeServicesAPI v1.10 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, audio_set_bgm_source_override) == 384, "ArkRuntimeServicesAPI v1.4 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, manager_get_crash_status) == 392, "ArkRuntimeServicesAPI v1.5 manager_get_crash_status offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, manager_reload_all) == 416, "ArkRuntimeServicesAPI v1.5 tail offset lock");

@@ -5,7 +5,8 @@
 #include <string_view>
 #include <vector>
 
-#include "ark/core/mod_bus.hpp"
+#include "ark/core/activation.hpp"
+#include "ark_api.h"
 #include "generated/registry_deps.generated.hpp"
 #include "hook_service/hook_arbitration_service.hpp"
 #include "registry_service/registry_service.hpp"
@@ -109,6 +110,10 @@ private:
                 }
             }
             if (allow_internal) {
+                if (!core::is_trusted_host_or_first_party()) {
+                    copy_cstr_out(out_err, out_err_cap, "Internal registry descriptor requires trusted first-party authority");
+                    return false;
+                }
                 return reg->register_or_update_internal(std::move(td));
             }
             std::string err;
@@ -126,7 +131,7 @@ private:
         };
         reg_ops.add_host_capabilities = [](void* ud, const char* const* caps, size_t count) -> bool {
             auto* reg = static_cast<RegistryService*>(ud);
-            if (!reg || (!caps && count > 0)) return false;
+            if (!reg || (!caps && count > 0) || !core::is_trusted_host_or_first_party()) return false;
             std::vector<std::string> vec;
             vec.reserve(count);
             for (size_t i = 0; i < count; ++i) {

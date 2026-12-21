@@ -1,3 +1,4 @@
+#include "ark/core/system_identity.hpp"
 #include <algorithm>
 #include <cstring>
 #include <memory>
@@ -114,7 +115,7 @@ private:
         storage_ops.get_string = [](void* ud, const char* bucket_id, const char* key,
                                     char* out_buf, size_t out_cap, size_t* out_len) -> bool {
             auto* storage = static_cast<ModStorageService*>(ud);
-            if (!storage || !bucket_id || !key) return false;
+            if (!storage || !bucket_id || !key || !core::allows_storage_bucket(bucket_id)) return false;
             const auto val = storage->get_string(bucket_id, key);
             if (!val) return false;
             if (out_len) *out_len = val->size();
@@ -123,22 +124,22 @@ private:
         };
         storage_ops.set_string = [](void* ud, const char* bucket_id, const char* key, const char* value) -> bool {
             auto* storage = static_cast<ModStorageService*>(ud);
-            if (!storage || !bucket_id || !key) return false;
+            if (!storage || !bucket_id || !key || !core::allows_storage_bucket(bucket_id)) return false;
             return storage->set_string(bucket_id, key, value ? value : "");
         };
         storage_ops.remove_key = [](void* ud, const char* bucket_id, const char* key) -> bool {
             auto* storage = static_cast<ModStorageService*>(ud);
-            if (!storage || !bucket_id || !key) return false;
+            if (!storage || !bucket_id || !key || !core::allows_storage_bucket(bucket_id)) return false;
             return storage->remove_key(bucket_id, key);
         };
         storage_ops.save = [](void* ud, const char* bucket_id) -> bool {
             auto* storage = static_cast<ModStorageService*>(ud);
-            if (!storage || !bucket_id) return false;
+            if (!storage || !bucket_id || !core::allows_storage_bucket(bucket_id)) return false;
             return storage->save_mod(bucket_id);
         };
         storage_ops.list_entries = [](void* ud, const char* bucket_id, ArkKvEntryVisitor visitor, void* vud) -> size_t {
             auto* storage = static_cast<ModStorageService*>(ud);
-            if (!storage || !bucket_id) return 0;
+            if (!storage || !bucket_id || !core::allows_storage_bucket(bucket_id)) return 0;
             const auto entries = storage->list_entries(bucket_id);
             size_t visited = 0;
             for (const auto& [k, v] : entries) {
@@ -149,7 +150,7 @@ private:
         };
         storage_ops.get_bool = [](void* ud, const char* bucket_id, const char* key, bool* out_val) -> bool {
             auto* storage = static_cast<ModStorageService*>(ud);
-            if (!storage || !bucket_id || !key || !out_val) return false;
+            if (!storage || !bucket_id || !key || !out_val || !core::allows_storage_bucket(bucket_id)) return false;
             const auto val = storage->get_bool(bucket_id, key);
             if (!val) return false;
             *out_val = *val;
@@ -157,7 +158,7 @@ private:
         };
         storage_ops.set_bool = [](void* ud, const char* bucket_id, const char* key, bool val) -> bool {
             auto* storage = static_cast<ModStorageService*>(ud);
-            if (!storage || !bucket_id || !key) return false;
+            if (!storage || !bucket_id || !key || !core::allows_storage_bucket(bucket_id)) return false;
             return storage->set_bool(bucket_id, key, val);
         };
         rs.register_storage_ops(storage_ops);
@@ -426,7 +427,7 @@ private:
             return true;
         };
         settings_ops.mod_set_option = [](void* ud, const char* mod_id, const char* item_id, int32_t option_index) {
-            if (!ud || !mod_id || !item_id) return false;
+            if (!ud || !mod_id || !item_id || !core::allows_storage_bucket(mod_id)) return false;
             return static_cast<SettingsRegistry*>(ud)->set_mod_option(mod_id, item_id, option_index);
         };
         rs.register_settings_ops(settings_ops);

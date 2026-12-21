@@ -1473,6 +1473,32 @@ def lua_wrapper(callback: str, binding: dict, lua_event_slots: dict[str, str] | 
                 "        lua_setfield(L, -2, \"error\");",
                 "        return 1;",
             ])
+        elif kind == "custom" and binding.get("pusher") == "push_reload_summary_table":
+            lines.extend([
+                "        ReloadSummary denied{};",
+                f"        denied.error = {cpp_string(err_msg)};",
+                "        push_reload_summary_table(L, denied);",
+                "        return 1;",
+            ])
+        elif kind == "int_error":
+            lines.extend([
+                "        lua_pushinteger(L, 0);",
+                f"        lua_pushliteral(L, {cpp_string(err_msg)});",
+                "        return 2;",
+            ])
+        elif kind == "tuple":
+            lines.extend([
+                "        lua_pushinteger(L, 0);",
+                f"        lua_pushliteral(L, {cpp_string(err_msg)});",
+                "        lua_newtable(L);",
+                "        lua_pushliteral(L, \"\");",
+                f"        return {len(fields)};",
+            ])
+        elif kind == "c_string":
+            lines.extend([
+                "        lua_pushliteral(L, \"\");",
+                "        return 1;",
+            ])
         else:
             lines.extend([
                 "        lua_pushboolean(L, false);",

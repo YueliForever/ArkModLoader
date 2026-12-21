@@ -13,7 +13,6 @@ namespace ark::runtime {
 
 struct RegistryDeps {
     IRuntimeServicesRegistryPort* runtime_services_registry = nullptr;
-    core::IModBusFacet* mod_bus_facet = nullptr;
     core::INetworkModeFacet* network_mode_facet = nullptr;
 };
 
@@ -26,7 +25,6 @@ public:
         (void)services;
         (void)facets;
         deps_.runtime_services_registry = services.get<IRuntimeServicesRegistryPort>();
-        deps_.mod_bus_facet = facets.mod_bus;
         deps_.network_mode_facet = facets.network_mode;
     }
 

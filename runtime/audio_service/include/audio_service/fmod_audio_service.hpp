@@ -228,6 +228,8 @@ public:
     bool interrupted() const noexcept override { return interrupted_.load(std::memory_order_acquire) || has_pending_mixer_resume_.load(std::memory_order_acquire); }
     AudioScope active_scope() const noexcept override { return active_scope_.load(std::memory_order_acquire); }
     AudioStatusSnapshot audio_status() const override;
+    [[nodiscard]] std::string bgm_control_owner() const override;
+    [[nodiscard]] std::string song_control_owner() const override;
     void set_interrupted(bool value);
     void set_pitch_preserve(bool enabled) noexcept override;
     bool set_pitch_preserve_and_sync(bool enabled);
@@ -341,7 +343,6 @@ public:
         return bgm_control_active_.load(std::memory_order_acquire) ||
                native_bgm_suppressed_.load(std::memory_order_acquire);
     }
-    [[nodiscard]] std::string bgm_control_owner() const;
     bool play_sfx_file(std::string_view path, bool loop = false, float volume = 1.0f) override;
     bool stop_sfx_file(std::string_view path) override;
     bool preload_sfx_file(std::string_view path) override;

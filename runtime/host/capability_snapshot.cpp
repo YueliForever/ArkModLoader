@@ -80,6 +80,7 @@ void CapabilitySnapshot::submit_host(std::vector<CapabilityStatus> facts, Policy
 
 uint64_t CapabilitySnapshot::submit_external(ModuleCapabilityStatus node) {
     if (node.module_id.empty()) return 0;
+    if (node.user_mod) node.first_party_instance_id = 0;
     prepare_external(node);
     std::unique_lock lock(writer_mutex_);
     if (stopped_ || modules_.find_module(node.module_id)) return 0;

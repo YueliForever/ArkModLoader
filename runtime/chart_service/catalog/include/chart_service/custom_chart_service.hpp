@@ -61,6 +61,7 @@ private:
     core::ILogger* logger_ = nullptr;
     mutable std::mutex mutex_;
     std::mutex materialize_mutex_;
+    bool next_cache_slot_ = false;  // guarded by materialize_mutex_
     std::vector<CustomChartEntry> entries_;
     uint64_t revision_ = 1;
 };

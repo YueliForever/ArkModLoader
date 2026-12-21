@@ -102,6 +102,10 @@ c_api:
           params: void
           lua_equiv: ark.updater.cleanup
 lua:
+  types:
+    - name: ArkUpdaterStatus
+      encoder: encode_updater_status
+      doc: "Current first-party updater state, release metadata, progress, and last message."
   codecs:
     encoders:
       - name: encode_updater_status
@@ -148,7 +152,7 @@ lua:
           since: "1.2"
           stability: stable
           auto_gate: false
-          signature: "ark.updater.status() -> table"
+          signature: "() -> ArkUpdaterStatus"
           doc: "Returns current updater state, available release metadata, progress, and last status message."
           c_equiv: ArkUpdaterAPI.get_status
           bind:
@@ -158,11 +162,11 @@ lua:
         - name: configure
           c_fn: lua_updater_configure
           capability: ARK_CAP_NET_ROUTE
-          tier: standard
+          tier: privileged
           thread: any
           since: "1.2"
           stability: stable
-          auto_gate: false
+          auto_gate: true
           signature: "ark.updater.configure(manifest_url: string, pubkey_hex?: string, mirror_url?: string, ios_handoff?: string) -> boolean, string?"
           doc: "Configures release manifest URL, Ed25519 publisher public key, optional mirror prefix, and iOS handoff mode."
           c_equiv: ArkUpdaterAPI.configure
@@ -173,11 +177,11 @@ lua:
         - name: configure_android_signing
           c_fn: lua_updater_configure_android_signing
           capability: ARK_CAP_FILE_IMPORT
-          tier: standard
+          tier: privileged
           thread: any
           since: "1.2"
           stability: stable
-          auto_gate: false
+          auto_gate: true
           signature: "ark.updater.configure_android_signing(keystore_path: string, alias?: string, password?: string, skip_sign?: boolean) -> boolean, string?"
           doc: "Configures Android APK signing keystore or unsigned export mode for L2 self-updates."
           c_equiv: ArkUpdaterAPI.configure_android_signing
@@ -192,7 +196,7 @@ lua:
           thread: any
           since: "1.2"
           stability: stable
-          auto_gate: false
+          auto_gate: true
           signature: "ark.updater.check() -> boolean, string?"
           doc: "Fetches the release manifest and its Ed25519 signature, verifies authenticity, and evaluates available updates."
           c_equiv: ArkUpdaterAPI.check_for_updates
@@ -217,11 +221,11 @@ lua:
         - name: apply
           c_fn: lua_updater_apply
           capability: ARK_CAP_NET_ROUTE
-          tier: standard
+          tier: privileged
           thread: any
           since: "1.2"
           stability: stable
-          auto_gate: false
+          auto_gate: true
           signature: "ark.updater.apply(allow_downgrade?: boolean) -> boolean, string?"
           doc: "Downloads verified artifacts and applies L1 hot-updates and/or L2 on-device APK/IPA repackaging."
           c_equiv: ArkUpdaterAPI.apply_update
@@ -232,7 +236,7 @@ lua:
         - name: cleanup
           c_fn: lua_updater_cleanup
           capability: ARK_CAP_NONE
-          tier: standard
+          tier: privileged
           thread: any
           since: "1.2"
           stability: stable

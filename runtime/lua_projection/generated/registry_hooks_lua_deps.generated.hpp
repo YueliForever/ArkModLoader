@@ -8,6 +8,7 @@ namespace ark::runtime {
 struct RegistryHooksLuaPorts {
     static constexpr size_t slot = 20;
     IHookArbitrationPort* hook_arbitration = nullptr;
+    IHostDiagnosticsPort* host_diagnostics = nullptr;
     IRegistryPort* registry = nullptr;
 };
 
@@ -16,6 +17,7 @@ inline void bind_registry_hooks_ports(ILuaBindingRegistrar& reg) {
     if (!host) return;
     host->bind_projection(RegistryHooksLuaPorts{
         .hook_arbitration = reg.service<IHookArbitrationPort>(),
+        .host_diagnostics = reg.service<IHostDiagnosticsPort>(),
         .registry = reg.service<IRegistryPort>(),
     });
 }

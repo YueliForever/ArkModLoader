@@ -18,7 +18,8 @@ using namespace ark::core::json;
 constexpr std::string_view kProtectedSystemModId = "ark.mod_manager";
 
 bool is_developer_tool(std::string_view method) noexcept {
-    return method == "dev.sync" || method == "ui.dump_tree" || method == "ui.hit_test" ||
+    return method == "dev.sync" || method == "dev.diagnostics_snapshot" ||
+           method == "ui.dump_tree" || method == "ui.hit_test" ||
            method == "ui.highlight_node" || method == "events.trace_snapshot";
 }
 

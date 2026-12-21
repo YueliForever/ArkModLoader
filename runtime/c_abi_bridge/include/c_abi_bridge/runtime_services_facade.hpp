@@ -36,6 +36,7 @@ public:
     void register_lifecycle_ops(const RuntimeServicesLifecycleOps& ops) noexcept override;
     void register_manager_ops(const RuntimeServicesManagerOps& ops) noexcept override;
     void register_settings_ui_ops(const RuntimeServicesSettingsUiOps& ops) noexcept override;
+    void register_diagnostics_ops(const RuntimeServicesDiagnosticsOps& ops) noexcept override;
 
     [[nodiscard]] const ArkRuntimeServicesAPI& api() const noexcept { return services_api_; }
     [[nodiscard]] core::ICodePatchFacet* code_patch() const noexcept { return code_patch_; }
@@ -49,6 +50,7 @@ public:
     [[nodiscard]] const RuntimeServicesLifecycleOps& lifecycle_ops() const noexcept { return lifecycle_ops_; }
     [[nodiscard]] const RuntimeServicesManagerOps& manager_ops() const noexcept { return manager_ops_; }
     [[nodiscard]] const RuntimeServicesSettingsUiOps& settings_ui_ops() const noexcept { return settings_ui_ops_; }
+    [[nodiscard]] const RuntimeServicesDiagnosticsOps& diagnostics_ops() const noexcept { return diagnostics_ops_; }
 
 private:
     void reset_to_defaults() noexcept;
@@ -66,6 +68,7 @@ private:
     RuntimeServicesLifecycleOps lifecycle_ops_{};
     RuntimeServicesManagerOps manager_ops_{};
     RuntimeServicesSettingsUiOps settings_ui_ops_{};
+    RuntimeServicesDiagnosticsOps diagnostics_ops_{};
     ArkRuntimeServicesAPI services_api_{};
     core::ServiceInstanceSlot<RuntimeServicesFacade>::Guard active_guard_;
 };

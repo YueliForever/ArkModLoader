@@ -360,6 +360,7 @@ public:
     void unregister_mod(std::string_view mod_id);
 
     [[nodiscard]] LiveCatalogStatus status() const;
+    [[nodiscard]] LiveCatalogDiagnosticsSummary diagnostics_summary(size_t max_receipts = 8) const override;
     [[nodiscard]] std::vector<std::string> list_live_custom_song_ids() const;
     [[nodiscard]] std::vector<std::string> list_live_custom_pack_ids() const;
 

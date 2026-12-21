@@ -71,7 +71,6 @@ void test_launch_confirmation_through_runtime_events() {
     const auto& api = host.gameplay_c_abi_bridge()->gameplay_api();
     auto& modules = host.module_registry();
     auto& bus = modules.events();
-    auto& source = modules.services().require<IGameplayLaunchSourcePort>();
     auto& songs = modules.services().require<SongSelectService>();
     auto& gameplay = modules.services().require<GameplayContext>();
     auto& lifecycle = modules.services().require<SceneLifecycleService>();
@@ -79,7 +78,9 @@ void test_launch_confirmation_through_runtime_events() {
     // Both C launch methods borrow the same owner as the settlement fallback.
     // Revocation must take effect even after the C table has been published.
     auto& binding = gameplay.launch_binding();
-    ARK_CHECK(binding.source() == &source && !binding.bind(source));
+    ARK_CHECK(binding.source());
+    auto& source = *binding.source();
+    ARK_CHECK(!binding.bind(source));
     ARK_CHECK(binding.unbind(source) && !binding.unbind(source));
     core::ModManifest client;
     client.id = "test.events";

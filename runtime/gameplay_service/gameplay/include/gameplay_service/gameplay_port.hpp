@@ -188,6 +188,16 @@ struct JudgementSuppressionOptions {
     std::optional<bool> hit_sfx;
 };
 
+struct GameplayControlOwners {
+    std::string no_fail;
+    std::string pause;
+    std::string finish;
+    std::string gates;
+    std::string preview;
+    std::string blank;
+    std::string gauge;
+};
+
 /**
  * Narrow Pure-Virtual Port implemented by `song_select` and queried by `gameplay`
  * to inspect and trigger song launches without creating a `gameplay -> song_select` cycle.
@@ -267,6 +277,7 @@ public:
     [[nodiscard]] virtual void* active_scene() const noexcept = 0;
     [[nodiscard]] virtual bool is_gameplay_thread() const noexcept = 0;
     [[nodiscard]] virtual GameRun run_snapshot() const { return {}; }
+    [[nodiscard]] virtual GameplayControlOwners control_owners() const { return {}; }
     [[nodiscard]] virtual GameplayChartIdentity chart_identity() const = 0;
     [[nodiscard]] virtual bool chart_is_mirrored() const = 0;
     [[nodiscard]] virtual NoteKind classify_note(const void* note_ptr) const noexcept = 0;

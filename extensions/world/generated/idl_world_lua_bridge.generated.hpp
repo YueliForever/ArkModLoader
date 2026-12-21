@@ -494,7 +494,7 @@ static bool lua_world_compute_step(ArkLuaCallContext* call, const char* caller_m
 static bool lua_world_register_chapter(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     ArkLuaTableHandle arg1_tbl = ARK_INVALID_LUA_TABLE_HANDLE;
@@ -515,7 +515,7 @@ static bool lua_world_register_chapter(ArkLuaCallContext* call, const char* call
 static bool lua_world_list_chapters(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const auto value = ext->list_chapters();
@@ -531,7 +531,7 @@ static bool lua_world_list_chapters(ArkLuaCallContext* call, const char* caller_
 static bool lua_world_list_maps(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const std::string_view arg1_p0 = idl_bridge::mod_id_sv(caller_mod);
@@ -550,7 +550,7 @@ static bool lua_world_list_maps(ArkLuaCallContext* call, const char* caller_mod,
 static bool lua_world_get_map(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const std::string_view arg1_p0 = idl_bridge::mod_id_sv(caller_mod);
@@ -566,7 +566,7 @@ static bool lua_world_get_map(ArkLuaCallContext* call, const char* caller_mod,
 static bool lua_world_select_chapter(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const std::string_view arg1_p0 = idl_bridge::mod_id_sv(caller_mod);
@@ -580,7 +580,7 @@ static bool lua_world_select_chapter(ArkLuaCallContext* call, const char* caller
 static bool lua_world_select_map(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const std::string_view arg1_p0 = idl_bridge::mod_id_sv(caller_mod);
@@ -594,7 +594,7 @@ static bool lua_world_select_map(ArkLuaCallContext* call, const char* caller_mod
 static bool lua_world_select_step(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     int64_t arg1_raw = 0;
@@ -608,7 +608,7 @@ static bool lua_world_select_step(ArkLuaCallContext* call, const char* caller_mo
 static bool lua_world_get_progress(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const std::string_view arg1_p0 = idl_bridge::mod_id_sv(caller_mod);
@@ -624,7 +624,7 @@ static bool lua_world_get_progress(ArkLuaCallContext* call, const char* caller_m
 static bool lua_world_reset_progress(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const std::string_view arg2_p0 = idl_bridge::mod_id_sv(caller_mod);
@@ -641,7 +641,7 @@ static bool lua_world_reset_progress(ArkLuaCallContext* call, const char* caller
 static bool lua_world_start_attempt(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const std::string_view arg1_p0 = idl_bridge::mod_id_sv(caller_mod);
@@ -663,7 +663,7 @@ static bool lua_world_start_attempt(ArkLuaCallContext* call, const char* caller_
 static bool lua_world_cancel_pending_attempt(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const std::string_view arg1 = idl_bridge::mod_id_sv(caller_mod);
@@ -674,7 +674,7 @@ static bool lua_world_cancel_pending_attempt(ArkLuaCallContext* call, const char
 static bool lua_world_render_map_overlay(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const std::string_view arg1 = idl_bridge::mod_id_sv(caller_mod);
@@ -703,7 +703,7 @@ static bool lua_world_render_map_overlay(ArkLuaCallContext* call, const char* ca
 static bool lua_world_clear_map_overlay(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     ext->clear_map_overlay();
@@ -714,7 +714,7 @@ static bool lua_world_clear_map_overlay(ArkLuaCallContext* call, const char* cal
 static bool lua_world_play_step_animation(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     int32_t arg1 = 0;
@@ -730,7 +730,7 @@ static bool lua_world_play_step_animation(ArkLuaCallContext* call, const char* c
 static bool lua_world_set_native_map_hidden(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const bool arg1 = idl_bridge::arg_to_bool(args, argc, 0, false);
@@ -741,7 +741,7 @@ static bool lua_world_set_native_map_hidden(ArkLuaCallContext* call, const char*
 static bool lua_world_get_presentation_state(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const auto value = ext->presentation_state();
@@ -764,24 +764,24 @@ static bool lua_world_get_presentation_state(ArkLuaCallContext* call, const char
 static bool idl_register_world(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua) {
     if (!ctx || !lua || !lua->register_lua_namespace) return false;
     static constexpr ArkNativeLuaFunctionSpec k_world_functions[] = {
-        {"register_chapter", lua_world_register_chapter, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"register_map", lua_world_register_map, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"list_chapters", lua_world_list_chapters, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"list_maps", lua_world_list_maps, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"get_map", lua_world_get_map, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"select_chapter", lua_world_select_chapter, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"select_map", lua_world_select_map, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"select_step", lua_world_select_step, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"get_progress", lua_world_get_progress, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"reset_progress", lua_world_reset_progress, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"compute_step", lua_world_compute_step, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"start_attempt", lua_world_start_attempt, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"cancel_pending_attempt", lua_world_cancel_pending_attempt, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"render_map_overlay", lua_world_render_map_overlay, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"clear_map_overlay", lua_world_clear_map_overlay, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"play_step_animation", lua_world_play_step_animation, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"set_native_map_hidden", lua_world_set_native_map_hidden, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"get_presentation_state", lua_world_get_presentation_state, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"register_chapter", lua_world_register_chapter, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(spec: ArkWorldChapterInput) -> boolean, string?", "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"register_map", lua_world_register_map, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(spec: ArkWorldMapInput) -> boolean, string?", "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"list_chapters", lua_world_list_chapters, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "() -> ArkWorldChapter[]", "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"list_maps", lua_world_list_maps, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(chapter_id?: string) -> ArkWorldMap[]", "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"get_map", lua_world_get_map, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(map_id: string) -> ArkWorldMap?", "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"select_chapter", lua_world_select_chapter, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(chapter_id: string) -> boolean", "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"select_map", lua_world_select_map, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(map_id: string) -> boolean", "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"select_step", lua_world_select_step, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(step_index: integer) -> boolean", "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"get_progress", lua_world_get_progress, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(map_id: string) -> ArkWorldProgress?", "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"reset_progress", lua_world_reset_progress, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(map_id: string) -> boolean, string?", "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"compute_step", lua_world_compute_step, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(ctx: ArkWorldStepFormulaInput) -> number?", "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"start_attempt", lua_world_start_attempt, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(map_id: string, song_id: string, difficulty: integer) -> boolean, string?", "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"cancel_pending_attempt", lua_world_cancel_pending_attempt, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "() -> boolean", "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"render_map_overlay", lua_world_render_map_overlay, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(opts?: ArkWorldMapOverlayOptions) -> boolean, string?", "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"clear_map_overlay", lua_world_clear_map_overlay, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "() -> boolean", "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"play_step_animation", lua_world_play_step_animation, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(from_step: integer, to_step: integer, duration_sec?: number, reverse?: boolean) -> boolean", "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"set_native_map_hidden", lua_world_set_native_map_hidden, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(hidden?: boolean) -> boolean", "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"get_presentation_state", lua_world_get_presentation_state, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "() -> ArkWorldPresentationState", "0.3", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
     };
     const ArkNativeLuaNamespaceSpec ns{
         "world",

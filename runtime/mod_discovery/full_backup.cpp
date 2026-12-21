@@ -14,6 +14,7 @@
 #include "ark/core/crypto.hpp"
 #include "ark/core/fs_utf8.hpp"
 #include "data/atomic_document_store.hpp"
+#include "data/settings_document.hpp"
 #include "data/private_native_dcl.hpp"
 #include "data/zip_archive.hpp"
 
@@ -383,7 +384,14 @@ void prepare_mods(const RestoreItem& item, const fs::path& ready, const JsonVal&
 bool private_storage(std::string_view relative) {
     auto name = std::string(relative.substr(0, relative.find('/')));
     std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return name == "ark.diagnostics.dat" || name == "ark.updater.dat" || name.ends_with(".legacy.bak");
+    // Dotted sibling IDs (e.g. ark.updater.notes) are independent user buckets.
+    if (name.ends_with(".legacy.bak")) return true;
+    for (const std::string_view owner : {"ark.diagnostics", "ark.updater"}) {
+        if (!name.starts_with(owner)) continue;
+        const auto suffix = std::string_view(name).substr(owner.size());
+        if (suffix.empty() || suffix == ".dat" || suffix.starts_with(".dat.")) return true;
+    }
+    return false;
 }
 
 void prepare_storage(const RestoreItem& item, const fs::path& ready) {
@@ -407,34 +415,34 @@ void prepare_storage(const RestoreItem& item, const fs::path& ready) {
     }
 }
 
-// Updater trust settings and the diagnostics endpoint/token are also
-// mirrored by SettingsRegistry. Neither copy may cross the device boundary.
+// Updater trust settings and the diagnostics endpoint/token are device-local.
+// Neither copy may cross the device boundary, including in legacy settings files.
 JsonVal portable_settings(const JsonVal& incoming, const JsonVal* local) {
     JsonObject settings;
-    const auto private_key = [](std::string_view key) {
-        return key.starts_with("ark.updater|") || key.starts_with("ark.diagnostics|");
-    };
     for (const auto& [name, value] : *incoming.as_obj()) {
-        if (!name.starts_with("mod_")) {
+        if (data::device_private_setting(name)) continue;
+        if (!value.is_obj()) {
+            if (name.starts_with("mod_") || name == "options" || name == "floats" || name == "texts")
+                throw std::runtime_error("Invalid settings domain");
             settings.emplace_back(name, value);
             continue;
         }
-        if (!value.is_obj()) continue;
         JsonObject filtered;
         for (const auto& pair : *value.as_obj())
-            if (!private_key(pair.first)) filtered.push_back(pair);
+            if (!data::device_private_setting(pair.first)) filtered.push_back(pair);
         settings.emplace_back(name, JsonVal{std::move(filtered)});
     }
     if (local && local->is_obj()) {
         for (const auto& [name, value] : *local->as_obj()) {
-            if (!value.is_obj() || !name.starts_with("mod_")) continue;
+            if (!value.is_obj()) continue;
             auto target = std::ranges::find_if(settings, [&](const auto& p) { return p.first == name; });
             for (const auto& pair : *value.as_obj()) {
-                if (!private_key(pair.first)) continue;
+                if (!data::device_private_setting(pair.first)) continue;
                 if (target == settings.end()) {
                     settings.emplace_back(name, JsonVal{JsonObject{}});
                     target = std::prev(settings.end());
                 }
+                if (!target->second.is_obj()) throw std::runtime_error("Conflicting settings domain");
                 std::get<JsonObject>(target->second.v).push_back(pair);
             }
         }
@@ -474,10 +482,26 @@ void prepare_document(const RestoreItem& item, const fs::path& ready, bool local
     auto doc = data::load_versioned_document(ready, ns, 1);
     if (doc.status != data::DocumentLoadStatus::LegacyFormat && (!doc.ok() || !doc.payload.is_obj()))
         throw std::runtime_error("Invalid backup document " + item.entry + ": " + doc.error);
-    if (!state && doc.status == data::DocumentLoadStatus::LegacyFormat) return;
-    const auto local = data::load_versioned_document(item.live, ns, 1);
-    auto content = state ? portable_state(doc, local_opt_in) :
-        portable_settings(doc.payload, local.ok() ? &local.payload : nullptr);
+    JsonVal content;
+    if (state) {
+        content = portable_state(doc, local_opt_in);
+    } else {
+        auto local = data::load_versioned_document(item.live, ns, 1);
+        if (local.status == data::DocumentLoadStatus::LegacyFormat)
+            local.payload = data::decode_legacy_settings(local.legacy_bytes).payload;
+        if (doc.status == data::DocumentLoadStatus::LegacyFormat) {
+            auto legacy = data::decode_legacy_settings(doc.legacy_bytes);
+            const auto policy = portable_settings(JsonVal{JsonObject{}}, &local.payload);
+            if (policy.as_obj()->empty()) {
+                if (legacy.has_private && !data::atomic_write_file(ready, legacy.portable_bytes, &error))
+                    throw std::runtime_error("Cannot filter legacy settings: " + error);
+                return;
+            }
+            if (legacy.unknown) throw std::runtime_error("Cannot merge unknown settings with local policy");
+            doc.payload = std::move(legacy.payload);
+        }
+        content = portable_settings(doc.payload, &local.payload);
+    }
     if (!data::save_versioned_document(ready, ns, 1, content, &error))
         throw std::runtime_error("Cannot stage local policy: " + error);
 }
@@ -620,17 +644,19 @@ BackupArchiveResult HotReloadManager::export_full_backup(std::string_view dest_z
             out.error = "Cannot export unsupported or invalid " + e.archive_path;
             return false;
         }
-        e.source_file = src;
-        if (state || doc.ok()) {
-            if (documents.dir.empty()) {
-                const auto stage = src.parent_path() / (".ark_export_" + std::to_string(next_archive_stage_seq()));
-                if (!fs::create_directory(stage, ec)) {
-                    out.error = "Cannot stage portable settings: " + ec.message();
-                    return false;
-                }
-                documents.dir = stage;
+        if (documents.dir.empty()) {
+            const auto stage = src.parent_path() / (".ark_export_" + std::to_string(next_archive_stage_seq()));
+            if (!fs::create_directory(stage, ec)) {
+                out.error = "Cannot stage portable settings: " + ec.message();
+                return false;
             }
-            e.source_file = documents.dir / ns;
+            documents.dir = stage;
+        }
+        e.source_file = documents.dir / ns;
+        if (!state && doc.status == data::DocumentLoadStatus::LegacyFormat) {
+            const auto legacy = data::decode_legacy_settings(doc.legacy_bytes);
+            if (!data::atomic_write_file(e.source_file, legacy.portable_bytes, &out.error)) return false;
+        } else {
             const auto content = state ? portable_state(doc, false) : portable_settings(doc.payload, nullptr);
             if (!data::save_versioned_document(e.source_file, ns, 1, content, &out.error)) return false;
         }
@@ -1003,6 +1029,18 @@ BackupArchiveResult HotReloadManager::export_boot_and_crash_logs(std::string_vie
             {"total_time_us", JsonVal{static_cast<double>(m.total_time_us)}}}});
     }
     add("mod_callback_metrics.json", {{"top", JsonVal{std::move(top)}}});
+
+    if (b_.host_diagnostics) {
+        const std::string host_diag_json = b_.host_diagnostics(true);
+        if (!host_diag_json.empty()) {
+            entries.push_back(ZipWriteEntry{
+                .archive_path = "host_diagnostics.json",
+                .source_file = {},
+                .inline_bytes = host_diag_json,
+                .is_inline = true,
+            });
+        }
+    }
 
     const std::string out_zip_utf8 = core::path_to_generic_utf8(out_zip);
     const auto zres = SecureZipWriter::create_from_entries(out_zip_utf8, entries);

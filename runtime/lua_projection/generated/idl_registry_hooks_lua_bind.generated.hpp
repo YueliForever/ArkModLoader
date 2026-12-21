@@ -4,6 +4,7 @@
 int lua_registry_host_profile(lua_State* L);
 int lua_registry_api_metadata(lua_State* L);
 int lua_registry_resource_budget(lua_State* L);
+int lua_registry_diagnostics_snapshot(lua_State* L);
 int lua_hooks_observe(lua_State* L);
 int lua_hooks_modify(lua_State* L);
 int lua_hooks_claim_replace(lua_State* L);
@@ -423,32 +424,33 @@ static int lua_hooks_release(lua_State* L) {
 
 static void idl_register_registry(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_registry_functions[] = {
-        {"register", lua_registry_register, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"unregister", lua_registry_unregister, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"get", lua_registry_get, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"describe", lua_registry_get, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"has", lua_registry_has, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"list", lua_registry_list, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"kinds", lua_registry_kinds, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"host_profile", lua_registry_host_profile, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> table", "0.2", "Return host diagnostics, binding_profile_id/source, binding_coverage_ratio, active capabilities, degraded_capabilities, degraded_modules, and per-module module_capabilities", false, LuaApiStability::Stable},
-        {"api_metadata", lua_registry_api_metadata, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::Any, "(namespace?: string, stability?: string) -> table[]", "0.7", "List declarative Lua API binding metadata entries (filterable by namespace and stability tier)", false, LuaApiStability::Stable},
+        {"register", lua_registry_register, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(kind: string, id: string, spec?: ArkDescriptorInput) -> string?, string?", "0.2", "Register a typed descriptor owned by the calling mod.", false, LuaApiStability::Stable},
+        {"unregister", lua_registry_unregister, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(kind: string, id: string) -> boolean", "0.2", "Unregister a descriptor owned by the calling mod.", false, LuaApiStability::Stable},
+        {"get", lua_registry_get, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(kind: string, id: string) -> ArkTypeDescriptor?", "0.2", "Look up a registered descriptor by kind and id.", false, LuaApiStability::Stable},
+        {"describe", lua_registry_get, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(kind: string, id: string) -> ArkTypeDescriptor?", "0.2", "Alias for ark.registry.get.", false, LuaApiStability::Stable},
+        {"has", lua_registry_has, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(kind: string, id: string) -> boolean", "0.2", "Return true if a descriptor with the given kind and id exists.", false, LuaApiStability::Stable},
+        {"list", lua_registry_list, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(kind?: string) -> ArkTypeDescriptor[]", "0.2", "List all registered descriptors, optionally filtered by kind.", false, LuaApiStability::Stable},
+        {"kinds", lua_registry_kinds, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> string[]", "0.2", "List all descriptor kinds currently registered.", false, LuaApiStability::Stable},
+        {"host_profile", lua_registry_host_profile, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkHostProfile", "0.2", "Return host diagnostics, binding_profile_id/source, binding_coverage_ratio, active capabilities, degraded_capabilities, degraded_modules, and per-module module_capabilities", false, LuaApiStability::Stable},
+        {"api_metadata", lua_registry_api_metadata, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::Any, "(namespace?: string, stability?: string) -> ArkApiMetadataEntry[]?, string?", "0.7", "List declarative Lua API binding metadata entries (filterable by namespace and stability tier)", false, LuaApiStability::Stable},
         {"resource_budget", lua_registry_resource_budget, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::Any, "() -> ArkResourceBudgetSnapshot", "2.3", "Read-only snapshot of tiered per-instance and global resource budgets, peak usage, rejections, throttling posture, and native heap boundary disclosure (ADR-003 experimental).", false, LuaApiStability::Experimental},
+        {"diagnostics_snapshot", lua_registry_diagnostics_snapshot, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::Any, "(opts?: ArkDiagnosticsSnapshotOptions) -> ArkHostDiagnosticsSnapshot", "2.4", "Read-only bounded redacted unified host diagnostic snapshot aggregating instances, async requests, scene/run state, catalog revisions, capability statuses, exclusive resource owners, and tiered budgets (ADR-003 experimental).", false, LuaApiStability::Experimental},
     };
     reg.register_namespace({"registry", k_registry_functions, std::size(k_registry_functions), "0.2", "Typed descriptor registry, HostProfile, and API metadata introspection", LuaApiStability::Stable});
 }
 
 static void idl_register_hooks(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_hooks_functions[] = {
-        {"list_points", lua_hooks_list_points, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"describe", lua_hooks_describe, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"active_claim", lua_hooks_active_claim, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"observe", lua_hooks_observe, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"modify", lua_hooks_modify, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"claim_replace", lua_hooks_claim_replace, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"release", lua_hooks_release, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"dispatch_observers", lua_hooks_dispatch_observers, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"run_modifiers", lua_hooks_run_modifiers, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
-        {"invoke_replacement", lua_hooks_invoke_replacement, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
+        {"list_points", lua_hooks_list_points, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkHookPointStatus[]", "0.2", "List all registered hook arbitration points and their active claims.", false, LuaApiStability::Stable},
+        {"describe", lua_hooks_describe, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(point_id: string) -> ArkHookPointStatus?", "0.2", "Describe a single hook arbitration point by id.", false, LuaApiStability::Stable},
+        {"active_claim", lua_hooks_active_claim, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(point_id: string) -> ArkHookActiveClaim?", "0.2", "Return the active exclusive replacement claim on a hook point, if any.", false, LuaApiStability::Stable},
+        {"observe", lua_hooks_observe, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(point_id: string, callback: ArkHookObserverCallback, priority?: integer) -> integer?, string?", "0.2", "Register a read-only observer callback on a hook point.", false, LuaApiStability::Stable},
+        {"modify", lua_hooks_modify, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(point_id: string, callback: ArkHookModifierCallback, priority?: integer) -> integer?, string?", "0.2", "Register a payload modifier callback on a hook point.", false, LuaApiStability::Stable},
+        {"claim_replace", lua_hooks_claim_replace, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(point_id: string, callback: ArkHookReplaceCallback, opts?: ArkHookClaimOptions) -> ArkHookClaimResult", "0.2", "Claim exclusive replacement ownership for a hook point.", false, LuaApiStability::Stable},
+        {"release", lua_hooks_release, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(handle: integer) -> boolean", "0.2", "Release a previously registered observer, modifier, or replacement hook handle.", false, LuaApiStability::Stable},
+        {"dispatch_observers", lua_hooks_dispatch_observers, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(point_id: string, payload?: ArkHookPayload) -> integer", "0.2", "Dispatch all observers registered on a hook point and return invocation count.", false, LuaApiStability::Stable},
+        {"run_modifiers", lua_hooks_run_modifiers, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(point_id: string, payload?: ArkHookPayload) -> ArkHookPayload, integer", "0.2", "Run modifier callbacks on a payload and return the transformed payload and modifier count.", false, LuaApiStability::Stable},
+        {"invoke_replacement", lua_hooks_invoke_replacement, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(point_id: string, payload?: ArkHookPayload) -> boolean, ArkHookPayload", "0.2", "Invoke the active exclusive replacement handler on a hook point.", false, LuaApiStability::Stable},
     };
     reg.register_namespace({"hooks", k_hooks_functions, std::size(k_hooks_functions), "0.2", "Observer, modifier, and exclusive replacement hook arbitration", LuaApiStability::Stable});
 }

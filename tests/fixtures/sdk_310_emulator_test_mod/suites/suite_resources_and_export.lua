@@ -156,18 +156,13 @@ function M.build_boot_cases(env)
                 assert(ok_rec == true, "diagnostics.record failed")
 
                 local ok_set, set_err = ark.diagnostics.set_export_dir(target_dir)
-                assert(ok_set == true, "diagnostics.set_export_dir failed: " .. tostring(set_err))
-                assert(ark.diagnostics.get_export_dir() == target_dir, "get_export_dir mismatch")
-
+                assert(not ok_set and tostring(set_err):find("privileged", 1, true),
+                    "ordinary mods must not redirect device diagnostics")
+                assert(ark.diagnostics.get_export_dir() == prev_dir, "export directory changed on rejection")
                 local ok_exp, exp_path, notice = ark.diagnostics.export_logs()
-                ark.diagnostics.set_export_dir(prev_dir or "")
                 assert(ok_exp == true, "diagnostics.export_logs failed: " .. tostring(notice))
                 assert(type(exp_path) == "string" and #exp_path > 0, "empty exported log path")
-                local norm_target = target_dir:gsub("\\", "/")
-                local norm_exp = exp_path:gsub("\\", "/")
-                assert(norm_exp:find(norm_target, 1, true) ~= nil,
-                    "exported log did not land in custom dir: " .. norm_exp)
-                return string.format("exported=%s", norm_exp)
+                return "privileged redirect denied, default export succeeded"
             end,
         },
     }

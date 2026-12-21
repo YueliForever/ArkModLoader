@@ -54,7 +54,6 @@ public:
         const auto owned = [owner](const auto& item) { return item.second.owner == owner; };
         std::erase_if(services_, owned);
         std::erase_if(ports_, owned);
-        std::erase_if(flags_, owned);
     }
 
     template <typename PortT>
@@ -93,23 +92,10 @@ public:
         return *ptr;
     }
 
-    // Private flags for custom module registration. They never grant capabilities.
-    void set_flag(std::string_view key, bool value, const void* owner = nullptr) {
-        std::lock_guard lock(mutex_);
-        flags_.insert_or_assign(std::string(key), Flag{value, owner});
-    }
-
-    [[nodiscard]] bool flag(std::string_view key) const noexcept {
-        std::lock_guard lock(mutex_);
-        const auto it = flags_.find(std::string(key));
-        return it != flags_.end() && it->second.value;
-    }
-
     void clear() {
         std::lock_guard lock(mutex_);
         services_.clear();
         ports_.clear();
-        flags_.clear();
     }
 
 private:
@@ -120,11 +106,6 @@ private:
     };
     std::unordered_map<std::type_index, Registration> services_;
     std::unordered_map<std::string, Registration> ports_;
-    struct Flag {
-        bool value;
-        const void* owner;
-    };
-    std::unordered_map<std::string, Flag> flags_;
 };
 
 } // namespace ark::runtime

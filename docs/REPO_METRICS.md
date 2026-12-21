@@ -9,13 +9,13 @@
 | :--- | :---: | :--- |
 | Runtime single-source targets | **68** (6 infra, 28 kernel, 0 in-process ext, 34 composition) | `runtime/**/module.yaml` |
 | Runtime kernel modules | **28** (0 in-process extensions) | `runtime/**/module.yaml` |
-| Declared narrow service ports | **33** | `runtime/**/module.yaml` |
+| Declared narrow service ports | **32** | `runtime/**/module.yaml` |
 | Standalone C-ABI first-party extensions | **8** | `extensions/*/mod.json` |
 | SDK IDL domains | **34** | `sdk/idl/manifest.yaml` |
 | Converged C-ABI version | **v2.2** (`ArkHostAPI`: **18** bootstrap methods) | `sdk/idl/manifest.yaml` / `sdk/c_api/abi_v2.0.lock.json` |
 | Public C-ABI headers / structs / enums | **32** / **186** / **50** | `sdk/c_api/*.h` |
 | Unified IDL event catalog entries | **23** | `sdk/idl/*.yaml` |
-| Declarative Lua SDK namespaces / functions | **49** / **899** | `sdk/idl/*.yaml` |
+| Declarative Lua SDK namespaces / functions | **49** / **900** | `sdk/idl/*.yaml` |
 | Validated mod & extension manifests (`mod.json`) | **18** | `examples/`, `extensions/`, `mods_builtin/` |
 | Formal JSON Schemas (Draft 2020-12) | **5** | `schemas/*.schema.json` |
 | Non-proprietary binding fact snapshots | **5** | `bindings/profiles/*.facts.json` |
@@ -41,7 +41,7 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **355** across **25** suites
+- **Per-test CTest registrations**: **361** across **26** suites
 - **Python tooling tests (`tools/test_tools_suite.py`)**: **39**
 - **libFuzzer untrusted-input targets**: **7** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest, fuzz_wasm_module`)
 
@@ -49,6 +49,7 @@
 | :--- | :---: |
 | `UxLayoutSettings` | 5 |
 | `a12_catalog` | 6 |
+| `a15_closure` | 6 |
 | `api_extensions` | 21 |
 | `audio_catalog` | 38 |
 | `backup_restore` | 8 |

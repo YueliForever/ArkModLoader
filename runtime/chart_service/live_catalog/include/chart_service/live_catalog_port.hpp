@@ -161,6 +161,19 @@ struct CatalogReclaimReport {
     uint64_t remaining_retired_index_bytes = 0;
 };
 
+struct LiveCatalogDiagnosticsSummary {
+    uint64_t catalog_revision = 0;
+    uint32_t active_custom_songs = 0;
+    uint32_t active_custom_packs = 0;
+    uint32_t pinned_snapshot_count = 0;
+    uint32_t deferred_retired_count = 0;
+    uint64_t retired_index_bytes = 0;
+    uint32_t collision_count = 0;
+    uint32_t index_swaps = 0;
+    bool truncated = false;
+    std::vector<CatalogPublishReceipt> recent_receipts;
+};
+
 /**
  * Narrow pure-virtual port for unified F08 read-only song resolution,
  * monotonic catalog revisions, and pinned gameplay resource leases (`live_catalog`).
@@ -180,6 +193,10 @@ public:
     virtual bool release_song_snapshot(uint64_t pin_handle) = 0;
     [[nodiscard]] virtual bool is_path_pinned(std::string_view path) const = 0;
     virtual CatalogReclaimReport reclaim_retired_resources() = 0;
+    [[nodiscard]] virtual LiveCatalogDiagnosticsSummary diagnostics_summary(size_t max_receipts = 8) const {
+        (void)max_receipts;
+        return {};
+    }
 };
 
 } // namespace ark::runtime

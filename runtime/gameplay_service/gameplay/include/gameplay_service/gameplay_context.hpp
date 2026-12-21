@@ -88,6 +88,7 @@ public:
     void detach_game_scene(void* game_scene = nullptr);
     void bind_scene_root(void* scene, ArkNodeHandle root, uint64_t generation);
     [[nodiscard]] GameRun run_snapshot() const override;
+    [[nodiscard]] GameplayControlOwners control_owners() const override;
     bool mark_settled(uint64_t run);
     void refresh_run_facts();
     [[nodiscard]] bool is_active() const noexcept override;

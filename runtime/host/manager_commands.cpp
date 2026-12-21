@@ -204,6 +204,10 @@ ManagerCommands::ManagerCommands(ServiceLocator& services, IRuntimeServicesRegis
         };
         mops.install_profile_package = [](void* ctx, const char* amod_path, char* out_err, size_t out_err_cap) -> bool {
             auto* self = static_cast<ManagerCommands*>(ctx);
+            if (!core::is_trusted_host_or_first_party()) {
+                if (out_err && out_err_cap > 0) std::snprintf(out_err, out_err_cap, "Profile install requires trusted first-party or manager authority");
+                return false;
+            }
             if (!self || !self->manager_ || !amod_path || !amod_path[0]) {
                 if (out_err && out_err_cap > 0) std::snprintf(out_err, out_err_cap, "Invalid profile package path");
                 return false;
@@ -219,6 +223,11 @@ ManagerCommands::ManagerCommands(ServiceLocator& services, IRuntimeServicesRegis
         mops.import_mod_archive = [](void* ctx, const char* archive_path, const char* display_name,
                                      uint32_t* out_imported_count, char* out_err, size_t out_err_cap) -> bool {
             auto* self = static_cast<ManagerCommands*>(ctx);
+            if (!core::is_trusted_host_or_first_party()) {
+                if (out_imported_count) *out_imported_count = 0;
+                if (out_err && out_err_cap > 0) std::snprintf(out_err, out_err_cap, "Archive import requires trusted first-party or manager authority");
+                return false;
+            }
             if (!self || !self->manager_ || !archive_path || !archive_path[0]) {
                 if (out_err && out_err_cap > 0) std::snprintf(out_err, out_err_cap, "Invalid archive path");
                 return false;
@@ -235,6 +244,7 @@ ManagerCommands::ManagerCommands(ServiceLocator& services, IRuntimeServicesRegis
         mops.import_async = [](void* ctx, const char* path, const char* display, bool profile,
                                ArkPackageResultFn cb, void* user_data) -> uint64_t {
             auto* self = static_cast<ManagerCommands*>(ctx);
+            if (!core::is_trusted_host_or_first_party()) return 0;
             if (!self || !self->manager_ || !path || !*path || !cb) return 0;
             std::string error;
             return self->manager_->submit_import(path, [cb, user_data](const RequestReceipt& receipt) {
@@ -247,6 +257,7 @@ ManagerCommands::ManagerCommands(ServiceLocator& services, IRuntimeServicesRegis
         };
         mops.reload_all = [](void* ctx) -> bool {
             auto* self = static_cast<ManagerCommands*>(ctx);
+            if (!core::is_trusted_host_or_first_party()) return false;
             if (!self || !self->manager_) return false;
             const auto result = self->manager_->reload_all_mods();
             if (!result.error.empty() || result.busy || result.safe_mode || result.requires_restart || result.quarantined) return false;

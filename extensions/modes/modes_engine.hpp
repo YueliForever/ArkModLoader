@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "ark_sdk.hpp"
+#include "ark_extension_lifetime.hpp"
 #include "ark_extension_call.hpp"
 #include "ark_chart_pipeline_api.h"
 #include "ark_gameplay_api.h"
@@ -378,7 +379,7 @@ private:
     std::vector<LuaModListener> course_listeners_;
 };
 
-StandaloneModesExtension* active_extension() noexcept;
+ark::sdk::ExtensionCallGate<StandaloneModesExtension>::Lease active_extension() noexcept;
 
 /* Shared internal constants & helpers across modes translation units (implemented in plugin.cpp) */
 inline constexpr uint32_t kAccessTierStandard = 0u;

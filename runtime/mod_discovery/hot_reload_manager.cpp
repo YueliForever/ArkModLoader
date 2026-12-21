@@ -876,6 +876,28 @@ std::vector<ModRuntimeState> HotReloadManager::list_mods() const {
     return visible;
 }
 
+std::vector<InstanceLifecycleDiagnostics> HotReloadManager::list_instance_diagnostics() const {
+    std::lock_guard lock(mutex_);
+    std::vector<InstanceLifecycleDiagnostics> out;
+    out.reserve(activations_.size());
+    for (const auto& [mod_id, act] : activations_) {
+        InstanceLifecycleDiagnostics item{};
+        item.mod_id = mod_id;
+        item.stage = act.stage;
+        item.native_started = act.native_started;
+        item.scripts_only = act.scripts_only;
+        const core::OwnerToken& tok = act.lua ? act.lua : (act.wasm ? act.wasm : (act.native ? act.native : act.package));
+        if (tok) {
+            item.budget = tok->budget_snapshot();
+        } else {
+            item.budget.mod_id = mod_id;
+        }
+        out.push_back(std::move(item));
+    }
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.mod_id < b.mod_id; });
+    return out;
+}
+
 ArkSandboxMode HotReloadManager::effective_sandbox_mode() const {
     std::lock_guard lock(mutex_);
     return sandbox_mode_;

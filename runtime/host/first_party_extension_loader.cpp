@@ -283,7 +283,8 @@ void RuntimeHost::load_first_party_extensions() {
             }
         }
         auto owner = core::issue_owner(manifest, core::Backend::Native,
-            main_thread_ ? main_thread_->begin_mod_generation(manifest.id) : 0);
+            main_thread_ ? main_thread_->begin_mod_generation(manifest.id) : 0, {},
+            core::Authority::FirstParty);
         CapabilitySnapshot::Registration registration(modules_.capability_snapshot().get());
         const bool initialized = [&] {
             core::OwnerScope scope(owner);
@@ -323,7 +324,13 @@ void RuntimeHost::load_first_party_extensions() {
         active_ext_ids.insert(manifest.id);
         auto node = make_native_extension_capability_node(manifest, preflight, preflight.state);
         registration.attach(node);
-        modules_.record_external_capability_node(std::move(node));
+        node.first_party_instance_id = owner->instance_id;
+        const auto graph = modules_.capability_snapshot();
+        const auto published = modules_.record_external_capability_node(std::move(node));
+        if (published && !owner->track(graph.get(), 100, core::ResourceThread::MainGl,
+                [graph, id = manifest.id, published] { graph->withdraw(id, published); })) {
+            graph->withdraw(manifest.id, published);
+        }
         if (logger_raw_) {
             logger_raw_->log(ARK_LOG_INFO, "RuntimeHost",
                              "First-party standalone extension '" + manifest.id + "' initialized via C-ABI v" +

@@ -10,6 +10,7 @@
  */
 
 #include "ark_sdk.hpp"
+#include "ark_extension_lifetime.hpp"
 #include "ark_extension_call.hpp"
 #include "ark_gameplay_api.h"
 #include "ark_geometry_api.h"
@@ -392,7 +393,7 @@ private:
 };
 
 /* Global active extension pointer owned by plugin.cpp */
-StandaloneReplayExtension* active_extension() noexcept;
+ark::sdk::ExtensionCallGate<StandaloneReplayExtension>::Lease active_extension() noexcept;
 
 /* Shared internal helpers across replay translation units (implemented in replay_codec.cpp) */
 bool fail(std::string* out_error, std::string_view msg);

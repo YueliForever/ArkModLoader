@@ -2,7 +2,7 @@
 
 - **Status**: **Evolved by [`ADR-005`](ADR-005-c-abi-v2-convergence-and-cpp-sdk.md) (`M11.4`)** *(The layered ModBus host service architecture and extensible string capability IDs introduced here are retained and expanded to 6 tables in C-ABI `v2.0`, while the legacy 71-method `ArkHostAPI` v1.2 compatibility shims have been retired by `ADR-005`.)*
 - **Date**: 2026-11-26
-- **Related**: [`Dev.md`](../../Dev.md), [`ADR-002`](ADR-002-c-abi-v1-stability.md), [`ADR-003`](ADR-003-lua-api-stability-policy.md), [`sdk/idl/manifest.yaml`](../../sdk/idl/manifest.yaml), [`sdk/c_api/ark_api.h`](../../sdk/c_api/ark_api.h), [`sdk/c_api/ark_host_hook_api.h`](../../sdk/c_api/ark_host_hook_api.h), [`sdk/c_api/ark_host_binding_api.h`](../../sdk/c_api/ark_host_binding_api.h), [`sdk/c_api/ark_host_lua_bridge_api.h`](../../sdk/c_api/ark_host_lua_bridge_api.h), [`sdk/c_api/ark_capabilities_api.h`](../../sdk/c_api/ark_capabilities_api.h), [`tools/check_c_abi.py`](../../tools/check_c_abi.py)
+- **Related**: [`ADR-002`](ADR-002-c-abi-v1-stability.md), [`ADR-003`](ADR-003-lua-api-stability-policy.md), [`sdk/idl/manifest.yaml`](../../sdk/idl/manifest.yaml), [`sdk/c_api/ark_api.h`](../../sdk/c_api/ark_api.h), [`sdk/c_api/ark_host_hook_api.h`](../../sdk/c_api/ark_host_hook_api.h), [`sdk/c_api/ark_host_binding_api.h`](../../sdk/c_api/ark_host_binding_api.h), [`sdk/c_api/ark_host_lua_bridge_api.h`](../../sdk/c_api/ark_host_lua_bridge_api.h), [`sdk/c_api/ark_capabilities_api.h`](../../sdk/c_api/ark_capabilities_api.h), [`tools/check_c_abi.py`](../../tools/check_c_abi.py)
 
 ## 1. Context
 

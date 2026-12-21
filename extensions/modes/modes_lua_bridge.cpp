@@ -23,7 +23,7 @@ namespace ark_modes_ext {
 
 static bool lua_modes_register_course(ArkLuaCallContext* call, const char* caller_mod,
                                       const ArkValue* args, size_t argc, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     ArkLuaTableHandle tbl = 0;
@@ -96,7 +96,7 @@ static bool lua_modes_register_course(ArkLuaCallContext* call, const char* calle
 }
 
 static bool lua_modes_list_modifiers(ArkLuaCallContext* call, const char*, const ArkValue* args, size_t argc, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     std::optional<ArkModifierCategory> filter;
@@ -119,7 +119,7 @@ static bool lua_modes_list_modifiers(ArkLuaCallContext* call, const char*, const
 
 static bool lua_modes_set_modifier_enabled(ArkLuaCallContext* call, const char*,
                                            const ArkValue* args, size_t argc, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     std::string_view mid;
@@ -140,7 +140,7 @@ static bool lua_modes_set_modifier_enabled(ArkLuaCallContext* call, const char*,
 
 static bool lua_modes_set_modifier_config(ArkLuaCallContext* call, const char*,
                                           const ArkValue* args, size_t argc, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     std::string_view mid, key;

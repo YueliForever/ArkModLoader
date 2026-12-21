@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "ark_sdk.hpp"
+#include "ark_extension_lifetime.hpp"
 #include "ark_gameplay_api.h"
 #include "ark_runtime_services_api.h"
 #include "ark_ui_tree_api.h"
@@ -248,7 +249,7 @@ private:
     std::optional<Attempt> attempt_;
 };
 
-StandaloneWorldExtension* active_extension() noexcept;
+ark::sdk::ExtensionCallGate<StandaloneWorldExtension>::Lease active_extension() noexcept;
 bool register_world_lua_bridge(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua, StandaloneWorldExtension* ext);
 void unregister_world_lua_bridge(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua);
 

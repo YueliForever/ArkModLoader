@@ -23,6 +23,7 @@ namespace ark::runtime {
 class CrashGuard;
 class HotReloadManager;
 class I18nThemeService;
+class IHostDiagnosticsPort;
 class IModStoragePort;
 class IReflectHostPort;
 class IRuntimeServicesRegistryPort;
@@ -71,7 +72,8 @@ private:
 class DeveloperToolsRegistration {
 public:
     DeveloperToolsRegistration(IpcBridgeService& ipc, MainThreadDispatcher& main_thread, core::ModBus& bus,
-                               std::weak_ptr<HotReloadManager> manager, IUiTreePort* tree, IUiBridgePort* ui);
+                               std::weak_ptr<HotReloadManager> manager, IUiTreePort* tree, IUiBridgePort* ui,
+                               const IHostDiagnosticsPort* diagnostics = nullptr);
     ~DeveloperToolsRegistration();
     DeveloperToolsRegistration(const DeveloperToolsRegistration&) = delete;
     DeveloperToolsRegistration& operator=(const DeveloperToolsRegistration&) = delete;

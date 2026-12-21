@@ -143,6 +143,12 @@ struct RuntimeServicesSettingsUiOps {
     bool (*remove_timeline_button)(void* ctx, const char* mod, uint64_t handle) = nullptr;
 };
 
+struct RuntimeServicesDiagnosticsOps {
+    void* ctx = nullptr;
+    bool (*get_snapshot_json)(void* ctx, bool shareable_redacted,
+                              char* out_json, size_t out_cap, size_t* out_len) = nullptr;
+};
+
 /**
  * Domain-free Pure-Virtual Port for Assembling the Frozen `ark:runtime_services` C-ABI Table.
  *
@@ -168,6 +174,7 @@ public:
     virtual void register_lifecycle_ops(const RuntimeServicesLifecycleOps& ops) noexcept = 0;
     virtual void register_manager_ops(const RuntimeServicesManagerOps& ops) noexcept = 0;
     virtual void register_settings_ui_ops(const RuntimeServicesSettingsUiOps& ops) noexcept = 0;
+    virtual void register_diagnostics_ops(const RuntimeServicesDiagnosticsOps& ops) noexcept = 0;
 };
 
 } // namespace ark::runtime

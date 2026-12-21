@@ -1,3 +1,4 @@
+#include "support/test_manager_identity.hpp"
 #include "input_pipeline/advanced_input_service.hpp"
 #include "host/capability_graph.hpp"
 #include "host/wasm_host_imports.hpp"
@@ -1321,6 +1322,7 @@ void test_separate_native_vs_mod_private_settings_ui() {
     injector.on_scene_enter("SettingsLayerV2", settings_root);
     ARK_CHECK(injector.entry_button_handle() == kInvalidNodeHandle);
 
+    provision_test_manager(lua);
     // Open Mod Alpha's private 2-level config modal on MainMenuScene via Lua ark.settings.open_config!
     ARK_CHECK(lua.execute_script("ark.mod_manager", -1000, R"LUA(
         closed_cb_hits = 0

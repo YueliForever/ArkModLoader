@@ -150,6 +150,7 @@ private:
     uint64_t registry_hook_handle_ = 0;
     bool inline_installed_ = false;
     mutable std::mutex mutex_;
+    mutable std::mutex file_mutex_;
     std::atomic<bool> writes_paused_{false};
     std::string persistence_path_;
     DomainStore global_store_{false};

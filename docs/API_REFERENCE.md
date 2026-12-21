@@ -4,8 +4,8 @@
 > Runtime reflection is also available directly inside Lua via `ark.registry.api_metadata([namespace], [stability])`.
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
-- **C-ABI Version**: `v2.2` (frozen) — `35` versioned tables, `602` C functions
-- **Lua SDK**: `49` namespaces (including root `ark`), `899` functions (`767` stable / `132` experimental / `0` deprecated), `17` root constants
+- **C-ABI Version**: `v2.2` (frozen) — `35` versioned tables, `604` C functions
+- **Lua SDK**: `49` namespaces (including root `ark`), `900` functions (`767` stable / `133` experimental / `0` deprecated), `17` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
 
@@ -37,7 +37,7 @@
 | `ArkPlatformBridgeAPI` | [`ark_platform_bridge_api.h`](../sdk/c_api/ark_platform_bridge_api.h) | `ark:platform_bridge` | `1.6` | 27 |
 | `ArkWebViewAPI` | [`ark_webview_api.h`](../sdk/c_api/ark_webview_api.h) | `ark:webview` | `1.0` | 11 |
 | `ArkI18nThemeAPI` | [`ark_i18n_theme_api.h`](../sdk/c_api/ark_i18n_theme_api.h) | `ark:i18n_theme` | `1.0` | 11 |
-| `ArkRuntimeServicesAPI` | [`ark_runtime_services_api.h`](../sdk/c_api/ark_runtime_services_api.h) | `ark:runtime_services` | `1.9` | 61 |
+| `ArkRuntimeServicesAPI` | [`ark_runtime_services_api.h`](../sdk/c_api/ark_runtime_services_api.h) | `ark:runtime_services` | `1.10` | 63 |
 | `ArkLiveArtAPI` | [`ark_live_art_api.h`](../sdk/c_api/ark_live_art_api.h) | `ark:live_art` | `1.1` | 11 |
 | `ArkPartnerSkillAPI` | [`ark_partner_api.h`](../sdk/c_api/ark_partner_api.h) | `ark:partners` | `1.1` | 14 |
 | `ArkStoryVnAPI` | [`ark_story_vn_api.h`](../sdk/c_api/ark_story_vn_api.h) | `ark:story_vn` | `1.1` | 12 |
@@ -110,7 +110,7 @@
 | [`ark.play`](#arkplay) | 10 | `0.1` | Programmatic play launch, intro cutscene hooks, and result listeners |
 | [`ark.profile`](#arkprofile) | 4 | `0.2` | Offline player profile display state |
 | [`ark.reflect`](#arkreflect) | 5 | `2.2` | Whitelist-driven controlled engine reflection (ark.reflect). Read-only inspection requires engine_reflect; field writes, mutating calls, and virtual method hooks strictly require ARK_SANDBOX_OFFLINE + NOT SAVED + OnlineSyncIsolator isolation. |
-| [`ark.registry`](#arkregistry) | 10 | `0.2` | Typed descriptor registry, HostProfile, and API metadata introspection |
+| [`ark.registry`](#arkregistry) | 11 | `0.2` | Typed descriptor registry, HostProfile, and API metadata introspection |
 | [`ark.replay`](#arkreplay) | 30 | `0.6` | Replay recording, playback, rewind, and ghost pace comparison |
 | [`ark.results`](#arkresults) | 5 | `0.2` | Independent Results scene snapshot and return routing |
 | [`ark.scenes`](#arkscenes) | 22 | `0.2` | Active scene stack inspection, custom scene types, and scene/cache lifecycle controls |
@@ -310,6 +310,718 @@ Unsigned 32-bit hash. Absent or zero disables signature matching.
 Synchronous JSON request and one JSON response. Encode opaque identifiers as decimal strings for JS consumers.
 
 `fun(payload: any): any`
+
+### `ArkModInfo`
+
+Discovered or running mod state returned by ark.manager.list_mods.
+
+- `id` (`string`)
+- `name` (`string`)
+- `version` (`string`)
+- `installed_version` (`string`)
+- `desired_version` (`string`)
+- `running_version` (`string`)
+- `resident_version` (`string`)
+- `instance_id` (`integer`)
+- `source` (`string`)
+- `integrity` (`string`)
+- `blocked_stage` (`string`)
+- `manifest_version` (`integer`)
+- `loader_api` (`string`)
+- `priority` (`integer`)
+- `enabled` (`boolean`)
+- `loaded` (`boolean`)
+- `quarantined` (`boolean`)
+- `protected` (`boolean`)
+- `is_native` (`boolean`)
+- `native_active` (`boolean`)
+- `requires_restart` (`boolean`)
+- `incompatible_api` (`boolean`)
+- `awaiting_consent` (`boolean`)
+- `last_error` (`string`)
+- `capabilities` (`integer`)
+- `high_risk_capabilities` (`integer`)
+- `granted_capabilities` (`integer`)
+- `pending_permissions` (`string[]`)
+- `declared_type` (`string`)
+- `display_type` (`string`)
+- `sandbox_declared` (`boolean`)
+- `sandbox_enforced` (`boolean`)
+- `risk_warning` (`boolean`)
+- `high_risk_edit` (`boolean`)
+- `risk_reason` (`string`)
+- `server_is_official` (`boolean`)
+
+### `ArkReloadSummary`
+
+Summary returned by ark.manager.reload_all and ark.manager.exit_safe_mode.
+
+- `safe_mode` (`boolean`)
+- `requires_restart` (`boolean`)
+- `safe_mode_exit_scheduled` (`boolean`)
+- `error` (`string`)
+- `busy` (`boolean`)
+- `discovered` (`integer`)
+- `loaded` (`integer`)
+- `quarantined` (`integer`)
+- `sandbox` (`string`)
+
+### `ArkSingleReloadResult`
+
+Single-mod reload outcome and affected dependency lists.
+
+- `ok` (`boolean`)
+- `stage` (`string`)
+- `unconfirmed` (`boolean`)
+- `requires_restart` (`boolean`)
+- `sandbox` (`string`)
+- `error` (`string`)
+- `reloaded_ids` (`string[]`)
+- `unaffected_ids` (`string[]`)
+
+### `ArkImportAsyncCallback`
+
+Completion callback for ark.manager.import_async.
+
+`fun(imported_count: integer, error: string, requires_restart: boolean, stage: string)`
+
+### `ArkModMetrics`
+
+Per-mod callback timing, error counts, and Lua allocator deltas.
+
+- `mod_id` (`string`)
+- `callback_count` (`integer`)
+- `frame_callback_count` (`integer`)
+- `error_count` (`integer`)
+- `total_time_us` (`integer`)
+- `max_call_time_us` (`integer`)
+- `max_frame_time_us` (`integer`)
+- `last_frame_time_us` (`integer`)
+- `frame_budget_overruns` (`integer`)
+- `last_frame_time_ms` (`number`)
+- `avg_frame_time_ms` (`number`)
+- `total_alloc_bytes` (`integer`)
+- `net_alloc_bytes` (`integer`)
+- `last_phase` (`string`)
+
+### `ArkCrashStatus`
+
+CrashGuard boot sentinel, culprit attribution, and quarantine state.
+
+- `safe_mode` (`boolean`)
+- `safe_mode_exit_scheduled` (`boolean`)
+- `consecutive_crashes` (`integer`)
+- `last_culprit_mod` (`string`)
+- `last_crash_phase` (`string`)
+- `last_crash_signal` (`integer`)
+- `targeted_quarantine_applied` (`boolean`)
+- `safe_mode_reason` (`string`)
+- `quarantined_count` (`integer`)
+
+### `ArkServerInfo`
+
+Detected official vs. community server environment.
+
+- `is_official` (`boolean`)
+- `mode` (`string`)
+- `connected_url` (`string`)
+
+### `ArkAmodVerifyResult`
+
+Verification report for a signed .amod mod or profile archive.
+
+- `ok` (`boolean`)
+- `signature_valid` (`boolean`)
+- `signed_by_trusted_key` (`boolean`)
+- `contains_native_binary` (`boolean`)
+- `loader_api_compatible` (`boolean`)
+- `package_type` (`string`)
+- `id` (`string`)
+- `name` (`string`)
+- `version` (`string`)
+- `loader_api` (`string`)
+- `publisher` (`string`)
+- `key_id` (`string`)
+- `native_abi` (`string`)
+- `package_sha256` (`string`)
+- `target_platform` (`string`)
+- `target_arch` (`string`)
+- `target_build_id` (`string`)
+- `target_profile_id` (`string`)
+- `target_game_version` (`string`)
+- `error` (`string`)
+- `permissions` (`string[]`)
+- `high_risk_permissions` (`string[]`)
+
+### `ArkProfileInstallResult`
+
+Installation receipt for a signed binding profile package.
+
+- `ok` (`boolean`)
+- `requires_restart` (`boolean`)
+- `profile_id` (`string`)
+- `platform` (`string`)
+- `arch` (`string`)
+- `build_id` (`string`)
+- `game_version` (`string`)
+- `installed_path` (`string`)
+- `publisher` (`string`)
+- `key_id` (`string`)
+- `error` (`string`)
+
+### `ArkBackupArchiveResult`
+
+Portable backup export archive receipt.
+
+- `ok` (`boolean`)
+- `archive_path` (`string`)
+- `file_count` (`integer`)
+- `total_bytes` (`integer`)
+- `included_mods` (`string[]`)
+- `error` (`string`)
+
+### `ArkRestoreBackupResult`
+
+Portable backup restore outcome.
+
+- `ok` (`boolean`)
+- `files_committed` (`boolean`)
+- `requires_restart` (`boolean`)
+- `activation_error` (`string`)
+- `restored_files` (`integer`)
+- `restored_mods` (`integer`)
+- `restored_mod_ids` (`string[]`)
+- `error` (`string`)
+
+### `ArkExportLogsResult`
+
+Diagnostic boot and crash log bundle export receipt.
+
+- `ok` (`boolean`)
+- `archive_path` (`string`)
+- `file_count` (`integer`)
+- `total_bytes` (`integer`)
+- `error` (`string`)
+
+### `ArkPlatformSecurityStatus`
+
+Android 0400 DCL and iOS CS_DEBUGGED / AOT bridge security posture.
+
+- `platform` (`string`)
+- `native_abi` (`string`)
+- `private_dcl_available` (`boolean`)
+- `allow_unbundled_native_extensions` (`boolean`)
+- `staged_dcl_count` (`integer`)
+- `ios_cs_debugged` (`boolean`)
+- `ios_cs_flags` (`integer`)
+- `ios_execution_mode` (`string`)
+- `aot_static_bridge` (`boolean`)
+
+### `ArkDescriptorInput`
+
+Descriptor specification accepted by ark.registry.register.
+
+- `base?` (`string`)
+- `base_id?` (`string`)
+- `version?` (`string`)
+- `description?` (`string`)
+- `access_tier?` (`'standard'|'offline'|'capability'`)
+- `capability?` (`string`)
+- `required_capability?` (`string`)
+- `attributes?` (`table<string, string>`)
+
+### `ArkTypeDescriptor`
+
+Registered descriptor entry returned by ark.registry.get and ark.registry.list.
+
+- `kind` (`string`)
+- `id` (`string`)
+- `owner_mod_id` (`string`)
+- `base_id` (`string`)
+- `version` (`string`)
+- `description` (`string`)
+- `access_tier` (`string`)
+- `required_capability` (`string`)
+- `builtin` (`boolean`)
+- `attributes` (`table<string, string>`)
+
+### `ArkCapabilityStatus`
+
+Capability binding coverage and activation status.
+
+- `capability` (`string`)
+- `owner_module` (`string`)
+- `supported` (`boolean`)
+- `ready` (`boolean`)
+- `active` (`boolean`)
+- `reason` (`string`)
+- `required_bindings` (`integer`)
+- `satisfied_bindings` (`integer`)
+- `coverage_ratio` (`number`)
+- `missing_bindings` (`string[]`)
+- `missing_prerequisites` (`string[]`)
+
+### `ArkModuleCapability`
+
+Per-module capability and lifecycle stage summary.
+
+- `state` (`string`)
+- `stage` (`string`)
+- `active` (`boolean`)
+- `reason` (`string`)
+- `required_bindings` (`integer`)
+- `satisfied_bindings` (`integer`)
+- `coverage_ratio` (`number`)
+- `missing_bindings` (`string[]`)
+- `active_capabilities` (`string[]`)
+- `degraded_capabilities` (`string[]`)
+- `capability_statuses` (`table<string, ArkCapabilityStatus>`)
+
+### `ArkHostProfile`
+
+Host capability, binding profile, and environment profile.
+
+- `capability_version` (`integer`)
+- `scene_generation` (`integer`)
+- `scene_active` (`boolean`)
+- `platform` (`string`)
+- `build_id` (`string`)
+- `loader_version` (`string`)
+- `api_version` (`integer`)
+- `native_bridge` (`boolean`)
+- `inline_hooks_available` (`boolean`)
+- `safe_mode` (`boolean`)
+- `sandbox_mode` (`string`)
+- `network_mode` (`string`)
+- `community_server_id?` (`string`)
+- `binding_profile_id` (`string`)
+- `binding_profile_source` (`string`)
+- `binding_enforcement_active` (`boolean`)
+- `binding_coverage_ratio` (`number`)
+- `required_bindings_total` (`integer`)
+- `required_bindings_satisfied` (`integer`)
+- `capabilities` (`string[]`)
+- `degraded_capabilities` (`string[]`)
+- `degraded_modules` (`string[]`)
+- `module_capabilities` (`table<string, ArkModuleCapability>`)
+- `capability_statuses` (`table<string, ArkCapabilityStatus>`)
+
+### `ArkApiMetadataEntry`
+
+Declarative Lua API binding metadata entry.
+
+- `namespace` (`string`)
+- `name` (`string`)
+- `full_name` (`string`)
+- `capability` (`integer`)
+- `tier` (`string`)
+- `thread` (`string`)
+- `stability` (`string`)
+- `signature` (`string`)
+- `since` (`string`)
+- `doc` (`string`)
+
+### `ArkDiagnosticsSnapshotOptions`
+
+Optional view mode for ark.registry.diagnostics_snapshot (non-manager callers always receive shareable redacted snapshots).
+
+- `shareable?` (`boolean`)
+
+### `ArkDiagHostInfo`
+
+
+
+- `build_id` (`string`)
+- `binding_profile_id` (`string`)
+- `binding_profile_source` (`string`)
+- `healthy` (`boolean`)
+- `safe_mode` (`boolean`)
+- `sandbox_mode` (`string`)
+- `network_mode` (`string`)
+- `server_is_official` (`boolean`)
+- `native_bridge` (`boolean`)
+- `inline_hooks_ok` (`boolean`)
+- `requires_restart` (`boolean`)
+- `restart_reasons` (`string[]`)
+
+### `ArkDiagCrashGuard`
+
+
+
+- `safe_mode` (`boolean`)
+- `safe_mode_exit_scheduled` (`boolean`)
+- `consecutive_crashes` (`integer`)
+- `last_crash_signal` (`integer`)
+- `targeted_quarantine_applied` (`boolean`)
+- `quarantined_count` (`integer`)
+- `last_culprit_mod` (`string`)
+- `last_crash_phase` (`string`)
+- `safe_mode_reason` (`string`)
+
+### `ArkDiagPlatformSecurity`
+
+
+
+- `platform` (`string`)
+- `native_abi` (`string`)
+- `private_dcl_available` (`boolean`)
+- `allow_unbundled_native_extensions` (`boolean`)
+- `staged_dcl_count` (`integer`)
+- `ios_cs_debugged` (`boolean`)
+- `ios_execution_mode` (`string`)
+- `aot_static_bridge` (`boolean`)
+
+### `ArkDiagInstanceEntry`
+
+
+
+- `mod_id` (`string`)
+- `instance_id` (`integer`)
+- `stage` (`string`)
+- `enabled` (`boolean`)
+- `loaded` (`boolean`)
+- `protected` (`boolean`)
+- `quarantined?` (`boolean`)
+- `is_native` (`boolean`)
+- `native_active` (`boolean`)
+- `staged?` (`boolean`)
+- `requires_restart` (`boolean`)
+- `cleanup_failures?` (`integer`)
+- `installed_version?` (`string`)
+- `desired_version?` (`string`)
+- `running_version?` (`string`)
+- `resident_version?` (`string`)
+- `blocked_stage?` (`string`)
+- `blocking_reason?` (`string`)
+- `posture?` (`string`)
+- `strikes?` (`integer`)
+- `last_budget_reject?` (`string`)
+
+### `ArkDiagMainThreadStats`
+
+
+
+- `pending` (`integer`)
+- `posted_total` (`integer`)
+- `executed_total` (`integer`)
+- `cancelled_total` (`integer`)
+- `dropped_total` (`integer`)
+- `exceptions_caught` (`integer`)
+
+### `ArkDiagAsyncRequestEntry`
+
+
+
+- `id` (`integer`)
+- `domain` (`string`)
+- `mod_id` (`string`)
+- `phase` (`string`)
+- `retryable` (`boolean`)
+- `error` (`string`)
+
+### `ArkDiagAsyncRequests`
+
+
+
+- `active_count` (`integer`)
+- `terminal_retained_count` (`integer`)
+- `preparing` (`integer`)
+- `committed` (`integer`)
+- `awaiting_confirmation` (`integer`)
+- `succeeded` (`integer`)
+- `failed` (`integer`)
+- `cancelled` (`integer`)
+- `timed_out` (`integer`)
+- `unconfirmed` (`integer`)
+- `truncated` (`boolean`)
+- `recent` (`ArkDiagAsyncRequestEntry[]`)
+
+### `ArkDiagAsyncState`
+
+
+
+- `main_thread` (`ArkDiagMainThreadStats`)
+- `requests` (`ArkDiagAsyncRequests`)
+
+### `ArkDiagSceneState`
+
+
+
+- `name` (`string`)
+- `top_name` (`string`)
+- `phase` (`string`)
+- `sequence` (`integer`)
+- `scene_generation` (`integer`)
+- `top_generation` (`integer`)
+- `initialized` (`boolean`)
+- `mounted` (`boolean`)
+- `visible` (`boolean`)
+- `paused` (`boolean`)
+- `interactive` (`boolean`)
+- `blocked_reason` (`string`)
+- `transition_state` (`string`)
+- `transition_id` (`integer`)
+
+### `ArkDiagGameplayState`
+
+
+
+- `active` (`boolean`)
+- `run_id` (`integer`)
+- `game_generation` (`integer`)
+- `scene_generation` (`integer`)
+- `phase` (`string`)
+- `song_id` (`string`)
+- `difficulty` (`integer`)
+- `chart_revision` (`integer`)
+- `catalog_revision` (`integer`)
+- `asset_revision` (`string`)
+- `provider_mod_id` (`string`)
+- `asset_epoch` (`integer`)
+- `snapshot_pinned` (`boolean`)
+- `settled` (`boolean`)
+- `isolation_ready` (`boolean`)
+- `not_saved_latched` (`boolean`)
+- `offline` (`boolean`)
+- `mode_name` (`string`)
+- `deny_code` (`string`)
+- `deny_reason` (`string`)
+
+### `ArkDiagSongSelectState`
+
+
+
+- `active` (`boolean`)
+- `song_id` (`string`)
+- `pack_id` (`string`)
+- `difficulty` (`integer`)
+- `scene_generation` (`integer`)
+- `selection_seq` (`integer`)
+- `catalog_revision` (`integer`)
+- `asset_revision` (`integer`)
+- `launch_in_progress` (`boolean`)
+- `last_launch_request_id` (`integer`)
+
+### `ArkDiagSessionState`
+
+
+
+- `scene` (`ArkDiagSceneState`)
+- `gameplay` (`ArkDiagGameplayState`)
+- `song_select` (`ArkDiagSongSelectState`)
+
+### `ArkDiagPublishReceipt`
+
+
+
+- `receipt_id` (`integer`)
+- `owner_mod_id` (`string`)
+- `ok` (`boolean`)
+- `catalog_revision` (`integer`)
+- `stage` (`string`)
+- `native_state` (`string`)
+- `committed_count` (`integer`)
+- `failed_count` (`integer`)
+- `diagnostic_code` (`string`)
+- `error` (`string`)
+
+### `ArkDiagCatalogState`
+
+
+
+- `catalog_revision` (`integer`)
+- `vfs_mount_count` (`integer`)
+- `active_custom_songs` (`integer`)
+- `active_custom_packs` (`integer`)
+- `pinned_snapshot_count` (`integer`)
+- `deferred_retired_count` (`integer`)
+- `retired_index_bytes` (`integer`)
+- `collision_count` (`integer`)
+- `index_swaps` (`integer`)
+- `recent_publish_receipts` (`ArkDiagPublishReceipt[]`)
+
+### `ArkDiagCapabilityItem`
+
+
+
+- `capability` (`string`)
+- `owner_module` (`string`)
+- `active` (`boolean`)
+- `supported` (`boolean`)
+- `ready` (`boolean`)
+- `permitted?` (`boolean`)
+- `eligible?` (`boolean`)
+- `busy?` (`boolean`)
+- `reason` (`string`)
+- `binding_coverage` (`number`)
+- `missing_bindings` (`string[]`)
+- `missing_prerequisites` (`string[]`)
+
+### `ArkDiagCapabilitiesState`
+
+
+
+- `version` (`integer`)
+- `scene_generation` (`integer`)
+- `scene_active` (`boolean`)
+- `binding_enforcement_active` (`boolean`)
+- `binding_coverage_ratio` (`number`)
+- `total_count` (`integer`)
+- `degraded_count` (`integer`)
+- `items` (`ArkDiagCapabilityItem[]`)
+
+### `ArkDiagHookClaim`
+
+
+
+- `point_id` (`string`)
+- `owner_mod_id` (`string`)
+- `priority` (`integer`)
+- `reason` (`string`)
+
+### `ArkDiagResourceOwners`
+
+
+
+- `timeline_preview` (`string`)
+- `gameplay_no_fail` (`string`)
+- `gameplay_pause` (`string`)
+- `gameplay_finish` (`string`)
+- `gameplay_gates` (`string`)
+- `gameplay_blank` (`string`)
+- `gameplay_gauge` (`string`)
+- `audio_bgm_control` (`string`)
+- `audio_song_control` (`string`)
+- `audio_scope` (`string`)
+- `audio_interrupted` (`boolean`)
+- `modal_input_id` (`string`)
+- `modal_input_owner` (`string`)
+- `game_input_blocked` (`boolean`)
+- `external_focus` (`boolean`)
+- `hook_replacements` (`ArkDiagHookClaim[]`)
+
+### `ArkDiagConstrainedInstance`
+
+
+
+- `mod_id` (`string`)
+- `instance_id` (`integer`)
+- `posture` (`string`)
+- `strikes` (`integer`)
+- `throttle_divisor` (`integer`)
+- `last_reject` (`string`)
+- `total_rejections` (`integer`)
+
+### `ArkDiagResourceBudget`
+
+
+
+- `total_throttled_events` (`integer`)
+- `total_paused_events` (`integer`)
+- `native_heap_unbounded_caveat` (`boolean`)
+- `native_heap_boundary` (`string`)
+- `buckets` (`table<string, ArkBudgetCounter>`)
+- `constrained_instances` (`ArkDiagConstrainedInstance[]`)
+
+### `ArkHostDiagnosticsSnapshot`
+
+Unified bounded redacted read-only host diagnostic snapshot aggregating A01-A14 state.
+
+- `schema_version` (`integer`)
+- `shareable_redacted` (`boolean`)
+- `truncated` (`boolean`)
+- `max_json_bytes` (`integer`)
+- `host?` (`ArkDiagHostInfo`)
+- `crash_guard?` (`ArkDiagCrashGuard`)
+- `platform_security?` (`ArkDiagPlatformSecurity`)
+- `instances?` (`ArkDiagInstanceEntry[]`)
+- `async?` (`ArkDiagAsyncState`)
+- `session?` (`ArkDiagSessionState`)
+- `catalog?` (`ArkDiagCatalogState`)
+- `capabilities?` (`ArkDiagCapabilitiesState`)
+- `owners?` (`ArkDiagResourceOwners`)
+- `resource_budget?` (`ArkDiagResourceBudget`)
+
+### `ArkHookPayload`
+
+Payload forwarded through hook observers, modifiers, and replacements.
+
+`table<string, unknown>|string|number|boolean|nil`
+
+### `ArkHookObserverCallback`
+
+
+
+`fun(payload: ArkHookPayload)`
+
+### `ArkHookModifierCallback`
+
+
+
+`fun(payload: ArkHookPayload): ArkHookPayload`
+
+### `ArkHookReplaceCallback`
+
+
+
+`fun(payload: ArkHookPayload): ArkHookPayload`
+
+### `ArkHookReleaseCallback`
+
+
+
+`fun(reason: string)`
+
+### `ArkHookModes`
+
+
+
+- `observe` (`boolean`)
+- `modify` (`boolean`)
+- `replace` (`boolean`)
+
+### `ArkHookActiveClaim`
+
+Active exclusive replacement claim on a hook point.
+
+- `handle` (`integer`)
+- `point_id` (`string`)
+- `owner_mod_id` (`string`)
+- `priority` (`integer`)
+- `reason` (`string`)
+
+### `ArkHookPointStatus`
+
+Hook arbitration point metadata, listener counts, and active replacement claim.
+
+- `id` (`string`)
+- `description` (`string`)
+- `default_provider` (`string`)
+- `access_tier` (`string`)
+- `required_capability` (`string`)
+- `modes` (`ArkHookModes`)
+- `observer_count` (`integer`)
+- `modifier_count` (`integer`)
+- `active_claim?` (`ArkHookActiveClaim`)
+
+### `ArkHookClaimOptions`
+
+Options for ark.hooks.claim_replace.
+
+- `priority?` (`integer`)
+- `conflict?` (`'reject'|'priority'`)
+- `reason?` (`string`)
+- `on_release?` (`ArkHookReleaseCallback`)
+
+### `ArkHookClaimResult`
+
+Claim outcome returned by ark.hooks.claim_replace.
+
+- `ok` (`boolean`)
+- `handle?` (`integer`)
+- `active_owner?` (`string`)
+- `superseded_owner?` (`string`)
+- `reason?` (`string`)
 
 ### `ArkClockSample`
 
@@ -2255,6 +2967,521 @@ Read-only localization, active theme, and font override diagnostics.
 - `vfs_mount_generation` (`integer`)
 - `synced_assets` (`ArkThemeSyncedAsset[]`)
 
+### `ArkWorldReward`
+
+Reward attached to a World Mode map step.
+
+- `id` (`string`)
+- `kind` (`string`)
+- `target_id` (`string`)
+- `label` (`string`)
+- `amount` (`integer`)
+
+### `ArkWorldChapterInput`
+
+Chapter registration specification passed to ark.world.register_chapter.
+
+- `id` (`string`)
+- `title?` (`string`)
+- `subtitle?` (`string`)
+- `banner_path?` (`string`)
+- `order?` (`integer`)
+
+### `ArkWorldChapter`
+
+Registered offline World Mode chapter metadata.
+
+- `id` (`string`)
+- `owner_mod_id` (`string`)
+- `title` (`string`)
+- `subtitle` (`string`)
+- `banner_path` (`string`)
+- `order` (`integer`)
+
+### `ArkWorldStepRewardInput`
+
+Step reward specification inside ArkWorldStepInput.
+
+- `id` (`string`)
+- `kind?` (`string`)
+- `target_id?` (`string`)
+- `label?` (`string`)
+- `amount?` (`integer`)
+
+### `ArkWorldStepInput`
+
+Single step definition inside ArkWorldMapInput.
+
+- `required_steps?` (`number`)
+- `restrict_song_id?` (`string`)
+- `restrict_pack_id?` (`string`)
+- `restrict_difficulty?` (`integer`)
+- `random_pool?` (`string[]`)
+- `reward?` (`ArkWorldStepRewardInput`)
+
+### `ArkWorldMapInput`
+
+Map registration specification passed to ark.world.register_map.
+
+- `id` (`string`)
+- `chapter_id?` (`string`)
+- `title?` (`string`)
+- `description?` (`string`)
+- `is_beyond?` (`boolean`)
+- `repeatable?` (`boolean`)
+- `steps` (`ArkWorldStepInput[]`)
+
+### `ArkWorldStep`
+
+Resolved World Mode step definition.
+
+- `index` (`integer`)
+- `required_steps` (`number`)
+- `restrict_song_id` (`string`)
+- `restrict_pack_id` (`string`)
+- `restrict_difficulty` (`integer`)
+- `random_pool` (`string[]`)
+- `reward?` (`ArkWorldReward`)
+
+### `ArkWorldMap`
+
+Registered offline World Mode map definition.
+
+- `id` (`string`)
+- `chapter_id` (`string`)
+- `owner_mod_id` (`string`)
+- `title` (`string`)
+- `description` (`string`)
+- `is_beyond` (`boolean`)
+- `repeatable` (`boolean`)
+- `steps` (`ArkWorldStep[]`)
+
+### `ArkWorldProgress`
+
+Persisted offline step progress and claimed rewards for a World Mode map.
+
+- `map_id` (`string`)
+- `current_step` (`integer`)
+- `step_progress` (`number`)
+- `total_steps` (`number`)
+- `completed` (`boolean`)
+- `claimed_reward_ids` (`string[]`)
+
+### `ArkWorldStepFormulaInput`
+
+Input context for simulating step progress via ark.world.compute_step.
+
+- `map_id` (`string`)
+- `step_index?` (`integer`)
+- `song_id?` (`string`)
+- `difficulty?` (`integer`)
+- `score?` (`integer`)
+- `cleared?` (`boolean`)
+- `partner_step_stat?` (`number`)
+
+### `ArkWorldMapOverlayOptions`
+
+Layout options for ark.world.render_map_overlay.
+
+- `map_id?` (`string`)
+- `origin_x?` (`number`)
+- `origin_y?` (`number`)
+- `tile_width?` (`number`)
+- `tile_height?` (`number`)
+- `tile_spacing?` (`number`)
+- `max_visible_tiles?` (`integer`)
+- `z_order?` (`integer`)
+- `hide_native_map?` (`boolean`)
+
+### `ArkWorldPresentationState`
+
+Active World Mode map overlay presentation and animation state.
+
+- `active` (`boolean`)
+- `native_map_hidden` (`boolean`)
+- `map_id` (`string`)
+- `window_start_step` (`integer`)
+- `visible_tiles` (`integer`)
+- `marker_step` (`integer`)
+- `animating` (`boolean`)
+- `root` (`integer`)
+- `marker` (`integer`)
+
+### `ArkCourseStageSpec`
+
+Resolved stage definition inside a registered course.
+
+- `song_id` (`string`)
+- `difficulty` (`integer`)
+- `title_override?` (`string`)
+- `scroll_speed` (`number?`)
+- `random_pool_count` (`integer`)
+
+### `ArkCourseSpec`
+
+Registered custom course descriptor.
+
+- `id` (`string`)
+- `owner_mod_id` (`string`)
+- `title` (`string`)
+- `subtitle` (`string`)
+- `badge_label` (`string`)
+- `banner_path` (`string`)
+- `tier` (`integer`)
+- `gauge_mode` (`string`)
+- `initial_hp` (`number`)
+- `min_hp_clear` (`number`)
+- `carryover_hp` (`boolean`)
+- `min_total_score` (`integer`)
+- `stages` (`ArkCourseStageSpec[]`)
+
+### `ArkCourseStagePoolEntry`
+
+Random stage pool entry selecting a song and optional difficulty.
+
+- `song_id` (`string`)
+- `difficulty?` (`integer`)
+
+### `ArkCourseStageInput`
+
+Stage specification accepted by ark.modes.register_course.
+
+- `song_id?` (`string`)
+- `difficulty?` (`integer`)
+- `title_override?` (`string`)
+- `aff_override?` (`string`)
+- `scroll_speed?` (`number`)
+- `random_pool?` (`(string|ArkCourseStagePoolEntry)[]`)
+
+### `ArkCourseInput`
+
+Course registration table passed to ark.modes.register_course.
+
+- `id` (`string`)
+- `title?` (`string`)
+- `subtitle?` (`string`)
+- `badge_label?` (`string`)
+- `banner_path?` (`string`)
+- `tier?` (`integer`)
+- `gauge_mode?` (`string`)
+- `initial_hp?` (`number`)
+- `min_hp_clear?` (`number`)
+- `carryover_hp?` (`boolean`)
+- `min_total_score?` (`integer`)
+- `stages` (`ArkCourseStageInput[]`)
+
+### `ArkCourseProgress`
+
+Persisted best score, HP, badge, and clear status for a course.
+
+- `course_id` (`string`)
+- `cleared` (`boolean`)
+- `attempts` (`integer`)
+- `best_total_score` (`integer`)
+- `best_remaining_hp` (`number`)
+- `best_grade` (`string`)
+- `badge_earned` (`string`)
+- `last_played_at` (`integer`)
+
+### `ArkCourseResolvedStage`
+
+
+
+- `song_id` (`string`)
+- `difficulty` (`integer`)
+
+### `ArkCourseStageResult`
+
+
+
+- `stage_index` (`integer`)
+- `song_id` (`string`)
+- `difficulty` (`integer`)
+- `score` (`integer`)
+- `hp` (`number`)
+- `max_combo` (`integer`)
+- `max_pure` (`integer`)
+- `pure` (`integer`)
+- `far` (`integer`)
+- `lost` (`integer`)
+- `cleared` (`boolean`)
+
+### `ArkCourseRun`
+
+Active or last-completed multi-stage course run state.
+
+- `active` (`boolean`)
+- `completed` (`boolean`)
+- `failed` (`boolean`)
+- `awaiting_next_stage` (`boolean`)
+- `run_id` (`integer`)
+- `course_id` (`string`)
+- `title` (`string`)
+- `badge_label` (`string`)
+- `gauge_mode` (`string`)
+- `stage_index` (`integer`)
+- `stage_count` (`integer`)
+- `current_hp` (`number`)
+- `total_score` (`integer`)
+- `max_combo` (`integer`)
+- `total_max_pure` (`integer`)
+- `total_pure` (`integer`)
+- `total_far` (`integer`)
+- `total_lost` (`integer`)
+- `grade` (`string`)
+- `resolved_stages` (`ArkCourseResolvedStage[]`)
+- `stage_results` (`ArkCourseStageResult[]`)
+
+### `ArkCourseStartOptions`
+
+Optional RNG seed and auto-launch toggle for ark.modes.start_course.
+
+- `seed?` (`integer`)
+- `auto_launch?` (`boolean`)
+
+### `ArkCourseOverlayOptions`
+
+Layout options for ark.modes.render_course_overlay.
+
+- `width?` (`number`)
+- `height?` (`number`)
+- `z_order?` (`integer`)
+- `max_visible_cards?` (`integer`)
+- `hide_native_ui?` (`boolean`)
+
+### `ArkCoursePresentationState`
+
+Active course overlay node and selection state.
+
+- `active` (`boolean`)
+- `native_ui_hidden` (`boolean`)
+- `visible_courses` (`integer`)
+- `selected_course_id` (`string`)
+- `root` (`integer`)
+
+### `ArkModifierInput`
+
+Modifier registration table passed to ark.modes.register_modifier.
+
+- `id` (`string`)
+- `name?` (`string`)
+- `description?` (`string`)
+- `category?` (`string`)
+- `affects_gameplay?` (`boolean`)
+- `conflict_group?` (`string`)
+- `conflicts_with?` (`string[]`)
+- `requires?` (`string[]`)
+- `priority?` (`integer`)
+- `expose_in_settings?` (`boolean`)
+- `config?` (`table<string, string>`)
+
+### `ArkModifierState`
+
+Registered gameplay or visual modifier state and config.
+
+- `id` (`string`)
+- `owner_mod_id` (`string`)
+- `name` (`string`)
+- `description` (`string`)
+- `category` (`string`)
+- `affects_gameplay` (`boolean`)
+- `builtin` (`boolean`)
+- `enabled` (`boolean`)
+- `conflict_group` (`string`)
+- `conflicts_with` (`string[]`)
+- `requires` (`string[]`)
+- `priority` (`integer`)
+- `config` (`table<string, string>`)
+
+### `ArkModifierToggleDetails`
+
+Lists of conflicting or dependent modifiers disabled when toggling a modifier.
+
+- `disabled_conflicts` (`string[]`)
+- `disabled_dependents` (`string[]`)
+
+### `ArkModifiersChangedCallback`
+
+Callback invoked when active modifier selection changes.
+
+`fun(active_ids: string[])`
+
+### `ArkCourseEventCallback`
+
+Callback invoked on course lifecycle events (started, stage_cleared, completed, failed, aborted).
+
+`fun(event: string, run: ArkCourseRun)`
+
+### `ArkReplaySummary`
+
+Summary metadata and score/judgement statistics for a recorded replay.
+
+- `format_version` (`integer`)
+- `replay_id` (`string`)
+- `song_id` (`string`)
+- `difficulty` (`integer`)
+- `recorded_at` (`integer`)
+- `duration_ms` (`integer`)
+- `chart_revision` (`integer`)
+- `active_modifiers` (`string[]`)
+- `not_saved` (`boolean`)
+- `total_score` (`integer`)
+- `ex_score` (`integer`)
+- `max_combo` (`integer`)
+- `max_pure` (`integer`)
+- `pure` (`integer`)
+- `far` (`integer`)
+- `lost` (`integer`)
+- `final_hp` (`number`)
+- `cleared` (`boolean`)
+- `mean_delta_ms` (`number`)
+- `unstable_rate` (`number`)
+- `touch_count` (`integer`)
+- `judge_count` (`integer`)
+
+### `ArkReplayRecord`
+
+Loaded replay summary and event stream counts.
+
+- `summary` (`ArkReplaySummary`)
+- `touch_count` (`integer`)
+- `judge_count` (`integer`)
+- `checkpoint_count` (`integer`)
+
+### `ArkReplayPlaybackOptions`
+
+Optional replay playback startup configuration.
+
+- `launch_song?` (`boolean`)
+- `free_camera?` (`boolean`)
+- `start_ms?` (`integer`)
+
+### `ArkFreeCameraPose`
+
+Free-camera position and rotation offsets during replay playback.
+
+- `pos_x?` (`number`)
+- `pos_y?` (`number`)
+- `pos_z?` (`number`)
+- `rot_x?` (`number`)
+- `rot_y?` (`number`)
+- `rot_z?` (`number`)
+
+### `ArkReplayActiveTouch`
+
+
+
+- `id` (`integer`)
+- `x` (`number`)
+- `y` (`number`)
+
+### `ArkReplayPlaybackState`
+
+Live replay playback timeline, expected score/HP/combo, and active touches.
+
+- `active` (`boolean`)
+- `free_camera` (`boolean`)
+- `replay_id` (`string`)
+- `song_id` (`string`)
+- `difficulty` (`integer`)
+- `time_ms` (`integer`)
+- `duration_ms` (`integer`)
+- `expected_score` (`integer`)
+- `expected_combo` (`integer`)
+- `expected_hp` (`number`)
+- `touch_cursor` (`integer`)
+- `judge_cursor` (`integer`)
+- `active_touches` (`ArkReplayActiveTouch[]`)
+
+### `ArkReplayJudgementCounts`
+
+Live early/late judgement breakdown for active play or replay playback.
+
+- `active` (`boolean`)
+- `playback` (`boolean`)
+- `time_ms` (`integer`)
+- `late_lost` (`integer`)
+- `late_far` (`integer`)
+- `late_pure` (`integer`)
+- `pure` (`integer`)
+- `early_pure` (`integer`)
+- `early_far` (`integer`)
+- `early_lost` (`integer`)
+
+### `ArkGhostPaceSnapshot`
+
+Live score, EX score, combo, and HP pace comparison against the active ghost.
+
+- `active` (`boolean`)
+- `ghost_id` (`string`)
+- `ghost_label` (`string`)
+- `time_ms` (`integer`)
+- `live_score` (`integer`)
+- `ghost_score` (`integer`)
+- `score_delta` (`integer`)
+- `live_ex_score` (`integer`)
+- `ghost_ex_score` (`integer`)
+- `ex_delta` (`integer`)
+- `live_combo` (`integer`)
+- `ghost_combo` (`integer`)
+- `combo_delta` (`integer`)
+- `ghost_hp` (`number`)
+- `progress_ratio` (`number`)
+- `pace_sign` (`integer`)
+- `pace_status` (`string`)
+- `ghost_max_pure` (`integer`)
+- `ghost_pure` (`integer`)
+- `ghost_far` (`integer`)
+- `ghost_lost` (`integer`)
+
+### `ArkGhostUpdateCallback`
+
+Callback invoked when ghost pace updates during gameplay.
+
+`fun(pace: ArkGhostPaceSnapshot)`
+
+### `ArkReplayRecordedCallback`
+
+Callback invoked when a replay finishes recording and is saved.
+
+`fun(summary: ArkReplaySummary)`
+
+### `ArkDiagnosticsStatus`
+
+Current first-party diagnostics session, crash detection, pending queue, and uploader status.
+
+- `pending_count` (`integer`)
+- `auto_upload` (`boolean`)
+- `previous_crash_detected` (`boolean`)
+- `safe_mode` (`boolean`)
+- `upload_in_flight` (`boolean`)
+- `session_id` (`string`)
+- `previous_session_id` (`string`)
+- `server_url` (`string`)
+- `upload_state` (`string`)
+- `last_export_path` (`string`)
+
+### `ArkUpdaterStatus`
+
+Current first-party updater state, release metadata, progress, and last message.
+
+- `progress_percent` (`integer`)
+- `current_version_code` (`integer`)
+- `available_version_code` (`integer`)
+- `update_available` (`boolean`)
+- `busy` (`boolean`)
+- `requires_native_repack` (`boolean`)
+- `safe_mode` (`boolean`)
+- `state` (`string`)
+- `platform` (`string`)
+- `current_version` (`string`)
+- `available_version` (`string`)
+- `manifest_url` (`string`)
+- `mirror_url` (`string`)
+- `ios_handoff` (`string`)
+- `last_message` (`string`)
+- `last_output_path` (`string`)
+
 ### `ArkActiveScene`
 
 Primary scene snapshot or a live custom proxy. A retired proxy loses its root. No launch confirmation.
@@ -3022,15 +4249,15 @@ Requires the optional extension/diagnostics provider. Check the namespace before
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.diagnostics.status` | `stable` | `standard` | - | `any` | `1.2` | `ArkDiagnosticsAPI.get_status` | `ark.diagnostics.status() -> table` — Returns current diagnostics session, crash detection, pending queue count, and upload state. |
+| `ark.diagnostics.status` | `stable` | `standard` | - | `any` | `1.2` | `ArkDiagnosticsAPI.get_status` | `() -> ArkDiagnosticsStatus` — Returns current diagnostics session, crash detection, pending queue count, and upload state. |
 | `ark.diagnostics.record` | `stable` | `standard` | - | `any` | `1.2` | `ArkDiagnosticsAPI.record_section` | `ark.diagnostics.record(section: string, text: string) -> boolean, string?` — Appends or writes a diagnostic section log into the active launch session. |
-| `ark.diagnostics.export_logs` | `stable` | `standard` | `ARK_CAP_PLATFORM_UI` | `any` | `1.2` | `ArkDiagnosticsAPI.export_logs_to_dir` | `ark.diagnostics.export_logs(dest_dir?: string) -> boolean, string, string` — Exports previous and current launch logs atomically to dest_dir (or configured/default directory) and copies/notifies the exported file. |
-| `ark.diagnostics.configure` | `stable` | `standard` | `ARK_CAP_NET_ROUTE` | `any` | `1.2` | `ArkDiagnosticsAPI.configure_uploader` | `ark.diagnostics.configure(server_url: string, upload_token?: string, auto_upload?: boolean) -> boolean, string?` — Configures HTTPS crash report receiver URL, Bearer upload token, and auto-upload flag. |
-| `ark.diagnostics.upload_now` | `stable` | `standard` | `ARK_CAP_NET_ROUTE` | `any` | `1.2` | `ArkDiagnosticsAPI.trigger_upload_now` | `ark.diagnostics.upload_now() -> boolean, string?` — Triggers an immediate upload attempt for pending crash reports. |
+| `ark.diagnostics.export_logs` | `stable` | `standard` | `ARK_CAP_PLATFORM_UI` | `any` | `1.2` | `ArkDiagnosticsAPI.export_logs_to_dir` | `ark.diagnostics.export_logs(dest_dir?: string) -> boolean, string, string` — Exports previous and current launch logs atomically to dest_dir (or configured/default directory) and copies/notifies the exported file. — Capability gate returns nil and an error on denial. |
+| `ark.diagnostics.configure` | `stable` | `privileged` | `ARK_CAP_NET_ROUTE` | `any` | `1.2` | `ArkDiagnosticsAPI.configure_uploader` | `ark.diagnostics.configure(server_url: string, upload_token?: string, auto_upload?: boolean) -> boolean, string?` — Configures HTTPS crash report receiver URL, Bearer upload token, and auto-upload flag. — Capability gate returns nil and an error on denial. |
+| `ark.diagnostics.upload_now` | `stable` | `standard` | `ARK_CAP_NET_ROUTE` | `any` | `1.2` | `ArkDiagnosticsAPI.trigger_upload_now` | `ark.diagnostics.upload_now() -> boolean, string?` — Triggers an immediate upload attempt for pending crash reports. — Capability gate returns nil and an error on denial. |
 | `ark.diagnostics.queue_report` | `stable` | `standard` | - | `any` | `1.2` | `ArkDiagnosticsAPI.queue_crash_report` | `ark.diagnostics.queue_report(reason?: string) -> string\|nil, string?` — Snapshots current and previous launch sessions into the pending crash report queue. |
-| `ark.diagnostics.set_export_dir` | `stable` | `standard` | `ARK_CAP_PLATFORM_UI` | `any` | `1.3` | `ArkDiagnosticsAPI.set_export_dir` | `ark.diagnostics.set_export_dir(dest_dir: string) -> boolean, string?` — Configures a persistent custom directory for diagnostic log exports (empty string resets to OS directory picker/default). |
+| `ark.diagnostics.set_export_dir` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `any` | `1.3` | `ArkDiagnosticsAPI.set_export_dir` | `ark.diagnostics.set_export_dir(dest_dir: string) -> boolean, string?` — Configures a persistent custom directory for diagnostic log exports (empty string resets to OS directory picker/default). — Capability gate returns nil and an error on denial. |
 | `ark.diagnostics.get_export_dir` | `stable` | `standard` | - | `any` | `1.3` | `ArkDiagnosticsAPI.get_export_dir` | `ark.diagnostics.get_export_dir() -> string` — Returns the configured custom diagnostic log export directory (empty string if using OS directory picker/default). |
-| `ark.diagnostics.export_logs_to_picked_dir` | `stable` | `standard` | `ARK_CAP_PLATFORM_UI` | `any` | `1.3` | - | `ark.diagnostics.export_logs_to_picked_dir() -> boolean, string` — Snapshots logs and opens the OS directory picker (Android SAF / iOS Files) so the user can choose an accessible export folder. |
+| `ark.diagnostics.export_logs_to_picked_dir` | `stable` | `standard` | `ARK_CAP_PLATFORM_UI` | `any` | `1.3` | - | `ark.diagnostics.export_logs_to_picked_dir() -> boolean, string` — Snapshots logs and opens the OS directory picker (Android SAF / iOS Files) so the user can choose an accessible export folder. — Capability gate returns nil and an error on denial. |
 
 ## `ark.dispatch`
 
@@ -3218,16 +4445,16 @@ Observer, modifier, and exclusive replacement hook arbitration *(since `0.2`)*
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.hooks.list_points` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.hooks.describe` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.hooks.active_claim` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.hooks.observe` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.hooks.modify` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.hooks.claim_replace` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.hooks.release` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.hooks.dispatch_observers` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.hooks.run_modifiers` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.hooks.invoke_replacement` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
+| `ark.hooks.list_points` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `() -> ArkHookPointStatus[]` — List all registered hook arbitration points and their active claims. |
+| `ark.hooks.describe` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(point_id: string) -> ArkHookPointStatus?` — Describe a single hook arbitration point by id. |
+| `ark.hooks.active_claim` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(point_id: string) -> ArkHookActiveClaim?` — Return the active exclusive replacement claim on a hook point, if any. |
+| `ark.hooks.observe` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(point_id: string, callback: ArkHookObserverCallback, priority?: integer) -> integer?, string?` — Register a read-only observer callback on a hook point. |
+| `ark.hooks.modify` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(point_id: string, callback: ArkHookModifierCallback, priority?: integer) -> integer?, string?` — Register a payload modifier callback on a hook point. |
+| `ark.hooks.claim_replace` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(point_id: string, callback: ArkHookReplaceCallback, opts?: ArkHookClaimOptions) -> ArkHookClaimResult` — Claim exclusive replacement ownership for a hook point. |
+| `ark.hooks.release` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(handle: integer) -> boolean` — Release a previously registered observer, modifier, or replacement hook handle. |
+| `ark.hooks.dispatch_observers` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(point_id: string, payload?: ArkHookPayload) -> integer` — Dispatch all observers registered on a hook point and return invocation count. |
+| `ark.hooks.run_modifiers` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(point_id: string, payload?: ArkHookPayload) -> ArkHookPayload, integer` — Run modifier callbacks on a payload and return the transformed payload and modifier count. |
+| `ark.hooks.invoke_replacement` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(point_id: string, payload?: ArkHookPayload) -> boolean, ArkHookPayload` — Invoke the active exclusive replacement handler on a hook point. |
 
 ## `ark.i18n`
 
@@ -3338,40 +4565,40 @@ Built-in Mod Manager control, single-mod reload, and diagnostics *(since `0.1`)*
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.manager.list_mods` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.manager.set_enabled` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.manager.reload_all` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.manager.reload_mod` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.manager.vm_memory_bytes` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.manager.import_mod` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.manager.import_archive` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.manager.import_pending` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.manager.import_async` | `stable` | `manager` | - | `main_gl` | `3.3` | - | `(path: string, callback: function) -> integer, string?` — Import a staged archive or the inbox for an empty path. Callback receives count, error, restart and stage (ark.mod_manager only). |
-| `ark.manager.clear_mod_data` | `stable` | `manager` | - | `main_gl` | `3.3` | - |  |
-| `ark.manager.delete_mod` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.manager.in_safe_mode` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.manager.exit_safe_mode` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.manager.clear_quarantine` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.manager.get_mods_dir` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.manager.get_import_dir` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
-| `ark.manager.mark_boot_stable` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
+| `ark.manager.list_mods` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `() -> ArkModInfo[]` — List all discovered and loaded mods along with version, lifecycle, consent, and sandbox state. |
+| `ark.manager.set_enabled` | `stable` | `privileged` | - | `main_gl` | `0.1` | - | `(mod_id: string, enabled: boolean) -> boolean, string?` — Enable or disable a user mod and trigger transactional activation or retirement (ark.mod_manager only). |
+| `ark.manager.reload_all` | `stable` | `privileged` | - | `main_gl` | `0.1` | - | `() -> ArkReloadSummary` — Reload all enabled user mods and return the reload summary (ark.mod_manager only). |
+| `ark.manager.reload_mod` | `stable` | `privileged` | - | `main_gl` | `0.1` | - | `(mod_id: string) -> ArkSingleReloadResult` — Reload a single mod and its transitive dependents without disturbing unrelated mods (ark.mod_manager only). |
+| `ark.manager.vm_memory_bytes` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `() -> integer` — Return current Lua VM memory usage in bytes. |
+| `ark.manager.import_mod` | `stable` | `privileged` | - | `main_gl` | `0.1` | - | `(source_dir: string) -> boolean, string?` — Import a mod from an extracted directory into the managed mods root (ark.mod_manager only). |
+| `ark.manager.import_archive` | `stable` | `privileged` | - | `main_gl` | `0.1` | - | `(archive_path: string, display_name?: string) -> integer, string, string[], string` — Import a .amod or .zip package archive synchronously (ark.mod_manager only). |
+| `ark.manager.import_pending` | `stable` | `privileged` | - | `main_gl` | `0.1` | - | `() -> integer, string?` — Import all pending archives from the inbox directory (ark.mod_manager only). |
+| `ark.manager.import_async` | `stable` | `manager` | - | `main_gl` | `3.3` | - | `(path: string, callback: ArkImportAsyncCallback) -> integer, string?` — Import a staged archive or the inbox for an empty path. Callback receives count, error, restart and stage (ark.mod_manager only). |
+| `ark.manager.clear_mod_data` | `stable` | `manager` | - | `main_gl` | `3.3` | - | `(mod_id: string) -> boolean, string?` — Clear a mod's persistent storage and user data files while preserving settings (ark.mod_manager only). |
+| `ark.manager.delete_mod` | `stable` | `privileged` | - | `main_gl` | `0.1` | - | `(mod_id: string) -> boolean, string?` — Unload and delete a user mod from disk (ark.mod_manager only). |
+| `ark.manager.in_safe_mode` | `stable` | `standard` | - | `main_gl` | `0.1` | - | `() -> boolean` — Return true if the current boot is running in CrashGuard Safe Mode. |
+| `ark.manager.exit_safe_mode` | `stable` | `privileged` | - | `main_gl` | `0.1` | - | `() -> ArkReloadSummary` — Clear Safe Mode latches and schedule normal startup or reload (ark.mod_manager only). |
+| `ark.manager.clear_quarantine` | `stable` | `privileged` | - | `main_gl` | `0.1` | - | `(mod_id: string) -> boolean` — Remove a mod from CrashGuard quarantine (ark.mod_manager only). |
+| `ark.manager.get_mods_dir` | `stable` | `privileged` | - | `main_gl` | `0.1` | - | `() -> string` — Return the managed mods root directory path (ark.mod_manager only). |
+| `ark.manager.get_import_dir` | `stable` | `privileged` | - | `main_gl` | `0.1` | - | `() -> string` — Return the package import inbox directory path (ark.mod_manager only). |
+| `ark.manager.mark_boot_stable` | `stable` | `privileged` | - | `main_gl` | `0.1` | - | `() -> boolean` — Mark the current boot session as healthy in CrashGuard (ark.mod_manager only). |
 | `ark.manager.grant_permissions` | `stable` | `privileged` | - | `main_gl` | `0.7` | - | `(mod_id: string, mask?: integer, auto_reload?: boolean) -> boolean, string?` — Persist user consent for a Manifest v2 mod's high-risk permissions (ark.mod_manager only) |
 | `ark.manager.revoke_permissions` | `stable` | `privileged` | - | `main_gl` | `0.7` | - | `(mod_id: string, auto_reload?: boolean) -> boolean, string?` — Revoke persisted permission consent for a mod (ark.mod_manager only) |
 | `ark.manager.get_granted_permissions` | `stable` | `standard` | - | `any` | `0.7` | - | `(mod_id: string) -> integer` — Query persisted granted high-risk permission bitmask for a mod |
-| `ark.manager.mod_metrics` | `stable` | `standard` | - | `any` | `1.0` | - | `(mod_id?: string) -> table\|table[]\|nil` — Query per-mod callback timing, call count, error count, and approximate Lua allocation deltas |
-| `ark.manager.reset_mod_metrics` | `stable` | `standard` | - | `any` | `1.0` | - | `(mod_id?: string) -> boolean` — Reset accumulated per-mod resource accounting metrics for one mod or all mods |
-| `ark.manager.crash_status` | `stable` | `standard` | - | `any` | `1.0` | - | `() -> table` — Query CrashGuard boot status, last attributed culprit mod/phase/signal, and targeted quarantine state |
-| `ark.manager.server_info` | `stable` | `standard` | - | `any` | `1.2` | - | `() -> table` — Query detected official vs. community server environment used for fine-grained sandbox & risk policy |
-| `ark.manager.verify_amod` | `stable` | `standard` | - | `main_gl` | `1.0` | - | `(path: string, require_trusted?: boolean) -> table` — Verify a signed .amod package archive (mod or profile: Ed25519 signature, SHA-256 inventory, Manifest v2 / BindingProfile & loader_api compatibility) |
-| `ark.manager.install_profile` | `stable` | `standard` | - | `main_gl` | `1.0` | - | `(path: string, expected_platform?: string, expected_arch?: string, expected_build_id?: string) -> table` — Verify and atomically install a signed package_type='profile' .amod binding profile into profiles_dir for next-boot activation without rebuilding the loader |
-| `ark.manager.export_backup` | `stable` | `privileged` | - | `main_gl` | `1.5` | - | `(dest_zip_path?: string) -> table` — Package all user mods, enable state, settings.cfg, mod_data, and binding profiles into a portable backup ZIP (ark.mod_manager only) |
-| `ark.manager.restore_backup` | `stable` | `privileged` | - | `main_gl` | `1.5` | - | `(src_zip_path: string) -> table` — Validate and restore a portable ArkModLoader backup ZIP (mods, enable state, settings, mod_data, profiles) and hot-reload (ark.mod_manager only) |
-| `ark.manager.export_logs` | `stable` | `privileged` | - | `main_gl` | `1.5` | - | `(dest_zip_path?: string) -> table` — Export loader logs, CrashGuard sentinels, and active mod status into a diagnostic ZIP archive (ark.mod_manager only) |
+| `ark.manager.mod_metrics` | `stable` | `standard` | - | `any` | `1.0` | - | `(mod_id?: string) -> ArkModMetrics\|ArkModMetrics[]\|nil` — Query per-mod callback timing, call count, error count, and approximate Lua allocation deltas |
+| `ark.manager.reset_mod_metrics` | `stable` | `privileged` | - | `any` | `1.0` | - | `(mod_id?: string) -> boolean` — Reset accumulated per-mod resource accounting metrics for one mod or all mods (ark.mod_manager only) |
+| `ark.manager.crash_status` | `stable` | `standard` | - | `any` | `1.0` | - | `() -> ArkCrashStatus` |
+| `ark.manager.server_info` | `stable` | `standard` | - | `any` | `1.2` | - | `() -> ArkServerInfo` — Query detected official vs. community server environment used for fine-grained sandbox & risk policy |
+| `ark.manager.verify_amod` | `stable` | `standard` | - | `main_gl` | `1.0` | - | `(path: string, require_trusted?: boolean) -> ArkAmodVerifyResult` — Verify a signed .amod package archive (mod or profile: Ed25519 signature, SHA-256 inventory, Manifest v2 / BindingProfile & loader_api compatibility) |
+| `ark.manager.install_profile` | `stable` | `privileged` | - | `main_gl` | `1.0` | - | `(path: string, expected_platform?: string, expected_arch?: string, expected_build_id?: string) -> ArkProfileInstallResult` — Verify and atomically install a signed package_type='profile' .amod binding profile into profiles_dir for next-boot activation without rebuilding the loader |
+| `ark.manager.export_backup` | `stable` | `privileged` | - | `main_gl` | `1.5` | - | `(dest_zip_path?: string) -> ArkBackupArchiveResult` — Package all user mods, enable state, settings.cfg, mod_data, and binding profiles into a portable backup ZIP (ark.mod_manager only) |
+| `ark.manager.restore_backup` | `stable` | `privileged` | - | `main_gl` | `1.5` | - | `(src_zip_path: string) -> ArkRestoreBackupResult` — Validate and restore a portable ArkModLoader backup ZIP (mods, enable state, settings, mod_data, profiles) and hot-reload (ark.mod_manager only) |
+| `ark.manager.export_logs` | `stable` | `privileged` | - | `main_gl` | `1.5` | - | `(dest_zip_path?: string) -> ArkExportLogsResult` — Export loader logs, CrashGuard sentinels, and active mod status into a diagnostic ZIP archive (ark.mod_manager only) |
 | `ark.manager.disable_recent_mod` | `stable` | `privileged` | - | `main_gl` | `1.5` | - | `() -> boolean, string, string?` — Disable the most recently installed or modified enabled user mod (ark.mod_manager only) |
 | `ark.manager.schedule_safe_mode` | `stable` | `privileged` | - | `main_gl` | `1.5` | - | `(reason?: string) -> boolean` — Schedule a one-shot Safe Mode launch on the next app boot (ark.mod_manager only) |
 | `ark.manager.allow_unbundled_native_extensions` | `stable` | `privileged` | - | `main_gl` | `2.6` | - | `() -> boolean` — Query whether high-risk unbundled signed native extensions (Android 0400 read-only private DCL) are explicitly authorized (ark.mod_manager only) |
 | `ark.manager.set_allow_unbundled_native_extensions` | `stable` | `privileged` | - | `main_gl` | `2.6` | - | `(allowed: boolean) -> boolean, string?` — Persist explicit user opt-in for high-risk unbundled Ed25519-signed native extensions via Android 0400 private DCL (restart required, ark.mod_manager only) |
-| `ark.manager.platform_security_status` | `stable` | `privileged` | - | `main_gl` | `2.6` | - | `() -> table` — Inspect platform runtime security boundaries: Android 0400 private DCL opt-in/cache count and iOS CS_DEBUGGED adaptive execution mode (ark.mod_manager only) |
+| `ark.manager.platform_security_status` | `stable` | `privileged` | - | `main_gl` | `2.6` | - | `() -> ArkPlatformSecurityStatus` — Inspect platform runtime security boundaries: Android 0400 private DCL opt-in/cache count and iOS CS_DEBUGGED adaptive execution mode (ark.mod_manager only) |
 
 ## `ark.modes`
 
@@ -3381,39 +4608,39 @@ Requires the optional extension/modes provider. Check the namespace before use. 
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.modes.is_ready` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | `ArkModesAPI.is_ready` |  |
-| `ark.modes.register_course` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.unregister_course` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.list_courses` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.get_course` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.select_course` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.get_selected_course` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.get_course_progress` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.reset_course_progress` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.start_course` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | `ArkModesAPI.start_course` |  |
-| `ark.modes.advance_stage` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.abort_course` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | `ArkModesAPI.abort_course` |  |
-| `ark.modes.get_active_course` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.get_last_course` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.render_course_overlay` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.clear_course_overlay` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.set_native_course_ui_hidden` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.get_course_presentation` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.register_modifier` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.unregister_modifier` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.list_modifiers` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.get_modifier` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.get_active_modifiers` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.set_modifier_enabled` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | `ArkModesAPI.set_modifier_enabled` |  |
-| `ark.modes.is_modifier_enabled` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | `ArkModesAPI.is_modifier_enabled` |  |
-| `ark.modes.has_gameplay_modifiers` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.list_conflicts` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.set_modifier_config` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | `ArkModesAPI.set_modifier_config` |  |
-| `ark.modes.get_modifier_config` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | `ArkModesAPI.get_modifier_config` |  |
-| `ark.modes.on_modifiers_changed` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.off_modifiers_changed` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.on_course_event` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-| `ark.modes.off_course_event` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
+| `ark.modes.is_ready` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | `ArkModesAPI.is_ready` | `() -> boolean` |
+| `ark.modes.register_course` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `(spec: ArkCourseInput) -> boolean, string?` |
+| `ark.modes.unregister_course` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `(course_id: string) -> boolean` |
+| `ark.modes.list_courses` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `() -> ArkCourseSpec[]` |
+| `ark.modes.get_course` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `(course_id: string) -> ArkCourseSpec?` |
+| `ark.modes.select_course` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `(course_id: string) -> boolean` |
+| `ark.modes.get_selected_course` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `() -> string` |
+| `ark.modes.get_course_progress` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `(course_id: string) -> ArkCourseProgress?` |
+| `ark.modes.reset_course_progress` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `(course_id: string) -> boolean, string?` |
+| `ark.modes.start_course` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | `ArkModesAPI.start_course` | `(course_id: string, opts?: ArkCourseStartOptions) -> boolean, string?` |
+| `ark.modes.advance_stage` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `() -> boolean, string?` |
+| `ark.modes.abort_course` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | `ArkModesAPI.abort_course` | `(reason?: string) -> boolean` |
+| `ark.modes.get_active_course` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `() -> ArkCourseRun?` |
+| `ark.modes.get_last_course` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `() -> ArkCourseRun?` |
+| `ark.modes.render_course_overlay` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `(opts?: ArkCourseOverlayOptions) -> boolean, string?` |
+| `ark.modes.clear_course_overlay` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `() -> void` |
+| `ark.modes.set_native_course_ui_hidden` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `(hidden?: boolean) -> boolean` |
+| `ark.modes.get_course_presentation` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `() -> ArkCoursePresentationState` |
+| `ark.modes.register_modifier` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `(spec: ArkModifierInput) -> boolean, string?` |
+| `ark.modes.unregister_modifier` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `(modifier_id: string) -> boolean` |
+| `ark.modes.list_modifiers` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `(category?: string) -> ArkModifierState[]` |
+| `ark.modes.get_modifier` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `(modifier_id: string) -> ArkModifierState?` |
+| `ark.modes.get_active_modifiers` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `() -> string[]` |
+| `ark.modes.set_modifier_enabled` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | `ArkModesAPI.set_modifier_enabled` | `(modifier_id: string, enabled?: boolean, auto_resolve_conflicts?: boolean) -> boolean, ArkModifierToggleDetails\|string` |
+| `ark.modes.is_modifier_enabled` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | `ArkModesAPI.is_modifier_enabled` | `(modifier_id: string) -> boolean` |
+| `ark.modes.has_gameplay_modifiers` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `() -> boolean` |
+| `ark.modes.list_conflicts` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `(modifier_id: string) -> string[]` |
+| `ark.modes.set_modifier_config` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | `ArkModesAPI.set_modifier_config` | `(modifier_id: string, key: string, value: string\|number\|boolean) -> boolean, string?` |
+| `ark.modes.get_modifier_config` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | `ArkModesAPI.get_modifier_config` | `(modifier_id: string, key: string) -> string?` |
+| `ark.modes.on_modifiers_changed` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `(callback: ArkModifiersChangedCallback) -> integer` |
+| `ark.modes.off_modifiers_changed` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `(handle: integer) -> boolean` |
+| `ark.modes.on_course_event` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `(callback: ArkCourseEventCallback) -> integer` |
+| `ark.modes.off_course_event` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - | `(handle: integer) -> boolean` |
 
 ## `ark.net`
 
@@ -3614,16 +4841,17 @@ Typed descriptor registry, HostProfile, and API metadata introspection *(since `
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.registry.register` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.registry.unregister` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.registry.get` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.registry.describe` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.registry.has` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.registry.list` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.registry.kinds` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
-| `ark.registry.host_profile` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `() -> table` — Return host diagnostics, binding_profile_id/source, binding_coverage_ratio, active capabilities, degraded_capabilities, degraded_modules, and per-module module_capabilities |
-| `ark.registry.api_metadata` | `stable` | `standard` | - | `any` | `0.7` | - | `(namespace?: string, stability?: string) -> table[]` — List declarative Lua API binding metadata entries (filterable by namespace and stability tier) |
+| `ark.registry.register` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(kind: string, id: string, spec?: ArkDescriptorInput) -> string?, string?` — Register a typed descriptor owned by the calling mod. |
+| `ark.registry.unregister` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(kind: string, id: string) -> boolean` — Unregister a descriptor owned by the calling mod. |
+| `ark.registry.get` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(kind: string, id: string) -> ArkTypeDescriptor?` — Look up a registered descriptor by kind and id. |
+| `ark.registry.describe` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(kind: string, id: string) -> ArkTypeDescriptor?` — Alias for ark.registry.get. |
+| `ark.registry.has` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(kind: string, id: string) -> boolean` — Return true if a descriptor with the given kind and id exists. |
+| `ark.registry.list` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(kind?: string) -> ArkTypeDescriptor[]` — List all registered descriptors, optionally filtered by kind. |
+| `ark.registry.kinds` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `() -> string[]` — List all descriptor kinds currently registered. |
+| `ark.registry.host_profile` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `() -> ArkHostProfile` — Return host diagnostics, binding_profile_id/source, binding_coverage_ratio, active capabilities, degraded_capabilities, degraded_modules, and per-module module_capabilities |
+| `ark.registry.api_metadata` | `stable` | `standard` | - | `any` | `0.7` | - | `(namespace?: string, stability?: string) -> ArkApiMetadataEntry[]?, string?` — List declarative Lua API binding metadata entries (filterable by namespace and stability tier) |
 | `ark.registry.resource_budget` | `experimental` | `standard` | - | `any` | `2.3` | - | `() -> ArkResourceBudgetSnapshot` — Read-only snapshot of tiered per-instance and global resource budgets, peak usage, rejections, throttling posture, and native heap boundary disclosure (ADR-003 experimental). |
+| `ark.registry.diagnostics_snapshot` | `experimental` | `standard` | - | `any` | `2.4` | `ArkRuntimeServicesAPI.diagnostics_get_snapshot_json` | `(opts?: ArkDiagnosticsSnapshotOptions) -> ArkHostDiagnosticsSnapshot` — Read-only bounded redacted unified host diagnostic snapshot aggregating instances, async requests, scene/run state, catalog revisions, capability statuses, exclusive resource owners, and tiered budgets (ADR-003 experimental). |
 
 ## `ark.replay`
 
@@ -3634,35 +4862,35 @@ Requires the optional extension/replay provider. Check the namespace before use.
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
 | `ark.replay.is_ready` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.is_ready` | `() -> boolean?, string?` — Provider presence only. After unload a captured closure returns nil and an error. |
-| `ark.replay.set_auto_record` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.set_auto_record` |  |
-| `ark.replay.is_auto_record` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.is_auto_record_enabled` |  |
-| `ark.replay.is_recording` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.is_recording` |  |
-| `ark.replay.start_recording` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.start_recording` |  |
-| `ark.replay.stop_recording` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.stop_and_save_recording` |  |
-| `ark.replay.list` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.replay.get` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.replay.delete` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.replay.get_pb` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.get_pb_replay_id` |  |
-| `ark.replay.start_playback` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.start_playback` |  |
+| `ark.replay.set_auto_record` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.set_auto_record` | `(enabled?: boolean) -> void` |
+| `ark.replay.is_auto_record` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.is_auto_record_enabled` | `() -> boolean` |
+| `ark.replay.is_recording` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.is_recording` | `() -> boolean` |
+| `ark.replay.start_recording` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.start_recording` | `(song_id: string, difficulty?: integer, chart_revision?: integer) -> boolean, string?` |
+| `ark.replay.stop_recording` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.stop_and_save_recording` | `(save?: boolean) -> ArkReplaySummary?` |
+| `ark.replay.list` | `stable` | `standard` | - | `main_gl` | `0.6` | - | `(song_id?: string, difficulty?: integer) -> ArkReplaySummary[]` |
+| `ark.replay.get` | `stable` | `standard` | - | `main_gl` | `0.6` | - | `(replay_id: string) -> ArkReplayRecord?` |
+| `ark.replay.delete` | `stable` | `standard` | - | `main_gl` | `0.6` | - | `(replay_id: string) -> boolean` |
+| `ark.replay.get_pb` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.get_pb_replay_id` | `(song_id: string, difficulty?: integer) -> string?` |
+| `ark.replay.start_playback` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.start_playback` | `(replay_id: string, opts?: ArkReplayPlaybackOptions) -> boolean, string?` |
 | `ark.replay.stop_playback` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.stop_playback` | `() -> void` — No results while live. Resolve ark.replay again after unload. |
-| `ark.replay.seek_playback` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.seek_playback` |  |
-| `ark.replay.set_free_camera` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.set_free_camera` |  |
-| `ark.replay.set_free_camera_pose` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.replay.get_playback_state` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.get_playback_snapshot` |  |
-| `ark.replay.get_judgement_counts` | `stable` | `standard` | - | `main_gl` | `1.2` | - |  |
-| `ark.replay.set_judgement_hud_enabled` | `stable` | `standard` | - | `main_gl` | `1.2` | - |  |
-| `ark.replay.is_judgement_hud_enabled` | `stable` | `standard` | - | `main_gl` | `1.2` | - |  |
-| `ark.replay.set_auto_pb_ghost` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.set_auto_pb_ghost` |  |
-| `ark.replay.is_auto_pb_ghost` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.replay.set_ghost_hud_enabled` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.set_ghost_hud_enabled` |  |
-| `ark.replay.is_ghost_hud_enabled` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.replay.load_ghost` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.load_ghost` |  |
-| `ark.replay.clear_ghost` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.clear_ghost` |  |
-| `ark.replay.get_ghost_pace` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.get_ghost_pace` |  |
-| `ark.replay.on_ghost_update` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.replay.off_ghost_update` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.replay.on_replay_recorded` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.replay.off_replay_recorded` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
+| `ark.replay.seek_playback` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.seek_playback` | `(target_ms: integer) -> boolean, string?` |
+| `ark.replay.set_free_camera` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.set_free_camera` | `(enabled?: boolean) -> boolean, string?` |
+| `ark.replay.set_free_camera_pose` | `stable` | `standard` | - | `main_gl` | `0.6` | - | `(pose: ArkFreeCameraPose) -> boolean, string?` |
+| `ark.replay.get_playback_state` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.get_playback_snapshot` | `() -> ArkReplayPlaybackState` |
+| `ark.replay.get_judgement_counts` | `stable` | `standard` | - | `main_gl` | `1.2` | - | `() -> ArkReplayJudgementCounts` |
+| `ark.replay.set_judgement_hud_enabled` | `stable` | `standard` | - | `main_gl` | `1.2` | - | `(enabled?: boolean) -> void` |
+| `ark.replay.is_judgement_hud_enabled` | `stable` | `standard` | - | `main_gl` | `1.2` | - | `() -> boolean` |
+| `ark.replay.set_auto_pb_ghost` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.set_auto_pb_ghost` | `(enabled?: boolean) -> void` |
+| `ark.replay.is_auto_pb_ghost` | `stable` | `standard` | - | `main_gl` | `0.6` | - | `() -> boolean` |
+| `ark.replay.set_ghost_hud_enabled` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.set_ghost_hud_enabled` | `(enabled?: boolean) -> void` |
+| `ark.replay.is_ghost_hud_enabled` | `stable` | `standard` | - | `main_gl` | `0.6` | - | `() -> boolean` |
+| `ark.replay.load_ghost` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.load_ghost` | `(replay_id: string, label?: string) -> boolean, string?` |
+| `ark.replay.clear_ghost` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.clear_ghost` | `() -> void` |
+| `ark.replay.get_ghost_pace` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.get_ghost_pace` | `() -> ArkGhostPaceSnapshot` |
+| `ark.replay.on_ghost_update` | `stable` | `standard` | - | `main_gl` | `0.6` | - | `(callback: ArkGhostUpdateCallback) -> integer` |
+| `ark.replay.off_ghost_update` | `stable` | `standard` | - | `main_gl` | `0.6` | - | `(handle: integer) -> boolean` |
+| `ark.replay.on_replay_recorded` | `stable` | `standard` | - | `main_gl` | `0.6` | - | `(callback: ArkReplayRecordedCallback) -> integer` |
+| `ark.replay.off_replay_recorded` | `stable` | `standard` | - | `main_gl` | `0.6` | - | `(handle: integer) -> boolean` |
 
 ## `ark.results`
 
@@ -4029,13 +5257,13 @@ Requires the optional extension/updater provider. Check the namespace before use
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.updater.status` | `stable` | `standard` | - | `any` | `1.2` | `ArkUpdaterAPI.get_status` | `ark.updater.status() -> table` — Returns current updater state, available release metadata, progress, and last status message. |
-| `ark.updater.configure` | `stable` | `standard` | `ARK_CAP_NET_ROUTE` | `any` | `1.2` | `ArkUpdaterAPI.configure` | `ark.updater.configure(manifest_url: string, pubkey_hex?: string, mirror_url?: string, ios_handoff?: string) -> boolean, string?` — Configures release manifest URL, Ed25519 publisher public key, optional mirror prefix, and iOS handoff mode. |
-| `ark.updater.configure_android_signing` | `stable` | `standard` | `ARK_CAP_FILE_IMPORT` | `any` | `1.2` | `ArkUpdaterAPI.configure_android_signing` | `ark.updater.configure_android_signing(keystore_path: string, alias?: string, password?: string, skip_sign?: boolean) -> boolean, string?` — Configures Android APK signing keystore or unsigned export mode for L2 self-updates. |
-| `ark.updater.check` | `stable` | `standard` | `ARK_CAP_NET_ROUTE` | `any` | `1.2` | `ArkUpdaterAPI.check_for_updates` | `ark.updater.check() -> boolean, string?` — Fetches the release manifest and its Ed25519 signature, verifies authenticity, and evaluates available updates. |
+| `ark.updater.status` | `stable` | `standard` | - | `any` | `1.2` | `ArkUpdaterAPI.get_status` | `() -> ArkUpdaterStatus` — Returns current updater state, available release metadata, progress, and last status message. |
+| `ark.updater.configure` | `stable` | `privileged` | `ARK_CAP_NET_ROUTE` | `any` | `1.2` | `ArkUpdaterAPI.configure` | `ark.updater.configure(manifest_url: string, pubkey_hex?: string, mirror_url?: string, ios_handoff?: string) -> boolean, string?` — Configures release manifest URL, Ed25519 publisher public key, optional mirror prefix, and iOS handoff mode. — Capability gate returns nil and an error on denial. |
+| `ark.updater.configure_android_signing` | `stable` | `privileged` | `ARK_CAP_FILE_IMPORT` | `any` | `1.2` | `ArkUpdaterAPI.configure_android_signing` | `ark.updater.configure_android_signing(keystore_path: string, alias?: string, password?: string, skip_sign?: boolean) -> boolean, string?` — Configures Android APK signing keystore or unsigned export mode for L2 self-updates. — Capability gate returns nil and an error on denial. |
+| `ark.updater.check` | `stable` | `standard` | `ARK_CAP_NET_ROUTE` | `any` | `1.2` | `ArkUpdaterAPI.check_for_updates` | `ark.updater.check() -> boolean, string?` — Fetches the release manifest and its Ed25519 signature, verifies authenticity, and evaluates available updates. — Capability gate returns nil and an error on denial. |
 | `ark.updater.verify_manifest` | `stable` | `standard` | - | `any` | `1.2` | `ArkUpdaterAPI.verify_manifest_blob` | `ark.updater.verify_manifest(manifest_json: string, signature_hex: string) -> boolean, string?` — Verifies a raw release-manifest.json blob against its Ed25519 signature and stages it as the active update candidate. |
-| `ark.updater.apply` | `stable` | `standard` | `ARK_CAP_NET_ROUTE` | `any` | `1.2` | `ArkUpdaterAPI.apply_update` | `ark.updater.apply(allow_downgrade?: boolean) -> boolean, string?` — Downloads verified artifacts and applies L1 hot-updates and/or L2 on-device APK/IPA repackaging. |
-| `ark.updater.cleanup` | `stable` | `standard` | - | `any` | `1.2` | `ArkUpdaterAPI.cleanup_temp_packages` | `ark.updater.cleanup() -> integer` — Deletes temporary staged downloads and exported update packages, returning the number of removed files. |
+| `ark.updater.apply` | `stable` | `privileged` | `ARK_CAP_NET_ROUTE` | `any` | `1.2` | `ArkUpdaterAPI.apply_update` | `ark.updater.apply(allow_downgrade?: boolean) -> boolean, string?` — Downloads verified artifacts and applies L1 hot-updates and/or L2 on-device APK/IPA repackaging. — Capability gate returns nil and an error on denial. |
+| `ark.updater.cleanup` | `stable` | `privileged` | - | `any` | `1.2` | `ArkUpdaterAPI.cleanup_temp_packages` | `ark.updater.cleanup() -> integer` — Deletes temporary staged downloads and exported update packages, returning the number of removed files. |
 
 ## `ark.vfs`
 
@@ -4095,21 +5323,21 @@ Requires the optional extension/world provider. Check the namespace before use. 
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.world.register_chapter` | `stable` | `standard` | - | `main_gl` | `0.3` | - |  |
-| `ark.world.register_map` | `stable` | `standard` | - | `main_gl` | `0.3` | - |  |
-| `ark.world.list_chapters` | `stable` | `standard` | - | `main_gl` | `0.3` | - |  |
-| `ark.world.list_maps` | `stable` | `standard` | - | `main_gl` | `0.3` | - |  |
-| `ark.world.get_map` | `stable` | `standard` | - | `main_gl` | `0.3` | - |  |
-| `ark.world.select_chapter` | `stable` | `standard` | - | `main_gl` | `0.3` | - |  |
-| `ark.world.select_map` | `stable` | `standard` | - | `main_gl` | `0.3` | - |  |
-| `ark.world.select_step` | `stable` | `standard` | - | `main_gl` | `0.3` | - |  |
-| `ark.world.get_progress` | `stable` | `standard` | - | `main_gl` | `0.3` | - |  |
-| `ark.world.reset_progress` | `stable` | `standard` | - | `main_gl` | `0.3` | - |  |
-| `ark.world.compute_step` | `stable` | `standard` | - | `main_gl` | `0.3` | - |  |
-| `ark.world.start_attempt` | `stable` | `standard` | - | `main_gl` | `0.3` | - |  |
-| `ark.world.cancel_pending_attempt` | `stable` | `standard` | - | `main_gl` | `0.3` | - |  |
-| `ark.world.render_map_overlay` | `stable` | `standard` | - | `main_gl` | `0.3` | - |  |
-| `ark.world.clear_map_overlay` | `stable` | `standard` | - | `main_gl` | `0.3` | - |  |
-| `ark.world.play_step_animation` | `stable` | `standard` | - | `main_gl` | `0.3` | - |  |
-| `ark.world.set_native_map_hidden` | `stable` | `standard` | - | `main_gl` | `0.3` | - |  |
-| `ark.world.get_presentation_state` | `stable` | `standard` | - | `main_gl` | `0.3` | - |  |
+| `ark.world.register_chapter` | `stable` | `standard` | - | `main_gl` | `0.3` | - | `(spec: ArkWorldChapterInput) -> boolean, string?` |
+| `ark.world.register_map` | `stable` | `standard` | - | `main_gl` | `0.3` | - | `(spec: ArkWorldMapInput) -> boolean, string?` |
+| `ark.world.list_chapters` | `stable` | `standard` | - | `main_gl` | `0.3` | - | `() -> ArkWorldChapter[]` |
+| `ark.world.list_maps` | `stable` | `standard` | - | `main_gl` | `0.3` | - | `(chapter_id?: string) -> ArkWorldMap[]` |
+| `ark.world.get_map` | `stable` | `standard` | - | `main_gl` | `0.3` | - | `(map_id: string) -> ArkWorldMap?` |
+| `ark.world.select_chapter` | `stable` | `standard` | - | `main_gl` | `0.3` | - | `(chapter_id: string) -> boolean` |
+| `ark.world.select_map` | `stable` | `standard` | - | `main_gl` | `0.3` | - | `(map_id: string) -> boolean` |
+| `ark.world.select_step` | `stable` | `standard` | - | `main_gl` | `0.3` | - | `(step_index: integer) -> boolean` |
+| `ark.world.get_progress` | `stable` | `standard` | - | `main_gl` | `0.3` | - | `(map_id: string) -> ArkWorldProgress?` |
+| `ark.world.reset_progress` | `stable` | `standard` | - | `main_gl` | `0.3` | - | `(map_id: string) -> boolean, string?` |
+| `ark.world.compute_step` | `stable` | `standard` | - | `main_gl` | `0.3` | - | `(ctx: ArkWorldStepFormulaInput) -> number?` |
+| `ark.world.start_attempt` | `stable` | `standard` | - | `main_gl` | `0.3` | - | `(map_id: string, song_id: string, difficulty: integer) -> boolean, string?` |
+| `ark.world.cancel_pending_attempt` | `stable` | `standard` | - | `main_gl` | `0.3` | - | `() -> boolean` |
+| `ark.world.render_map_overlay` | `stable` | `standard` | - | `main_gl` | `0.3` | - | `(opts?: ArkWorldMapOverlayOptions) -> boolean, string?` |
+| `ark.world.clear_map_overlay` | `stable` | `standard` | - | `main_gl` | `0.3` | - | `() -> boolean` |
+| `ark.world.play_step_animation` | `stable` | `standard` | - | `main_gl` | `0.3` | - | `(from_step: integer, to_step: integer, duration_sec?: number, reverse?: boolean) -> boolean` |
+| `ark.world.set_native_map_hidden` | `stable` | `standard` | - | `main_gl` | `0.3` | - | `(hidden?: boolean) -> boolean` |
+| `ark.world.get_presentation_state` | `stable` | `standard` | - | `main_gl` | `0.3` | - | `() -> ArkWorldPresentationState` |

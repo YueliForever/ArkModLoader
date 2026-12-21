@@ -83,7 +83,7 @@ lua_domains:
     extra_links: [ark_arcaea_bindings]
   registry_hooks:
     depends: [registry, host_base]
-    ports: [IHookArbitrationPort, IRegistryPort]
+    ports: [IHookArbitrationPort, IHostDiagnosticsPort, IRegistryPort]
   scenes:
     depends: [gameplay, scene_lifecycle, ui_bridge, song_select, host_base]
     ports: [IGameplayPort, IRegistryPort, ISceneLifecyclePort, ITweenPort, IUiBridgePort, IVfsCachePort, SongSelectService]

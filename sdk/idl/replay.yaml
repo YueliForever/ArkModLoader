@@ -179,6 +179,54 @@ c_api:
           return_type: void
           params: "const char* mod_id"
 lua:
+  types:
+    - name: ArkReplaySummary
+      encoder: encode_replay_summary
+      doc: "Summary metadata and score/judgement statistics for a recorded replay."
+    - name: ArkReplayRecord
+      result: ark.replay.get
+      types:
+        touch_count: integer
+        judge_count: integer
+        checkpoint_count: integer
+      doc: "Loaded replay summary and event stream counts."
+    - name: ArkReplayPlaybackOptions
+      fields:
+        - ["launch_song?", boolean]
+        - ["free_camera?", boolean]
+        - ["start_ms?", integer]
+      doc: "Optional replay playback startup configuration."
+    - name: ArkFreeCameraPose
+      fields:
+        - ["pos_x?", number]
+        - ["pos_y?", number]
+        - ["pos_z?", number]
+        - ["rot_x?", number]
+        - ["rot_y?", number]
+        - ["rot_z?", number]
+      doc: "Free-camera position and rotation offsets during replay playback."
+    - name: ArkReplayActiveTouch
+      fields:
+        - [id, integer]
+        - [x, number]
+        - [y, number]
+    - name: ArkReplayPlaybackState
+      result: ark.replay.get_playback_state
+      types:
+        active_touches: "ArkReplayActiveTouch[]"
+      doc: "Live replay playback timeline, expected score/HP/combo, and active touches."
+    - name: ArkReplayJudgementCounts
+      result: ark.replay.get_judgement_counts
+      doc: "Live early/late judgement breakdown for active play or replay playback."
+    - name: ArkGhostPaceSnapshot
+      encoder: encode_ghost_pace
+      doc: "Live score, EX score, combo, and HP pace comparison against the active ghost."
+    - name: ArkGhostUpdateCallback
+      alias: "fun(pace: ArkGhostPaceSnapshot)"
+      doc: "Callback invoked when ghost pace updates during gameplay."
+    - name: ArkReplayRecordedCallback
+      alias: "fun(summary: ArkReplaySummary)"
+      doc: "Callback invoked when a replay finishes recording and is saved."
   codecs:
     encoders:
       - name: encode_replay_summary
@@ -244,6 +292,7 @@ lua:
           source: extensions/replay/replay_lua_bridge.cpp
           bridge:
             ext_expr: "active_extension()"
+            ext_returns_lease: true
             lua_expr: "ext->lua_bridge()"
             ctx_expr: "ext->mod_context()"
       functions:
@@ -270,6 +319,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkReplayAPI.set_auto_record
+          signature: "(enabled?: boolean) -> void"
           bind:
             method: set_auto_record
             args: [[bool, 1, false]]
@@ -283,6 +333,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkReplayAPI.is_auto_record_enabled
+          signature: "() -> boolean"
           bind:
             method: is_auto_record_enabled
             result: bool
@@ -295,6 +346,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkReplayAPI.is_recording
+          signature: "() -> boolean"
           bind:
             method: is_recording
             result: bool
@@ -307,6 +359,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkReplayAPI.start_recording
+          signature: "(song_id: string, difficulty?: integer, chart_revision?: integer) -> boolean, string?"
           bind:
             method: start_recording
             args: [[string_view, 1], [i32, 2, 2], [u64, 3, 0], [ext_call, snapshot_active_modifiers]]
@@ -320,6 +373,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkReplayAPI.stop_and_save_recording
+          signature: "(save?: boolean) -> ArkReplaySummary?"
           bind:
             method: stop_recording
             args: [[bool, 1, true]]
@@ -333,6 +387,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(song_id?: string, difficulty?: integer) -> ArkReplaySummary[]"
           bind:
             method: list_replays
             args: [[opt_string_view, 1, ""], [opt_i32_checked, 2, -1]]
@@ -346,6 +401,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(replay_id: string) -> ArkReplayRecord?"
           bind:
             method: load_replay
             args: [[string_view, 1]]
@@ -363,6 +419,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(replay_id: string) -> boolean"
           bind:
             method: delete_replay
             args: [[string_view, 1]]
@@ -376,6 +433,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkReplayAPI.get_pb_replay_id
+          signature: "(song_id: string, difficulty?: integer) -> string?"
           bind:
             method: get_pb_replay_id_str
             args: [[string_view, 1], [i32, 2, 2]]
@@ -389,6 +447,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkReplayAPI.start_playback
+          signature: "(replay_id: string, opts?: ArkReplayPlaybackOptions) -> boolean, string?"
           bind:
             method: start_playback
             args:
@@ -425,6 +484,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkReplayAPI.seek_playback
+          signature: "(target_ms: integer) -> boolean, string?"
           bind:
             method: seek_playback
             args: [[i32, 1]]
@@ -438,6 +498,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkReplayAPI.set_free_camera
+          signature: "(enabled?: boolean) -> boolean, string?"
           bind:
             method: set_free_camera
             args: [[bool, 1, false]]
@@ -450,6 +511,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(pose: ArkFreeCameraPose) -> boolean, string?"
           bind:
             method: set_free_camera_pose
             args:
@@ -472,6 +534,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkReplayAPI.get_playback_snapshot
+          signature: "() -> ArkReplayPlaybackState"
           bind:
             method: playback_state
             result: record
@@ -502,6 +565,7 @@ lua:
           since: "1.2"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkReplayJudgementCounts"
           bind:
             method: judgement_counts
             result: record
@@ -524,6 +588,7 @@ lua:
           since: "1.2"
           stability: stable
           auto_gate: false
+          signature: "(enabled?: boolean) -> void"
           bind:
             method: set_judgement_hud_enabled
             args: [[bool, 1, false]]
@@ -536,6 +601,7 @@ lua:
           since: "1.2"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean"
           bind:
             method: is_judgement_hud_enabled
             result: bool
@@ -548,6 +614,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkReplayAPI.set_auto_pb_ghost
+          signature: "(enabled?: boolean) -> void"
           bind:
             method: set_auto_pb_ghost
             args: [[bool, 1, false]]
@@ -560,6 +627,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean"
           bind:
             method: is_auto_pb_ghost_enabled
             result: bool
@@ -572,6 +640,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkReplayAPI.set_ghost_hud_enabled
+          signature: "(enabled?: boolean) -> void"
           bind:
             method: set_ghost_hud_enabled
             args: [[bool, 1, false]]
@@ -584,6 +653,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean"
           bind:
             method: is_ghost_hud_enabled
             result: bool
@@ -596,6 +666,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkReplayAPI.load_ghost
+          signature: "(replay_id: string, label?: string) -> boolean, string?"
           bind:
             method: load_ghost
             args: [[owner], [string_view, 1], [opt_string_view, 2, ""]]
@@ -610,6 +681,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkReplayAPI.clear_ghost
+          signature: "() -> void"
           bind:
             method: clear_ghost
             result: void
@@ -622,6 +694,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkReplayAPI.get_ghost_pace
+          signature: "() -> ArkGhostPaceSnapshot"
           bind:
             method: get_ghost_pace
             out_param: ArkGhostPaceSnapshot
@@ -635,6 +708,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(callback: ArkGhostUpdateCallback) -> integer"
           bind:
             method: add_ghost_update_listener
             needs_ctx: true
@@ -649,6 +723,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(handle: integer) -> boolean"
           bind:
             method: remove_ghost_update_listener
             args: [[u64, 1]]
@@ -661,6 +736,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(callback: ArkReplayRecordedCallback) -> integer"
           bind:
             method: add_replay_recorded_listener
             needs_ctx: true
@@ -675,6 +751,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(handle: integer) -> boolean"
           bind:
             method: remove_replay_recorded_listener
             args: [[u64, 1]]

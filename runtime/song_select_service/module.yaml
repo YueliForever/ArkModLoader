@@ -32,7 +32,6 @@ depends:
 extra_links:
   - ark_arcaea_bindings
 provides_ports:
-  - IGameplayLaunchSourcePort
   - ISongSelectPort
 requires_ports:
   - ICatalogPort

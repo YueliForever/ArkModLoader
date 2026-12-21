@@ -110,6 +110,8 @@ struct CapabilityStatus {
 struct ModuleCapabilityStatus {
     std::string module_id;
     bool user_mod = false;
+    // Set only after a trusted first-party activation has successfully initialized.
+    uint64_t first_party_instance_id = 0;
     bool operator==(const ModuleCapabilityStatus&) const = default;
     ModuleActivationState state = ModuleActivationState::Active;
     ModuleStage stage = ModuleStage::RuntimeReady; // External nodes register on activation

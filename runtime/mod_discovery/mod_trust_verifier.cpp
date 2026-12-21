@@ -470,7 +470,8 @@ ServerEnvironmentInfo HotReloadManager::server_environment() const {
 }
 
 void HotReloadManager::report_mod_high_risk_edit(std::string_view mod_id, std::string_view reason) {
-    if (mod_id.empty() || mod_id == kBuiltinModManagerId) return;
+    const auto& caller = core::current_owner();
+    if (mod_id.empty() || (core::is_manager() && caller->mod_id == mod_id)) return;
     SandboxUpdate update{};
     {
         std::lock_guard lock(mutex_);

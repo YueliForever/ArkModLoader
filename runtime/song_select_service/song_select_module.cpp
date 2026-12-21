@@ -104,7 +104,6 @@ public:
             [](auto& bus, const auto& api) { idl::unexport_api(bus, api); });
         ctx.publish->provide_service(song_select_service_.get());
         ctx.publish->provide_port<ISongSelectPort>(song_select_service_.get());
-        ctx.publish->provide_port<IGameplayLaunchSourcePort>(this);
         if (ctx.events) {
             subs_.subscribe<SceneInitEvent>(*ctx.events, [this](const SceneInitEvent& ev) {
                 if (!song_select_service_ || !ev.scene.scene) return;

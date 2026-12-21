@@ -13,7 +13,7 @@ c_api:
     - stdint.h
   mod_id: ark
   api_name: runtime_services
-  version: "1.9"
+  version: "1.10"
   declarations:
     - kind: macro
       name: ARK_RUNTIME_SERVICES_API_MOD_ID
@@ -23,7 +23,7 @@ c_api:
       value: "\"runtime_services\""
     - kind: macro
       name: ARK_RUNTIME_SERVICES_API_VERSION
-      value: "0x00010009u"
+      value: "0x0001000Au"
     - kind: callback
       name: ArkPackageResultFn
       return_type: void
@@ -325,5 +325,12 @@ c_api:
           return_type: uint64_t
           params: "const char* path, const char* display_name, bool profile, ArkPackageResultFn callback, void* user_data"
           lua_equiv: ark.manager.import_async
+        - name: can_manage_device
+          return_type: bool
+          params: "void"
+        - name: diagnostics_get_snapshot_json
+          return_type: bool
+          params: "bool shareable_redacted, char* out_json, size_t out_cap, size_t* out_len"
+          lua_equiv: ark.registry.diagnostics_snapshot
 lua:
   namespaces: []

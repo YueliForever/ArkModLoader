@@ -112,8 +112,10 @@ LuaScriptHost::Activation* LuaScriptHost::configure_locked(std::string_view mod_
         core::ModManifest manifest;
         manifest.id = key;
         manifest.manifest_version = 2;
-        const auto authority = mod_id == kManagerId ? core::Authority::Manager : core::Authority::User;
-        issuer = core::issue_owner(manifest, core::Backend::Lua, 0, {}, authority);
+        // Only trusted provisioning can create the system VM activation. A
+        // standalone script name cannot mint a manager token.
+        if (mod_id == kManagerId) return nullptr;
+        issuer = core::issue_owner(manifest, core::Backend::Lua);
         if (!issuer) return nullptr;
     }
     Activation activation{issuer, {}, issuer->capability_ids,

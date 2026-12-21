@@ -258,13 +258,15 @@ void test_narrow_service_ports_and_domain_free_host_base() {
         ARK_CHECK(services.has<IGameplayPort>());
         ARK_CHECK(services.has<ILiveChartPort>());
         ARK_CHECK(services.has<IGameplaySandboxPort>());
-        ARK_CHECK(services.has<IGameplayLaunchSourcePort>());
+        ARK_CHECK(!services.has<IGameplayLaunchSourcePort>()); // Only the gameplay binding publishes this lease.
         ARK_CHECK(services.has<ISongSelectPort>());
 
         // Exercise narrow port contracts directly
         services.require<IVfsCachePort>().purge_cache();
         ARK_CHECK(services.require<IRegistryPort>().host_profile().api_version == ARK_API_VERSION_PACKED);
-        const auto last_song = services.require<IGameplayLaunchSourcePort>().last_launched_song();
+        auto* source = services.require<IGameplayPort>().launch_binding().source();
+        ARK_CHECK(source);
+        const auto last_song = source->last_launched_song();
         ARK_CHECK(last_song.first.empty());
         auto& scene_delegates = services.require<ISceneDelegateRegistryPort>();
         const auto first = scene_delegates.register_scene_delegate(

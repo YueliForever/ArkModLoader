@@ -5,6 +5,7 @@
 #include "ark/core/activation.hpp"
 #include "ark/core/resource_budget.hpp"
 #include "hook_service/hook_arbitration_port.hpp"
+#include "host/host_diagnostics_port.hpp"
 #include "host/net_transport.hpp"
 #include "host/registry_port.hpp"
 
@@ -477,6 +478,32 @@ int lua_registry_resource_budget(lua_State* L) {
     push_buckets(glob.buckets);
     lua_setfield(L, -2, "buckets");
     lua_setfield(L, -2, "global");
+    return 1;
+}
+
+int lua_registry_diagnostics_snapshot(lua_State* L) {
+    auto* host = get_host(L);
+    bool shareable_redacted = !core::is_manager();
+    if (core::is_manager() && lua_istable(L, 1)) {
+        lua_getfield(L, 1, "shareable");
+        if (lua_isboolean(L, -1)) {
+            shareable_redacted = lua_toboolean(L, -1) != 0;
+        }
+        lua_pop(L, 1);
+    }
+    auto* diag = host ? registry_hooks_ports(host).host_diagnostics : nullptr;
+    if (!diag) {
+        lua_createtable(L, 0, 4);
+        lua_pushinteger(L, 1); lua_setfield(L, -2, "schema_version");
+        lua_pushboolean(L, shareable_redacted ? 1 : 0); lua_setfield(L, -2, "shareable_redacted");
+        lua_pushboolean(L, 0); lua_setfield(L, -2, "truncated");
+        lua_pushinteger(L, static_cast<lua_Integer>(IHostDiagnosticsPort::kMaxJsonBytes));
+        lua_setfield(L, -2, "max_json_bytes");
+        return 1;
+    }
+    const auto snap = diag->collect_snapshot(shareable_redacted);
+    luaL_checkstack(L, lua_bind::kJsonDecodeStackSlots, "diagnostics snapshot depth");
+    lua_bind::push_json(L, snap, true);
     return 1;
 }
 

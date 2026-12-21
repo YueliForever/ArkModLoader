@@ -3,6 +3,7 @@
 #include <memory>
 #include <string_view>
 
+#include "ark/core/activation.hpp"
 #include "c_abi_bridge/runtime_services_facade.hpp"
 #include "cocos312/game_string.hpp"
 #include "generated/c_abi_bridge_deps.generated.hpp"
@@ -444,6 +445,16 @@ bool abi_manager_reload_all() {
     return ops.reload_all ? ops.reload_all(ops.ctx) : false;
 }
 
+bool abi_diagnostics_get_snapshot_json(bool shareable_redacted, char* out_json, size_t out_cap, size_t* out_len) {
+    auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
+    const auto ops = f ? f->diagnostics_ops() : RuntimeServicesDiagnosticsOps{};
+    if (out_len) *out_len = 0;
+    if (out_json && out_cap) out_json[0] = '\0';
+    if (!ops.get_snapshot_json || (core::current_owner() && !core::current_owner()->active())) return false;
+    return ops.get_snapshot_json(ops.ctx, shareable_redacted || !core::is_trusted_host_or_first_party(),
+                                 out_json, out_cap, out_len);
+}
+
 class CAbiBridgeModule final : public CAbiBridgeModuleBase {
 public:
     bool on_init(RuntimeContext& ctx) override {
@@ -500,6 +511,7 @@ void RuntimeServicesFacade::reset_to_defaults() noexcept {
     lifecycle_ops_ = {};
     manager_ops_ = {};
     settings_ui_ops_ = {};
+    diagnostics_ops_ = {};
     services_api_ = idl::make_ArkRuntimeServicesAPI(
         abi_storage_get_string,
         abi_storage_set_string,
@@ -561,7 +573,9 @@ void RuntimeServicesFacade::reset_to_defaults() noexcept {
         abi_settings_mod_get_option,
         abi_settings_mod_get_float,
         abi_settings_mod_set_option,
-        abi_manager_import_async);
+        abi_manager_import_async,
+        &core::is_trusted_host_or_first_party,
+        abi_diagnostics_get_snapshot_json);
 }
 
 bool RuntimeServicesFacade::export_to_mod_bus(core::ModBus& bus) {
@@ -600,6 +614,7 @@ void RuntimeServicesFacade::withdraw(void* owner) noexcept {
     if (lifecycle_ops_.ctx == owner) lifecycle_ops_ = {};
     if (manager_ops_.ctx == owner) manager_ops_ = {};
     if (settings_ui_ops_.ctx == owner) settings_ui_ops_ = {};
+    if (diagnostics_ops_.ctx == owner) diagnostics_ops_ = {};
 }
 
 void RuntimeServicesFacade::register_storage_ops(const RuntimeServicesStorageOps& ops) noexcept {
@@ -640,6 +655,10 @@ void RuntimeServicesFacade::register_manager_ops(const RuntimeServicesManagerOps
 
 void RuntimeServicesFacade::register_settings_ui_ops(const RuntimeServicesSettingsUiOps& ops) noexcept {
     settings_ui_ops_ = ops;
+}
+
+void RuntimeServicesFacade::register_diagnostics_ops(const RuntimeServicesDiagnosticsOps& ops) noexcept {
+    diagnostics_ops_ = ops;
 }
 
 std::unique_ptr<IRuntimeModule> create_c_abi_bridge_module() {

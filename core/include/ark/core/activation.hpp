@@ -13,7 +13,7 @@
 
 namespace ark::core {
 
-enum class Authority : uint8_t { User, Manager };
+enum class Authority : uint8_t { User, FirstParty, Manager };
 enum class Backend : uint8_t { Package, Native, Lua, Wasm };
 enum class ResourceThread : uint8_t { MainGl, PlatformUi, Any };
 
@@ -138,6 +138,17 @@ inline bool is_manager() noexcept {
     const auto& token = current_owner();
     return token && token->active() && token->backend == Backend::Lua &&
            token->authority == Authority::Manager;
+}
+
+inline bool is_trusted_host_or_first_party() noexcept {
+    // A first-party executor cannot lend package management authority
+    // to the Lua caller that invoked an ordinary extension method.
+    const auto& caller = current_owner();
+    if (!caller) return !native_lua_executor();
+    if (const auto& executor = native_lua_executor(); executor &&
+        (!executor->active() || executor->authority != Authority::FirstParty)) return false;
+    return caller->active() &&
+           (caller->authority == Authority::FirstParty || caller->authority == Authority::Manager);
 }
 
 inline bool same_owner(const OwnerToken& recorded) noexcept {

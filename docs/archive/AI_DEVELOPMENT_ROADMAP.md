@@ -344,7 +344,7 @@ flowchart LR
 
 #### `WP-2.1.0-A`：签名分发式 Shadow VTable 引擎与通用无 JIT 虚函数转发器
 - **涉及文件**：
-  - 升级 [hook_chain.hpp](../../core/include/ark/core/hook_chain.hpp) 与实现 `core/src/shadow_vtable_manager.cpp`
+  - 升级 `core/include/ark/core/hook_chain.hpp` *(历史文件，后续并入 [native_hook_registry.hpp](../../core/include/ark/core/native_hook_registry.hpp))* 与实现 `core/src/shadow_vtable_manager.cpp`
   - 新增 `core/include/ark/core/vcall_dispatcher.hpp`（按签名分桶的编译期通用跳板池 + ARM64 通用寄存器现场捕获桩 `core/src/arm64_vcall_thunk.S`）
   - 修改 [native_hook_registry.hpp](../../core/include/ark/core/native_hook_registry.hpp) 与 `core/src/native_hook_registry.cpp`
   - 新增测试 `tests/test_shadow_vtable_and_events_v2.cpp`

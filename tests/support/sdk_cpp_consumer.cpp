@@ -379,3 +379,32 @@ extern "C" int ark_test_cpp_a14_geometry_and_platform(const ArkHostAPI* host,
     }
     return 0;
 }
+
+extern "C" int ark_test_cpp_a15_diagnostics_snapshot(const ArkHostAPI* host,
+                                                     const ArkModContext* ctx,
+                                                     bool present,
+                                                     bool shareable_redacted,
+                                                     char* out_buf,
+                                                     size_t out_cap,
+                                                     size_t* out_len) {
+    ark::sdk::HostClient client;
+    if (!client.bind(ctx, host)) return 1;
+    if (!present) {
+        return (client.runtime_services() == nullptr &&
+                !client.diagnostics_snapshot_json(shareable_redacted).has_value())
+                   ? 0
+                   : 2;
+    }
+    if (!client.runtime_services()) return 3;
+    const auto snap = client.diagnostics_snapshot_json(shareable_redacted);
+    if (!snap || snap->empty() || snap->front() != '{' || snap->back() != '}') return 4;
+    if (out_buf && out_cap > 0) {
+        const size_t n = snap->size() < (out_cap - 1) ? snap->size() : (out_cap - 1);
+        std::memcpy(out_buf, snap->data(), n);
+        out_buf[n] = '\0';
+        if (out_len) *out_len = n;
+    } else if (out_len) {
+        *out_len = snap->size();
+    }
+    return 0;
+}

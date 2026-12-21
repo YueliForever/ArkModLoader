@@ -384,7 +384,7 @@ void StandaloneReplayExtension::populate_replay_detail_submenu(std::string_view 
                     kMetadata.id, "确认删除回放", msg.c_str(), "删除", "取消",
                     [](uint64_t /*req_id*/, int32_t accepted, const char* /*text*/, void* /*cud*/) {
                         if (!accepted) return;
-                        if (auto* ext = active_extension()) {
+                        if (auto ext = active_extension()) {
                             ext->delete_selected_replay_and_back();
                         }
                     },

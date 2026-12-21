@@ -17,6 +17,7 @@ sources:
   - runtime/host/shadow_vtable_registration.cpp
   - runtime/host/runtime_host.cpp
   - runtime/host/host_capabilities.cpp
+  - runtime/host/host_diagnostics_service.cpp
   - runtime/host/wasm_host_imports.cpp
   - runtime/kernel_modules.cpp
 generated_sources:

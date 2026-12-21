@@ -107,6 +107,585 @@
 ---Synchronous JSON request and one JSON response. Encode opaque identifiers as decimal strings for JS consumers.
 ---@alias ArkDispatchHandler fun(payload: any): any
 
+---Discovered or running mod state returned by ark.manager.list_mods.
+---@class ArkModInfo
+---@field id string
+---@field name string
+---@field version string
+---@field installed_version string
+---@field desired_version string
+---@field running_version string
+---@field resident_version string
+---@field instance_id integer
+---@field source string
+---@field integrity string
+---@field blocked_stage string
+---@field manifest_version integer
+---@field loader_api string
+---@field priority integer
+---@field enabled boolean
+---@field loaded boolean
+---@field quarantined boolean
+---@field protected boolean
+---@field is_native boolean
+---@field native_active boolean
+---@field requires_restart boolean
+---@field incompatible_api boolean
+---@field awaiting_consent boolean
+---@field last_error string
+---@field capabilities integer
+---@field high_risk_capabilities integer
+---@field granted_capabilities integer
+---@field pending_permissions string[]
+---@field declared_type string
+---@field display_type string
+---@field sandbox_declared boolean
+---@field sandbox_enforced boolean
+---@field risk_warning boolean
+---@field high_risk_edit boolean
+---@field risk_reason string
+---@field server_is_official boolean
+
+---Summary returned by ark.manager.reload_all and ark.manager.exit_safe_mode.
+---@class ArkReloadSummary
+---@field safe_mode boolean
+---@field requires_restart boolean
+---@field safe_mode_exit_scheduled boolean
+---@field error string
+---@field busy boolean
+---@field discovered integer
+---@field loaded integer
+---@field quarantined integer
+---@field sandbox string
+
+---Single-mod reload outcome and affected dependency lists.
+---@class ArkSingleReloadResult
+---@field ok boolean
+---@field stage string
+---@field unconfirmed boolean
+---@field requires_restart boolean
+---@field sandbox string
+---@field error string
+---@field reloaded_ids string[]
+---@field unaffected_ids string[]
+
+---Completion callback for ark.manager.import_async.
+---@alias ArkImportAsyncCallback fun(imported_count: integer, error: string, requires_restart: boolean, stage: string)
+
+---Per-mod callback timing, error counts, and Lua allocator deltas.
+---@class ArkModMetrics
+---@field mod_id string
+---@field callback_count integer
+---@field frame_callback_count integer
+---@field error_count integer
+---@field total_time_us integer
+---@field max_call_time_us integer
+---@field max_frame_time_us integer
+---@field last_frame_time_us integer
+---@field frame_budget_overruns integer
+---@field last_frame_time_ms number
+---@field avg_frame_time_ms number
+---@field total_alloc_bytes integer
+---@field net_alloc_bytes integer
+---@field last_phase string
+
+---CrashGuard boot sentinel, culprit attribution, and quarantine state.
+---@class ArkCrashStatus
+---@field safe_mode boolean
+---@field safe_mode_exit_scheduled boolean
+---@field consecutive_crashes integer
+---@field last_culprit_mod string
+---@field last_crash_phase string
+---@field last_crash_signal integer
+---@field targeted_quarantine_applied boolean
+---@field safe_mode_reason string
+---@field quarantined_count integer
+
+---Detected official vs. community server environment.
+---@class ArkServerInfo
+---@field is_official boolean
+---@field mode string
+---@field connected_url string
+
+---Verification report for a signed .amod mod or profile archive.
+---@class ArkAmodVerifyResult
+---@field ok boolean
+---@field signature_valid boolean
+---@field signed_by_trusted_key boolean
+---@field contains_native_binary boolean
+---@field loader_api_compatible boolean
+---@field package_type string
+---@field id string
+---@field name string
+---@field version string
+---@field loader_api string
+---@field publisher string
+---@field key_id string
+---@field native_abi string
+---@field package_sha256 string
+---@field target_platform string
+---@field target_arch string
+---@field target_build_id string
+---@field target_profile_id string
+---@field target_game_version string
+---@field error string
+---@field permissions string[]
+---@field high_risk_permissions string[]
+
+---Installation receipt for a signed binding profile package.
+---@class ArkProfileInstallResult
+---@field ok boolean
+---@field requires_restart boolean
+---@field profile_id string
+---@field platform string
+---@field arch string
+---@field build_id string
+---@field game_version string
+---@field installed_path string
+---@field publisher string
+---@field key_id string
+---@field error string
+
+---Portable backup export archive receipt.
+---@class ArkBackupArchiveResult
+---@field ok boolean
+---@field archive_path string
+---@field file_count integer
+---@field total_bytes integer
+---@field included_mods string[]
+---@field error string
+
+---Portable backup restore outcome.
+---@class ArkRestoreBackupResult
+---@field ok boolean
+---@field files_committed boolean
+---@field requires_restart boolean
+---@field activation_error string
+---@field restored_files integer
+---@field restored_mods integer
+---@field restored_mod_ids string[]
+---@field error string
+
+---Diagnostic boot and crash log bundle export receipt.
+---@class ArkExportLogsResult
+---@field ok boolean
+---@field archive_path string
+---@field file_count integer
+---@field total_bytes integer
+---@field error string
+
+---Android 0400 DCL and iOS CS_DEBUGGED / AOT bridge security posture.
+---@class ArkPlatformSecurityStatus
+---@field platform string
+---@field native_abi string
+---@field private_dcl_available boolean
+---@field allow_unbundled_native_extensions boolean
+---@field staged_dcl_count integer
+---@field ios_cs_debugged boolean
+---@field ios_cs_flags integer
+---@field ios_execution_mode string
+---@field aot_static_bridge boolean
+
+---Descriptor specification accepted by ark.registry.register.
+---@class ArkDescriptorInput
+---@field base? string
+---@field base_id? string
+---@field version? string
+---@field description? string
+---@field access_tier? 'standard'|'offline'|'capability'
+---@field capability? string
+---@field required_capability? string
+---@field attributes? table<string, string>
+
+---Registered descriptor entry returned by ark.registry.get and ark.registry.list.
+---@class ArkTypeDescriptor
+---@field kind string
+---@field id string
+---@field owner_mod_id string
+---@field base_id string
+---@field version string
+---@field description string
+---@field access_tier string
+---@field required_capability string
+---@field builtin boolean
+---@field attributes table<string, string>
+
+---Capability binding coverage and activation status.
+---@class ArkCapabilityStatus
+---@field capability string
+---@field owner_module string
+---@field supported boolean
+---@field ready boolean
+---@field active boolean
+---@field reason string
+---@field required_bindings integer
+---@field satisfied_bindings integer
+---@field coverage_ratio number
+---@field missing_bindings string[]
+---@field missing_prerequisites string[]
+
+---Per-module capability and lifecycle stage summary.
+---@class ArkModuleCapability
+---@field state string
+---@field stage string
+---@field active boolean
+---@field reason string
+---@field required_bindings integer
+---@field satisfied_bindings integer
+---@field coverage_ratio number
+---@field missing_bindings string[]
+---@field active_capabilities string[]
+---@field degraded_capabilities string[]
+---@field capability_statuses table<string, ArkCapabilityStatus>
+
+---Host capability, binding profile, and environment profile.
+---@class ArkHostProfile
+---@field capability_version integer
+---@field scene_generation integer
+---@field scene_active boolean
+---@field platform string
+---@field build_id string
+---@field loader_version string
+---@field api_version integer
+---@field native_bridge boolean
+---@field inline_hooks_available boolean
+---@field safe_mode boolean
+---@field sandbox_mode string
+---@field network_mode string
+---@field community_server_id? string
+---@field binding_profile_id string
+---@field binding_profile_source string
+---@field binding_enforcement_active boolean
+---@field binding_coverage_ratio number
+---@field required_bindings_total integer
+---@field required_bindings_satisfied integer
+---@field capabilities string[]
+---@field degraded_capabilities string[]
+---@field degraded_modules string[]
+---@field module_capabilities table<string, ArkModuleCapability>
+---@field capability_statuses table<string, ArkCapabilityStatus>
+
+---Declarative Lua API binding metadata entry.
+---@class ArkApiMetadataEntry
+---@field namespace string
+---@field name string
+---@field full_name string
+---@field capability integer
+---@field tier string
+---@field thread string
+---@field stability string
+---@field signature string
+---@field since string
+---@field doc string
+
+---Optional view mode for ark.registry.diagnostics_snapshot (non-manager callers always receive shareable redacted snapshots).
+---@class ArkDiagnosticsSnapshotOptions
+---@field shareable? boolean
+
+---@class ArkDiagHostInfo
+---@field build_id string
+---@field binding_profile_id string
+---@field binding_profile_source string
+---@field healthy boolean
+---@field safe_mode boolean
+---@field sandbox_mode string
+---@field network_mode string
+---@field server_is_official boolean
+---@field native_bridge boolean
+---@field inline_hooks_ok boolean
+---@field requires_restart boolean
+---@field restart_reasons string[]
+
+---@class ArkDiagCrashGuard
+---@field safe_mode boolean
+---@field safe_mode_exit_scheduled boolean
+---@field consecutive_crashes integer
+---@field last_crash_signal integer
+---@field targeted_quarantine_applied boolean
+---@field quarantined_count integer
+---@field last_culprit_mod string
+---@field last_crash_phase string
+---@field safe_mode_reason string
+
+---@class ArkDiagPlatformSecurity
+---@field platform string
+---@field native_abi string
+---@field private_dcl_available boolean
+---@field allow_unbundled_native_extensions boolean
+---@field staged_dcl_count integer
+---@field ios_cs_debugged boolean
+---@field ios_execution_mode string
+---@field aot_static_bridge boolean
+
+---@class ArkDiagInstanceEntry
+---@field mod_id string
+---@field instance_id integer
+---@field stage string
+---@field enabled boolean
+---@field loaded boolean
+---@field protected boolean
+---@field quarantined? boolean
+---@field is_native boolean
+---@field native_active boolean
+---@field staged? boolean
+---@field requires_restart boolean
+---@field cleanup_failures? integer
+---@field installed_version? string
+---@field desired_version? string
+---@field running_version? string
+---@field resident_version? string
+---@field blocked_stage? string
+---@field blocking_reason? string
+---@field posture? string
+---@field strikes? integer
+---@field last_budget_reject? string
+
+---@class ArkDiagMainThreadStats
+---@field pending integer
+---@field posted_total integer
+---@field executed_total integer
+---@field cancelled_total integer
+---@field dropped_total integer
+---@field exceptions_caught integer
+
+---@class ArkDiagAsyncRequestEntry
+---@field id integer
+---@field domain string
+---@field mod_id string
+---@field phase string
+---@field retryable boolean
+---@field error string
+
+---@class ArkDiagAsyncRequests
+---@field active_count integer
+---@field terminal_retained_count integer
+---@field preparing integer
+---@field committed integer
+---@field awaiting_confirmation integer
+---@field succeeded integer
+---@field failed integer
+---@field cancelled integer
+---@field timed_out integer
+---@field unconfirmed integer
+---@field truncated boolean
+---@field recent ArkDiagAsyncRequestEntry[]
+
+---@class ArkDiagAsyncState
+---@field main_thread ArkDiagMainThreadStats
+---@field requests ArkDiagAsyncRequests
+
+---@class ArkDiagSceneState
+---@field name string
+---@field top_name string
+---@field phase string
+---@field sequence integer
+---@field scene_generation integer
+---@field top_generation integer
+---@field initialized boolean
+---@field mounted boolean
+---@field visible boolean
+---@field paused boolean
+---@field interactive boolean
+---@field blocked_reason string
+---@field transition_state string
+---@field transition_id integer
+
+---@class ArkDiagGameplayState
+---@field active boolean
+---@field run_id integer
+---@field game_generation integer
+---@field scene_generation integer
+---@field phase string
+---@field song_id string
+---@field difficulty integer
+---@field chart_revision integer
+---@field catalog_revision integer
+---@field asset_revision string
+---@field provider_mod_id string
+---@field asset_epoch integer
+---@field snapshot_pinned boolean
+---@field settled boolean
+---@field isolation_ready boolean
+---@field not_saved_latched boolean
+---@field offline boolean
+---@field mode_name string
+---@field deny_code string
+---@field deny_reason string
+
+---@class ArkDiagSongSelectState
+---@field active boolean
+---@field song_id string
+---@field pack_id string
+---@field difficulty integer
+---@field scene_generation integer
+---@field selection_seq integer
+---@field catalog_revision integer
+---@field asset_revision integer
+---@field launch_in_progress boolean
+---@field last_launch_request_id integer
+
+---@class ArkDiagSessionState
+---@field scene ArkDiagSceneState
+---@field gameplay ArkDiagGameplayState
+---@field song_select ArkDiagSongSelectState
+
+---@class ArkDiagPublishReceipt
+---@field receipt_id integer
+---@field owner_mod_id string
+---@field ok boolean
+---@field catalog_revision integer
+---@field stage string
+---@field native_state string
+---@field committed_count integer
+---@field failed_count integer
+---@field diagnostic_code string
+---@field error string
+
+---@class ArkDiagCatalogState
+---@field catalog_revision integer
+---@field vfs_mount_count integer
+---@field active_custom_songs integer
+---@field active_custom_packs integer
+---@field pinned_snapshot_count integer
+---@field deferred_retired_count integer
+---@field retired_index_bytes integer
+---@field collision_count integer
+---@field index_swaps integer
+---@field recent_publish_receipts ArkDiagPublishReceipt[]
+
+---@class ArkDiagCapabilityItem
+---@field capability string
+---@field owner_module string
+---@field active boolean
+---@field supported boolean
+---@field ready boolean
+---@field permitted? boolean
+---@field eligible? boolean
+---@field busy? boolean
+---@field reason string
+---@field binding_coverage number
+---@field missing_bindings string[]
+---@field missing_prerequisites string[]
+
+---@class ArkDiagCapabilitiesState
+---@field version integer
+---@field scene_generation integer
+---@field scene_active boolean
+---@field binding_enforcement_active boolean
+---@field binding_coverage_ratio number
+---@field total_count integer
+---@field degraded_count integer
+---@field items ArkDiagCapabilityItem[]
+
+---@class ArkDiagHookClaim
+---@field point_id string
+---@field owner_mod_id string
+---@field priority integer
+---@field reason string
+
+---@class ArkDiagResourceOwners
+---@field timeline_preview string
+---@field gameplay_no_fail string
+---@field gameplay_pause string
+---@field gameplay_finish string
+---@field gameplay_gates string
+---@field gameplay_blank string
+---@field gameplay_gauge string
+---@field audio_bgm_control string
+---@field audio_song_control string
+---@field audio_scope string
+---@field audio_interrupted boolean
+---@field modal_input_id string
+---@field modal_input_owner string
+---@field game_input_blocked boolean
+---@field external_focus boolean
+---@field hook_replacements ArkDiagHookClaim[]
+
+---@class ArkDiagConstrainedInstance
+---@field mod_id string
+---@field instance_id integer
+---@field posture string
+---@field strikes integer
+---@field throttle_divisor integer
+---@field last_reject string
+---@field total_rejections integer
+
+---@class ArkDiagResourceBudget
+---@field total_throttled_events integer
+---@field total_paused_events integer
+---@field native_heap_unbounded_caveat boolean
+---@field native_heap_boundary string
+---@field buckets table<string, ArkBudgetCounter>
+---@field constrained_instances ArkDiagConstrainedInstance[]
+
+---Unified bounded redacted read-only host diagnostic snapshot aggregating A01-A14 state.
+---@class ArkHostDiagnosticsSnapshot
+---@field schema_version integer
+---@field shareable_redacted boolean
+---@field truncated boolean
+---@field max_json_bytes integer
+---@field host? ArkDiagHostInfo
+---@field crash_guard? ArkDiagCrashGuard
+---@field platform_security? ArkDiagPlatformSecurity
+---@field instances? ArkDiagInstanceEntry[]
+---@field async? ArkDiagAsyncState
+---@field session? ArkDiagSessionState
+---@field catalog? ArkDiagCatalogState
+---@field capabilities? ArkDiagCapabilitiesState
+---@field owners? ArkDiagResourceOwners
+---@field resource_budget? ArkDiagResourceBudget
+
+---Payload forwarded through hook observers, modifiers, and replacements.
+---@alias ArkHookPayload table<string, unknown>|string|number|boolean|nil
+
+---@alias ArkHookObserverCallback fun(payload: ArkHookPayload)
+
+---@alias ArkHookModifierCallback fun(payload: ArkHookPayload): ArkHookPayload
+
+---@alias ArkHookReplaceCallback fun(payload: ArkHookPayload): ArkHookPayload
+
+---@alias ArkHookReleaseCallback fun(reason: string)
+
+---@class ArkHookModes
+---@field observe boolean
+---@field modify boolean
+---@field replace boolean
+
+---Active exclusive replacement claim on a hook point.
+---@class ArkHookActiveClaim
+---@field handle integer
+---@field point_id string
+---@field owner_mod_id string
+---@field priority integer
+---@field reason string
+
+---Hook arbitration point metadata, listener counts, and active replacement claim.
+---@class ArkHookPointStatus
+---@field id string
+---@field description string
+---@field default_provider string
+---@field access_tier string
+---@field required_capability string
+---@field modes ArkHookModes
+---@field observer_count integer
+---@field modifier_count integer
+---@field active_claim? ArkHookActiveClaim
+
+---Options for ark.hooks.claim_replace.
+---@class ArkHookClaimOptions
+---@field priority? integer
+---@field conflict? 'reject'|'priority'
+---@field reason? string
+---@field on_release? ArkHookReleaseCallback
+
+---Claim outcome returned by ark.hooks.claim_replace.
+---@class ArkHookClaimResult
+---@field ok boolean
+---@field handle? integer
+---@field active_owner? string
+---@field superseded_owner? string
+---@field reason? string
+
 ---Copy of the last sample. All *_ms fields are milliseconds. Sequence is local to the clock history.
 ---@class ArkClockSample
 ---@field sequence integer
@@ -1602,6 +2181,432 @@
 ---@field vfs_mount_generation integer
 ---@field synced_assets ArkThemeSyncedAsset[]
 
+---Reward attached to a World Mode map step.
+---@class ArkWorldReward
+---@field id string
+---@field kind string
+---@field target_id string
+---@field label string
+---@field amount integer
+
+---Chapter registration specification passed to ark.world.register_chapter.
+---@class ArkWorldChapterInput
+---@field id string
+---@field title? string
+---@field subtitle? string
+---@field banner_path? string
+---@field order? integer
+
+---Registered offline World Mode chapter metadata.
+---@class ArkWorldChapter
+---@field id string
+---@field owner_mod_id string
+---@field title string
+---@field subtitle string
+---@field banner_path string
+---@field order integer
+
+---Step reward specification inside ArkWorldStepInput.
+---@class ArkWorldStepRewardInput
+---@field id string
+---@field kind? string
+---@field target_id? string
+---@field label? string
+---@field amount? integer
+
+---Single step definition inside ArkWorldMapInput.
+---@class ArkWorldStepInput
+---@field required_steps? number
+---@field restrict_song_id? string
+---@field restrict_pack_id? string
+---@field restrict_difficulty? integer
+---@field random_pool? string[]
+---@field reward? ArkWorldStepRewardInput
+
+---Map registration specification passed to ark.world.register_map.
+---@class ArkWorldMapInput
+---@field id string
+---@field chapter_id? string
+---@field title? string
+---@field description? string
+---@field is_beyond? boolean
+---@field repeatable? boolean
+---@field steps ArkWorldStepInput[]
+
+---Resolved World Mode step definition.
+---@class ArkWorldStep
+---@field index integer
+---@field required_steps number
+---@field restrict_song_id string
+---@field restrict_pack_id string
+---@field restrict_difficulty integer
+---@field random_pool string[]
+---@field reward? ArkWorldReward
+
+---Registered offline World Mode map definition.
+---@class ArkWorldMap
+---@field id string
+---@field chapter_id string
+---@field owner_mod_id string
+---@field title string
+---@field description string
+---@field is_beyond boolean
+---@field repeatable boolean
+---@field steps ArkWorldStep[]
+
+---Persisted offline step progress and claimed rewards for a World Mode map.
+---@class ArkWorldProgress
+---@field map_id string
+---@field current_step integer
+---@field step_progress number
+---@field total_steps number
+---@field completed boolean
+---@field claimed_reward_ids string[]
+
+---Input context for simulating step progress via ark.world.compute_step.
+---@class ArkWorldStepFormulaInput
+---@field map_id string
+---@field step_index? integer
+---@field song_id? string
+---@field difficulty? integer
+---@field score? integer
+---@field cleared? boolean
+---@field partner_step_stat? number
+
+---Layout options for ark.world.render_map_overlay.
+---@class ArkWorldMapOverlayOptions
+---@field map_id? string
+---@field origin_x? number
+---@field origin_y? number
+---@field tile_width? number
+---@field tile_height? number
+---@field tile_spacing? number
+---@field max_visible_tiles? integer
+---@field z_order? integer
+---@field hide_native_map? boolean
+
+---Active World Mode map overlay presentation and animation state.
+---@class ArkWorldPresentationState
+---@field active boolean
+---@field native_map_hidden boolean
+---@field map_id string
+---@field window_start_step integer
+---@field visible_tiles integer
+---@field marker_step integer
+---@field animating boolean
+---@field root integer
+---@field marker integer
+
+---Resolved stage definition inside a registered course.
+---@class ArkCourseStageSpec
+---@field song_id string
+---@field difficulty integer
+---@field title_override? string
+---@field scroll_speed number?
+---@field random_pool_count integer
+
+---Registered custom course descriptor.
+---@class ArkCourseSpec
+---@field id string
+---@field owner_mod_id string
+---@field title string
+---@field subtitle string
+---@field badge_label string
+---@field banner_path string
+---@field tier integer
+---@field gauge_mode string
+---@field initial_hp number
+---@field min_hp_clear number
+---@field carryover_hp boolean
+---@field min_total_score integer
+---@field stages ArkCourseStageSpec[]
+
+---Random stage pool entry selecting a song and optional difficulty.
+---@class ArkCourseStagePoolEntry
+---@field song_id string
+---@field difficulty? integer
+
+---Stage specification accepted by ark.modes.register_course.
+---@class ArkCourseStageInput
+---@field song_id? string
+---@field difficulty? integer
+---@field title_override? string
+---@field aff_override? string
+---@field scroll_speed? number
+---@field random_pool? (string|ArkCourseStagePoolEntry)[]
+
+---Course registration table passed to ark.modes.register_course.
+---@class ArkCourseInput
+---@field id string
+---@field title? string
+---@field subtitle? string
+---@field badge_label? string
+---@field banner_path? string
+---@field tier? integer
+---@field gauge_mode? string
+---@field initial_hp? number
+---@field min_hp_clear? number
+---@field carryover_hp? boolean
+---@field min_total_score? integer
+---@field stages ArkCourseStageInput[]
+
+---Persisted best score, HP, badge, and clear status for a course.
+---@class ArkCourseProgress
+---@field course_id string
+---@field cleared boolean
+---@field attempts integer
+---@field best_total_score integer
+---@field best_remaining_hp number
+---@field best_grade string
+---@field badge_earned string
+---@field last_played_at integer
+
+---@class ArkCourseResolvedStage
+---@field song_id string
+---@field difficulty integer
+
+---@class ArkCourseStageResult
+---@field stage_index integer
+---@field song_id string
+---@field difficulty integer
+---@field score integer
+---@field hp number
+---@field max_combo integer
+---@field max_pure integer
+---@field pure integer
+---@field far integer
+---@field lost integer
+---@field cleared boolean
+
+---Active or last-completed multi-stage course run state.
+---@class ArkCourseRun
+---@field active boolean
+---@field completed boolean
+---@field failed boolean
+---@field awaiting_next_stage boolean
+---@field run_id integer
+---@field course_id string
+---@field title string
+---@field badge_label string
+---@field gauge_mode string
+---@field stage_index integer
+---@field stage_count integer
+---@field current_hp number
+---@field total_score integer
+---@field max_combo integer
+---@field total_max_pure integer
+---@field total_pure integer
+---@field total_far integer
+---@field total_lost integer
+---@field grade string
+---@field resolved_stages ArkCourseResolvedStage[]
+---@field stage_results ArkCourseStageResult[]
+
+---Optional RNG seed and auto-launch toggle for ark.modes.start_course.
+---@class ArkCourseStartOptions
+---@field seed? integer
+---@field auto_launch? boolean
+
+---Layout options for ark.modes.render_course_overlay.
+---@class ArkCourseOverlayOptions
+---@field width? number
+---@field height? number
+---@field z_order? integer
+---@field max_visible_cards? integer
+---@field hide_native_ui? boolean
+
+---Active course overlay node and selection state.
+---@class ArkCoursePresentationState
+---@field active boolean
+---@field native_ui_hidden boolean
+---@field visible_courses integer
+---@field selected_course_id string
+---@field root integer
+
+---Modifier registration table passed to ark.modes.register_modifier.
+---@class ArkModifierInput
+---@field id string
+---@field name? string
+---@field description? string
+---@field category? string
+---@field affects_gameplay? boolean
+---@field conflict_group? string
+---@field conflicts_with? string[]
+---@field requires? string[]
+---@field priority? integer
+---@field expose_in_settings? boolean
+---@field config? table<string, string>
+
+---Registered gameplay or visual modifier state and config.
+---@class ArkModifierState
+---@field id string
+---@field owner_mod_id string
+---@field name string
+---@field description string
+---@field category string
+---@field affects_gameplay boolean
+---@field builtin boolean
+---@field enabled boolean
+---@field conflict_group string
+---@field conflicts_with string[]
+---@field requires string[]
+---@field priority integer
+---@field config table<string, string>
+
+---Lists of conflicting or dependent modifiers disabled when toggling a modifier.
+---@class ArkModifierToggleDetails
+---@field disabled_conflicts string[]
+---@field disabled_dependents string[]
+
+---Callback invoked when active modifier selection changes.
+---@alias ArkModifiersChangedCallback fun(active_ids: string[])
+
+---Callback invoked on course lifecycle events (started, stage_cleared, completed, failed, aborted).
+---@alias ArkCourseEventCallback fun(event: string, run: ArkCourseRun)
+
+---Summary metadata and score/judgement statistics for a recorded replay.
+---@class ArkReplaySummary
+---@field format_version integer
+---@field replay_id string
+---@field song_id string
+---@field difficulty integer
+---@field recorded_at integer
+---@field duration_ms integer
+---@field chart_revision integer
+---@field active_modifiers string[]
+---@field not_saved boolean
+---@field total_score integer
+---@field ex_score integer
+---@field max_combo integer
+---@field max_pure integer
+---@field pure integer
+---@field far integer
+---@field lost integer
+---@field final_hp number
+---@field cleared boolean
+---@field mean_delta_ms number
+---@field unstable_rate number
+---@field touch_count integer
+---@field judge_count integer
+
+---Loaded replay summary and event stream counts.
+---@class ArkReplayRecord
+---@field summary ArkReplaySummary
+---@field touch_count integer
+---@field judge_count integer
+---@field checkpoint_count integer
+
+---Optional replay playback startup configuration.
+---@class ArkReplayPlaybackOptions
+---@field launch_song? boolean
+---@field free_camera? boolean
+---@field start_ms? integer
+
+---Free-camera position and rotation offsets during replay playback.
+---@class ArkFreeCameraPose
+---@field pos_x? number
+---@field pos_y? number
+---@field pos_z? number
+---@field rot_x? number
+---@field rot_y? number
+---@field rot_z? number
+
+---@class ArkReplayActiveTouch
+---@field id integer
+---@field x number
+---@field y number
+
+---Live replay playback timeline, expected score/HP/combo, and active touches.
+---@class ArkReplayPlaybackState
+---@field active boolean
+---@field free_camera boolean
+---@field replay_id string
+---@field song_id string
+---@field difficulty integer
+---@field time_ms integer
+---@field duration_ms integer
+---@field expected_score integer
+---@field expected_combo integer
+---@field expected_hp number
+---@field touch_cursor integer
+---@field judge_cursor integer
+---@field active_touches ArkReplayActiveTouch[]
+
+---Live early/late judgement breakdown for active play or replay playback.
+---@class ArkReplayJudgementCounts
+---@field active boolean
+---@field playback boolean
+---@field time_ms integer
+---@field late_lost integer
+---@field late_far integer
+---@field late_pure integer
+---@field pure integer
+---@field early_pure integer
+---@field early_far integer
+---@field early_lost integer
+
+---Live score, EX score, combo, and HP pace comparison against the active ghost.
+---@class ArkGhostPaceSnapshot
+---@field active boolean
+---@field ghost_id string
+---@field ghost_label string
+---@field time_ms integer
+---@field live_score integer
+---@field ghost_score integer
+---@field score_delta integer
+---@field live_ex_score integer
+---@field ghost_ex_score integer
+---@field ex_delta integer
+---@field live_combo integer
+---@field ghost_combo integer
+---@field combo_delta integer
+---@field ghost_hp number
+---@field progress_ratio number
+---@field pace_sign integer
+---@field pace_status string
+---@field ghost_max_pure integer
+---@field ghost_pure integer
+---@field ghost_far integer
+---@field ghost_lost integer
+
+---Callback invoked when ghost pace updates during gameplay.
+---@alias ArkGhostUpdateCallback fun(pace: ArkGhostPaceSnapshot)
+
+---Callback invoked when a replay finishes recording and is saved.
+---@alias ArkReplayRecordedCallback fun(summary: ArkReplaySummary)
+
+---Current first-party diagnostics session, crash detection, pending queue, and uploader status.
+---@class ArkDiagnosticsStatus
+---@field pending_count integer
+---@field auto_upload boolean
+---@field previous_crash_detected boolean
+---@field safe_mode boolean
+---@field upload_in_flight boolean
+---@field session_id string
+---@field previous_session_id string
+---@field server_url string
+---@field upload_state string
+---@field last_export_path string
+
+---Current first-party updater state, release metadata, progress, and last message.
+---@class ArkUpdaterStatus
+---@field progress_percent integer
+---@field current_version_code integer
+---@field available_version_code integer
+---@field update_available boolean
+---@field busy boolean
+---@field requires_native_repack boolean
+---@field safe_mode boolean
+---@field state string
+---@field platform string
+---@field current_version string
+---@field available_version string
+---@field manifest_url string
+---@field mirror_url string
+---@field ios_handoff string
+---@field last_message string
+---@field last_output_path string
+
 ---Primary scene snapshot or a live custom proxy. A retired proxy loses its root. No launch confirmation.
 ---@class ArkActiveScene
 ---@field name string
@@ -2865,7 +3870,7 @@ ark.diagnostics = {}
 
 ---Returns current diagnostics session, crash detection, pending queue count, and upload state.
 ---[stability=stable, tier=standard, thread=any, since=1.2]
----@return table
+---@return ArkDiagnosticsStatus
 function ark.diagnostics.status() end
 
 ---Appends or writes a diagnostic section log into the active launch session.
@@ -2885,7 +3890,7 @@ function ark.diagnostics.record(section, text) end
 function ark.diagnostics.export_logs(dest_dir) end
 
 ---Configures HTTPS crash report receiver URL, Bearer upload token, and auto-upload flag.
----[stability=stable, tier=standard, thread=any, since=1.2, cap=ARK_CAP_NET_ROUTE]
+---[stability=stable, tier=privileged, thread=any, since=1.2, cap=ARK_CAP_NET_ROUTE]
 ---@param server_url string
 ---@param upload_token? string
 ---@param auto_upload? boolean
@@ -2907,7 +3912,7 @@ function ark.diagnostics.upload_now() end
 function ark.diagnostics.queue_report(reason) end
 
 ---Configures a persistent custom directory for diagnostic log exports (empty string resets to OS directory picker/default).
----[stability=stable, tier=standard, thread=any, since=1.3, cap=ARK_CAP_PLATFORM_UI]
+---[stability=stable, tier=privileged, thread=any, since=1.3, cap=ARK_CAP_PLATFORM_UI]
 ---@param dest_dir string
 ---@return boolean
 ---@return string?
@@ -3807,55 +4812,77 @@ function ark.history.migrate_custom_st3_to_offline(opts) end
 ---@class ark.hooks
 ark.hooks = {}
 
+---List all registered hook arbitration points and their active claims.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.hooks.list_points(...) end
+---@return ArkHookPointStatus[]
+function ark.hooks.list_points() end
 
+---Describe a single hook arbitration point by id.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.hooks.describe(...) end
+---@param point_id string
+---@return ArkHookPointStatus?
+function ark.hooks.describe(point_id) end
 
+---Return the active exclusive replacement claim on a hook point, if any.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.hooks.active_claim(...) end
+---@param point_id string
+---@return ArkHookActiveClaim?
+function ark.hooks.active_claim(point_id) end
 
+---Register a read-only observer callback on a hook point.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.hooks.observe(...) end
+---@param point_id string
+---@param callback ArkHookObserverCallback
+---@param priority? integer
+---@return integer?
+---@return string?
+function ark.hooks.observe(point_id, callback, priority) end
 
+---Register a payload modifier callback on a hook point.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.hooks.modify(...) end
+---@param point_id string
+---@param callback ArkHookModifierCallback
+---@param priority? integer
+---@return integer?
+---@return string?
+function ark.hooks.modify(point_id, callback, priority) end
 
+---Claim exclusive replacement ownership for a hook point.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.hooks.claim_replace(...) end
+---@param point_id string
+---@param callback ArkHookReplaceCallback
+---@param opts? ArkHookClaimOptions
+---@return ArkHookClaimResult
+function ark.hooks.claim_replace(point_id, callback, opts) end
 
+---Release a previously registered observer, modifier, or replacement hook handle.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.hooks.release(...) end
+---@param handle integer
+---@return boolean
+function ark.hooks.release(handle) end
 
+---Dispatch all observers registered on a hook point and return invocation count.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.hooks.dispatch_observers(...) end
+---@param point_id string
+---@param payload? ArkHookPayload
+---@return integer
+function ark.hooks.dispatch_observers(point_id, payload) end
 
+---Run modifier callbacks on a payload and return the transformed payload and modifier count.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.hooks.run_modifiers(...) end
+---@param point_id string
+---@param payload? ArkHookPayload
+---@return ArkHookPayload
+---@return integer
+function ark.hooks.run_modifiers(point_id, payload) end
 
+---Invoke the active exclusive replacement handler on a hook point.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.hooks.invoke_replacement(...) end
+---@param point_id string
+---@param payload? ArkHookPayload
+---@return boolean
+---@return ArkHookPayload
+function ark.hooks.invoke_replacement(point_id, payload) end
 
 ---Gettext .mo localization and string lookup overrides (since 0.6)
 ---@class ark.i18n
@@ -4246,93 +5273,110 @@ function ark.live_art.list_backends(...) end
 ---@class ark.manager
 ark.manager = {}
 
+---List all discovered and loaded mods along with version, lifecycle, consent, and sandbox state.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.manager.list_mods(...) end
+---@return ArkModInfo[]
+function ark.manager.list_mods() end
 
----[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.manager.set_enabled(...) end
+---Enable or disable a user mod and trigger transactional activation or retirement (ark.mod_manager only).
+---[stability=stable, tier=privileged, thread=main_gl, since=0.1]
+---@param mod_id string
+---@param enabled boolean
+---@return boolean
+---@return string?
+function ark.manager.set_enabled(mod_id, enabled) end
 
----[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.manager.reload_all(...) end
+---Reload all enabled user mods and return the reload summary (ark.mod_manager only).
+---[stability=stable, tier=privileged, thread=main_gl, since=0.1]
+---@return ArkReloadSummary
+function ark.manager.reload_all() end
 
----[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.manager.reload_mod(...) end
+---Reload a single mod and its transitive dependents without disturbing unrelated mods (ark.mod_manager only).
+---[stability=stable, tier=privileged, thread=main_gl, since=0.1]
+---@param mod_id string
+---@return ArkSingleReloadResult
+function ark.manager.reload_mod(mod_id) end
 
+---Return current Lua VM memory usage in bytes.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.manager.vm_memory_bytes(...) end
+---@return integer
+function ark.manager.vm_memory_bytes() end
 
----[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.manager.import_mod(...) end
+---Import a mod from an extracted directory into the managed mods root (ark.mod_manager only).
+---[stability=stable, tier=privileged, thread=main_gl, since=0.1]
+---@param source_dir string
+---@return boolean
+---@return string?
+function ark.manager.import_mod(source_dir) end
 
----[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.manager.import_archive(...) end
+---Import a .amod or .zip package archive synchronously (ark.mod_manager only).
+---[stability=stable, tier=privileged, thread=main_gl, since=0.1]
+---@param archive_path string
+---@param display_name? string
+---@return integer
+---@return string
+---@return string[]
+---@return string
+function ark.manager.import_archive(archive_path, display_name) end
 
----[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.manager.import_pending(...) end
+---Import all pending archives from the inbox directory (ark.mod_manager only).
+---[stability=stable, tier=privileged, thread=main_gl, since=0.1]
+---@return integer
+---@return string?
+function ark.manager.import_pending() end
 
 ---Import a staged archive or the inbox for an empty path. Callback receives count, error, restart and stage (ark.mod_manager only).
 ---[stability=stable, tier=manager, thread=main_gl, since=3.3]
 ---@param path string
----@param callback function
+---@param callback ArkImportAsyncCallback
 ---@return integer
 ---@return string?
 function ark.manager.import_async(path, callback) end
 
+---Clear a mod's persistent storage and user data files while preserving settings (ark.mod_manager only).
 ---[stability=stable, tier=manager, thread=main_gl, since=3.3]
----@param ... any
----@return any
-function ark.manager.clear_mod_data(...) end
+---@param mod_id string
+---@return boolean
+---@return string?
+function ark.manager.clear_mod_data(mod_id) end
 
----[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.manager.delete_mod(...) end
+---Unload and delete a user mod from disk (ark.mod_manager only).
+---[stability=stable, tier=privileged, thread=main_gl, since=0.1]
+---@param mod_id string
+---@return boolean
+---@return string?
+function ark.manager.delete_mod(mod_id) end
 
+---Return true if the current boot is running in CrashGuard Safe Mode.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.manager.in_safe_mode(...) end
+---@return boolean
+function ark.manager.in_safe_mode() end
 
----[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.manager.exit_safe_mode(...) end
+---Clear Safe Mode latches and schedule normal startup or reload (ark.mod_manager only).
+---[stability=stable, tier=privileged, thread=main_gl, since=0.1]
+---@return ArkReloadSummary
+function ark.manager.exit_safe_mode() end
 
----[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.manager.clear_quarantine(...) end
+---Remove a mod from CrashGuard quarantine (ark.mod_manager only).
+---[stability=stable, tier=privileged, thread=main_gl, since=0.1]
+---@param mod_id string
+---@return boolean
+function ark.manager.clear_quarantine(mod_id) end
 
----[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.manager.get_mods_dir(...) end
+---Return the managed mods root directory path (ark.mod_manager only).
+---[stability=stable, tier=privileged, thread=main_gl, since=0.1]
+---@return string
+function ark.manager.get_mods_dir() end
 
----[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.manager.get_import_dir(...) end
+---Return the package import inbox directory path (ark.mod_manager only).
+---[stability=stable, tier=privileged, thread=main_gl, since=0.1]
+---@return string
+function ark.manager.get_import_dir() end
 
----[stability=stable, tier=standard, thread=main_gl, since=0.1]
----@param ... any
----@return any
-function ark.manager.mark_boot_stable(...) end
+---Mark the current boot session as healthy in CrashGuard (ark.mod_manager only).
+---[stability=stable, tier=privileged, thread=main_gl, since=0.1]
+---@return boolean
+function ark.manager.mark_boot_stable() end
 
 ---Persist user consent for a Manifest v2 mod's high-risk permissions (ark.mod_manager only)
 ---[stability=stable, tier=privileged, thread=main_gl, since=0.7]
@@ -4360,57 +5404,56 @@ function ark.manager.get_granted_permissions(mod_id) end
 ---Query per-mod callback timing, call count, error count, and approximate Lua allocation deltas
 ---[stability=stable, tier=standard, thread=any, since=1.0]
 ---@param mod_id? string
----@return table|table[]|nil
+---@return ArkModMetrics|ArkModMetrics[]|nil
 function ark.manager.mod_metrics(mod_id) end
 
----Reset accumulated per-mod resource accounting metrics for one mod or all mods
----[stability=stable, tier=standard, thread=any, since=1.0]
+---Reset accumulated per-mod resource accounting metrics for one mod or all mods (ark.mod_manager only)
+---[stability=stable, tier=privileged, thread=any, since=1.0]
 ---@param mod_id? string
 ---@return boolean
 function ark.manager.reset_mod_metrics(mod_id) end
 
----Query CrashGuard boot status, last attributed culprit mod/phase/signal, and targeted quarantine state
 ---[stability=stable, tier=standard, thread=any, since=1.0]
----@return table
+---@return ArkCrashStatus
 function ark.manager.crash_status() end
 
 ---Query detected official vs. community server environment used for fine-grained sandbox & risk policy
 ---[stability=stable, tier=standard, thread=any, since=1.2]
----@return table
+---@return ArkServerInfo
 function ark.manager.server_info() end
 
 ---Verify a signed .amod package archive (mod or profile: Ed25519 signature, SHA-256 inventory, Manifest v2 / BindingProfile & loader_api compatibility)
 ---[stability=stable, tier=standard, thread=main_gl, since=1.0]
 ---@param path string
 ---@param require_trusted? boolean
----@return table
+---@return ArkAmodVerifyResult
 function ark.manager.verify_amod(path, require_trusted) end
 
 ---Verify and atomically install a signed package_type='profile' .amod binding profile into profiles_dir for next-boot activation without rebuilding the loader
----[stability=stable, tier=standard, thread=main_gl, since=1.0]
+---[stability=stable, tier=privileged, thread=main_gl, since=1.0]
 ---@param path string
 ---@param expected_platform? string
 ---@param expected_arch? string
 ---@param expected_build_id? string
----@return table
+---@return ArkProfileInstallResult
 function ark.manager.install_profile(path, expected_platform, expected_arch, expected_build_id) end
 
 ---Package all user mods, enable state, settings.cfg, mod_data, and binding profiles into a portable backup ZIP (ark.mod_manager only)
 ---[stability=stable, tier=privileged, thread=main_gl, since=1.5]
 ---@param dest_zip_path? string
----@return table
+---@return ArkBackupArchiveResult
 function ark.manager.export_backup(dest_zip_path) end
 
 ---Validate and restore a portable ArkModLoader backup ZIP (mods, enable state, settings, mod_data, profiles) and hot-reload (ark.mod_manager only)
 ---[stability=stable, tier=privileged, thread=main_gl, since=1.5]
 ---@param src_zip_path string
----@return table
+---@return ArkRestoreBackupResult
 function ark.manager.restore_backup(src_zip_path) end
 
 ---Export loader logs, CrashGuard sentinels, and active mod status into a diagnostic ZIP archive (ark.mod_manager only)
 ---[stability=stable, tier=privileged, thread=main_gl, since=1.5]
 ---@param dest_zip_path? string
----@return table
+---@return ArkExportLogsResult
 function ark.manager.export_logs(dest_zip_path) end
 
 ---Disable the most recently installed or modified enabled user mod (ark.mod_manager only)
@@ -4440,7 +5483,7 @@ function ark.manager.set_allow_unbundled_native_extensions(allowed) end
 
 ---Inspect platform runtime security boundaries: Android 0400 private DCL opt-in/cache count and iOS CS_DEBUGGED adaptive execution mode (ark.mod_manager only)
 ---[stability=stable, tier=privileged, thread=main_gl, since=2.6]
----@return table
+---@return ArkPlatformSecurityStatus
 function ark.manager.platform_security_status() end
 
 ---Custom courses and composable gameplay modifiers (since 0.6)
@@ -4448,169 +5491,172 @@ function ark.manager.platform_security_status() end
 ark.modes = {}
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.is_ready(...) end
+---@return boolean
+function ark.modes.is_ready() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.register_course(...) end
+---@param spec ArkCourseInput
+---@return boolean
+---@return string?
+function ark.modes.register_course(spec) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.unregister_course(...) end
+---@param course_id string
+---@return boolean
+function ark.modes.unregister_course(course_id) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.list_courses(...) end
+---@return ArkCourseSpec[]
+function ark.modes.list_courses() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.get_course(...) end
+---@param course_id string
+---@return ArkCourseSpec?
+function ark.modes.get_course(course_id) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.select_course(...) end
+---@param course_id string
+---@return boolean
+function ark.modes.select_course(course_id) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.get_selected_course(...) end
+---@return string
+function ark.modes.get_selected_course() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.get_course_progress(...) end
+---@param course_id string
+---@return ArkCourseProgress?
+function ark.modes.get_course_progress(course_id) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.reset_course_progress(...) end
+---@param course_id string
+---@return boolean
+---@return string?
+function ark.modes.reset_course_progress(course_id) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.start_course(...) end
+---@param course_id string
+---@param opts? ArkCourseStartOptions
+---@return boolean
+---@return string?
+function ark.modes.start_course(course_id, opts) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.advance_stage(...) end
+---@return boolean
+---@return string?
+function ark.modes.advance_stage() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.abort_course(...) end
+---@param reason? string
+---@return boolean
+function ark.modes.abort_course(reason) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.get_active_course(...) end
+---@return ArkCourseRun?
+function ark.modes.get_active_course() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.get_last_course(...) end
+---@return ArkCourseRun?
+function ark.modes.get_last_course() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.render_course_overlay(...) end
+---@param opts? ArkCourseOverlayOptions
+---@return boolean
+---@return string?
+function ark.modes.render_course_overlay(opts) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.clear_course_overlay(...) end
+function ark.modes.clear_course_overlay() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.set_native_course_ui_hidden(...) end
+---@param hidden? boolean
+---@return boolean
+function ark.modes.set_native_course_ui_hidden(hidden) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.get_course_presentation(...) end
+---@return ArkCoursePresentationState
+function ark.modes.get_course_presentation() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.register_modifier(...) end
+---@param spec ArkModifierInput
+---@return boolean
+---@return string?
+function ark.modes.register_modifier(spec) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.unregister_modifier(...) end
+---@param modifier_id string
+---@return boolean
+function ark.modes.unregister_modifier(modifier_id) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.list_modifiers(...) end
+---@param category? string
+---@return ArkModifierState[]
+function ark.modes.list_modifiers(category) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.get_modifier(...) end
+---@param modifier_id string
+---@return ArkModifierState?
+function ark.modes.get_modifier(modifier_id) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.get_active_modifiers(...) end
+---@return string[]
+function ark.modes.get_active_modifiers() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.set_modifier_enabled(...) end
+---@param modifier_id string
+---@param enabled? boolean
+---@param auto_resolve_conflicts? boolean
+---@return boolean
+---@return ArkModifierToggleDetails|string
+function ark.modes.set_modifier_enabled(modifier_id, enabled, auto_resolve_conflicts) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.is_modifier_enabled(...) end
+---@param modifier_id string
+---@return boolean
+function ark.modes.is_modifier_enabled(modifier_id) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.has_gameplay_modifiers(...) end
+---@return boolean
+function ark.modes.has_gameplay_modifiers() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.list_conflicts(...) end
+---@param modifier_id string
+---@return string[]
+function ark.modes.list_conflicts(modifier_id) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.set_modifier_config(...) end
+---@param modifier_id string
+---@param key string
+---@param value string|number|boolean
+---@return boolean
+---@return string?
+function ark.modes.set_modifier_config(modifier_id, key, value) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.get_modifier_config(...) end
+---@param modifier_id string
+---@param key string
+---@return string?
+function ark.modes.get_modifier_config(modifier_id, key) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.on_modifiers_changed(...) end
+---@param callback ArkModifiersChangedCallback
+---@return integer
+function ark.modes.on_modifiers_changed(callback) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.off_modifiers_changed(...) end
+---@param handle integer
+---@return boolean
+function ark.modes.off_modifiers_changed(handle) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.on_course_event(...) end
+---@param callback ArkCourseEventCallback
+---@return integer
+function ark.modes.on_course_event(callback) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_CUSTOM_CHART]
----@param ... any
----@return any
-function ark.modes.off_course_event(...) end
+---@param handle integer
+---@return boolean
+function ark.modes.off_course_event(handle) end
 
 ---Sandboxed HTTP client, streaming downloads, community server routing, and official/community server detection (since 0.3)
 ---@class ark.net
@@ -5492,57 +6538,77 @@ function ark.reflect.unhook(handle) end
 ---@class ark.registry
 ark.registry = {}
 
+---Register a typed descriptor owned by the calling mod.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.registry.register(...) end
+---@param kind string
+---@param id string
+---@param spec? ArkDescriptorInput
+---@return string?
+---@return string?
+function ark.registry.register(kind, id, spec) end
 
+---Unregister a descriptor owned by the calling mod.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.registry.unregister(...) end
+---@param kind string
+---@param id string
+---@return boolean
+function ark.registry.unregister(kind, id) end
 
+---Look up a registered descriptor by kind and id.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.registry.get(...) end
+---@param kind string
+---@param id string
+---@return ArkTypeDescriptor?
+function ark.registry.get(kind, id) end
 
+---Alias for ark.registry.get.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.registry.describe(...) end
+---@param kind string
+---@param id string
+---@return ArkTypeDescriptor?
+function ark.registry.describe(kind, id) end
 
+---Return true if a descriptor with the given kind and id exists.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.registry.has(...) end
+---@param kind string
+---@param id string
+---@return boolean
+function ark.registry.has(kind, id) end
 
+---List all registered descriptors, optionally filtered by kind.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.registry.list(...) end
+---@param kind? string
+---@return ArkTypeDescriptor[]
+function ark.registry.list(kind) end
 
+---List all descriptor kinds currently registered.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param ... any
----@return any
-function ark.registry.kinds(...) end
+---@return string[]
+function ark.registry.kinds() end
 
 ---Return host diagnostics, binding_profile_id/source, binding_coverage_ratio, active capabilities, degraded_capabilities, degraded_modules, and per-module module_capabilities
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@return table
+---@return ArkHostProfile
 function ark.registry.host_profile() end
 
 ---List declarative Lua API binding metadata entries (filterable by namespace and stability tier)
 ---[stability=stable, tier=standard, thread=any, since=0.7]
 ---@param namespace? string
 ---@param stability? string
----@return table[]
+---@return ArkApiMetadataEntry[]?
+---@return string?
 function ark.registry.api_metadata(namespace, stability) end
 
 ---Read-only snapshot of tiered per-instance and global resource budgets, peak usage, rejections, throttling posture, and native heap boundary disclosure (ADR-003 experimental).
 ---[stability=experimental, tier=standard, thread=any, since=2.3]
 ---@return ArkResourceBudgetSnapshot
 function ark.registry.resource_budget() end
+
+---Read-only bounded redacted unified host diagnostic snapshot aggregating instances, async requests, scene/run state, catalog revisions, capability statuses, exclusive resource owners, and tiered budgets (ADR-003 experimental).
+---[stability=experimental, tier=standard, thread=any, since=2.4]
+---@param opts? ArkDiagnosticsSnapshotOptions
+---@return ArkHostDiagnosticsSnapshot
+function ark.registry.diagnostics_snapshot(opts) end
 
 ---Replay recording, playback, rewind, and ghost pace comparison (since 0.6)
 ---@class ark.replay
@@ -5555,148 +6621,146 @@ ark.replay = {}
 function ark.replay.is_ready() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.set_auto_record(...) end
+---@param enabled? boolean
+function ark.replay.set_auto_record(enabled) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.is_auto_record(...) end
+---@return boolean
+function ark.replay.is_auto_record() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.is_recording(...) end
+---@return boolean
+function ark.replay.is_recording() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.start_recording(...) end
+---@param song_id string
+---@param difficulty? integer
+---@param chart_revision? integer
+---@return boolean
+---@return string?
+function ark.replay.start_recording(song_id, difficulty, chart_revision) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.stop_recording(...) end
+---@param save? boolean
+---@return ArkReplaySummary?
+function ark.replay.stop_recording(save) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.list(...) end
+---@param song_id? string
+---@param difficulty? integer
+---@return ArkReplaySummary[]
+function ark.replay.list(song_id, difficulty) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.get(...) end
+---@param replay_id string
+---@return ArkReplayRecord?
+function ark.replay.get(replay_id) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.delete(...) end
+---@param replay_id string
+---@return boolean
+function ark.replay.delete(replay_id) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.get_pb(...) end
+---@param song_id string
+---@param difficulty? integer
+---@return string?
+function ark.replay.get_pb(song_id, difficulty) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.start_playback(...) end
+---@param replay_id string
+---@param opts? ArkReplayPlaybackOptions
+---@return boolean
+---@return string?
+function ark.replay.start_playback(replay_id, opts) end
 
 ---No results while live. Resolve ark.replay again after unload.
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
 function ark.replay.stop_playback() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.seek_playback(...) end
+---@param target_ms integer
+---@return boolean
+---@return string?
+function ark.replay.seek_playback(target_ms) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.set_free_camera(...) end
+---@param enabled? boolean
+---@return boolean
+---@return string?
+function ark.replay.set_free_camera(enabled) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.set_free_camera_pose(...) end
+---@param pose ArkFreeCameraPose
+---@return boolean
+---@return string?
+function ark.replay.set_free_camera_pose(pose) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.get_playback_state(...) end
+---@return ArkReplayPlaybackState
+function ark.replay.get_playback_state() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=1.2]
----@param ... any
----@return any
-function ark.replay.get_judgement_counts(...) end
+---@return ArkReplayJudgementCounts
+function ark.replay.get_judgement_counts() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=1.2]
----@param ... any
----@return any
-function ark.replay.set_judgement_hud_enabled(...) end
+---@param enabled? boolean
+function ark.replay.set_judgement_hud_enabled(enabled) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=1.2]
----@param ... any
----@return any
-function ark.replay.is_judgement_hud_enabled(...) end
+---@return boolean
+function ark.replay.is_judgement_hud_enabled() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.set_auto_pb_ghost(...) end
+---@param enabled? boolean
+function ark.replay.set_auto_pb_ghost(enabled) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.is_auto_pb_ghost(...) end
+---@return boolean
+function ark.replay.is_auto_pb_ghost() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.set_ghost_hud_enabled(...) end
+---@param enabled? boolean
+function ark.replay.set_ghost_hud_enabled(enabled) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.is_ghost_hud_enabled(...) end
+---@return boolean
+function ark.replay.is_ghost_hud_enabled() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.load_ghost(...) end
+---@param replay_id string
+---@param label? string
+---@return boolean
+---@return string?
+function ark.replay.load_ghost(replay_id, label) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.clear_ghost(...) end
+function ark.replay.clear_ghost() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.get_ghost_pace(...) end
+---@return ArkGhostPaceSnapshot
+function ark.replay.get_ghost_pace() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.on_ghost_update(...) end
+---@param callback ArkGhostUpdateCallback
+---@return integer
+function ark.replay.on_ghost_update(callback) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.off_ghost_update(...) end
+---@param handle integer
+---@return boolean
+function ark.replay.off_ghost_update(handle) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.on_replay_recorded(...) end
+---@param callback ArkReplayRecordedCallback
+---@return integer
+function ark.replay.on_replay_recorded(callback) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.replay.off_replay_recorded(...) end
+---@param handle integer
+---@return boolean
+function ark.replay.off_replay_recorded(handle) end
 
 ---Independent Results scene snapshot and return routing (since 0.2)
 ---@class ark.results
@@ -7490,11 +8554,11 @@ ark.updater = {}
 
 ---Returns current updater state, available release metadata, progress, and last status message.
 ---[stability=stable, tier=standard, thread=any, since=1.2]
----@return table
+---@return ArkUpdaterStatus
 function ark.updater.status() end
 
 ---Configures release manifest URL, Ed25519 publisher public key, optional mirror prefix, and iOS handoff mode.
----[stability=stable, tier=standard, thread=any, since=1.2, cap=ARK_CAP_NET_ROUTE]
+---[stability=stable, tier=privileged, thread=any, since=1.2, cap=ARK_CAP_NET_ROUTE]
 ---@param manifest_url string
 ---@param pubkey_hex? string
 ---@param mirror_url? string
@@ -7504,7 +8568,7 @@ function ark.updater.status() end
 function ark.updater.configure(manifest_url, pubkey_hex, mirror_url, ios_handoff) end
 
 ---Configures Android APK signing keystore or unsigned export mode for L2 self-updates.
----[stability=stable, tier=standard, thread=any, since=1.2, cap=ARK_CAP_FILE_IMPORT]
+---[stability=stable, tier=privileged, thread=any, since=1.2, cap=ARK_CAP_FILE_IMPORT]
 ---@param keystore_path string
 ---@param alias? string
 ---@param password? string
@@ -7528,14 +8592,14 @@ function ark.updater.check() end
 function ark.updater.verify_manifest(manifest_json, signature_hex) end
 
 ---Downloads verified artifacts and applies L1 hot-updates and/or L2 on-device APK/IPA repackaging.
----[stability=stable, tier=standard, thread=any, since=1.2, cap=ARK_CAP_NET_ROUTE]
+---[stability=stable, tier=privileged, thread=any, since=1.2, cap=ARK_CAP_NET_ROUTE]
 ---@param allow_downgrade? boolean
 ---@return boolean
 ---@return string?
 function ark.updater.apply(allow_downgrade) end
 
 ---Deletes temporary staged downloads and exported update packages, returning the number of removed files.
----[stability=stable, tier=standard, thread=any, since=1.2]
+---[stability=stable, tier=privileged, thread=any, since=1.2]
 ---@return integer
 function ark.updater.cleanup() end
 
@@ -7763,91 +8827,97 @@ function ark.webview.close_all(reason) end
 ark.world = {}
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.3]
----@param ... any
----@return any
-function ark.world.register_chapter(...) end
+---@param spec ArkWorldChapterInput
+---@return boolean
+---@return string?
+function ark.world.register_chapter(spec) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.3]
----@param ... any
----@return any
-function ark.world.register_map(...) end
+---@param spec ArkWorldMapInput
+---@return boolean
+---@return string?
+function ark.world.register_map(spec) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.3]
----@param ... any
----@return any
-function ark.world.list_chapters(...) end
+---@return ArkWorldChapter[]
+function ark.world.list_chapters() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.3]
----@param ... any
----@return any
-function ark.world.list_maps(...) end
+---@param chapter_id? string
+---@return ArkWorldMap[]
+function ark.world.list_maps(chapter_id) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.3]
----@param ... any
----@return any
-function ark.world.get_map(...) end
+---@param map_id string
+---@return ArkWorldMap?
+function ark.world.get_map(map_id) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.3]
----@param ... any
----@return any
-function ark.world.select_chapter(...) end
+---@param chapter_id string
+---@return boolean
+function ark.world.select_chapter(chapter_id) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.3]
----@param ... any
----@return any
-function ark.world.select_map(...) end
+---@param map_id string
+---@return boolean
+function ark.world.select_map(map_id) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.3]
----@param ... any
----@return any
-function ark.world.select_step(...) end
+---@param step_index integer
+---@return boolean
+function ark.world.select_step(step_index) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.3]
----@param ... any
----@return any
-function ark.world.get_progress(...) end
+---@param map_id string
+---@return ArkWorldProgress?
+function ark.world.get_progress(map_id) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.3]
----@param ... any
----@return any
-function ark.world.reset_progress(...) end
+---@param map_id string
+---@return boolean
+---@return string?
+function ark.world.reset_progress(map_id) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.3]
----@param ... any
----@return any
-function ark.world.compute_step(...) end
+---@param ctx ArkWorldStepFormulaInput
+---@return number?
+function ark.world.compute_step(ctx) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.3]
----@param ... any
----@return any
-function ark.world.start_attempt(...) end
+---@param map_id string
+---@param song_id string
+---@param difficulty integer
+---@return boolean
+---@return string?
+function ark.world.start_attempt(map_id, song_id, difficulty) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.3]
----@param ... any
----@return any
-function ark.world.cancel_pending_attempt(...) end
+---@return boolean
+function ark.world.cancel_pending_attempt() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.3]
----@param ... any
----@return any
-function ark.world.render_map_overlay(...) end
+---@param opts? ArkWorldMapOverlayOptions
+---@return boolean
+---@return string?
+function ark.world.render_map_overlay(opts) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.3]
----@param ... any
----@return any
-function ark.world.clear_map_overlay(...) end
+---@return boolean
+function ark.world.clear_map_overlay() end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.3]
----@param ... any
----@return any
-function ark.world.play_step_animation(...) end
+---@param from_step integer
+---@param to_step integer
+---@param duration_sec? number
+---@param reverse? boolean
+---@return boolean
+function ark.world.play_step_animation(from_step, to_step, duration_sec, reverse) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.3]
----@param ... any
----@return any
-function ark.world.set_native_map_hidden(...) end
+---@param hidden? boolean
+---@return boolean
+function ark.world.set_native_map_hidden(hidden) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.3]
----@param ... any
----@return any
-function ark.world.get_presentation_state(...) end
+---@return ArkWorldPresentationState
+function ark.world.get_presentation_state() end

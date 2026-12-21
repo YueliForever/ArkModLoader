@@ -67,7 +67,7 @@ ArkModLoader decouples version-specific game offsets, hooking, sandboxing, and m
 
 - **ArkBind Declarations & Version Binding Profiles (`BindingProfile` Schema v3.1)**: Single-source `bindings/arkbind/*.arkbind` generates `bindings/generated/`, while version-dependent RVAs, vtable slots, struct offsets, and `network_environment` metadata live in `bindings/profiles/*.profile.json` (Schema v3.1 built-in; external Schema v2/v3 profiles remain compatible). Profiles match by Android GNU Build-ID or iOS Mach-O `LC_UUID` with 16-byte entry prologue verification, gracefully degrading individual capabilities on mismatch.
 - **Sandbox & Official Server Isolation**: Classifies mods by risk tier (`VIS` / `HELP` / `FIX` / `FUN` / `HACK` / `EDIT`) and explicit permissions, restricting sensitive capabilities and latching `NOT SAVED` whenever official domains (`*.lowiro.com`) or gameplay modifiers are active, while preserving offline and community server workflows.
-- **Single-Source Dual-End SDK IDL**: `sdk/idl/*.yaml` (30 contract domains) generates Lua bindings, C-ABI v2.2 headers (strictly backward-compatible with v2.0), the C++20 header-only wrapper (`ark_sdk.hpp`), Wasm Guest SDK, LuaLS type stubs (`ark.meta.lua`), and API docs in sync.
+- **Single-Source Dual-End SDK IDL**: `sdk/idl/*.yaml` (34 contract domains) generates Lua bindings (49 namespaces / 900 functions), C-ABI v2.2 headers (32 public headers, strictly backward-compatible with v2.0 lock), the C++20 header-only wrapper (`ark_sdk.hpp`), Wasm Guest SDK, LuaLS type stubs (`ark.meta.lua`), and API docs in sync.
 
 ---
 
@@ -133,15 +133,15 @@ flowchart TB
         NativeMods["Third-Party C++20 Native Mods<br/>(sdk/cpp + sdk/c_api only)"]
     end
 
-    subgraph DualSDK["Dual SDK & Projection (IDL: sdk/idl/*.yaml · 30 Domains)"]
-        LuaProj["ark_lua_projection<br/>49 Namespaces / 850 Lua APIs"]
+    subgraph DualSDK["Dual SDK & Projection (IDL: sdk/idl/*.yaml · 34 Domains)"]
+        LuaProj["ark_lua_projection<br/>49 Namespaces / 900 Lua APIs"]
         ScriptHost["LuaScriptHost (Lua 5.4.7) + WasmHostService (WAMR 2.4.6)<br/>Isolated _ENV · Read-only Proxies · Instruction Fuel · 0 RWX"]
-        CAbi["C-ABI v2.2 (sdk/c_api/) + ark_sdk_cpp<br/>31 Interface Tables (528 C Functions)"]
+        CAbi["C-ABI v2.2 (sdk/c_api/) + ark_sdk_cpp<br/>32 Public C-ABI Headers (ArkHostAPI 18 Slots Frozen)"]
     end
 
     subgraph Runtime["Modular Runtime Host (runtime/)"]
-        Host["RuntimeHost · ModuleRegistry (DAG)<br/>MainThreadDispatcher · TypedEventBus · CapabilityGraph"]
-        Services["3-Tier Domain Governance (mechanism / game_adaptation / composition)<br/>28 Core Services · 31 Narrow Interface Ports"]
+        Host["RuntimeHost · ModuleRegistry (DAG)<br/>MainThreadDispatcher · TypedEventBus · CapabilityGraph · HostDiagnosticsService"]
+        Services["3-Tier Domain Governance (mechanism / game_adaptation / composition)<br/>28 Core Services · 32 Narrow Interface Ports"]
     end
 
     subgraph Adaptation["Arcaea Version Adaptation (bindings/)"]
@@ -183,7 +183,7 @@ flowchart TB
 
 ### 3. Modular Runtime Host (`runtime/`)
 
-- **3-Tier Domain Governance (`runtime/**/module.yaml`)**: 37 build targets (6 infrastructure libs incl. `wasm_host`, 28 core service modules incl. `webview_service`, 3 composition layers) with **31 narrow `I*Port` interfaces** (incl. `IWebViewPort`, `ILiveChartPort`, `IGameplaySandboxPort`, `IParserExtensionPort`, `IUiTreePort`). `tools/gen_module_topology.py` enforces that `mechanism` targets never depend on `ark_arcaea_bindings`.
+- **3-Tier Domain Governance (`runtime/**/module.yaml`)**: 68 build targets (6 infrastructure libs incl. `wasm_host`, 28 core service modules incl. `webview_service`, 34 composition targets) with **32 narrow `I*Port` interfaces** (incl. `IWebViewPort`, `ILiveChartPort`, `IGameplaySandboxPort`, `IParserExtensionPort`, `IUiTreePort`). `tools/gen_module_topology.py` enforces that `mechanism` targets never depend on `ark_arcaea_bindings`.
 - **Staged Boot (`Boot-0` / `Boot-1` / `Boot-2`)**: Interrupted backup/install recovery & CrashGuard Safe Mode check → DAG core initialization & `CapabilityGraph` evaluation → first-party extensions & user mods loading → `mark_boot_stable()`.
 - **GL Main-Thread Discipline**: All Cocos2d-x scene/node operations run strictly on the GL main thread via `MainThreadDispatcher`.
 
@@ -226,7 +226,7 @@ flowchart TB
 ArkModLoader/
 ├── core/                  # Core libraries: ark_fabric (Hooks/RTTI/Signatures/Trampolines/VFS/ModBus/Crypto) & ark_loader
 ├── bindings/              # Arcaea version adaptation: ArkBind specs, generated layouts/views, Schema v3.1 profiles
-├── runtime/               # 37 build targets (3-tier domain_tier, incl. webview_service), module.yaml topology, Lua 5.4 / WAMR 2.4.6 host, ark_stdlib & projection
+├── runtime/               # 68 build targets (3-tier domain_tier, incl. webview_service), module.yaml topology, Lua 5.4 / WAMR 2.4.6 host, ark_stdlib & projection
 ├── extensions/            # 8 standalone C-ABI first-party extensions (live_art / world / partners / story / modes / replay / diagnostics / updater)
 ├── mods_builtin/          # Built-in Mod Manager (ark.mod_manager v1.2.1, default CocosUI with opt-in WebView modern UI, i18n, scoped CJK font)
 ├── examples/              # 9 reference mods (incl. Chart Studio v1.5.0, ark.webview_demo & ark.wasm_visualizer)
@@ -387,6 +387,13 @@ python wiki/scripts/sync_api_docs.py
   - [`ADR-004`](docs/adr/ADR-004-layered-host-api-and-capabilities.md): Layered Host API & Capabilities
   - [`ADR-005`](docs/adr/ADR-005-c-abi-v2-convergence-and-cpp-sdk.md): C-ABI v2.0 Convergence & `ark_sdk_cpp`
   - [`ADR-006`](docs/adr/ADR-006-runtime-compatibility.md): Runtime Compatibility Boundaries & 3.0 Breaking-Change Gate
+  - [`ADR-007`](docs/adr/ADR-007-async-requests.md): Asynchronous Requests & Frame Delivery
+  - [`ADR-008`](docs/adr/ADR-008-instance-retirement.md): Instance Retirement & Host Shutdown
+  - [`ADR-009`](docs/adr/ADR-009-unified-domain-ownership-and-cross-scene-coordination.md): Unified Domain Ownership, Revision Authority & Cross-Scene Coordination
+  - [`ADR-010`](docs/adr/ADR-010-tiered-resource-budgets-and-in-process-boundary.md): Four-Tier Resource Budgets, Backpressure & In-Process Memory Boundary
+  - [`ADR-011`](docs/adr/ADR-011-kernel-extension-and-privilege-boundaries.md): Kernel vs First-Party Extension Boundaries, Privilege Authority & Backup Security
+  - [`ADR-012`](docs/adr/ADR-012-unified-diagnostics-and-persistence-single-writer.md): Unified Read-Only Diagnostics, Persistent-State Single-Writer & Evolution Boundaries
+  - [Maintenance boundaries, compatibility and persistence](docs/MAINTENANCE_BOUNDARIES.md)
 
 ---
 

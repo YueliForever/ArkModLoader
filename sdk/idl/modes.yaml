@@ -160,6 +160,105 @@ c_api:
           return_type: void
           params: void
 lua:
+  types:
+    - name: ArkCourseStageSpec
+      element: encode_course_spec.stages
+      types:
+        scroll_speed: "number?"
+        random_pool_count: integer
+      doc: "Resolved stage definition inside a registered course."
+    - name: ArkCourseSpec
+      encoder: encode_course_spec
+      types:
+        stages: "ArkCourseStageSpec[]"
+      doc: "Registered custom course descriptor."
+    - name: ArkCourseStagePoolEntry
+      fields:
+        - [song_id, string]
+        - ["difficulty?", integer]
+      doc: "Random stage pool entry selecting a song and optional difficulty."
+    - name: ArkCourseStageInput
+      fields:
+        - ["song_id?", string]
+        - ["difficulty?", integer]
+        - ["title_override?", string]
+        - ["aff_override?", string]
+        - ["scroll_speed?", number]
+        - ["random_pool?", "(string|ArkCourseStagePoolEntry)[]"]
+      doc: "Stage specification accepted by ark.modes.register_course."
+    - name: ArkCourseInput
+      fields:
+        - [id, string]
+        - ["title?", string]
+        - ["subtitle?", string]
+        - ["badge_label?", string]
+        - ["banner_path?", string]
+        - ["tier?", integer]
+        - ["gauge_mode?", string]
+        - ["initial_hp?", number]
+        - ["min_hp_clear?", number]
+        - ["carryover_hp?", boolean]
+        - ["min_total_score?", integer]
+        - [stages, "ArkCourseStageInput[]"]
+      doc: "Course registration table passed to ark.modes.register_course."
+    - name: ArkCourseProgress
+      encoder: encode_course_progress
+      doc: "Persisted best score, HP, badge, and clear status for a course."
+    - name: ArkCourseResolvedStage
+      element: encode_course_run.resolved_stages
+    - name: ArkCourseStageResult
+      element: encode_course_run.stage_results
+    - name: ArkCourseRun
+      encoder: encode_course_run
+      types:
+        stage_count: integer
+        resolved_stages: "ArkCourseResolvedStage[]"
+        stage_results: "ArkCourseStageResult[]"
+      doc: "Active or last-completed multi-stage course run state."
+    - name: ArkCourseStartOptions
+      fields:
+        - ["seed?", integer]
+        - ["auto_launch?", boolean]
+      doc: "Optional RNG seed and auto-launch toggle for ark.modes.start_course."
+    - name: ArkCourseOverlayOptions
+      fields:
+        - ["width?", number]
+        - ["height?", number]
+        - ["z_order?", integer]
+        - ["max_visible_cards?", integer]
+        - ["hide_native_ui?", boolean]
+      doc: "Layout options for ark.modes.render_course_overlay."
+    - name: ArkCoursePresentationState
+      result: ark.modes.get_course_presentation
+      doc: "Active course overlay node and selection state."
+    - name: ArkModifierInput
+      fields:
+        - [id, string]
+        - ["name?", string]
+        - ["description?", string]
+        - ["category?", string]
+        - ["affects_gameplay?", boolean]
+        - ["conflict_group?", string]
+        - ["conflicts_with?", "string[]"]
+        - ["requires?", "string[]"]
+        - ["priority?", integer]
+        - ["expose_in_settings?", boolean]
+        - ["config?", "table<string, string>"]
+      doc: "Modifier registration table passed to ark.modes.register_modifier."
+    - name: ArkModifierState
+      encoder: encode_modifier_state
+      doc: "Registered gameplay or visual modifier state and config."
+    - name: ArkModifierToggleDetails
+      fields:
+        - [disabled_conflicts, "string[]"]
+        - [disabled_dependents, "string[]"]
+      doc: "Lists of conflicting or dependent modifiers disabled when toggling a modifier."
+    - name: ArkModifiersChangedCallback
+      alias: "fun(active_ids: string[])"
+      doc: "Callback invoked when active modifier selection changes."
+    - name: ArkCourseEventCallback
+      alias: "fun(event: string, run: ArkCourseRun)"
+      doc: "Callback invoked on course lifecycle events (started, stage_cleared, completed, failed, aborted)."
   codecs:
     encoders:
       - name: encode_course_spec
@@ -269,6 +368,7 @@ lua:
           source: extensions/modes/modes_lua_bridge.cpp
           bridge:
             ext_expr: "active_extension()"
+            ext_returns_lease: true
             lua_expr: "ext->lua_bridge()"
             ctx_expr: "ext->ctx()"
       functions:
@@ -281,6 +381,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkModesAPI.is_ready
+          signature: "() -> boolean"
           bind:
             constant_result: true
             result: bool
@@ -292,6 +393,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(spec: ArkCourseInput) -> boolean, string?"
         - name: unregister_course
           c_fn: lua_modes_unregister_course
           capability: ARK_CAP_CUSTOM_CHART
@@ -300,6 +402,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(course_id: string) -> boolean"
           bind:
             method: unregister_course
             args: [[mod_id], [string_view, 1]]
@@ -313,6 +416,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkCourseSpec[]"
           bind:
             method: list_courses
             result: array
@@ -325,6 +429,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(course_id: string) -> ArkCourseSpec?"
           bind:
             method: get_course
             args: [[string_view, 1]]
@@ -338,6 +443,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(course_id: string) -> boolean"
           bind:
             method: select_course
             args: [[string_view, 1]]
@@ -350,6 +456,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "() -> string"
           bind:
             method: selected_course_id
             result: string
@@ -361,6 +468,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(course_id: string) -> ArkCourseProgress?"
           bind:
             method: get_course_progress
             args: [[string_view, 1]]
@@ -374,6 +482,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(course_id: string) -> boolean, string?"
           bind:
             method: reset_course_progress
             args: [[mod_id], [string_view, 1]]
@@ -388,6 +497,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkModesAPI.start_course
+          signature: "(course_id: string, opts?: ArkCourseStartOptions) -> boolean, string?"
           bind:
             method: start_course
             args: [[string_view, 1], [opt_table_field, 2, seed, u64, 0], [opt_table_field, 2, auto_launch, bool, true]]
@@ -400,6 +510,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean, string?"
           bind:
             method: advance_next_stage
             result: bool_error
@@ -412,6 +523,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkModesAPI.abort_course
+          signature: "(reason?: string) -> boolean"
           bind:
             method: abort_course
             args: [[opt_string_view, 1, "lua_abort"]]
@@ -424,6 +536,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkCourseRun?"
           bind:
             method: active_course_run
             result: optional_encoder
@@ -436,6 +549,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkCourseRun?"
           bind:
             method: last_course_run
             result: optional_encoder
@@ -448,6 +562,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(opts?: ArkCourseOverlayOptions) -> boolean, string?"
           bind:
             method: render_course_overlay
             args:
@@ -469,6 +584,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "() -> void"
           bind:
             method: clear_course_overlay
             result: void
@@ -480,6 +596,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(hidden?: boolean) -> boolean"
           bind:
             method: set_native_course_ui_hidden
             args: [[bool, 1, false]]
@@ -492,6 +609,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkCoursePresentationState"
           bind:
             method: presentation_state
             result: record
@@ -509,6 +627,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(spec: ArkModifierInput) -> boolean, string?"
           bind:
             method: register_modifier
             args:
@@ -537,6 +656,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(modifier_id: string) -> boolean"
           bind:
             method: unregister_modifier
             args: [[mod_id], [string_view, 1]]
@@ -550,6 +670,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(category?: string) -> ArkModifierState[]"
         - name: get_modifier
           c_fn: lua_modes_get_modifier
           capability: ARK_CAP_CUSTOM_CHART
@@ -558,6 +679,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(modifier_id: string) -> ArkModifierState?"
           bind:
             method: get_modifier
             args: [[string_view, 1]]
@@ -571,6 +693,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "() -> string[]"
           bind:
             method: active_modifier_ids
             result: string_array
@@ -583,6 +706,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkModesAPI.set_modifier_enabled
+          signature: "(modifier_id: string, enabled?: boolean, auto_resolve_conflicts?: boolean) -> boolean, ArkModifierToggleDetails|string"
         - name: is_modifier_enabled
           c_fn: lua_modes_is_modifier_enabled
           capability: ARK_CAP_CUSTOM_CHART
@@ -592,6 +716,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkModesAPI.is_modifier_enabled
+          signature: "(modifier_id: string) -> boolean"
           bind:
             method: is_modifier_enabled
             args: [[string_view, 1]]
@@ -604,6 +729,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean"
           bind:
             method: has_gameplay_affecting_modifiers
             result: bool
@@ -615,6 +741,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(modifier_id: string) -> string[]"
           bind:
             method: list_conflicts_for
             args: [[string_view, 1]]
@@ -628,6 +755,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkModesAPI.set_modifier_config
+          signature: "(modifier_id: string, key: string, value: string|number|boolean) -> boolean, string?"
         - name: get_modifier_config
           c_fn: lua_modes_get_modifier_config
           capability: ARK_CAP_CUSTOM_CHART
@@ -637,6 +765,7 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkModesAPI.get_modifier_config
+          signature: "(modifier_id: string, key: string) -> string?"
           bind:
             method: get_modifier_config
             args: [[string_view, 1], [string_view, 2]]
@@ -649,6 +778,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(callback: ArkModifiersChangedCallback) -> integer"
           bind:
             method: add_modifiers_changed_lua_listener
             needs_ctx: true
@@ -663,6 +793,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(handle: integer) -> boolean"
           bind:
             method: remove_modifiers_changed_lua_listener
             args: [[pos_u64, 1]]
@@ -675,6 +806,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(callback: ArkCourseEventCallback) -> integer"
           bind:
             method: add_course_event_lua_listener
             needs_ctx: true
@@ -689,6 +821,7 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+          signature: "(handle: integer) -> boolean"
           bind:
             method: remove_course_event_lua_listener
             args: [[pos_u64, 1]]

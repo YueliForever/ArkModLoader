@@ -25,7 +25,7 @@ namespace ark::runtime {
     // Only this first-party extension owns start_attempt. Neither a public
     // "world" tag nor a user module with the same ID can supply that operation.
     const auto* world = graph.find_module("ark.world");
-    if (!world || world->user_mod || !world->is_active() ||
+    if (!world || world->user_mod || !world->first_party_instance_id || !world->is_active() ||
         std::ranges::find(world->active_capabilities, "world") == world->active_capabilities.end()) {
         result.missing_prerequisites.emplace_back("world");
     }

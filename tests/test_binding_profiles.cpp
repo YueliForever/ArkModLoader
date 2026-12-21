@@ -3060,6 +3060,8 @@ void test_world_play_and_provider_ownership() {
     world.active_capabilities.emplace_back("world");
     ARK_CHECK(!evaluate_world_play(graph, true, true).active);
     world.user_mod = false;
+    ARK_CHECK(!evaluate_world_play(graph, true, true).active);
+    world.first_party_instance_id = 7;
     world.stage = ModuleStage::Stopped;
     ARK_CHECK(!evaluate_world_play(graph, true, true).active);
     world.stage = ModuleStage::RuntimeReady;

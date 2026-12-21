@@ -16,7 +16,7 @@ namespace ark_diagnostics_ext {
 
 static bool lua_diagnostics_export_logs(ArkLuaCallContext* call, const char*,
                                         const ArkValue* args, size_t argc, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     const std::string dest_dir =
@@ -33,7 +33,7 @@ static bool lua_diagnostics_export_logs(ArkLuaCallContext* call, const char*,
 
 static bool lua_diagnostics_get_export_dir(ArkLuaCallContext* call, const char*,
                                            const ArkValue*, size_t, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     idl_bridge::push_str(ext->lua_bridge(), call, ext->get_export_dir());
     return true;
@@ -41,7 +41,7 @@ static bool lua_diagnostics_get_export_dir(ArkLuaCallContext* call, const char*,
 
 static bool lua_diagnostics_export_logs_to_picked_dir(ArkLuaCallContext* call, const char*,
                                                       const ArkValue*, size_t, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     std::string notice;
@@ -53,7 +53,7 @@ static bool lua_diagnostics_export_logs_to_picked_dir(ArkLuaCallContext* call, c
 
 static bool lua_diagnostics_queue_report(ArkLuaCallContext* call, const char*,
                                          const ArkValue* args, size_t argc, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     const std::string reason =

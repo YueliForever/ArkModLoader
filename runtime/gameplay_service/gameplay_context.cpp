@@ -331,6 +331,22 @@ GameRun GameplayContext::run_snapshot() const {
     return copy;
 }
 
+GameplayControlOwners GameplayContext::control_owners() const {
+    std::lock_guard lock(mutex_);
+    auto owner_name = [](const core::OwnerToken& tok) -> std::string {
+        return (tok && tok->active()) ? tok->mod_id : std::string{};
+    };
+    GameplayControlOwners out{};
+    out.no_fail = owner_name(no_fail_owner_);
+    out.pause = owner_name(pause_owner_);
+    out.finish = owner_name(finish_owner_);
+    out.gates = owner_name(gates_owner_);
+    out.preview = owner_name(preview_owner_);
+    out.blank = owner_name(blank_owner_);
+    out.gauge = owner_name(gauge_owner_);
+    return out;
+}
+
 bool GameplayContext::mark_settled(uint64_t run) {
     std::lock_guard lock(mutex_);
     if (!run_.entered() || run_.run_id != run || run_.settled) return false;

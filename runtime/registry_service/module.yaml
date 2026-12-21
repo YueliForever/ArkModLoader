@@ -23,7 +23,6 @@ provided_capabilities:
 optional_ports:
   - IRuntimeServicesRegistryPort
 core_facets:
-  - mod_bus
   - network_mode
 lua_registrars:
   - registry

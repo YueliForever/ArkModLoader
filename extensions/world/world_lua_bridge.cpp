@@ -28,7 +28,7 @@ inline std::string world_id(std::string_view owner, std::string_view id) {
 
 static bool lua_world_register_map(ArkLuaCallContext* call, const char* caller_mod,
                                    const ArkValue* args, size_t argc, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     ArkLuaTableHandle tbl = 0;
@@ -106,7 +106,7 @@ static bool lua_world_register_map(ArkLuaCallContext* call, const char* caller_m
 
 static bool lua_world_compute_step(ArkLuaCallContext* call, const char* caller_mod,
                                    const ArkValue* args, size_t argc, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     ArkLuaTableHandle tbl = 0;

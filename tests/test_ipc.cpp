@@ -586,7 +586,7 @@ void test_ipc_session_pairing_auth_and_dev_scope() {
     cfg.platform = "host-test";
     cfg.arch = "x86_64";
     cfg.base_files_dir = tmp.generic_string();
-    cfg.auto_provision_builtin_manager = false;
+    cfg.auto_provision_builtin_manager = true;
     cfg.image = std::make_unique<DummyBinaryImage>();
     cfg.hook_backend = std::make_unique<NullHookBackend>();
     cfg.logger = std::make_unique<ConsoleLogger>();

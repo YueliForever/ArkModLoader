@@ -326,7 +326,7 @@ bool StandaloneModesExtension::register_course(CourseSpec spec, std::string* out
         desc.description = title.c_str();
         desc.access_tier = kAccessTierOfflineNotSaved;
         (void)services_->registry_register_descriptor(owner.c_str(), "course", qid.c_str(),
-                                                      &desc, true, nullptr, 0);
+                                                      &desc, false, nullptr, 0);
     }
     return true;
 }
@@ -619,6 +619,10 @@ bool StandaloneModesExtension::start_course(std::string_view course_id,
 }
 
 bool StandaloneModesExtension::advance_next_stage(std::string* out_error) {
+    if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
+        (void)abort_course("sandbox_standard");
+        return fail(out_error, "offline sandbox required to advance course stage");
+    }
     ActiveCourseRun run_copy;
     ResolvedCourseStage next_stage;
     {

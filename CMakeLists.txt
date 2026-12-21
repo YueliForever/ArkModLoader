@@ -771,6 +771,14 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
     target_sources(ark_test_sdk_audit PRIVATE tests/support/sdk_c_consumer.c)
     target_link_libraries(ark_test_sdk_audit PRIVATE ark_miniz ark_test_sdk_cpp_consumer)
 
+    if (ARK_EXT_OPS)
+        ark_add_test_suite(ark_test_a15_closure
+            tests/test_a15_closure.cpp
+        )
+        target_sources(ark_test_a15_closure PRIVATE tests/support/sdk_c_consumer.c)
+        target_link_libraries(ark_test_a15_closure PRIVATE ark_miniz ark_test_sdk_cpp_consumer)
+    endif()
+
     # Frame-hot host microbenchmark executable (TypedEventBus FastChannel, ModBus binary, Lua frame dispatch)
     add_executable(ark_bench_frame_hot tests/bench_frame_hot.cpp)
     target_include_directories(ark_bench_frame_hot PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)

@@ -24,7 +24,7 @@ namespace ark_modes_ext {
 namespace {
 
 
-std::atomic<StandaloneModesExtension*> g_ext{nullptr};
+ark::sdk::ExtensionCallGate<StandaloneModesExtension> g_ext;
 std::unique_ptr<StandaloneModesExtension> g_owned_ext;
 
 void copy_cstr(char* dst, size_t cap, std::string_view src) noexcept {
@@ -39,16 +39,16 @@ void copy_cstr(char* dst, size_t cap, std::string_view src) noexcept {
 // ============================================================================
 
 bool capi_is_ready(void) {
-    return g_ext.load(std::memory_order_acquire) != nullptr;
+    return static_cast<bool>(g_ext.acquire());
 }
 
 bool capi_is_course_scene_active(void) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc && svc->is_course_scene_active();
 }
 
 bool capi_set_modifier_enabled(const char* modifier_id, bool enabled, bool replace_conflicts) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !modifier_id || !modifier_id[0]) return false;
     return svc->resource_call().run([&] {
         return svc->set_modifier_enabled(modifier_id, enabled, replace_conflicts).ok;
@@ -56,29 +56,29 @@ bool capi_set_modifier_enabled(const char* modifier_id, bool enabled, bool repla
 }
 
 bool capi_is_modifier_enabled(const char* modifier_id) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !modifier_id || !modifier_id[0]) return false;
     return svc->is_modifier_enabled(modifier_id);
 }
 
 size_t capi_active_modifier_count(void) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc ? svc->active_modifier_ids().size() : 0;
 }
 
 bool capi_has_gameplay_affecting_modifiers(void) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc && svc->has_gameplay_affecting_modifiers();
 }
 
 bool capi_set_modifier_config(const char* modifier_id, const char* key, const char* value) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !modifier_id || !key || !value) return false;
     return svc->resource_call().run([&] { return svc->set_modifier_config(modifier_id, key, value); });
 }
 
 bool capi_get_modifier_config(const char* modifier_id, const char* key, char* out_buf, size_t out_cap) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !modifier_id || !key || !out_buf || out_cap == 0) return false;
     const auto v = svc->get_modifier_config(modifier_id, key);
     if (!v) return false;
@@ -87,23 +87,23 @@ bool capi_get_modifier_config(const char* modifier_id, const char* key, char* ou
 }
 
 size_t capi_course_count(void) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc ? svc->list_courses().size() : 0;
 }
 
 bool capi_start_course(const char* course_id, uint64_t seed) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !course_id || !course_id[0]) return false;
     return svc->start_course(course_id, seed, true);
 }
 
 bool capi_abort_course(void) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc && svc->abort_course("c_abi_abort");
 }
 
 bool capi_get_active_course_run(ArkCourseRunSnapshot* out_snapshot) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !out_snapshot) return false;
     std::memset(out_snapshot, 0, sizeof(*out_snapshot));
     const auto run = svc->active_course_run();
@@ -131,12 +131,12 @@ bool capi_get_active_course_run(ArkCourseRunSnapshot* out_snapshot) {
 }
 
 void capi_unregister_mod(const char* mod_id) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (svc && mod_id && mod_id[0]) svc->unregister_mod(mod_id);
 }
 
 void capi_visit_active_modifiers(ArkActiveModifierVisitor visitor, void* user_data) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !visitor) return;
     for (const auto& id : svc->active_modifier_ids()) {
         visitor(id.c_str(), user_data);
@@ -161,14 +161,14 @@ const ArkModesAPI kModesApi = {
     &capi_unregister_mod,
     &capi_visit_active_modifiers,
     [](const char* const* ids, size_t count, const ArkReplayModifierConfig* config, size_t config_count) {
-        auto* svc = g_ext.load(std::memory_order_acquire);
+        auto svc = g_ext.acquire();
         return svc && svc->resource_call().run([&] {
             return svc->begin_replay_modifiers(ids, count, config, config_count);
         });
     },
     [] {
-        if (auto* svc = g_ext.load(std::memory_order_acquire)) {
-            (void)svc->resource_call().run([svc] { svc->end_replay_modifiers(); return true; });
+        if (auto svc = g_ext.acquire()) {
+            (void)svc->resource_call().run([&svc] { svc->end_replay_modifiers(); return true; });
         }
     },
 };
@@ -247,8 +247,8 @@ std::string setting_id_for_modifier(std::string_view modifier_id) {
 
 /* ---------- AFF Chart Modifier Preprocessor (Mirror / Random / S-Random) ---------- */
 
-StandaloneModesExtension* active_extension() noexcept {
-    return g_ext.load(std::memory_order_acquire);
+ark::sdk::ExtensionCallGate<StandaloneModesExtension>::Lease active_extension() noexcept {
+    return g_ext.acquire();
 }
 
 // ============================================================================
@@ -327,9 +327,7 @@ bool StandaloneModesExtension::init(const ArkModContext* ctx, const ArkHostAPI* 
                                                            (1u << 16) | 0u);
     ui_tree_ = sdk_.import_api<ArkUiTreeAPI>(ARK_UI_TREE_API_MOD_ID, ARK_UI_TREE_API_NAME,
                                              ARK_UI_TREE_API_VERSION);
-    services_ = sdk_.import_api<ArkRuntimeServicesAPI>(ARK_RUNTIME_SERVICES_API_MOD_ID,
-                                                       ARK_RUNTIME_SERVICES_API_NAME,
-                                                       (1u << 16) | 3u);
+    services_ = sdk_.runtime_services();
     platform_ = sdk_.import_api<ArkPlatformBridgeAPI>(ARK_PLATFORM_BRIDGE_API_MOD_ID,
                                                       ARK_PLATFORM_BRIDGE_API_NAME,
                                                       ARK_PLATFORM_BRIDGE_API_VERSION);
@@ -518,7 +516,20 @@ void StandaloneModesExtension::on_setting_toggled_cb(int32_t opt, void* ud) {
 
 void StandaloneModesExtension::set_sandbox_mode(ArkSandboxMode mode) noexcept {
     const auto previous = sandbox_mode_.exchange(mode, std::memory_order_acq_rel);
-    if (previous != mode && mode == ARK_SANDBOX_OFFLINE) restore_builtin_modifiers();
+    if (previous != mode) {
+        if (mode == ARK_SANDBOX_OFFLINE) {
+            restore_builtin_modifiers();
+        } else {
+            (void)abort_course("sandbox_standard");
+            {
+                std::lock_guard lock(mutex_);
+                for (auto& [_, st] : modifiers_) {
+                    if (st.spec.affects_gameplay) st.enabled = false;
+                }
+            }
+            clear_builtin_gameplay_modifiers();
+        }
+    }
     sync_chart_compile_modifiers();
 }
 
@@ -758,9 +769,9 @@ ARK_SDK_PLUGIN_EXPORT bool ark_mod_init(const ArkModContext* ctx,
     }
 
     auto inst = std::make_unique<ark_modes_ext::StandaloneModesExtension>();
-    ark_modes_ext::g_ext.store(inst.get(), std::memory_order_release);
+    ark_modes_ext::g_ext.publish(inst.get());
     if (!inst->init(ctx, host)) {
-        ark_modes_ext::g_ext.store(nullptr, std::memory_order_release);
+        ark_modes_ext::g_ext.close_and_wait();
         return false;
     }
     ark_modes_ext::g_owned_ext = std::move(inst);
@@ -770,7 +781,7 @@ ARK_SDK_PLUGIN_EXPORT bool ark_mod_init(const ArkModContext* ctx,
 
 ARK_SDK_PLUGIN_EXPORT void ark_mod_shutdown(void) {
     auto inst = std::move(ark_modes_ext::g_owned_ext);
-    ark_modes_ext::g_ext.store(nullptr, std::memory_order_release);
+    ark_modes_ext::g_ext.close_and_wait();
     if (inst) {
         inst->shutdown();
     }

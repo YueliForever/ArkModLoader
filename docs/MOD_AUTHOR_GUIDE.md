@@ -96,6 +96,7 @@ adb logcat -s "ArkModLoader/LuaHost:I"
 ### 自选目录导出与模拟器自动化测试
 
 - **系统自选目录导出**（绕开受限 `Android/data` 或 `/data/data` 目录）：`ark.platform.export_file_to_directory(src_path, suggested_name, mime_type, callback)` 在 Android 上通过 SAF（`ACTION_OPEN_DOCUMENT_TREE` + `ACTION_CREATE_DOCUMENT` 回退，无需修改 `AndroidManifest.xml`）弹出系统目录选择器，在 iOS 上通过系统文件面板（`UIDocumentPickerViewController`）导出文件。诊断拓展亦提供 `ark.diagnostics.export_logs(dest_dir?)`、`ark.diagnostics.set_export_dir(dir)`、`ark.diagnostics.get_export_dir()` 与 `ark.diagnostics.export_logs_to_picked_dir()`，安全恢复面板同样默认支持自选导出目录。
+- **统一只读诊断视图**：开发期可开启 `"experimental_apis": true` 调用 `ark.registry.diagnostics_snapshot({ shareable = true })`（或 C++20 `HostClient::diagnostics_snapshot_json(true)` / 开发者 IPC `dev.diagnostics_snapshot`）读取容量受限（`<= 64 KiB`）且敏感字段脱敏的宿主诊断快照，查看能力不可用原因、独占资源持有者、资源预算姿态与是否需要重启（详见 [`ADR-012`](adr/ADR-012-unified-diagnostics-and-persistence-single-writer.md)）。
 - **Android 模拟器 / iOS 模拟器自动化回归**：参见 [模拟器与真机自动化测试指南](EMULATOR_TESTING.md)，使用 `tests/fixtures/sdk_310_emulator_test_mod/` 与 `tools/run_emulator_test_suite.py` 执行端到端验证并生成 JSON / Markdown 测试报告。
 
 ## C++
@@ -122,3 +123,7 @@ adb logcat -s "ArkModLoader/example.starter_cpp:I"
 `ark_mod_min_api_version`、`ark_mod_init` 和 `ark_mod_shutdown` 是原生插件的三个入口。模板在 `ark_mod_init` 绑定 `HostClient` 并持有 `ScopedSceneEnterSub`，在 `ark_mod_shutdown` 释放订阅后再重置客户端（参见 [C-ABI v2.0 约定](adr/ADR-005-c-abi-v2-convergence-and-cpp-sdk.md)）。
 
 本地目录适合开发迭代；如需打包 `.amod` 安装包，可参考 [`.amod` 包规范](AMOD_PACKAGE_SPEC.md)。含原生库的 `.amod` 需要由具备原生代码授权（`allow_native_code == true`）的发布者密钥签名（Android 端除随 APK `--mod-so` 打包外，`2.6.0-alpha` 起在内置管理器工具箱二次确认授权后亦支持 `0400` 只读私有 DCL 加载受信签名 `.amod` 原生扩展）。
+
+## 新业务放在哪里
+
+首先核对[长期维护边界和写入者清单](MAINTENANCE_BOUNDARIES.md)。跨 Mod 的权限裁决、统一记分隔离和原生适配由宿主负责。能用已发布端口组合的无状态工具进入标准库。独立产品规则、进度和页面由 Mod 或扩展维护。使用旧宿主时先检查可选接口和字段，遇到提供者撤销重新导入。设备授权、更新信任和全局导出位置需要内置管理器，不能靠声明同名包或申请普通能力取得。

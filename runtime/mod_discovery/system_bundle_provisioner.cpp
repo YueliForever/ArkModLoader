@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include "ark/core/system_identity.hpp"
 #include <filesystem>
 
 #include "ark/core/fs_utf8.hpp"
@@ -14,11 +15,7 @@ namespace fs = std::filesystem;
 namespace hot_reload_detail {
 
 bool is_reserved_system_mod_id(std::string_view id) noexcept {
-    static constexpr std::string_view ids[] = {
-        "ark.mod_manager", "ark.live_art", "ark.world", "ark.partners", "ark.story",
-        "ark.modes", "ark.replay", "ark.diagnostics", "ark.updater",
-    };
-    return std::ranges::find(ids, id) != std::end(ids);
+    return core::is_reserved_system_mod_id(id);
 }
 
 } // namespace hot_reload_detail

@@ -298,6 +298,13 @@ int NativeLuaBridgeAdapter::lua_native_bridge_trampoline(lua_State* L) {
         const std::string& caller_mod = id->mod_id;
         const char* api_label = entry->full_name.c_str();
 
+        if (entry->tier == ARK_LUA_TIER_PRIVILEGED) {
+            if (!core::is_manager()) {
+                lua_pushboolean(L, 0);
+                lua_pushfstring(L, "privileged API '%s' is restricted to ark.mod_manager", api_label);
+                return 2;
+            }
+        }
         if (entry->auto_gate_capability &&
             entry->required_capability != ARK_CAP_NONE &&
             !host->has_capability(caller_mod, entry->required_capability)) {

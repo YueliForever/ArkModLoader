@@ -7,7 +7,7 @@
 - 宿主按激活计划注册能力。`ark.audio.is_ready()` 只检查当前音频后端。`ark.game.get_eligibility()` 可用于显示不可用原因。两者都不会预留资源。执行写操作时还要检查该实例的权限、离线状态、代次、控制权和当前对象。
 - `require("ark_stdlib.practice_kit")` 是组合工具。`apply_practice_state` 在离线或时间轴条件不满足时返回 false。进入组合逻辑后，即使可选方法缺失或子调用返回 false，它仍可能返回 true。有确认要求时直接检查单项写入和后续观测。练习 Mod 自行决定区间、面板和重试。
 - `ArkReplayAPI` 和 `ark.replay` 由 [replay 扩展](../extensions/replay/plugin.cpp) 发布。未安装、禁用或初始化失败时不能依赖它们。Lua 先检查命名空间，C 检查导入结果和表头。卸载后 Lua 旧闭包返回 nil 和包含 unloaded 的错误。重装后重新取入口，旧引用不会连接到新实例。
-- Manifest 权限、`loader_api` 和实验 API 选择加入仍按 [Lua 稳定性约定](adr/ADR-003-lua-api-stability-policy.md) 处理。`auto_gate` 只表示是否经过通用权限包装。读状态可以带能力标签。最终写入在领域服务判断，旧接口仍可能返回 false、0、nil、空表或抛出参数错误。不要把所有失败都解包为两个值。
+- Manifest 权限、`loader_api` 和实验 API 选择加入仍按 [Lua 稳定性约定](adr/ADR-003-lua-api-stability-policy.md) 处理。`auto_gate` 只表示是否经过通用权限包装。标记为 `privileged` 的管理类入口（如 `ark.manager.*` 写操作、`ark.updater.{configure,configure_android_signing,apply,cleanup}`、`ark.diagnostics.{configure,set_export_dir}`）仅对内置管理器授权（`core::Authority::Manager`，见 [ADR-011](adr/ADR-011-kernel-extension-and-privilege-boundaries.md)），普通或冒名用户 Mod 调用会直接拒绝。统一只读诊断视图 `ark.registry.diagnostics_snapshot(opts?)` 属 `experimental` 接口（[ADR-012](adr/ADR-012-unified-diagnostics-and-persistence-single-writer.md)），非管理器调用方强制输出脱敏与用户 Mod ID 匿名化视图。读状态可以带能力标签。最终写入在领域服务判断，旧接口仍可能返回 false、0、nil、空表或抛出参数错误。不要把所有失败都解包为两个值。
 
 ```lua
 local replay = ark.replay
@@ -65,5 +65,24 @@ python -B tools/check_luals.py --server lua-language-server --output diagnostics
 
 报告以全名区分未填写、宽类型、明确动态和具体类型。非法签名在验证阶段报错。三个示例的引用位置来自静态扫描，可识别元组别名、条件引用和 pcall，不能推断运行次数或任意拼接键。签名等级中 `>` 分隔参数和返回位，2 表示具体，1 表示宽 table 或 function，0 表示 any，`-` 表示缺签名，星号表示已说明动态边界。记录字段和回调也进入等级检查。逐项审阅候选差异，只把已验证的提升或合规新增写回 [类型基线](../sdk/lua_meta/type_floor.json)，使用 UTF-8。不得用刷新基线掩盖移除或降级。等级不判断同级类型之间的语义变化，仍要检查参数顺序、可空性、单位、所有权和实际返回。
 
-`check_generated_artifacts.py` 包含只读 IDL 检查。静态诊断另使用 LuaLS 3.13.5，核对 [正例](../tests/fixtures/luals/valid.lua) 和 [预期诊断](../tests/fixtures/luals/invalid.lua) 的文件、行和代码。Host 另执行同一正例，验证缺服务回落及静态无法保证的整数范围。不要手改生成的 LuaLS、API 参考、头文件或绑定。
+`check_generated_artifacts.py` 包含只读 IDL 检查。静态诊断另使用 LuaLS 3.13.5，核对 [基础正例](../tests/fixtures/luals/valid.lua)、[A15 扩展域正例](../tests/fixtures/luals/valid_a15.lua) 等正例与 [预期诊断](../tests/fixtures/luals/invalid.lua) 的文件、行和代码。Host 另执行同一正例，验证缺服务回落及静态无法保证的整数范围。不要手改生成的 LuaLS、API 参考、头文件或绑定。
 
+## 查看宿主故障而不改变状态
+
+需要在清单中启用 `experimental_apis`。旧宿主或未授权环境可能缺少函数，也可能返回 `nil, error`。字段缺失、能力信息跨代和列表截断都不能作为写操作的授权凭据。
+
+```lua
+local inspect = ark.registry and ark.registry.diagnostics_snapshot
+if not inspect then return end
+local snapshot, err = inspect({ shareable = true })
+if not snapshot or snapshot.schema_version ~= 1 then return end
+local restart = snapshot.host and snapshot.host.requires_restart
+local bgm_owner = snapshot.owners and snapshot.owners.audio_bgm_control
+for _, item in ipairs(snapshot.capabilities and snapshot.capabilities.items or {}) do
+    if not item.ready or item.permitted == false or item.eligible == false or item.busy then
+        -- Display item.capability, item.reason and the relevant owner.
+    end
+end
+```
+
+读取时按需刷新。分享版中的 `mod#N` 仅在本次快照内一致。`truncated` 为真时仍可查看可用计数，缺项只能解释为未列出。开发工具须先完成配对和范围授权才能使用 `dev.diagnostics_snapshot`。配置上传与更新、全局导出目录以及包变更需要真实管理器授权。普通 Mod 使用日志导出和联网检查时还须满足 IDL 所列的平台或网络权限。

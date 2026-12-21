@@ -153,7 +153,7 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
 
     auto make_host_cfg = [&](std::vector<std::string>& opened_ids,
                              std::string& observed_breadcrumb_during_world_open, bool mounted = false) {
-        auto cfg = make_test_runtime_config(tmp);
+        auto cfg = make_test_runtime_config(tmp, {.auto_provision_builtin_manager = true});
         cfg.hook_backend = std::make_unique<SafeModeInlineCapableBackend>();
         // Intentionally register ark.replay before ark.modes to exercise topological ordering.
         cfg.first_party_extensions = {

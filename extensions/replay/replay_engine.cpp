@@ -148,6 +148,10 @@ std::optional<ReplaySummary> StandaloneReplayExtension::stop_recording(bool save
         return retried;
     }
 
+    if (!not_saved && gameplay_ && ARK_API_HAS_FIELD(gameplay_, ArkGameplayAPI, is_no_fail) &&
+        gameplay_->is_no_fail && gameplay_->is_no_fail()) {
+        not_saved = true;
+    }
     finished.summary.not_saved = not_saved;
     if (not_saved && !save_to_disk) return std::nullopt;
     if (final_state) {
@@ -214,8 +218,9 @@ bool StandaloneReplayExtension::start_playback(std::string_view owner_mod_id,
     const std::string song_id = loaded->summary.song_id;
     const int32_t diff = loaded->summary.difficulty;
     const auto* modes = sdk_.import_api<ArkModesAPI>(ARK_MODES_API_MOD_ID, ARK_MODES_API_NAME, ARK_MODES_API_VERSION);
-    if (!modes || !ARK_API_HAS_FIELD(modes, ArkModesAPI, end_replay_modifiers) ||
-        !modes->begin_replay_modifiers || !modes->end_replay_modifiers) {
+    const bool has_modes_replay = modes && ARK_API_HAS_FIELD(modes, ArkModesAPI, end_replay_modifiers) &&
+                                  modes->begin_replay_modifiers && modes->end_replay_modifiers;
+    if (!loaded->summary.active_modifiers.empty() && !has_modes_replay) {
         return fail(out_error, "recorded modifier playback is unavailable");
     }
     ArkGameplayEligibilitySnapshot eligibility{};
@@ -258,17 +263,21 @@ bool StandaloneReplayExtension::start_playback(std::string_view owner_mod_id,
     for (const auto& item : loaded->summary.modifier_config) {
         config.push_back({item.modifier_id.c_str(), item.key.c_str(), item.value.c_str()});
     }
-    if (!modes->begin_replay_modifiers(ids.data(), ids.size(), config.data(), config.size())) {
-        return fail(out_error, "failed to prepare recorded modifiers");
+    if (has_modes_replay) {
+        if (!modes->begin_replay_modifiers(ids.data(), ids.size(), config.data(), config.size())) {
+            return fail(out_error, "failed to prepare recorded modifiers");
+        }
     }
     if (!input_pipeline_->start_replay_playback(kMetadata.id, judge_events.data(), judge_events.size(), 0)) {
-        modes->end_replay_modifiers();
+        if (has_modes_replay) modes->end_replay_modifiers();
         return fail(out_error, "failed to start the replay driver");
     }
     constexpr const char* participants[] = {"ark.modes"};
-    if (!input_pipeline_->set_playfield_participants(kMetadata.id, participants, std::size(participants))) {
+    const char* const* participant_ptr = has_modes_replay ? participants : nullptr;
+    const size_t participant_count = has_modes_replay ? std::size(participants) : 0u;
+    if (!input_pipeline_->set_playfield_participants(kMetadata.id, participant_ptr, participant_count)) {
         (void)input_pipeline_->stop_replay_playback(kMetadata.id);
-        modes->end_replay_modifiers();
+        if (has_modes_replay) modes->end_replay_modifiers();
         return fail(out_error, "failed to reserve the playback scene");
     }
     ArkGameplayGaugeContext recorded_gauge{};
@@ -286,7 +295,7 @@ bool StandaloneReplayExtension::start_playback(std::string_view owner_mod_id,
         playback_request_ = 0;
         playback_free_camera_ = opts.free_camera;
         playback_applied_driver_ = true;
-        playback_applied_modes_ = true;
+        playback_applied_modes_ = has_modes_replay;
         playback_applied_gauge_override_ = false;
         free_camera_pose_ = {};
         playback_owner_mod_ = std::string(owner_mod_id);

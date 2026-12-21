@@ -1,3 +1,4 @@
+#include "support/test_manager_identity.hpp"
 #include "support/result_isolation.hpp"
 #include "support/test_assert.hpp"
 #include "support/test_files.hpp"
@@ -1201,17 +1202,22 @@ void test_builtin_lua_mod_manager_end_to_end() {
     ARK_CHECK(ops_raw->played_sfx_ids.size() == 7);
     for (int id : ops_raw->played_sfx_ids) ARK_CHECK(id == 13);
 
-    // 6. Protected core mod (`ark.mod_manager`) CANNOT be disabled or deleted via Lua API either!
+    // 6. Protected core mod (`ark.mod_manager`) AND non-manager callers CANNOT disable/delete/import!
     std::string err;
     ARK_CHECK(lua.execute_script("test.probe", 1, R"(
         assert(ark.manager.set_enabled("ark.mod_manager", false) == false)
         local del_ok = ark.manager.delete_mod("ark.mod_manager")
         assert(del_ok == false)
+        assert(ark.manager.set_enabled("demo.ui_skin", false) == false)
+        assert(ark.manager.import_pending() == 0)
+        assert(ark.manager.delete_mod("demo.ui_skin") == false)
     )", &err));
 
     // 7. Clicking user mod's Toggle button (or invoking Import / Delete through live manager) works cleanly
-    //    without crashing the running Lua UI VM!
-    ARK_CHECK(lua.execute_script("test.probe2", 1, R"(
+    //    when executed under trusted ark.mod_manager authority without crashing the running Lua UI VM!
+    ARK_CHECK(lua.execute_script("ark.mod_manager", -1000, R"(
+        assert(ark.manager.set_enabled("ark.mod_manager", false) == false)
+        assert(ark.manager.delete_mod("ark.mod_manager") == false)
         assert(ark.manager.set_enabled("demo.ui_skin", false) == true)
         local cnt = ark.manager.import_pending()
         assert(cnt == 1)
@@ -2227,6 +2233,7 @@ void test_mod_manager_reports_unwritable_settings() {
     HotReloadManager manager(config);
     lua.set_manager_bindings(&manager, nullptr);
     ARK_CHECK(manager.load_initial_mods().loaded == 1);
+    provision_test_manager(lua);
     ARK_CHECK(manager.set_mod_enabled("demo.toggle", true));
 
     const auto block_writes = [&]() {
@@ -2610,6 +2617,7 @@ void test_lifecycle_interleaving_restore_install_delete_and_callbacks() {
     mgr_ptr = &mgr;
     lua.set_manager_bindings(&mgr, nullptr);
     ARK_CHECK(mgr.load_initial_mods().loaded == 1u);
+    provision_test_manager(lua);
     std::string err;
     ARK_CHECK(lua.execute_script("demo.app", 0, "APP_MEM = 'live_v1'", &err));
 

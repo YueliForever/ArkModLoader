@@ -4,6 +4,7 @@
  * Compiles strictly against `sdk/c_api/` ONLY (zero `core/`, `runtime/`, `bindings/`, or `lua.h`).
  */
 
+#include "ark_sdk.hpp"
 #include "diagnostics_engine.hpp"
 
 #include <algorithm>
@@ -28,7 +29,31 @@ constexpr const char* kStorageBucket = "ark.diagnostics";
 constexpr uint64_t kChunkBytes = 128u * 1024u;
 constexpr size_t kClipboardLimitBytes = 160u * 1024u;
 
-StandaloneDiagnosticsExtension* g_ext = nullptr;
+ark::sdk::ExtensionCallGate<StandaloneDiagnosticsExtension> g_ext;
+std::unique_ptr<StandaloneDiagnosticsExtension> g_owned_ext;
+
+bool is_reserved_host_section(std::string_view section) {
+    std::string lower(section);
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return lower == "host_app" || lower == "crashguard" || lower == "host_diagnostics" ||
+           lower == "boot_and_crash" || lower == "capture-status";
+}
+
+// Raw platform and Mod log lines are unstructured. Drop the entire line on
+// sensitive markers, including URL userinfo, JSON keys and paths with spaces.
+std::string redact_diagnostic_line(std::string_view line) {
+    std::string lower(line);
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    for (const char* marker : {"authorization", "bearer ", "token", "cookie", "password",
+                              "secret", "passwd", "keystore", "key_pass", "private key",
+                              "private_key", "public_key", "pubkey", "api_key", "api-key",
+                              "mirror_url", "server_url", "manifest_url", "endpoint", "/", "\\"}) {
+        if (lower.find(marker) != std::string::npos) return "[REDACTED]";
+    }
+    return std::string(line);
+}
 
 void copy_cstr(char* dst, size_t cap, std::string_view src) noexcept {
     if (!dst || cap == 0) return;
@@ -193,29 +218,36 @@ bool parse_upload_receipt(std::string_view body,
 
 /* C-ABI trampolines */
 bool capi_get_status(ArkDiagnosticsStatus* out_status) {
-    if (!g_ext || !out_status) return false;
-    *out_status = g_ext->status_snapshot();
+    auto ext = g_ext.acquire();
+    if (!ext || !out_status) return false;
+    *out_status = ext->status_snapshot();
     return true;
 }
 
 bool capi_record_section(const char* section, const char* text, char* out_err, size_t out_err_cap) {
-    if (!g_ext || !section || !text) {
+    auto ext = g_ext.acquire();
+    if (!ext || !section || !text) {
         copy_cstr(out_err, out_err_cap, "Diagnostics extension unavailable");
         return false;
     }
     std::string err;
-    const bool ok = g_ext->record_section(section, text, &err);
+    if (is_reserved_host_section(section) && !ext->can_manage_device()) {
+        copy_cstr(out_err, out_err_cap, "Reserved host section");
+        return false;
+    }
+    const bool ok = ext->record_section(section, text, &err);
     if (!ok) copy_cstr(out_err, out_err_cap, err);
     return ok;
 }
 
 bool capi_export_logs(char* out_path, size_t out_path_cap, char* out_notice, size_t out_notice_cap) {
-    if (!g_ext) {
+    auto ext = g_ext.acquire();
+    if (!ext) {
         copy_cstr(out_notice, out_notice_cap, "Diagnostics extension unavailable");
         return false;
     }
     std::string path, notice;
-    const bool ok = g_ext->export_logs(path, notice);
+    const bool ok = ext->export_logs(path, notice);
     copy_cstr(out_path, out_path_cap, path);
     copy_cstr(out_notice, out_notice_cap, notice);
     return ok;
@@ -223,66 +255,80 @@ bool capi_export_logs(char* out_path, size_t out_path_cap, char* out_notice, siz
 
 bool capi_export_logs_to_dir(const char* dest_dir, char* out_path, size_t out_path_cap,
                              char* out_notice, size_t out_notice_cap) {
-    if (!g_ext) {
+    auto ext = g_ext.acquire();
+    if (!ext) {
         copy_cstr(out_notice, out_notice_cap, "Diagnostics extension unavailable");
         return false;
     }
     std::string path, notice;
-    const bool ok = g_ext->export_logs_to_dir(dest_dir ? dest_dir : "", path, notice);
+    const bool ok = ext->export_logs_to_dir(dest_dir ? dest_dir : "", path, notice);
     copy_cstr(out_path, out_path_cap, path);
     copy_cstr(out_notice, out_notice_cap, notice);
     return ok;
 }
 
 bool capi_set_export_dir(const char* dest_dir, char* out_err, size_t out_err_cap) {
-    if (!g_ext) {
+    auto ext = g_ext.acquire();
+    if (!ext) {
         copy_cstr(out_err, out_err_cap, "Diagnostics extension unavailable");
         return false;
     }
+    if (!ext->can_manage_device()) {
+        copy_cstr(out_err, out_err_cap, "Device management authority required");
+        return false;
+    }
     std::string err;
-    const bool ok = g_ext->set_export_dir(dest_dir ? dest_dir : "", &err);
+    const bool ok = ext->set_export_dir(dest_dir ? dest_dir : "", &err);
     if (!ok) copy_cstr(out_err, out_err_cap, err);
     return ok;
 }
 
 bool capi_get_export_dir(char* out_dir, size_t out_dir_cap) {
-    if (!g_ext || !out_dir || out_dir_cap == 0) return false;
-    copy_cstr(out_dir, out_dir_cap, g_ext->get_export_dir());
+    auto ext = g_ext.acquire();
+    if (!ext || !out_dir || out_dir_cap == 0) return false;
+    copy_cstr(out_dir, out_dir_cap, ext->get_export_dir());
     return true;
 }
 
 bool capi_configure_uploader(const char* server_url, const char* upload_token, bool auto_upload,
                              char* out_err, size_t out_err_cap) {
-    if (!g_ext) {
+    auto ext = g_ext.acquire();
+    if (!ext) {
         copy_cstr(out_err, out_err_cap, "Diagnostics extension unavailable");
         return false;
     }
+    if (!ext->can_manage_device()) {
+        copy_cstr(out_err, out_err_cap, "Device management authority required");
+        return false;
+    }
     std::string err;
-    const bool ok = g_ext->configure_uploader(
+    const bool ok = ext->configure_uploader(
         server_url ? server_url : "", upload_token ? upload_token : "", auto_upload, &err);
     if (!ok) copy_cstr(out_err, out_err_cap, err);
     return ok;
 }
 
 bool capi_trigger_upload_now(char* out_err, size_t out_err_cap) {
-    if (!g_ext) {
+    auto ext = g_ext.acquire();
+    if (!ext) {
         copy_cstr(out_err, out_err_cap, "Diagnostics extension unavailable");
         return false;
     }
     std::string err;
-    const bool ok = g_ext->trigger_upload_now(&err);
+    const bool ok = ext->trigger_upload_now(&err);
     if (!ok) copy_cstr(out_err, out_err_cap, err);
     return ok;
 }
 
 bool capi_queue_crash_report(const char* reason, char* out_id, size_t out_id_cap,
                              char* out_err, size_t out_err_cap) {
-    if (!g_ext) {
+    auto ext = g_ext.acquire();
+    if (!ext) {
         copy_cstr(out_err, out_err_cap, "Diagnostics extension unavailable");
         return false;
     }
     std::string id, err;
-    const bool ok = g_ext->queue_crash_report(reason ? reason : "manual", id, &err);
+    const bool ok = ext->queue_crash_report(reason ? reason : "manual", id, &err);
     copy_cstr(out_id, out_id_cap, id);
     if (!ok) copy_cstr(out_err, out_err_cap, err);
     return ok;
@@ -290,8 +336,8 @@ bool capi_queue_crash_report(const char* reason, char* out_id, size_t out_id_cap
 
 } // namespace
 
-StandaloneDiagnosticsExtension* active_extension() noexcept {
-    return g_ext;
+ark::sdk::ExtensionCallGate<StandaloneDiagnosticsExtension>::Lease active_extension() noexcept {
+    return g_ext.acquire();
 }
 
 StandaloneDiagnosticsExtension::~StandaloneDiagnosticsExtension() {
@@ -358,16 +404,11 @@ bool StandaloneDiagnosticsExtension::initialize(const ArkModContext* ctx, const 
         exp.api_table && exp.struct_size >= sizeof(ArkNetAPI)) {
         net_ = static_cast<const ArkNetAPI*>(exp.api_table);
     }
-    exp = {};
-    if (host->import_mod_api("ark", "runtime_services", ARK_RUNTIME_SERVICES_API_VERSION, &exp) &&
-        exp.api_table) {
-        services_ = static_cast<const ArkRuntimeServicesAPI*>(exp.api_table);
-    }
+    services_ = ark::sdk::import_api<ArkRuntimeServicesAPI>(host);
 
     data_dir_ = fs::path(data_path);
     alive_->store(true, std::memory_order_release);
 
-    g_ext = this;
     load_persisted_config();
     init_sessions();
     check_previous_crash();
@@ -396,9 +437,9 @@ bool StandaloneDiagnosticsExtension::initialize(const ArkModContext* ctx, const 
         frame_sub_ = lifecycle_->subscribe_frame_tick(
             ctx,
             [](float dt, void* ud) {
-                if (auto* self = static_cast<StandaloneDiagnosticsExtension*>(ud)) self->on_frame(dt);
+                if (auto self = g_ext.acquire_callback(ud)) self->on_frame(dt);
             },
-            this);
+            g_ext.callback_token());
     }
     if (host->log) {
         host->log(ARK_LOG_INFO, kModId, "First-party Diagnostics & Crash Reporter active");
@@ -434,7 +475,6 @@ void StandaloneDiagnosticsExtension::shutdown() {
         host_->unexport_mod_api(ctx_, ARK_DIAGNOSTICS_API_NAME);
         api_exported_ = false;
     }
-    if (g_ext == this) g_ext = nullptr;
     ctx_ = nullptr;
     host_ = nullptr;
     lifecycle_ = nullptr;
@@ -465,11 +505,20 @@ void StandaloneDiagnosticsExtension::load_persisted_config() {
 
 void StandaloneDiagnosticsExtension::save_persisted_config() {
     if (!services_ || !services_->storage_set_string) return;
-    services_->storage_set_string(kStorageBucket, "server_url", server_url_.c_str());
-    services_->storage_set_string(kStorageBucket, "upload_token", upload_token_.c_str());
-    services_->storage_set_string(kStorageBucket, "export_dir", export_dir_.c_str());
+    std::string server, token, directory;
+    bool automatic;
+    {
+        std::lock_guard lock(mutex_);
+        server = server_url_;
+        token = upload_token_;
+        directory = export_dir_;
+        automatic = auto_upload_;
+    }
+    services_->storage_set_string(kStorageBucket, "server_url", server.c_str());
+    services_->storage_set_string(kStorageBucket, "upload_token", token.c_str());
+    services_->storage_set_string(kStorageBucket, "export_dir", directory.c_str());
     if (services_->storage_set_bool) {
-        services_->storage_set_bool(kStorageBucket, "auto_upload", auto_upload_);
+        services_->storage_set_bool(kStorageBucket, "auto_upload", automatic);
     }
     if (services_->storage_save) {
         services_->storage_save(kStorageBucket);
@@ -592,29 +641,29 @@ void StandaloneDiagnosticsExtension::register_mod_settings() {
         "导出当前和上一次启动的完整可用日志；未设固定目录时弹出系统目录选择器，避开受限 data 目录。",
         "获取日志", nullptr,
         [](void* ud) {
-            auto* self = static_cast<StandaloneDiagnosticsExtension*>(ud);
+            auto self = g_ext.acquire_callback(ud);
             if (!self) return;
             std::string notice;
             (void)self->export_logs_interactive(false, &notice);
         },
-        this);
+        g_ext.callback_token());
     services_->settings_mod_register_action(
         kModId, "export_logs_pick_dir", "diag", "自选目录导出",
         "始终弹出系统目录选择器，将完整日志保存到你指定的外部目录。",
         "选择目录", nullptr,
         [](void* ud) {
-            auto* self = static_cast<StandaloneDiagnosticsExtension*>(ud);
+            auto self = g_ext.acquire_callback(ud);
             if (!self) return;
             std::string notice;
             (void)self->export_logs_interactive(true, &notice);
         },
-        this);
+        g_ext.callback_token());
     services_->settings_mod_register_text(
         kModId, "export_dir", "diag", "自定义导出目录",
         "可选：指定固定日志导出目录路径；留空则在获取日志时弹出系统目录选择器。",
         export_dir_.c_str(), "/storage/emulated/0/Download/ArkLogs", true, nullptr,
         [](const char* txt, void* ud) {
-            auto* self = static_cast<StandaloneDiagnosticsExtension*>(ud);
+            auto self = g_ext.acquire_callback(ud);
             if (!self) return;
             std::string err;
             const std::string raw = txt ? txt : "";
@@ -624,13 +673,13 @@ void StandaloneDiagnosticsExtension::register_mod_settings() {
                 self->platform_->show_toast(ok ? ok_msg : err.c_str(), ok ? 0 : 1);
             }
         },
-        this);
+        g_ext.callback_token());
     services_->settings_mod_register_action(
         kModId, "view_status", "diag", "查看状态",
         "查看崩溃检测、待发队列和上传状态。",
         "查看", nullptr,
         [](void* ud) {
-            auto* self = static_cast<StandaloneDiagnosticsExtension*>(ud);
+            auto self = g_ext.acquire_callback(ud);
             if (!self || !self->platform_ || !self->platform_->show_alert) return;
             const auto st = self->status_snapshot();
             const std::string cur_export_dir = self->get_export_dir();
@@ -646,13 +695,13 @@ void StandaloneDiagnosticsExtension::register_mod_settings() {
             }
             self->platform_->show_alert(kModId, "诊断状态", oss.str().c_str(), "确定", nullptr, nullptr);
         },
-        this);
+        g_ext.callback_token());
     services_->settings_mod_register_action(
         kModId, "upload_now", "diag", "立即上传",
         "立刻尝试上传待发队列中的崩溃报告。",
         "上传", nullptr,
         [](void* ud) {
-            auto* self = static_cast<StandaloneDiagnosticsExtension*>(ud);
+            auto self = g_ext.acquire_callback(ud);
             if (!self) return;
             std::string err;
             const bool ok = self->trigger_upload_now(&err);
@@ -660,27 +709,28 @@ void StandaloneDiagnosticsExtension::register_mod_settings() {
                 self->platform_->show_toast(ok ? "已触发上传队列" : err.c_str(), 0);
             }
         },
-        this);
+        g_ext.callback_token());
     static const char* kToggleOpts[2] = {"关闭", "开启"};
     services_->settings_mod_register_toggle(
         kModId, "auto_upload", "diag", "闪退自动上传",
         "检测到崩溃后自动分块上传至配置的 HTTPS 接收端。",
         kToggleOpts, 2, auto_upload_ ? 1 : 0, nullptr,
         [](int32_t opt, void* ud) {
-            auto* self = static_cast<StandaloneDiagnosticsExtension*>(ud);
+            auto self = g_ext.acquire_callback(ud);
             if (!self) return;
-            std::lock_guard lock(self->mutex_);
+            std::unique_lock lock(self->mutex_);
             self->auto_upload_ = (opt != 0);
             self->upload_wait_sec_ = 0.0f;
+            lock.unlock();
             self->save_persisted_config();
         },
-        this);
+        g_ext.callback_token());
     services_->settings_mod_register_text(
         kModId, "server_url", "diag", "接收地址",
         "填写独立 HTTPS 源站（不带路径），如 https://logs.example.org",
         server_url_.c_str(), "https://logs.example.org", true, nullptr,
         [](const char* txt, void* ud) {
-            auto* self = static_cast<StandaloneDiagnosticsExtension*>(ud);
+            auto self = g_ext.acquire_callback(ud);
             if (!self) return;
             std::string err;
             std::string tok;
@@ -695,13 +745,13 @@ void StandaloneDiagnosticsExtension::register_mod_settings() {
                 self->platform_->show_toast(ok ? "已保存日志接收地址" : err.c_str(), ok ? 0 : 1);
             }
         },
-        this);
+        g_ext.callback_token());
     services_->settings_mod_register_text(
         kModId, "upload_token", "diag", "上传令牌",
         "仅填写接收端 UPLOAD_TOKEN。",
         upload_token_.c_str(), "UPLOAD_TOKEN", true, nullptr,
         [](const char* txt, void* ud) {
-            auto* self = static_cast<StandaloneDiagnosticsExtension*>(ud);
+            auto self = g_ext.acquire_callback(ud);
             if (!self) return;
             std::string err;
             std::string url;
@@ -716,7 +766,7 @@ void StandaloneDiagnosticsExtension::register_mod_settings() {
                 self->platform_->show_toast(ok ? "已保存上传令牌" : err.c_str(), ok ? 0 : 1);
             }
         },
-        this);
+        g_ext.callback_token());
 }
 
 uint32_t StandaloneDiagnosticsExtension::count_pending_locked() const {
@@ -751,7 +801,7 @@ ArkDiagnosticsStatus StandaloneDiagnosticsExtension::status_snapshot() const {
 
 bool StandaloneDiagnosticsExtension::record_section(std::string_view section, std::string_view text,
                                                     std::string* out_err) {
-    if (!is_valid_section(section)) {
+    if (!is_valid_section(section) || text.size() > 512u * 1024u) {
         if (out_err) *out_err = "Invalid diagnostic section name";
         return false;
     }
@@ -763,7 +813,37 @@ bool StandaloneDiagnosticsExtension::record_section(std::string_view section, st
     return write_atomic_file(dst, text, out_err);
 }
 
-bool StandaloneDiagnosticsExtension::write_snapshot(const fs::path& dest, std::string* out_err) {
+bool StandaloneDiagnosticsExtension::record_section_from_lua(std::string_view caller_mod_id,
+                                                             std::string_view section,
+                                                             std::string_view text,
+                                                             std::string* out_err) {
+    if (caller_mod_id.empty() || is_reserved_host_section(section)) {
+        if (out_err) *out_err = "Reserved host diagnostic section cannot be overwritten by user mods";
+        return false;
+    }
+    return record_section(section, text, out_err);
+}
+
+std::string StandaloneDiagnosticsExtension::host_snapshot(bool collect_platform) const {
+    if (collect_platform && ARK_API_HAS_FIELD(platform_, ArkPlatformBridgeAPI, collect_platform_diagnostics) &&
+        platform_->collect_platform_diagnostics) {
+        int32_t ignored = 0;
+        char error[128]{};
+        (void)platform_->collect_platform_diagnostics(current_.dir.string().c_str(), 0, current_.start_ms,
+                                                     now_unix_ms(), &ignored, error, sizeof(error));
+    }
+    if (!ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, diagnostics_get_snapshot_json) ||
+        !services_->diagnostics_get_snapshot_json) return {};
+    std::string json(65536u + 1, '\0');
+    size_t written = 0;
+    if (!services_->diagnostics_get_snapshot_json(true, json.data(), json.size(), &written) ||
+        written >= json.size()) return {};
+    json.resize(written);
+    return json;
+}
+
+bool StandaloneDiagnosticsExtension::write_snapshot(const fs::path& dest, std::string_view snapshot,
+                                                     std::string* out_err) {
     std::error_code ec;
     if (dest.has_parent_path()) fs::create_directories(dest.parent_path(), ec);
     const fs::path tmp = fs::path(dest.string() + ".tmp");
@@ -787,19 +867,18 @@ bool StandaloneDiagnosticsExtension::write_snapshot(const fs::path& dest, std::s
             }
         }
         std::sort(files.begin(), files.end());
-        std::array<char, 32768> buf{};
         for (const auto& f : files) {
             out << "\n--- " << f.filename().string() << " ---\n";
             std::ifstream in(f, std::ios::binary);
-            while (in) {
-                in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
-                const std::streamsize got = in.gcount();
-                if (got > 0) out.write(buf.data(), got);
+            std::string line;
+            while (std::getline(in, line)) {
+                out << redact_diagnostic_line(line) << '\n';
             }
         }
     };
 
     out << "ArkModLoader First-Party Diagnostics Snapshot v1\n";
+    if (!snapshot.empty()) out << "\n--- host_diagnostics.json ---\n" << snapshot << "\n";
     dump_session(previous_, "PREVIOUS LAUNCH");
     dump_session(current_, "CURRENT LAUNCH");
     out.flush();
@@ -841,8 +920,9 @@ bool StandaloneDiagnosticsExtension::set_export_dir(std::string_view dest_dir, s
             }
         }
     }
-    std::lock_guard lock(mutex_);
+    std::unique_lock lock(mutex_);
     export_dir_ = std::string(dest_dir);
+    lock.unlock();
     save_persisted_config();
     return true;
 }
@@ -872,33 +952,27 @@ bool StandaloneDiagnosticsExtension::export_logs_to_dir(std::string_view dest_di
     bool used_custom_dir = false;
     bool fallback_from_saved_dir = false;
     std::string saved_dir_err;
+    const auto snapshot = host_snapshot(true);
     {
         std::lock_guard lock(mutex_);
-        if (platform_ && ARK_API_HAS_FIELD(platform_, ArkPlatformBridgeAPI, collect_platform_diagnostics)) {
-            int32_t ignored = 0;
-            char err[128]{};
-            (void)platform_->collect_platform_diagnostics(
-                current_.dir.string().c_str(), 0, current_.start_ms, now_unix_ms(),
-                &ignored, err, sizeof(err));
-        }
         const std::string fname = "ark-" + generate_hex_id() + ".log";
         if (!dest_dir.empty()) {
             export_file = fs::path(dest_dir) / fname;
             std::string err;
-            if (!write_snapshot(export_file, &err)) {
+            if (!write_snapshot(export_file, snapshot, &err)) {
                 out_notice = "无法写入指定导出目录: " + err;
                 return false;
             }
             used_custom_dir = true;
         } else if (!export_dir_.empty()) {
             export_file = fs::path(export_dir_) / fname;
-            if (write_snapshot(export_file, &saved_dir_err)) {
+            if (write_snapshot(export_file, snapshot, &saved_dir_err)) {
                 used_custom_dir = true;
             } else {
                 fallback_from_saved_dir = true;
                 export_file = data_dir_ / "exports" / fname;
                 std::string err;
-                if (!write_snapshot(export_file, &err)) {
+                if (!write_snapshot(export_file, snapshot, &err)) {
                     out_notice = err;
                     return false;
                 }
@@ -906,7 +980,7 @@ bool StandaloneDiagnosticsExtension::export_logs_to_dir(std::string_view dest_di
         } else {
             export_file = data_dir_ / "exports" / fname;
             std::string err;
-            if (!write_snapshot(export_file, &err)) {
+            if (!write_snapshot(export_file, snapshot, &err)) {
                 out_notice = err;
                 return false;
             }
@@ -980,18 +1054,13 @@ bool StandaloneDiagnosticsExtension::export_logs_interactive(bool force_picker, 
     // Snapshot into app-private staging file first, then hand to OS directory picker (Android SAF / iOS Files).
     fs::path local_file;
     bool copied_clip = false;
+    const auto snapshot = host_snapshot(true);
     {
-        std::lock_guard lock(mutex_);
-        if (platform_ && ARK_API_HAS_FIELD(platform_, ArkPlatformBridgeAPI, collect_platform_diagnostics)) {
-            int32_t ignored = 0;
-            char err[128]{};
-            (void)platform_->collect_platform_diagnostics(
-                current_.dir.string().c_str(), 0, current_.start_ms, now_unix_ms(),
-                &ignored, err, sizeof(err));
-        }
+        std::unique_lock lock(mutex_);
         local_file = data_dir_ / "exports" / ("ark-" + generate_hex_id() + ".log");
         std::string err;
-        if (!write_snapshot(local_file, &err)) {
+        if (!write_snapshot(local_file, snapshot, &err)) {
+            lock.unlock();
             if (out_notice) *out_notice = err;
             if (platform_ && platform_->show_alert) {
                 platform_->show_alert(kModId, "诊断日志", err.c_str(), "确定", nullptr, nullptr);
@@ -1015,8 +1084,8 @@ bool StandaloneDiagnosticsExtension::export_logs_interactive(bool force_picker, 
     const uint64_t req_id = platform_->export_file_to_directory(
         kModId, local_file.string().c_str(), fname.c_str(), "text/plain",
         [](uint64_t rid, int32_t ok, const char* exported_path, const char* error_utf8, void* ud) {
-            auto* self = static_cast<StandaloneDiagnosticsExtension*>(ud);
-            if (!self || self != active_extension()) return;
+            auto self = g_ext.acquire_callback(ud);
+            if (!self) return;
             PendingInteractiveExport pe{};
             {
                 std::lock_guard lock(self->mutex_);
@@ -1050,7 +1119,7 @@ bool StandaloneDiagnosticsExtension::export_logs_interactive(bool force_picker, 
                 self->platform_->show_alert(kModId, "诊断日志", body.c_str(), "确定", nullptr, nullptr);
             }
         },
-        this);
+        g_ext.callback_token());
     if (req_id == 0) {
         const std::string notice = copied_clip
                                        ? "未能打开目录选择器，已导出并复制到剪贴板"
@@ -1083,13 +1152,14 @@ bool StandaloneDiagnosticsExtension::configure_uploader(std::string_view server_
         if (out_err) *out_err = "Receiver URL must not target official *.lowiro.com domains";
         return false;
     }
-    std::lock_guard lock(mutex_);
+    std::unique_lock lock(mutex_);
     server_url_ = clean;
     upload_token_ = std::string(upload_token);
     auto_upload_ = auto_upload;
     upload_wait_sec_ = 0.0f;
     consecutive_failures_ = 0;
     upload_state_ = server_url_.empty() ? "Waiting for HTTPS receiver configuration" : "Configured";
+    lock.unlock();
     save_persisted_config();
     return true;
 }
@@ -1097,6 +1167,7 @@ bool StandaloneDiagnosticsExtension::configure_uploader(std::string_view server_
 bool StandaloneDiagnosticsExtension::queue_crash_report(std::string_view reason,
                                                         std::string& out_report_id,
                                                         std::string* out_err) {
+    const auto snapshot = host_snapshot(false);
     std::lock_guard lock(mutex_);
     if (!reason.empty()) {
         (void)append_line_file(current_.dir / "capture-status.log",
@@ -1106,30 +1177,32 @@ bool StandaloneDiagnosticsExtension::queue_crash_report(std::string_view reason,
                                ? previous_.id
                                : generate_hex_id();
     const fs::path dest = data_dir_ / "pending" / (id + ".log");
-    if (!write_snapshot(dest, out_err)) return false;
+    if (!write_snapshot(dest, snapshot, out_err)) return false;
     out_report_id = id;
     upload_wait_sec_ = 0.0f;
     return true;
 }
 
 bool StandaloneDiagnosticsExtension::trigger_upload_now(std::string* out_err) {
-    std::lock_guard lock(mutex_);
-    if (!net_ || !net_->request) {
-        if (out_err) *out_err = "NetService unavailable";
-        return false;
+    bool should_send = false;
+    {
+        std::lock_guard lock(mutex_);
+        if (!net_ || !net_->request) {
+            if (out_err) *out_err = "NetService unavailable";
+            return false;
+        }
+        if (server_url_.empty() || upload_token_.empty()) {
+            if (out_err) *out_err = "Configure receiver server_url and upload_token first";
+            return false;
+        }
+        if (count_pending_locked() == 0) {
+            upload_state_ = "No pending reports";
+            return true;
+        }
+        upload_wait_sec_ = 0.0f;
+        should_send = !upload_in_flight_;
     }
-    if (server_url_.empty() || upload_token_.empty()) {
-        if (out_err) *out_err = "Configure receiver server_url and upload_token first";
-        return false;
-    }
-    if (count_pending_locked() == 0) {
-        upload_state_ = "No pending reports";
-        return true;
-    }
-    upload_wait_sec_ = 0.0f;
-    if (!upload_in_flight_) {
-        send_next_chunk_locked();
-    }
+    if (should_send) send_next_chunk();
     return true;
 }
 
@@ -1151,76 +1224,100 @@ void StandaloneDiagnosticsExtension::record_retry_locked(const std::string& why)
 }
 
 void StandaloneDiagnosticsExtension::step_uploader(float dt) {
-    std::lock_guard lock(mutex_);
-    if (upload_in_flight_) return;
-    upload_wait_sec_ -= dt;
-    if (upload_wait_sec_ > 0.0f) return;
-    if (!auto_upload_) {
-        upload_state_ = "Auto-upload disabled";
-        upload_wait_sec_ = 3.0f;
-        return;
+    const bool offline = net_ && net_->get_mode && net_->get_mode() == ARK_NET_MODE_OFFLINE;
+    bool should_send = false;
+    {
+        std::lock_guard lock(mutex_);
+        if (upload_in_flight_) return;
+        upload_wait_sec_ -= dt;
+        if (upload_wait_sec_ > 0.0f) return;
+        if (!auto_upload_) {
+            upload_state_ = "Auto-upload disabled";
+            upload_wait_sec_ = 3.0f;
+            return;
+        }
+        if (!net_ || !net_->request) {
+            upload_wait_sec_ = 5.0f;
+            return;
+        }
+        if (server_url_.empty() || upload_token_.empty()) {
+            upload_state_ = "Waiting for receiver URL & token";
+            upload_wait_sec_ = 5.0f;
+            return;
+        }
+        if (offline) {
+            upload_state_ = "Offline; reports preserved locally";
+            upload_wait_sec_ = 5.0f;
+            return;
+        }
+        should_send = true;
     }
-    if (!net_ || !net_->request) {
-        upload_wait_sec_ = 5.0f;
-        return;
-    }
-    if (server_url_.empty() || upload_token_.empty()) {
-        upload_state_ = "Waiting for receiver URL & token";
-        upload_wait_sec_ = 5.0f;
-        return;
-    }
-    if (net_->get_mode && net_->get_mode() == ARK_NET_MODE_OFFLINE) {
-        upload_state_ = "Offline; reports preserved locally";
-        upload_wait_sec_ = 5.0f;
-        return;
-    }
-    send_next_chunk_locked();
+    if (should_send) send_next_chunk();
 }
 
-void StandaloneDiagnosticsExtension::send_next_chunk_locked() {
-    std::error_code ec;
-    if (active_report_id_.empty()) {
-        for (const auto& entry : fs::directory_iterator(data_dir_ / "pending", ec)) {
-            if (ec) break;
-            if (!entry.is_regular_file(ec) || entry.path().extension() != ".log") continue;
-            const std::string stem = entry.path().stem().string();
-            if (is_valid_report_id(stem) && (active_report_id_.empty() || stem < active_report_id_)) {
-                active_report_id_ = stem;
+void StandaloneDiagnosticsExtension::send_next_chunk() {
+    std::string url;
+    std::string auth;
+    std::string body;
+    std::string report_id;
+    uint64_t offset = 0;
+    uint64_t fsz = 0;
+    const ArkNetAPI* net_api = nullptr;
+    {
+        std::lock_guard lock(mutex_);
+        if (upload_in_flight_ || !net_ || !net_->request) return;
+        std::error_code ec;
+        if (active_report_id_.empty()) {
+            for (const auto& entry : fs::directory_iterator(data_dir_ / "pending", ec)) {
+                if (ec) break;
+                if (!entry.is_regular_file(ec) || entry.path().extension() != ".log") continue;
+                const std::string stem = entry.path().stem().string();
+                if (is_valid_report_id(stem) && (active_report_id_.empty() || stem < active_report_id_)) {
+                    active_report_id_ = stem;
+                }
             }
+            active_offset_ = 0;
+            active_total_size_ = 0;
         }
-        active_offset_ = 0;
-        active_total_size_ = 0;
-    }
-    if (active_report_id_.empty()) {
-        upload_wait_sec_ = 4.0f;
-        return;
+        if (active_report_id_.empty()) {
+            upload_wait_sec_ = 4.0f;
+            return;
+        }
+
+        const fs::path file = data_dir_ / "pending" / (active_report_id_ + ".log");
+        fsz = fs::file_size(file, ec);
+        if (ec || fsz == 0) {
+            fs::remove(file, ec);
+            active_report_id_.clear();
+            active_offset_ = 0;
+            upload_wait_sec_ = 1.0f;
+            return;
+        }
+        if (active_offset_ >= fsz) active_offset_ = 0;
+        active_total_size_ = fsz;
+
+        const size_t chunk_len = static_cast<size_t>(std::min<uint64_t>(kChunkBytes, fsz - active_offset_));
+        body.assign(chunk_len, '\0');
+        std::ifstream in(file, std::ios::binary);
+        in.seekg(static_cast<std::streamoff>(active_offset_));
+        if (!in.read(body.data(), static_cast<std::streamsize>(chunk_len))) {
+            record_retry_locked("Failed reading pending report");
+            return;
+        }
+
+        report_id = active_report_id_;
+        offset = active_offset_;
+        url = server_url_ + "/v1/reports/" + active_report_id_ +
+              "?offset=" + std::to_string(active_offset_) +
+              "&size=" + std::to_string(fsz);
+        auth = "Bearer " + upload_token_;
+        net_api = net_;
+        upload_in_flight_ = true;
+        active_req_id_ = 0;
+        upload_state_ = "Uploading " + report_id + " (" +
+                        std::to_string(offset) + "/" + std::to_string(fsz) + ")";
     }
 
-    const fs::path file = data_dir_ / "pending" / (active_report_id_ + ".log");
-    const uint64_t fsz = fs::file_size(file, ec);
-    if (ec || fsz == 0) {
-        fs::remove(file, ec);
-        active_report_id_.clear();
-        active_offset_ = 0;
-        upload_wait_sec_ = 1.0f;
-        return;
-    }
-    if (active_offset_ >= fsz) active_offset_ = 0;
-    active_total_size_ = fsz;
-
-    const size_t chunk_len = static_cast<size_t>(std::min<uint64_t>(kChunkBytes, fsz - active_offset_));
-    std::string body(chunk_len, '\0');
-    std::ifstream in(file, std::ios::binary);
-    in.seekg(static_cast<std::streamoff>(active_offset_));
-    if (!in.read(body.data(), static_cast<std::streamsize>(chunk_len))) {
-        record_retry_locked("Failed reading pending report");
-        return;
-    }
-
-    const std::string url = server_url_ + "/v1/reports/" + active_report_id_ +
-                            "?offset=" + std::to_string(active_offset_) +
-                            "&size=" + std::to_string(fsz);
-    const std::string auth = "Bearer " + upload_token_;
     const ArkNetHeader headers[2] = {
         {"Authorization", auth.c_str()},
         {"Content-Type", "application/octet-stream"},
@@ -1237,27 +1334,27 @@ void StandaloneDiagnosticsExtension::send_next_chunk_locked() {
     spec.max_body_bytes = 4096;
 
     char err_buf[256]{};
-    const uint64_t req_id = net_->request(
+    const uint64_t req_id = net_api->request(
         kModId, &spec,
         [](const ArkNetResponseView* resp, void* ud) {
-            if (auto* self = static_cast<StandaloneDiagnosticsExtension*>(ud); self && resp) {
+            if (auto self = g_ext.acquire_callback(ud); self && resp) {
                 self->handle_upload_response(*resp);
             }
         },
-        nullptr, this, err_buf, sizeof(err_buf));
+        nullptr, g_ext.callback_token(), err_buf, sizeof(err_buf));
+    std::lock_guard lock(mutex_);
     if (req_id == 0) {
         record_retry_locked(err_buf[0] ? err_buf : "HTTP submit rejected");
         return;
     }
-    upload_in_flight_ = true;
-    active_req_id_ = req_id;
-    upload_state_ = "Uploading " + active_report_id_ + " (" +
-                    std::to_string(active_offset_) + "/" + std::to_string(fsz) + ")";
+    if (upload_in_flight_ && active_req_id_ == 0) {
+        active_req_id_ = req_id;
+    }
 }
 
 void StandaloneDiagnosticsExtension::handle_upload_response(const ArkNetResponseView& resp) {
     std::lock_guard lock(mutex_);
-    if (!upload_in_flight_ || resp.request_id != active_req_id_) return;
+    if (!upload_in_flight_ || (active_req_id_ != 0 && resp.request_id != active_req_id_)) return;
     upload_in_flight_ = false;
     active_req_id_ = 0;
 
@@ -1314,14 +1411,26 @@ ARK_EXT_EXPORT bool ark_mod_init(const ArkModContext* ctx, const ArkHostAPI* hos
         ARK_CAP_PLATFORM_UI | ARK_CAP_NET_ROUTE,
         -100,
     };
-    static ark_diagnostics_ext::StandaloneDiagnosticsExtension s_instance;
-    if (!s_instance.initialize(ctx, host)) return false;
+    if (ark_diagnostics_ext::g_owned_ext) {
+        ark_diagnostics_ext::g_ext.close_and_wait();
+        ark_diagnostics_ext::g_owned_ext->shutdown();
+        ark_diagnostics_ext::g_owned_ext.reset();
+    }
+    auto inst = std::make_unique<ark_diagnostics_ext::StandaloneDiagnosticsExtension>();
+    ark_diagnostics_ext::g_ext.publish(inst.get());
+    if (!inst->initialize(ctx, host)) {
+        ark_diagnostics_ext::g_ext.close_and_wait();
+        return false;
+    }
+    ark_diagnostics_ext::g_owned_ext = std::move(inst);
     if (out_meta) *out_meta = &kMeta;
     return true;
 }
 
 ARK_EXT_EXPORT void ark_mod_shutdown(void) {
-    if (auto* ext = ark_diagnostics_ext::active_extension()) {
-        ext->shutdown();
+    auto inst = std::move(ark_diagnostics_ext::g_owned_ext);
+    ark_diagnostics_ext::g_ext.close_and_wait();
+    if (inst) {
+        inst->shutdown();
     }
 }

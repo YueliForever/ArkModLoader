@@ -826,6 +826,7 @@ void test_signed_profile_amod_runtime_install_and_next_boot() {
     TestRuntimeConfigOptions opts;
     opts.platform = "android-arm64";
     opts.writable_vtable_hooks = false;
+    opts.auto_provision_builtin_manager = true;
     auto cfg = make_test_runtime_config(host_root, std::move(opts));
     cfg.arch = "arm64-v8a";
     cfg.profiles_dir = profiles_dir.generic_string();
@@ -841,16 +842,22 @@ void test_signed_profile_amod_runtime_install_and_next_boot() {
     ARK_CHECK(!fs::exists(profiles_dir / "android-arm64-fedcba98.profile.json"));
 
     std::string err;
-    const std::string lua_script =
+    const std::string unpriv_script =
         "local p = " + json::serialize(json::JsonVal{fx.valid_amod.generic_string()}) + "\n"
         "local v = assert(ark.manager.verify_amod(p, true))\n"
         "assert(v.ok == true and v.package_type == 'profile')\n"
         "assert(v.target_profile_id == 'android-arm64-fedcba98')\n"
         "assert(v.target_build_id == 'fedcba9876543210fedcba9876543210fedcba98')\n"
+        "local denied = assert(ark.manager.install_profile(p, 'android-arm64', 'arm64-v8a', 'fedcba9876543210fedcba9876543210fedcba98'))\n"
+        "assert(denied.ok == false)\n";
+    ARK_CHECK(host.lua_host()->execute_script("test.m9_7.lua", 10, unpriv_script, &err));
+    if (!err.empty()) std::cerr << err << "\n";
+    const std::string mgr_script =
+        "local p = " + json::serialize(json::JsonVal{fx.valid_amod.generic_string()}) + "\n"
         "local r = assert(ark.manager.install_profile(p, 'android-arm64', 'arm64-v8a', 'fedcba9876543210fedcba9876543210fedcba98'))\n"
         "assert(r.ok == true and r.requires_restart == true)\n"
         "assert(r.profile_id == 'android-arm64-fedcba98' and r.game_version == '7.4.0')\n";
-    ARK_CHECK(host.lua_host()->execute_script("test.m9_7.lua", 10, lua_script, &err));
+    ARK_CHECK(host.lua_host()->execute_script("ark.mod_manager", -1000, mgr_script, &err));
     if (!err.empty()) std::cerr << err << "\n";
 
     const auto ar = host.hot_reload()->import_mod_archive(fx.valid_amod.generic_string());

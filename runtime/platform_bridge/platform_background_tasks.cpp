@@ -400,6 +400,9 @@ uint64_t PlatformBridgeService::repackage_and_install_update(std::string owner_m
                                                              const std::string& spec_json,
                                                              UpdateProgressCallback on_progress,
                                                              UpdateResultCallback on_complete) {
+    if (!core::is_trusted_host_or_first_party()) {
+        return 0;
+    }
     AsyncRequest request;
     std::function<void(uint64_t, const std::string&)> fn;
     collect_released_requests();

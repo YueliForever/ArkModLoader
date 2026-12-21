@@ -811,12 +811,14 @@ void ChartCompilationService::apply_render_note_effects(void* render_note,
         has_saved = !saved_opacity_baselines_.empty();
     }
     if (!rule.enabled && snap.empty() && !has_saved) return;
+    const bool offline_sandbox = (sandbox_mode_.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE);
+    if (!offline_sandbox && !has_saved) return;
 
     const auto& b = bindings_.get();
     const int32_t progress_z = bindings::LogicNoteView(logic_note, b).progress_z();
 
     float factor = 1.0f;
-    if (rule.enabled && rule.end_z != rule.start_z) {
+    if (offline_sandbox && rule.enabled && rule.end_z != rule.start_z) {
         const float floor_v = (note_kind == 2) ? rule.arc_floor : 0.0f;
         const float t = std::clamp(
             static_cast<float>((static_cast<double>(progress_z) - rule.start_z) /
@@ -824,12 +826,14 @@ void ChartCompilationService::apply_render_note_effects(void* render_note,
             0.0f, 1.0f);
         factor *= std::max(std::clamp(floor_v, 0.0f, 1.0f), t);
     }
-    for (const auto& h : snap) {
-        if (h.activation && !h.activation->active()) continue;
-        core::OwnerScope scope(h.activation);
-        if (h.fn) {
-            const float f = h.fn(logic_note, progress_z, note_kind, h.user_data);
-            if (std::isfinite(f)) factor *= std::clamp(f, 0.0f, 1.0f);
+    if (offline_sandbox) {
+        for (const auto& h : snap) {
+            if (h.activation && !h.activation->active()) continue;
+            core::OwnerScope scope(h.activation);
+            if (h.fn) {
+                const float f = h.fn(logic_note, progress_z, note_kind, h.user_data);
+                if (std::isfinite(f)) factor *= std::clamp(f, 0.0f, 1.0f);
+            }
         }
     }
     if (factor >= 0.999f && !has_saved) return;

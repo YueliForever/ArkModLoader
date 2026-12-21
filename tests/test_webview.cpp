@@ -1,3 +1,4 @@
+#include "support/test_manager_identity.hpp"
 #include "net_service/net_service.hpp"
 #include "platform_bridge/platform_bridge_service.hpp"
 #include "support/test_assert.hpp"
@@ -636,7 +637,7 @@ void test_webview_mod_manager_embedded_web_bundle() {
 
     TestLuaHost lua({.webview = &svc});
     lua.set_embedded_manager_reader(&runtime::read_builtin_mod_file);
-    lua.set_mod_capabilities("ark.mod_manager", ARK_CAP_PLATFORM_UI);
+    provision_test_manager(lua, ARK_CAP_PLATFORM_UI);
 
     std::string lua_err;
     ARK_CHECK(lua.execute_script("ark.mod_manager", 0, R"lua(

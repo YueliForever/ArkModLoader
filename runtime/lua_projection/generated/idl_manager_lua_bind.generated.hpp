@@ -160,6 +160,11 @@ static int lua_manager_set_enabled(lua_State* L) {
         lua_pushboolean(L, false);
         return 1;
     }
+    if (!core::is_manager()) {
+        lua_pushboolean(L, false);
+        lua_pushliteral(L, "set_enabled is restricted to ark.mod_manager");
+        return 2;
+    }
     std::string error;
     const bool ok = service->set_mod_enabled(arg1, arg2, &error);
     lua_pushboolean(L, ok);
@@ -177,6 +182,12 @@ static int lua_manager_reload_all(lua_State* L) {
         lua_pushnil(L);
         return 1;
     }
+    if (!core::is_manager()) {
+        ReloadSummary denied{};
+        denied.error = "reload_all is restricted to ark.mod_manager";
+        push_reload_summary_table(L, denied);
+        return 1;
+    }
     const auto value = service->reload_all_mods();
     push_reload_summary_table(L, value);
     return 1;
@@ -191,6 +202,14 @@ static int lua_manager_reload_mod(lua_State* L) {
         lua_pushboolean(L, static_cast<bool>(false));
         lua_setfield(L, -2, "ok");
         lua_pushstring(L, "Manager unavailable");
+        lua_setfield(L, -2, "error");
+        return 1;
+    }
+    if (!core::is_manager()) {
+        lua_createtable(L, 0, 2);
+        lua_pushboolean(L, false);
+        lua_setfield(L, -2, "ok");
+        lua_pushliteral(L, "reload_mod is restricted to ark.mod_manager");
         lua_setfield(L, -2, "error");
         return 1;
     }
@@ -242,6 +261,11 @@ static int lua_manager_import_mod(lua_State* L) {
         lua_pushstring(L, "Manager unavailable");
         return 2;
     }
+    if (!core::is_manager()) {
+        lua_pushboolean(L, false);
+        lua_pushliteral(L, "import_mod is restricted to ark.mod_manager");
+        return 2;
+    }
     std::string error;
     const bool ok = service->import_mod(arg1, &error);
     lua_pushboolean(L, ok);
@@ -264,6 +288,13 @@ static int lua_manager_import_archive(lua_State* L) {
         lua_pushliteral(L, "");
         return 4;
     }
+    if (!core::is_manager()) {
+        lua_pushinteger(L, 0);
+        lua_pushliteral(L, "import_archive is restricted to ark.mod_manager");
+        lua_newtable(L);
+        lua_pushliteral(L, "");
+        return 4;
+    }
     const auto value = service->import_mod_archive(arg1, arg2);
     lua_pushinteger(L, static_cast<lua_Integer>(value.imported_count));
     lua_pushstring(L, value.error.c_str());
@@ -282,6 +313,11 @@ static int lua_manager_import_pending(lua_State* L) {
     if (!service) {
         lua_pushinteger(L, 0);
         lua_pushliteral(L, "Manager unavailable");
+        return 2;
+    }
+    if (!core::is_manager()) {
+        lua_pushinteger(L, 0);
+        lua_pushliteral(L, "import_pending is restricted to ark.mod_manager");
         return 2;
     }
     std::string error;
@@ -324,6 +360,11 @@ static int lua_manager_delete_mod(lua_State* L) {
         lua_pushstring(L, "Manager unavailable");
         return 2;
     }
+    if (!core::is_manager()) {
+        lua_pushboolean(L, false);
+        lua_pushliteral(L, "delete_mod is restricted to ark.mod_manager");
+        return 2;
+    }
     std::string error;
     const bool ok = service->delete_mod(arg1, &error);
     lua_pushboolean(L, ok);
@@ -352,6 +393,12 @@ static int lua_manager_exit_safe_mode(lua_State* L) {
         lua_pushnil(L);
         return 1;
     }
+    if (!core::is_manager()) {
+        ReloadSummary denied{};
+        denied.error = "exit_safe_mode is restricted to ark.mod_manager";
+        push_reload_summary_table(L, denied);
+        return 1;
+    }
     const auto value = service->reset_safe_mode_and_reload();
     push_reload_summary_table(L, value);
     return 1;
@@ -365,6 +412,11 @@ static int lua_manager_clear_quarantine(lua_State* L) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
+    if (!core::is_manager()) {
+        lua_pushboolean(L, false);
+        lua_pushliteral(L, "clear_quarantine is restricted to ark.mod_manager");
+        return 2;
+    }
     lua_pushboolean(L, static_cast<bool>(service->clear_quarantine(arg1)));
     return 1;
 }
@@ -374,6 +426,10 @@ static int lua_manager_get_mods_dir(lua_State* L) {
     auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_pushstring(L, "");
+        return 1;
+    }
+    if (!core::is_manager()) {
+        lua_pushliteral(L, "");
         return 1;
     }
     const auto& value = service->mods_root_dir();
@@ -388,6 +444,10 @@ static int lua_manager_get_import_dir(lua_State* L) {
         lua_pushstring(L, "");
         return 1;
     }
+    if (!core::is_manager()) {
+        lua_pushliteral(L, "");
+        return 1;
+    }
     const auto& value = service->import_dir();
     lua_pushstring(L, value.c_str());
     return 1;
@@ -399,6 +459,11 @@ static int lua_manager_mark_boot_stable(lua_State* L) {
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
+    }
+    if (!core::is_manager()) {
+        lua_pushboolean(L, false);
+        lua_pushliteral(L, "mark_boot_stable is restricted to ark.mod_manager");
+        return 2;
     }
     service->mark_boot_stable();
     lua_pushboolean(L, true);
@@ -473,6 +538,11 @@ static int lua_manager_reset_mod_metrics(lua_State* L) {
     if (!host) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
+    }
+    if (!core::is_manager()) {
+        lua_pushboolean(L, false);
+        lua_pushliteral(L, "reset_mod_metrics is restricted to ark.mod_manager");
+        return 2;
     }
     const auto arg1 = luaL_optstring(L, 1, "");
     lua_pushboolean(L, static_cast<bool>(host->reset_mod_metrics(arg1)));
@@ -634,6 +704,14 @@ static int lua_manager_install_profile(lua_State* L) {
         lua_pushboolean(L, static_cast<bool>(false));
         lua_setfield(L, -2, "ok");
         lua_pushstring(L, "Manager unavailable");
+        lua_setfield(L, -2, "error");
+        return 1;
+    }
+    if (!core::is_manager()) {
+        lua_createtable(L, 0, 2);
+        lua_pushboolean(L, false);
+        lua_setfield(L, -2, "ok");
+        lua_pushliteral(L, "install_profile is restricted to ark.mod_manager");
         lua_setfield(L, -2, "error");
         return 1;
     }
@@ -898,40 +976,40 @@ static int lua_manager_platform_security_status(lua_State* L) {
 
 static void idl_register_manager(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_manager_functions[] = {
-        {"list_mods", lua_manager_list_mods, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"set_enabled", lua_manager_set_enabled, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"reload_all", lua_manager_reload_all, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"reload_mod", lua_manager_reload_mod, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"vm_memory_bytes", lua_manager_vm_memory_bytes, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"import_mod", lua_manager_import_mod, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"import_archive", lua_manager_import_archive, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"import_pending", lua_manager_import_pending, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"import_async", lua_manager_import_async, ARK_CAP_NONE, LuaAccessTier::Manager, LuaThreadAffinity::MainGl, "(path: string, callback: function) -> integer, string?", "3.3", "Import a staged archive or the inbox for an empty path. Callback receives count, error, restart and stage (ark.mod_manager only).", false, LuaApiStability::Stable},
-        {"clear_mod_data", lua_manager_clear_mod_data, ARK_CAP_NONE, LuaAccessTier::Manager, LuaThreadAffinity::MainGl, nullptr, "3.3", nullptr, false, LuaApiStability::Stable},
-        {"delete_mod", lua_manager_delete_mod, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"in_safe_mode", lua_manager_in_safe_mode, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"exit_safe_mode", lua_manager_exit_safe_mode, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"clear_quarantine", lua_manager_clear_quarantine, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_mods_dir", lua_manager_get_mods_dir, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"get_import_dir", lua_manager_get_import_dir, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"mark_boot_stable", lua_manager_mark_boot_stable, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"list_mods", lua_manager_list_mods, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> ArkModInfo[]", "0.1", "List all discovered and loaded mods along with version, lifecycle, consent, and sandbox state.", false, LuaApiStability::Stable},
+        {"set_enabled", lua_manager_set_enabled, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(mod_id: string, enabled: boolean) -> boolean, string?", "0.1", "Enable or disable a user mod and trigger transactional activation or retirement (ark.mod_manager only).", false, LuaApiStability::Stable},
+        {"reload_all", lua_manager_reload_all, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "() -> ArkReloadSummary", "0.1", "Reload all enabled user mods and return the reload summary (ark.mod_manager only).", false, LuaApiStability::Stable},
+        {"reload_mod", lua_manager_reload_mod, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(mod_id: string) -> ArkSingleReloadResult", "0.1", "Reload a single mod and its transitive dependents without disturbing unrelated mods (ark.mod_manager only).", false, LuaApiStability::Stable},
+        {"vm_memory_bytes", lua_manager_vm_memory_bytes, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> integer", "0.1", "Return current Lua VM memory usage in bytes.", false, LuaApiStability::Stable},
+        {"import_mod", lua_manager_import_mod, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(source_dir: string) -> boolean, string?", "0.1", "Import a mod from an extracted directory into the managed mods root (ark.mod_manager only).", false, LuaApiStability::Stable},
+        {"import_archive", lua_manager_import_archive, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(archive_path: string, display_name?: string) -> integer, string, string[], string", "0.1", "Import a .amod or .zip package archive synchronously (ark.mod_manager only).", false, LuaApiStability::Stable},
+        {"import_pending", lua_manager_import_pending, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "() -> integer, string?", "0.1", "Import all pending archives from the inbox directory (ark.mod_manager only).", false, LuaApiStability::Stable},
+        {"import_async", lua_manager_import_async, ARK_CAP_NONE, LuaAccessTier::Manager, LuaThreadAffinity::MainGl, "(path: string, callback: ArkImportAsyncCallback) -> integer, string?", "3.3", "Import a staged archive or the inbox for an empty path. Callback receives count, error, restart and stage (ark.mod_manager only).", false, LuaApiStability::Stable},
+        {"clear_mod_data", lua_manager_clear_mod_data, ARK_CAP_NONE, LuaAccessTier::Manager, LuaThreadAffinity::MainGl, "(mod_id: string) -> boolean, string?", "3.3", "Clear a mod's persistent storage and user data files while preserving settings (ark.mod_manager only).", false, LuaApiStability::Stable},
+        {"delete_mod", lua_manager_delete_mod, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(mod_id: string) -> boolean, string?", "0.1", "Unload and delete a user mod from disk (ark.mod_manager only).", false, LuaApiStability::Stable},
+        {"in_safe_mode", lua_manager_in_safe_mode, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean", "0.1", "Return true if the current boot is running in CrashGuard Safe Mode.", false, LuaApiStability::Stable},
+        {"exit_safe_mode", lua_manager_exit_safe_mode, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "() -> ArkReloadSummary", "0.1", "Clear Safe Mode latches and schedule normal startup or reload (ark.mod_manager only).", false, LuaApiStability::Stable},
+        {"clear_quarantine", lua_manager_clear_quarantine, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(mod_id: string) -> boolean", "0.1", "Remove a mod from CrashGuard quarantine (ark.mod_manager only).", false, LuaApiStability::Stable},
+        {"get_mods_dir", lua_manager_get_mods_dir, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "() -> string", "0.1", "Return the managed mods root directory path (ark.mod_manager only).", false, LuaApiStability::Stable},
+        {"get_import_dir", lua_manager_get_import_dir, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "() -> string", "0.1", "Return the package import inbox directory path (ark.mod_manager only).", false, LuaApiStability::Stable},
+        {"mark_boot_stable", lua_manager_mark_boot_stable, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "() -> boolean", "0.1", "Mark the current boot session as healthy in CrashGuard (ark.mod_manager only).", false, LuaApiStability::Stable},
         {"grant_permissions", lua_manager_grant_permissions, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(mod_id: string, mask?: integer, auto_reload?: boolean) -> boolean, string?", "0.7", "Persist user consent for a Manifest v2 mod's high-risk permissions (ark.mod_manager only)", false, LuaApiStability::Stable},
         {"revoke_permissions", lua_manager_revoke_permissions, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(mod_id: string, auto_reload?: boolean) -> boolean, string?", "0.7", "Revoke persisted permission consent for a mod (ark.mod_manager only)", false, LuaApiStability::Stable},
         {"get_granted_permissions", lua_manager_get_granted_permissions, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::Any, "(mod_id: string) -> integer", "0.7", "Query persisted granted high-risk permission bitmask for a mod", false, LuaApiStability::Stable},
-        {"mod_metrics", lua_manager_mod_metrics, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::Any, "(mod_id?: string) -> table|table[]|nil", "1.0", "Query per-mod callback timing, call count, error count, and approximate Lua allocation deltas", false, LuaApiStability::Stable},
-        {"reset_mod_metrics", lua_manager_reset_mod_metrics, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::Any, "(mod_id?: string) -> boolean", "1.0", "Reset accumulated per-mod resource accounting metrics for one mod or all mods", false, LuaApiStability::Stable},
-        {"crash_status", lua_manager_crash_status, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::Any, "() -> table", "1.0", "Query CrashGuard boot status, last attributed culprit mod/phase/signal, and targeted quarantine state", false, LuaApiStability::Stable},
-        {"server_info", lua_manager_server_info, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::Any, "() -> table", "1.2", "Query detected official vs. community server environment used for fine-grained sandbox & risk policy", false, LuaApiStability::Stable},
-        {"verify_amod", lua_manager_verify_amod, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(path: string, require_trusted?: boolean) -> table", "1.0", "Verify a signed .amod package archive (mod or profile: Ed25519 signature, SHA-256 inventory, Manifest v2 / BindingProfile & loader_api compatibility)", false, LuaApiStability::Stable},
-        {"install_profile", lua_manager_install_profile, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(path: string, expected_platform?: string, expected_arch?: string, expected_build_id?: string) -> table", "1.0", "Verify and atomically install a signed package_type='profile' .amod binding profile into profiles_dir for next-boot activation without rebuilding the loader", false, LuaApiStability::Stable},
-        {"export_backup", lua_manager_export_backup, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(dest_zip_path?: string) -> table", "1.5", "Package all user mods, enable state, settings.cfg, mod_data, and binding profiles into a portable backup ZIP (ark.mod_manager only)", false, LuaApiStability::Stable},
-        {"restore_backup", lua_manager_restore_backup, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(src_zip_path: string) -> table", "1.5", "Validate and restore a portable ArkModLoader backup ZIP (mods, enable state, settings, mod_data, profiles) and hot-reload (ark.mod_manager only)", false, LuaApiStability::Stable},
-        {"export_logs", lua_manager_export_logs, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(dest_zip_path?: string) -> table", "1.5", "Export loader logs, CrashGuard sentinels, and active mod status into a diagnostic ZIP archive (ark.mod_manager only)", false, LuaApiStability::Stable},
+        {"mod_metrics", lua_manager_mod_metrics, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::Any, "(mod_id?: string) -> ArkModMetrics|ArkModMetrics[]|nil", "1.0", "Query per-mod callback timing, call count, error count, and approximate Lua allocation deltas", false, LuaApiStability::Stable},
+        {"reset_mod_metrics", lua_manager_reset_mod_metrics, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::Any, "(mod_id?: string) -> boolean", "1.0", "Reset accumulated per-mod resource accounting metrics for one mod or all mods (ark.mod_manager only)", false, LuaApiStability::Stable},
+        {"crash_status", lua_manager_crash_status, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::Any, "() -> ArkCrashStatus", "1.0", nullptr, false, LuaApiStability::Stable},
+        {"server_info", lua_manager_server_info, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::Any, "() -> ArkServerInfo", "1.2", "Query detected official vs. community server environment used for fine-grained sandbox & risk policy", false, LuaApiStability::Stable},
+        {"verify_amod", lua_manager_verify_amod, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(path: string, require_trusted?: boolean) -> ArkAmodVerifyResult", "1.0", "Verify a signed .amod package archive (mod or profile: Ed25519 signature, SHA-256 inventory, Manifest v2 / BindingProfile & loader_api compatibility)", false, LuaApiStability::Stable},
+        {"install_profile", lua_manager_install_profile, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(path: string, expected_platform?: string, expected_arch?: string, expected_build_id?: string) -> ArkProfileInstallResult", "1.0", "Verify and atomically install a signed package_type='profile' .amod binding profile into profiles_dir for next-boot activation without rebuilding the loader", false, LuaApiStability::Stable},
+        {"export_backup", lua_manager_export_backup, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(dest_zip_path?: string) -> ArkBackupArchiveResult", "1.5", "Package all user mods, enable state, settings.cfg, mod_data, and binding profiles into a portable backup ZIP (ark.mod_manager only)", false, LuaApiStability::Stable},
+        {"restore_backup", lua_manager_restore_backup, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(src_zip_path: string) -> ArkRestoreBackupResult", "1.5", "Validate and restore a portable ArkModLoader backup ZIP (mods, enable state, settings, mod_data, profiles) and hot-reload (ark.mod_manager only)", false, LuaApiStability::Stable},
+        {"export_logs", lua_manager_export_logs, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(dest_zip_path?: string) -> ArkExportLogsResult", "1.5", "Export loader logs, CrashGuard sentinels, and active mod status into a diagnostic ZIP archive (ark.mod_manager only)", false, LuaApiStability::Stable},
         {"disable_recent_mod", lua_manager_disable_recent_mod, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "() -> boolean, string, string?", "1.5", "Disable the most recently installed or modified enabled user mod (ark.mod_manager only)", false, LuaApiStability::Stable},
         {"schedule_safe_mode", lua_manager_schedule_safe_mode, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(reason?: string) -> boolean", "1.5", "Schedule a one-shot Safe Mode launch on the next app boot (ark.mod_manager only)", false, LuaApiStability::Stable},
         {"allow_unbundled_native_extensions", lua_manager_allow_unbundled_native_extensions, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "() -> boolean", "2.6", "Query whether high-risk unbundled signed native extensions (Android 0400 read-only private DCL) are explicitly authorized (ark.mod_manager only)", false, LuaApiStability::Stable},
         {"set_allow_unbundled_native_extensions", lua_manager_set_allow_unbundled_native_extensions, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(allowed: boolean) -> boolean, string?", "2.6", "Persist explicit user opt-in for high-risk unbundled Ed25519-signed native extensions via Android 0400 private DCL (restart required, ark.mod_manager only)", false, LuaApiStability::Stable},
-        {"platform_security_status", lua_manager_platform_security_status, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "() -> table", "2.6", "Inspect platform runtime security boundaries: Android 0400 private DCL opt-in/cache count and iOS CS_DEBUGGED adaptive execution mode (ark.mod_manager only)", false, LuaApiStability::Stable},
+        {"platform_security_status", lua_manager_platform_security_status, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "() -> ArkPlatformSecurityStatus", "2.6", "Inspect platform runtime security boundaries: Android 0400 private DCL opt-in/cache count and iOS CS_DEBUGGED adaptive execution mode (ark.mod_manager only)", false, LuaApiStability::Stable},
     };
     reg.register_namespace({"manager", k_manager_functions, std::size(k_manager_functions), "0.1", "Built-in Mod Manager control, single-mod reload, and diagnostics", LuaApiStability::Stable});
 }

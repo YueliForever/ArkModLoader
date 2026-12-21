@@ -66,7 +66,7 @@
 
 - **ArkBind 声明与版本绑定档案（`BindingProfile` Schema v3.1）**：使用 `bindings/arkbind/*.arkbind` 作为布局与符号单源声明生成 `bindings/generated/`，并将与游戏版本相关的符号 RVA、虚表槽位、结构体偏移与网络环境元数据（`network_environment`）集中到 `bindings/profiles/*.profile.json`（内置档案已升级至 **Schema v3.1**，外部 **Schema v2/v3** 档案保持兼容），启动时按 `libcocos2dcpp.so` 的 GNU Build-ID 或 iOS `LC_UUID` 匹配并做 16 字节序言检查；校验未通过的绑定项会按能力粒度降级关闭。
 - **沙箱与官方服隔离机制**：为 Mod 区分风险分类（`VIS` / `HELP` / `FIX` / `FUN` / `HACK` / `EDIT`）与权限项，在检测到官方服域名（`*.lowiro.com`）或启用玩法类修改时限制敏感能力并尝试锁存 `NOT SAVED`，同时保留离线与自定义社区服使用路径。
-- **单源契约生成双端接口**：通过 `sdk/idl/*.yaml`（30 域）维护并同步生成 Lua 绑定、C-ABI v2.2 头文件（严格兼容 v2.0）、C++20 头文件封装（`ark_sdk.hpp`）、LuaLS 类型存根（`ark.meta.lua`）与参考文档。
+- **单源契约生成双端接口**：通过 `sdk/idl/*.yaml`（34 域）维护并同步生成 Lua 绑定（49 命名空间 / 900 函数）、C-ABI v2.2 头文件（32 份头文件，严格兼容 v2.0 锁）、C++20 头文件封装（`ark_sdk.hpp`）、LuaLS 类型存根（`ark.meta.lua`）与参考文档。
 
 ---
 
@@ -134,15 +134,15 @@ flowchart TB
         NativeMods["第三方 C++20 原生 Mod<br/>(仅依赖 sdk/cpp + sdk/c_api)"]
     end
 
-    subgraph DualSDK["双端 SDK 与投影层 (IDL: sdk/idl/*.yaml · 30 域)"]
-        LuaProj["ark_lua_projection<br/>49 命名空间 / 850 Lua API"]
+    subgraph DualSDK["双端 SDK 与投影层 (IDL: sdk/idl/*.yaml · 34 域)"]
+        LuaProj["ark_lua_projection<br/>49 命名空间 / 900 Lua API"]
         ScriptHost["LuaScriptHost (Lua 5.4.7) + WasmHostService (WAMR 2.4.6)<br/>独立 _ENV · 只读代理 · 指令燃料看门狗 · 0 RWX"]
-        CAbi["C-ABI v2.2 (sdk/c_api/) + ark_sdk_cpp<br/>31 张接口表 (528 C 函数)"]
+        CAbi["C-ABI v2.2 (sdk/c_api/) + ark_sdk_cpp<br/>32 份 C-ABI 头文件 (ArkHostAPI 18 槽冻结)"]
     end
 
     subgraph Runtime["模块化运行时宿主 (runtime/)"]
-        Host["RuntimeHost · ModuleRegistry (DAG)<br/>MainThreadDispatcher · TypedEventBus · CapabilityGraph"]
-        Services["三层领域治理 (mechanism / game_adaptation / composition)<br/>28 个内核服务模块 · 31 个窄接口 Port"]
+        Host["RuntimeHost · ModuleRegistry (DAG)<br/>MainThreadDispatcher · TypedEventBus · CapabilityGraph · HostDiagnosticsService"]
+        Services["三层领域治理 (mechanism / game_adaptation / composition)<br/>28 个内核服务模块 · 32 个窄接口 Port"]
     end
 
     subgraph Adaptation["Arcaea 版本适配层 (bindings/)"]
@@ -196,7 +196,7 @@ flowchart TB
 
 ### 3. 模块化运行时宿主 (`runtime/`)
 
-- **三层领域治理与拓扑声明（`runtime/**/module.yaml`）**：37 个构建目标（6 个基础设施库 [含 `wasm_host`]、28 个内核服务模块 [含 `webview_service`]、3 个组合层）显式声明 `domain_tier`（`mechanism` / `game_adaptation` / `composition`）、依赖、**31 个端口接口**（`I*Port`，含 `IWebViewPort` / `ILiveChartPort` / `IGameplaySandboxPort` / `IParserExtensionPort` 与 `IUiTreePort`）与 Lua 注册入口；由 `tools/gen_module_topology.py` 校验 `mechanism` 层不依赖 `ark_arcaea_bindings` 并生成 CMake 与依赖胶水代码。核心大服务按职责拆分（`LiveCatalogService` 拆出 `CatalogTreeAdapter`、Hook、原子事务引擎与 `packs`/`songs`/`assets` 单元，`ParserExtensionService` 拆分为 `service`/`pipeline`/`objects`/`consumers` 四个纯 C++ 无 Lua 内核单元，`PlatformBridgeService` 拆出 `platform_store_watcher.cpp`，`HotReloadManager` 以无锁持有 `LifecycleGate` 串行化事务与重载并拆出安装事务、整机备份、纯快照重载计划、签名验证与内置包供给单元，`ui_service`/`chart_pipeline`/`net_service` 同步拆分为独立职责单元）。
+- **三层领域治理与拓扑声明（`runtime/**/module.yaml`）**：68 个构建目标（6 个基础设施库 [含 `wasm_host`]、28 个内核服务模块 [含 `webview_service`]、34 个组合层目标）显式声明 `domain_tier`（`mechanism` / `game_adaptation` / `composition`）、依赖、**32 个端口接口**（`I*Port`，含 `IWebViewPort` / `ILiveChartPort` / `IGameplaySandboxPort` / `IParserExtensionPort` 与 `IUiTreePort`）与 Lua 注册入口；由 `tools/gen_module_topology.py` 校验 `mechanism` 层不依赖 `ark_arcaea_bindings` 并生成 CMake 与依赖胶水代码。核心大服务按职责拆分（`LiveCatalogService` 拆出 `CatalogTreeAdapter`、Hook、原子事务引擎与 `packs`/`songs`/`assets` 单元，`ParserExtensionService` 拆分为 `service`/`pipeline`/`objects`/`consumers` 四个纯 C++ 无 Lua 内核单元，`PlatformBridgeService` 拆出 `platform_store_watcher.cpp`，`HotReloadManager` 以无锁持有 `LifecycleGate` 串行化事务与重载并拆出安装事务、整机备份、纯快照重载计划、签名验证与内置包供给单元，`ui_service`/`chart_pipeline`/`net_service` 同步拆分为独立职责单元）。
 - **分阶段启动（Boot-0 / Boot-1 / Boot-2）**：
   - `Boot-0`：读取崩溃记录、判断是否进入安全模式、加载 Profile 并尝试恢复中断的安装事务。
   - `Boot-1`：按依赖顺序初始化内核模块，并由 `CapabilityGraph` 评估模块及细分能力的绑定就绪状态。
@@ -249,7 +249,7 @@ flowchart TB
 ArkModLoader/
 ├── core/                  # 核心底层库：ark_fabric（Hook/RTTI/签名/跳板/VFS/ModBus/加密）与 ark_loader
 ├── bindings/              # Arcaea 版本适配层：ArkBind 声明 (arkbind/)、生成布局与视图 (generated/)、Schema v3.1 Build-ID Profiles
-├── runtime/               # 37 个构建目标（按 domain_tier 三层治理，含 webview_service）、module.yaml 拓扑、Lua 5.4 / WAMR 2.4.6 宿主、内嵌 ark_stdlib 与投影层
+├── runtime/               # 68 个构建目标（按 domain_tier 三层治理，含 webview_service）、module.yaml 拓扑、Lua 5.4 / WAMR 2.4.6 宿主、内嵌 ark_stdlib 与投影层
 ├── extensions/            # 8 个独立 C-ABI 第一方扩展（live_art / world / partners / story / modes / replay / diagnostics / updater）
 ├── mods_builtin/          # 内置 Mod（ark.mod_manager v1.2.1，默认原生 CocosUI 并支持一键切换离线 WebView 现代管理界面、简繁本地化与 CJK 字体资源）
 ├── examples/              # 9 个示范 Mod（含星曜曲库 ark.chart_studio v1.5.0、ark.webview_demo 与 ark.wasm_visualizer）
@@ -425,6 +425,13 @@ python wiki/scripts/sync_api_docs.py
   - [`ADR-004`](docs/adr/ADR-004-layered-host-api-and-capabilities.md)：分层宿主 API 与能力模型
   - [`ADR-005`](docs/adr/ADR-005-c-abi-v2-convergence-and-cpp-sdk.md)：C-ABI v2.0 收敛与 `ark_sdk_cpp`
   - [`ADR-006`](docs/adr/ADR-006-runtime-compatibility.md)：运行时兼容边界与 3.0 破坏性变更立项门禁
+  - [`ADR-007`](docs/adr/ADR-007-async-requests.md)：异步请求治理与主线程帧投递契约
+  - [`ADR-008`](docs/adr/ADR-008-instance-retirement.md)：Mod 实例停止、借用排空与宿主退出边界
+  - [`ADR-009`](docs/adr/ADR-009-unified-domain-ownership-and-cross-scene-coordination.md)：单一领域写入者、修订代次权威与跨场景协同
+  - [`ADR-010`](docs/adr/ADR-010-tiered-resource-budgets-and-in-process-boundary.md)：四层 18 桶资源预算、背压与同进程原生堆边界
+  - [`ADR-011`](docs/adr/ADR-011-kernel-extension-and-privilege-boundaries.md)：内核与第一方扩展边界、三层权限权威与备份凭据隔离
+  - [`ADR-012`](docs/adr/ADR-012-unified-diagnostics-and-persistence-single-writer.md)：统一脱敏只读诊断视图、持久状态单一写入者与长期演进决策树
+  - [维护边界、兼容入口与持久状态写入者](docs/MAINTENANCE_BOUNDARIES.md)
 
 ---
 

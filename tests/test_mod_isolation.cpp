@@ -1,3 +1,4 @@
+#include "support/test_manager_identity.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -1405,7 +1406,8 @@ void test_lua_per_mod_resource_accounting_and_manager_metrics() {
         ARK_CHECK(faulty->frame_callback_count == 5);
         ARK_CHECK(faulty->error_count == 5);
 
-        // Verify Lua ark.manager.mod_metrics(), crash_status(), and reset_mod_metrics()
+        provision_test_manager(host);
+        // Verify Lua ark.manager.mod_metrics() & crash_status() are readable, while reset_mod_metrics() requires ark.mod_manager
         ARK_CHECK(host.execute_script(
             "mod.inspector", 10,
             R"lua(
@@ -1415,6 +1417,12 @@ void test_lua_per_mod_resource_accounting_and_manager_metrics() {
                 assert(h ~= nil and h.frame_callback_count == 5 and h.total_alloc_bytes > 0)
                 local cs = ark.manager.crash_status()
                 assert(type(cs) == "table" and cs.safe_mode == false and cs.quarantined_count == 1)
+                assert(ark.manager.reset_mod_metrics("mod.faulty") == false)
+            )lua",
+            &err));
+        ARK_CHECK(host.execute_script(
+            "ark.mod_manager", -1000,
+            R"lua(
                 assert(ark.manager.reset_mod_metrics("mod.faulty") == true)
                 assert(ark.manager.mod_metrics("mod.faulty") == nil)
             )lua",
@@ -1878,6 +1886,8 @@ void test_lua_vm_budget_and_retirement() {
         ARK_CHECK(!core::is_manager() && !host.embedded_manager_reader());
         ARK_CHECK(!host.execute_script(impostor.id, 0, "system_value = 17", &error));
     }
+    ARK_CHECK(!host.execute_script("ark.mod_manager", 0, "system_value = 17", &error));
+    provision_test_manager(host);
     ARK_CHECK(host.execute_script("ark.mod_manager", 0, "system_value = require('mgr')", &error));
     core::ModManifest restricted;
     restricted.id = "restricted";

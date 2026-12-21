@@ -154,16 +154,7 @@ void StandaloneModesExtension::register_mod_settings() {
                 if (!b || !b->self) return;
                 if (b->self->syncing_mod_settings_.load(std::memory_order_acquire)) return;
                 const auto res = b->self->set_modifier_enabled(b->modifier_id, opt != 0, true);
-                if (res.ok && b->self->services_ && b->self->services_->storage_set_bool) {
-                    for (const auto& item : kItems) {
-                        (void)b->self->services_->storage_set_bool(
-                            kCallbackOwnerId, item.item_id, b->self->is_modifier_enabled(item.mod_id));
-                    }
-                    if (b->self->services_->storage_save) {
-                        (void)b->self->services_->storage_save(kCallbackOwnerId);
-                    }
-                }
-                if (!res.ok || !res.disabled_conflicts.empty() || !res.disabled_dependents.empty()) {
+                if (!res.ok) {
                     b->self->sync_builtin_toggle_settings();
                 }
                 if (b->self->platform_ && b->self->platform_->show_toast) {
@@ -255,18 +246,10 @@ void StandaloneModesExtension::register_mod_settings() {
             auto* self = static_cast<StandaloneModesExtension*>(ud);
             if (!self) return;
             const auto active = self->active_modifier_ids();
+            // set_modifier_enabled owns persistence and projects resolved conflicts.
             for (const auto& id : active) {
                 (void)self->set_modifier_enabled(id, false, true);
             }
-            if (self->services_ && self->services_->storage_set_bool) {
-                for (const auto& item : kItems) {
-                    (void)self->services_->storage_set_bool(kCallbackOwnerId, item.item_id, false);
-                }
-                if (self->services_->storage_save) {
-                    (void)self->services_->storage_save(kCallbackOwnerId);
-                }
-            }
-            self->sync_builtin_toggle_settings();
             if (self->services_ &&
                 ARK_API_HAS_FIELD(self->services_, ArkRuntimeServicesAPI, settings_ui_refresh) &&
                 self->services_->settings_ui_refresh) {
@@ -336,7 +319,7 @@ bool StandaloneModesExtension::register_modifier(ModifierSpec spec, std::string*
         desc.description = desc_str.c_str();
         desc.access_tier = affects_gp ? kAccessTierOfflineNotSaved : kAccessTierStandard;
         (void)services_->registry_register_descriptor(owner.c_str(), "modifier", qid.c_str(),
-                                                      &desc, true, nullptr, 0);
+                                                      &desc, false, nullptr, 0);
     }
 
     if (expose_settings && binding_ptr && services_ &&

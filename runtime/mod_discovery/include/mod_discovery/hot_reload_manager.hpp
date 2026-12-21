@@ -16,6 +16,7 @@
 #include "ark/core/hal.hpp"
 #include "ark/core/json.hpp"
 #include "ark/core/manifest.hpp"
+#include "ark/core/resource_budget.hpp"
 #include "ark/core/result.hpp"
 #include "ark/core/vfs.hpp"
 #include "host/main_thread_dispatcher.hpp"
@@ -139,6 +140,14 @@ struct ProfileInstallSummary {
     std::string error;
 };
 
+struct InstanceLifecycleDiagnostics {
+    std::string mod_id;
+    InstanceStage stage = InstanceStage::Stopped;
+    bool native_started = false;
+    bool scripts_only = false;
+    core::InstanceBudgetSnapshot budget;
+};
+
 struct HotReloadConfig {
     std::string platform = "unknown"; /* "android-arm64", "ios-arm64", "host-test" */
     std::string base_files_dir;       /* Root ArkModLoader data dir (mods/, mod_data/, logs/, cache/, backups/, settings.cfg) */
@@ -173,6 +182,7 @@ struct HotReloadConfig {
     std::function<std::vector<core::ProvidedDependency>()> query_host_dependencies;
     std::function<void()> purge_vfs_cache;
     std::function<core::json::JsonObject()> binding_diagnostics;
+    std::function<std::string(bool shareable_redacted)> host_diagnostics;
     /* Optional per-mod teardown hook for lightweight standalone tests without a full ModuleRegistry. */
     std::function<void(std::string_view mod_id)> on_mod_unload;
     std::function<void(std::string_view mod_id, std::string_view asset_root)> on_mod_assets_mounted;
@@ -316,6 +326,7 @@ public:
     ReloadSummary reset_safe_mode_and_reload();
 
     [[nodiscard]] std::vector<ModRuntimeState> list_mods() const;
+    [[nodiscard]] std::vector<InstanceLifecycleDiagnostics> list_instance_diagnostics() const;
     [[nodiscard]] ArkSandboxMode effective_sandbox_mode() const;
     [[nodiscard]] bool in_safe_mode() const;
     [[nodiscard]] const std::string& mods_root_dir() const noexcept { return b_.mods_root_dir; }

@@ -178,6 +178,25 @@ local function build_snapshot()
         end
     end
 
+    local diagnostics_summary = nil
+    if ark.registry and ark.registry.diagnostics_snapshot then
+        local ok_diag, snap = pcall(ark.registry.diagnostics_snapshot)
+        if ok_diag and type(snap) == "table" then
+            diagnostics_summary = {
+                schema_version = snap.schema_version or 1,
+                truncated = snap.truncated == true,
+                requires_restart = snap.host and snap.host.requires_restart == true or false,
+                restart_reasons = snap.host and snap.host.restart_reasons or {},
+                degraded_capabilities = snap.capabilities and snap.capabilities.degraded_count or 0,
+                active_requests = snap.async and snap.async.requests and snap.async.requests.active_count or 0,
+                throttled_events = snap.resource_budget and snap.resource_budget.total_throttled_events or 0,
+                paused_events = snap.resource_budget and snap.resource_budget.total_paused_events or 0,
+                owners = snap.owners or {},
+                native_heap_boundary = snap.resource_budget and snap.resource_budget.native_heap_boundary or "",
+            }
+        end
+    end
+
     local tools = {}
     for i, action in ipairs(toolbox_actions()) do
         tools[#tools + 1] = {
@@ -193,6 +212,7 @@ local function build_snapshot()
         mode_tag = mode_tag,
         status_text = common.state.status_text or "",
         ipc = ipc_info,
+        diagnostics = diagnostics_summary,
         mods = mods,
         tools = tools,
     }

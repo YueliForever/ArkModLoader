@@ -57,6 +57,11 @@ public:
     bool initialize(const ArkModContext* ctx, const ArkHostAPI* host);
     void shutdown();
 
+    [[nodiscard]] bool can_manage_device() const noexcept {
+        return ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, can_manage_device) &&
+               services_->can_manage_device && services_->can_manage_device();
+    }
+
     [[nodiscard]] const ArkModContext* mod_context() const noexcept { return ctx_; }
     [[nodiscard]] const ArkHostLuaBridgeAPI* lua_bridge() const noexcept { return lua_bridge_; }
 

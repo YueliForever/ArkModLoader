@@ -517,7 +517,7 @@ static bool lua_modes_set_modifier_config(ArkLuaCallContext* call, const char* c
 static bool lua_modes_is_ready(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     idl_bridge::push_bool(lua, call, true);
@@ -527,7 +527,7 @@ static bool lua_modes_is_ready(ArkLuaCallContext* call, const char* caller_mod,
 static bool lua_modes_unregister_course(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     std::string_view arg2;
@@ -540,7 +540,7 @@ static bool lua_modes_unregister_course(ArkLuaCallContext* call, const char* cal
 static bool lua_modes_list_courses(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const auto value = ext->list_courses();
@@ -556,7 +556,7 @@ static bool lua_modes_list_courses(ArkLuaCallContext* call, const char* caller_m
 static bool lua_modes_get_course(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     std::string_view arg1;
@@ -570,7 +570,7 @@ static bool lua_modes_get_course(ArkLuaCallContext* call, const char* caller_mod
 static bool lua_modes_select_course(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     std::string_view arg1;
@@ -582,7 +582,7 @@ static bool lua_modes_select_course(ArkLuaCallContext* call, const char* caller_
 static bool lua_modes_get_selected_course(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const auto value = ext->selected_course_id();
@@ -593,7 +593,7 @@ static bool lua_modes_get_selected_course(ArkLuaCallContext* call, const char* c
 static bool lua_modes_get_course_progress(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     std::string_view arg1;
@@ -607,7 +607,7 @@ static bool lua_modes_get_course_progress(ArkLuaCallContext* call, const char* c
 static bool lua_modes_reset_course_progress(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     std::string_view arg2;
@@ -622,7 +622,7 @@ static bool lua_modes_reset_course_progress(ArkLuaCallContext* call, const char*
 static bool lua_modes_start_course(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     std::string_view arg1;
@@ -647,7 +647,7 @@ static bool lua_modes_start_course(ArkLuaCallContext* call, const char* caller_m
 static bool lua_modes_advance_stage(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     std::string error;
@@ -659,7 +659,7 @@ static bool lua_modes_advance_stage(ArkLuaCallContext* call, const char* caller_
 static bool lua_modes_abort_course(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const std::string_view arg1 = idl_bridge::opt_string_arg(args, argc, 0, "lua_abort");
@@ -670,7 +670,7 @@ static bool lua_modes_abort_course(ArkLuaCallContext* call, const char* caller_m
 static bool lua_modes_get_active_course(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const auto value = ext->active_course_run();
@@ -682,7 +682,7 @@ static bool lua_modes_get_active_course(ArkLuaCallContext* call, const char* cal
 static bool lua_modes_get_last_course(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const auto value = ext->last_course_run();
@@ -694,7 +694,7 @@ static bool lua_modes_get_last_course(ArkLuaCallContext* call, const char* calle
 static bool lua_modes_render_course_overlay(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const std::string_view arg1 = idl_bridge::owner_or_unknown_sv(caller_mod);
@@ -716,7 +716,7 @@ static bool lua_modes_render_course_overlay(ArkLuaCallContext* call, const char*
 static bool lua_modes_clear_course_overlay(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext) return true;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     (void)lua;
@@ -727,7 +727,7 @@ static bool lua_modes_clear_course_overlay(ArkLuaCallContext* call, const char* 
 static bool lua_modes_set_native_course_ui_hidden(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const bool arg1 = idl_bridge::arg_to_bool(args, argc, 0, false);
@@ -738,7 +738,7 @@ static bool lua_modes_set_native_course_ui_hidden(ArkLuaCallContext* call, const
 static bool lua_modes_get_course_presentation(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const auto value = ext->presentation_state();
@@ -757,7 +757,7 @@ static bool lua_modes_get_course_presentation(ArkLuaCallContext* call, const cha
 static bool lua_modes_register_modifier(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     ArkLuaTableHandle arg1_tbl = ARK_INVALID_LUA_TABLE_HANDLE;
@@ -794,7 +794,7 @@ static bool lua_modes_register_modifier(ArkLuaCallContext* call, const char* cal
 static bool lua_modes_unregister_modifier(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     std::string_view arg2;
@@ -807,7 +807,7 @@ static bool lua_modes_unregister_modifier(ArkLuaCallContext* call, const char* c
 static bool lua_modes_get_modifier(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     std::string_view arg1;
@@ -821,7 +821,7 @@ static bool lua_modes_get_modifier(ArkLuaCallContext* call, const char* caller_m
 static bool lua_modes_get_active_modifiers(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const auto value = ext->active_modifier_ids();
@@ -832,7 +832,7 @@ static bool lua_modes_get_active_modifiers(ArkLuaCallContext* call, const char* 
 static bool lua_modes_is_modifier_enabled(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     std::string_view arg1;
@@ -844,7 +844,7 @@ static bool lua_modes_is_modifier_enabled(ArkLuaCallContext* call, const char* c
 static bool lua_modes_has_gameplay_modifiers(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     idl_bridge::push_bool(lua, call, static_cast<bool>(ext->has_gameplay_affecting_modifiers()));
@@ -854,7 +854,7 @@ static bool lua_modes_has_gameplay_modifiers(ArkLuaCallContext* call, const char
 static bool lua_modes_list_conflicts(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     std::string_view arg1;
@@ -867,7 +867,7 @@ static bool lua_modes_list_conflicts(ArkLuaCallContext* call, const char* caller
 static bool lua_modes_get_modifier_config(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     std::string_view arg1;
@@ -883,7 +883,7 @@ static bool lua_modes_get_modifier_config(ArkLuaCallContext* call, const char* c
 static bool lua_modes_on_modifiers_changed(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge() || !ext->ctx()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     ArkLuaCallbackRef arg2_raw = ARK_INVALID_LUA_CALLBACK_REF;
@@ -900,7 +900,7 @@ static bool lua_modes_on_modifiers_changed(ArkLuaCallContext* call, const char* 
 static bool lua_modes_off_modifiers_changed(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     int64_t arg1_raw = 0;
@@ -914,7 +914,7 @@ static bool lua_modes_off_modifiers_changed(ArkLuaCallContext* call, const char*
 static bool lua_modes_on_course_event(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge() || !ext->ctx()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     ArkLuaCallbackRef arg2_raw = ARK_INVALID_LUA_CALLBACK_REF;
@@ -931,7 +931,7 @@ static bool lua_modes_on_course_event(ArkLuaCallContext* call, const char* calle
 static bool lua_modes_off_course_event(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     int64_t arg1_raw = 0;
@@ -945,39 +945,39 @@ static bool lua_modes_off_course_event(ArkLuaCallContext* call, const char* call
 static bool idl_register_modes(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua) {
     if (!ctx || !lua || !lua->register_lua_namespace) return false;
     static constexpr ArkNativeLuaFunctionSpec k_modes_functions[] = {
-        {"is_ready", lua_modes_is_ready, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"register_course", lua_modes_register_course, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"unregister_course", lua_modes_unregister_course, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"list_courses", lua_modes_list_courses, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"get_course", lua_modes_get_course, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"select_course", lua_modes_select_course, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"get_selected_course", lua_modes_get_selected_course, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"get_course_progress", lua_modes_get_course_progress, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"reset_course_progress", lua_modes_reset_course_progress, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"start_course", lua_modes_start_course, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"advance_stage", lua_modes_advance_stage, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"abort_course", lua_modes_abort_course, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"get_active_course", lua_modes_get_active_course, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"get_last_course", lua_modes_get_last_course, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"render_course_overlay", lua_modes_render_course_overlay, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"clear_course_overlay", lua_modes_clear_course_overlay, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"set_native_course_ui_hidden", lua_modes_set_native_course_ui_hidden, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"get_course_presentation", lua_modes_get_course_presentation, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"register_modifier", lua_modes_register_modifier, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"unregister_modifier", lua_modes_unregister_modifier, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"list_modifiers", lua_modes_list_modifiers, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"get_modifier", lua_modes_get_modifier, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"get_active_modifiers", lua_modes_get_active_modifiers, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"set_modifier_enabled", lua_modes_set_modifier_enabled, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"is_modifier_enabled", lua_modes_is_modifier_enabled, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"has_gameplay_modifiers", lua_modes_has_gameplay_modifiers, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"list_conflicts", lua_modes_list_conflicts, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"set_modifier_config", lua_modes_set_modifier_config, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"get_modifier_config", lua_modes_get_modifier_config, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"on_modifiers_changed", lua_modes_on_modifiers_changed, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"off_modifiers_changed", lua_modes_off_modifiers_changed, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"on_course_event", lua_modes_on_course_event, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"off_course_event", lua_modes_off_course_event, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"is_ready", lua_modes_is_ready, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "() -> boolean", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"register_course", lua_modes_register_course, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(spec: ArkCourseInput) -> boolean, string?", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"unregister_course", lua_modes_unregister_course, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(course_id: string) -> boolean", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"list_courses", lua_modes_list_courses, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "() -> ArkCourseSpec[]", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"get_course", lua_modes_get_course, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(course_id: string) -> ArkCourseSpec?", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"select_course", lua_modes_select_course, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(course_id: string) -> boolean", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"get_selected_course", lua_modes_get_selected_course, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "() -> string", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"get_course_progress", lua_modes_get_course_progress, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(course_id: string) -> ArkCourseProgress?", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"reset_course_progress", lua_modes_reset_course_progress, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(course_id: string) -> boolean, string?", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"start_course", lua_modes_start_course, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(course_id: string, opts?: ArkCourseStartOptions) -> boolean, string?", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"advance_stage", lua_modes_advance_stage, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "() -> boolean, string?", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"abort_course", lua_modes_abort_course, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(reason?: string) -> boolean", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"get_active_course", lua_modes_get_active_course, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "() -> ArkCourseRun?", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"get_last_course", lua_modes_get_last_course, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "() -> ArkCourseRun?", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"render_course_overlay", lua_modes_render_course_overlay, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(opts?: ArkCourseOverlayOptions) -> boolean, string?", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"clear_course_overlay", lua_modes_clear_course_overlay, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "() -> void", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"set_native_course_ui_hidden", lua_modes_set_native_course_ui_hidden, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(hidden?: boolean) -> boolean", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"get_course_presentation", lua_modes_get_course_presentation, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "() -> ArkCoursePresentationState", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"register_modifier", lua_modes_register_modifier, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(spec: ArkModifierInput) -> boolean, string?", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"unregister_modifier", lua_modes_unregister_modifier, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(modifier_id: string) -> boolean", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"list_modifiers", lua_modes_list_modifiers, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(category?: string) -> ArkModifierState[]", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"get_modifier", lua_modes_get_modifier, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(modifier_id: string) -> ArkModifierState?", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"get_active_modifiers", lua_modes_get_active_modifiers, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "() -> string[]", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"set_modifier_enabled", lua_modes_set_modifier_enabled, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(modifier_id: string, enabled?: boolean, auto_resolve_conflicts?: boolean) -> boolean, ArkModifierToggleDetails|string", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"is_modifier_enabled", lua_modes_is_modifier_enabled, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(modifier_id: string) -> boolean", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"has_gameplay_modifiers", lua_modes_has_gameplay_modifiers, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "() -> boolean", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"list_conflicts", lua_modes_list_conflicts, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(modifier_id: string) -> string[]", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"set_modifier_config", lua_modes_set_modifier_config, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(modifier_id: string, key: string, value: string|number|boolean) -> boolean, string?", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"get_modifier_config", lua_modes_get_modifier_config, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(modifier_id: string, key: string) -> string?", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"on_modifiers_changed", lua_modes_on_modifiers_changed, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(callback: ArkModifiersChangedCallback) -> integer", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"off_modifiers_changed", lua_modes_off_modifiers_changed, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(handle: integer) -> boolean", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"on_course_event", lua_modes_on_course_event, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(callback: ArkCourseEventCallback) -> integer", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"off_course_event", lua_modes_off_course_event, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(handle: integer) -> boolean", "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
     };
     const ArkNativeLuaNamespaceSpec ns{
         "modes",

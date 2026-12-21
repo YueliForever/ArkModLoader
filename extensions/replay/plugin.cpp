@@ -35,13 +35,13 @@ namespace {
 namespace fs = std::filesystem;
 
 
-std::atomic<StandaloneReplayExtension*> g_ext{nullptr};
+ark::sdk::ExtensionCallGate<StandaloneReplayExtension> g_ext;
 std::unique_ptr<StandaloneReplayExtension> g_owned_ext;
 
 } // namespace
 
-StandaloneReplayExtension* active_extension() noexcept {
-    return g_ext.load(std::memory_order_acquire);
+ark::sdk::ExtensionCallGate<StandaloneReplayExtension>::Lease active_extension() noexcept {
+    return g_ext.acquire();
 }
 
 bool StandaloneReplayExtension::init(const ArkModContext* ctx, const ArkHostAPI* host) {
@@ -237,6 +237,20 @@ bool StandaloneReplayExtension::set_replays_dir(std::string_view dir, std::strin
         dir.remove_suffix(1);
     }
 
+    for (char c : dir) {
+        if (c == '\0' || c == '\r' || c == '\n') {
+            return fail(out_error, "replay directory contains invalid control characters");
+        }
+    }
+    if (!dir.empty()) {
+        const fs::path candidate(dir);
+        for (const auto& part : candidate) {
+            if (part == "..") {
+                return fail(out_error, "replay directory must not contain '..' traversal");
+            }
+        }
+    }
+
     std::string target;
     {
         std::lock_guard lock(mutex_);
@@ -428,9 +442,7 @@ bool StandaloneReplayExtension::refresh_domain_apis() {
                                              ARK_UI_TREE_API_VERSION);
     geometry_ = sdk_.import_api<ArkGeometryAPI>(ARK_GEOMETRY_API_MOD_ID, ARK_GEOMETRY_API_NAME,
                                                 ARK_GEOMETRY_API_VERSION);
-    services_ = sdk_.import_api<ArkRuntimeServicesAPI>(ARK_RUNTIME_SERVICES_API_MOD_ID,
-                                                       ARK_RUNTIME_SERVICES_API_NAME,
-                                                       (1u << 16) | 3u);
+    services_ = sdk_.runtime_services();
     platform_ = sdk_.import_api<ArkPlatformBridgeAPI>(ARK_PLATFORM_BRIDGE_API_MOD_ID,
                                                       ARK_PLATFORM_BRIDGE_API_NAME,
                                                       ARK_PLATFORM_BRIDGE_API_VERSION);
@@ -540,24 +552,24 @@ void StandaloneReplayExtension::notify_replay_recorded_listeners(const ReplaySum
 const ArkReplayAPI StandaloneReplayExtension::kReplayApiTable{
     ARK_REPLAY_API_VERSION,
     static_cast<uint32_t>(sizeof(ArkReplayAPI)),
-    []() -> bool { return g_ext.load(std::memory_order_acquire) != nullptr; },
+    []() -> bool { return static_cast<bool>(g_ext.acquire()); },
     [](bool enabled) {
-        if (auto* s = g_ext.load(std::memory_order_acquire)) s->set_auto_record(enabled);
+        if (auto s = g_ext.acquire()) s->set_auto_record(enabled);
     },
     []() -> bool {
-        auto* s = g_ext.load(std::memory_order_acquire);
+        auto s = g_ext.acquire();
         return s && s->is_auto_record_enabled();
     },
     []() -> bool {
-        auto* s = g_ext.load(std::memory_order_acquire);
+        auto s = g_ext.acquire();
         return s && s->is_recording();
     },
     [](const char* song_id, int32_t diff) -> bool {
-        auto* s = g_ext.load(std::memory_order_acquire);
+        auto s = g_ext.acquire();
         return s && song_id && song_id[0] && s->start_recording(song_id, diff, 0, {});
     },
     [](char* out_id, size_t out_cap) -> bool {
-        auto* s = g_ext.load(std::memory_order_acquire);
+        auto s = g_ext.acquire();
         if (!s) return false;
         const auto sum = s->stop_recording(true);
         if (!sum) return false;
@@ -565,7 +577,7 @@ const ArkReplayAPI StandaloneReplayExtension::kReplayApiTable{
         return true;
     },
     [](const char* mod_id, const char* replay_id, bool launch_song, bool free_camera) -> bool {
-        auto* s = g_ext.load(std::memory_order_acquire);
+        auto s = g_ext.acquire();
         if (!s || !mod_id || !replay_id) return false;
         ReplayPlaybackOptions opts;
         opts.launch_song = launch_song;
@@ -573,45 +585,45 @@ const ArkReplayAPI StandaloneReplayExtension::kReplayApiTable{
         return s->resource_call().run([&] { return s->start_playback(mod_id, replay_id, opts); });
     },
     []() {
-        if (auto* s = g_ext.load(std::memory_order_acquire)) {
-            (void)s->resource_call().run([s] { s->stop_playback(); return true; });
+        if (auto s = g_ext.acquire()) {
+            (void)s->resource_call().run([&s] { s->stop_playback(); return true; });
         }
     },
     [](int32_t target_ms) -> bool {
-        auto* s = g_ext.load(std::memory_order_acquire);
+        auto s = g_ext.acquire();
         return s && s->resource_call().run([&] { return s->seek_playback(target_ms); });
     },
     [](bool enabled) -> bool {
-        auto* s = g_ext.load(std::memory_order_acquire);
+        auto s = g_ext.acquire();
         return s && s->set_free_camera(enabled);
     },
     [](ArkReplayPlaybackSnapshot* out) -> bool {
-        auto* s = g_ext.load(std::memory_order_acquire);
+        auto s = g_ext.acquire();
         return s && s->get_playback_snapshot(out);
     },
     [](bool enabled) {
-        if (auto* s = g_ext.load(std::memory_order_acquire)) s->set_auto_pb_ghost(enabled);
+        if (auto s = g_ext.acquire()) s->set_auto_pb_ghost(enabled);
     },
     [](bool enabled) {
-        if (auto* s = g_ext.load(std::memory_order_acquire)) s->set_ghost_hud_enabled(enabled);
+        if (auto s = g_ext.acquire()) s->set_ghost_hud_enabled(enabled);
     },
     [](const char* mod_id, const char* replay_id, const char* label) -> bool {
-        auto* s = g_ext.load(std::memory_order_acquire);
+        auto s = g_ext.acquire();
         return s && mod_id && replay_id && s->load_ghost(mod_id, replay_id, label ? label : "");
     },
     []() {
-        if (auto* s = g_ext.load(std::memory_order_acquire)) s->clear_ghost();
+        if (auto s = g_ext.acquire()) s->clear_ghost();
     },
     [](ArkGhostPaceSnapshot* out) -> bool {
-        auto* s = g_ext.load(std::memory_order_acquire);
+        auto s = g_ext.acquire();
         return s && s->get_ghost_pace(out);
     },
     [](const char* song_id, int32_t diff, char* out_id, size_t out_cap) -> bool {
-        auto* s = g_ext.load(std::memory_order_acquire);
+        auto s = g_ext.acquire();
         return s && song_id && s->get_pb_replay_id(song_id, diff, out_id, out_cap);
     },
     [](const char* mod_id) {
-        if (auto* s = g_ext.load(std::memory_order_acquire); s && mod_id) s->unregister_mod(mod_id);
+        if (auto s = g_ext.acquire(); s && mod_id) s->unregister_mod(mod_id);
     },
 };
 
@@ -633,9 +645,9 @@ ARK_SDK_PLUGIN_EXPORT bool ark_mod_init(const ArkModContext* ctx,
     }
 
     auto inst = std::make_unique<ark_replay_ext::StandaloneReplayExtension>();
-    ark_replay_ext::g_ext.store(inst.get(), std::memory_order_release);
+    ark_replay_ext::g_ext.publish(inst.get());
     if (!inst->init(ctx, host)) {
-        ark_replay_ext::g_ext.store(nullptr, std::memory_order_release);
+        ark_replay_ext::g_ext.close_and_wait();
         return false;
     }
     ark_replay_ext::g_owned_ext = std::move(inst);
@@ -645,7 +657,7 @@ ARK_SDK_PLUGIN_EXPORT bool ark_mod_init(const ArkModContext* ctx,
 
 ARK_SDK_PLUGIN_EXPORT void ark_mod_shutdown(void) {
     auto inst = std::move(ark_replay_ext::g_owned_ext);
-    ark_replay_ext::g_ext.store(nullptr, std::memory_order_release);
+    ark_replay_ext::g_ext.close_and_wait();
     if (inst) {
         inst->shutdown();
     }

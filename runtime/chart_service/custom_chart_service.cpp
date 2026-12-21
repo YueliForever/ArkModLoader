@@ -3,10 +3,10 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
-#include <fstream>
 #include <unordered_set>
 
 #include "ark/core/fs_utf8.hpp"
+#include "data/atomic_document_store.hpp"
 
 namespace ark::runtime {
 
@@ -307,23 +307,20 @@ CatalogMergeResult CustomChartService::materialize_and_mount(
 
     namespace fs = std::filesystem;
     std::error_code ec;
-    fs::path out_dir = core::path_from_utf8(cache_dir_) / "vfs_merged" / "songs";
+    // Keep the currently mounted pair intact until both replacements are
+    // complete. A Windows reader may still have the old list open.
+    const auto out_dir = core::path_from_utf8(cache_dir_) / "vfs_merged" /
+                         (next_cache_slot_ ? "next" : "songs");
     fs::create_directories(out_dir, ec);
     if (ec) {
         res.error = "Failed to create cache dir: " + ec.message();
         return res;
     }
 
-    const auto write_cache = [](const fs::path& path, const std::string& data) {
-        std::ofstream out(path, std::ios::binary | std::ios::trunc);
-        out.write(data.data(), static_cast<std::streamsize>(data.size()));
-        out.close();
-        return out.good();
-    };
     const auto songlist_path = out_dir / "songlist";
     const auto packlist_path = out_dir / "packlist";
-    if (!write_cache(songlist_path, *merged_songs) ||
-        (merged_packs && !write_cache(packlist_path, *merged_packs))) {
+    if (!data::atomic_write_file(songlist_path, *merged_songs) ||
+        (merged_packs && !data::atomic_write_file(packlist_path, *merged_packs))) {
         res.error = "Failed to write merged chart lists";
         return res;
     }
@@ -350,6 +347,7 @@ CatalogMergeResult CustomChartService::materialize_and_mount(
             return res;
         }
     }
+    next_cache_slot_ = !next_cache_slot_;
     res.merged_songlist_path = songlist_utf8;
     res.merged_songs = extra_songs.size();
     if (merged_packs) {

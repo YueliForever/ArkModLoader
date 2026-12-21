@@ -2,7 +2,7 @@
 
 - **Status**: **Accepted & Enforced at `M8.7`**
 - **Date**: 2026-11-25
-- **Related**: [`Dev.md`](../../Dev.md), [`ADR-001`](ADR-001-lua-isolation-and-hot-reload.md), [`ADR-002`](ADR-002-c-abi-v1-stability.md), [`runtime/host/base/include/host/lua_binding_registrar.hpp`](../../runtime/host/base/include/host/lua_binding_registrar.hpp), [`sdk/idl/manifest.yaml`](../../sdk/idl/manifest.yaml), [`docs/API_REFERENCE.md`](../API_REFERENCE.md)
+- **Related**: [`ADR-001`](ADR-001-lua-isolation-and-hot-reload.md), [`ADR-002`](ADR-002-c-abi-v1-stability.md), [`runtime/host/base/include/host/lua_binding_registrar.hpp`](../../runtime/host/base/include/host/lua_binding_registrar.hpp), [`sdk/idl/manifest.yaml`](../../sdk/idl/manifest.yaml), [`docs/API_REFERENCE.md`](../API_REFERENCE.md)
 
 ## 1. Context
 

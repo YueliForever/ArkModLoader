@@ -13,6 +13,7 @@
 #include <thread>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "ark/core/hal.hpp"
 #include "host/async_request.hpp"
@@ -28,6 +29,30 @@ struct MainThreadTaskStats {
     uint64_t cancelled_total = 0;
     uint64_t dropped_total = 0;
     uint64_t exceptions_caught = 0;
+};
+
+struct AsyncRequestSummary {
+    uint64_t id = 0;
+    std::string domain;
+    std::string mod_id;
+    RequestPhase phase = RequestPhase::Preparing;
+    bool retryable = false;
+    std::string error;
+};
+
+struct AsyncRequestDiagnostics {
+    size_t active_count = 0;
+    size_t terminal_retained_count = 0;
+    size_t preparing = 0;
+    size_t committed = 0;
+    size_t awaiting_confirmation = 0;
+    size_t succeeded = 0;
+    size_t failed = 0;
+    size_t cancelled = 0;
+    size_t timed_out = 0;
+    size_t unconfirmed = 0;
+    bool truncated = false;
+    std::vector<AsyncRequestSummary> entries;
 };
 
 /**
@@ -182,6 +207,7 @@ public:
 
     [[nodiscard]] size_t pending_count() const;
     [[nodiscard]] MainThreadTaskStats stats() const;
+    [[nodiscard]] AsyncRequestDiagnostics request_diagnostics(size_t max_entries = 32) const;
 
 private:
     friend struct RequestBook;

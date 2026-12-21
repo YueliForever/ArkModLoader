@@ -67,7 +67,9 @@ inline ArkRuntimeServicesAPI make_ArkRuntimeServicesAPI(
     decltype(ArkRuntimeServicesAPI::settings_mod_get_option) settings_mod_get_option,
     decltype(ArkRuntimeServicesAPI::settings_mod_get_float) settings_mod_get_float,
     decltype(ArkRuntimeServicesAPI::settings_mod_set_option) settings_mod_set_option,
-    decltype(ArkRuntimeServicesAPI::manager_import_async) manager_import_async) noexcept {
+    decltype(ArkRuntimeServicesAPI::manager_import_async) manager_import_async,
+    decltype(ArkRuntimeServicesAPI::can_manage_device) can_manage_device,
+    decltype(ArkRuntimeServicesAPI::diagnostics_get_snapshot_json) diagnostics_get_snapshot_json) noexcept {
     return {
         .api_version = ARK_RUNTIME_SERVICES_API_VERSION,
         .struct_size = sizeof(ArkRuntimeServicesAPI),
@@ -132,6 +134,8 @@ inline ArkRuntimeServicesAPI make_ArkRuntimeServicesAPI(
         .settings_mod_get_float = settings_mod_get_float,
         .settings_mod_set_option = settings_mod_set_option,
         .manager_import_async = manager_import_async,
+        .can_manage_device = can_manage_device,
+        .diagnostics_get_snapshot_json = diagnostics_get_snapshot_json,
     };
 }
 

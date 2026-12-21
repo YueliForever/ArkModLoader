@@ -105,9 +105,6 @@ public:
         return services_.require<T>();
     }
 
-    void set_flag(std::string_view key, bool value) { services_.set_flag(key, value); }
-    [[nodiscard]] bool flag(std::string_view key) const noexcept { return services_.flag(key); }
-
     // A nested shutdown cannot release a module or its host-owned providers
     // while the calling module is still executing. The outer transition unwinds.
     [[nodiscard]] bool request_stop_if_transitioning() noexcept;
@@ -195,9 +192,6 @@ private:
         }
         void provide_port_raw(std::string_view port_name, std::type_index type, void* instance) override {
             services_.provide_port_raw(port_name, type, instance, owner_);
-        }
-        void set_flag(std::string_view key, bool value) override {
-            services_.set_flag(key, value, owner_);
         }
 
         std::function<void(bool)> readiness_sink(std::string_view capability) override {

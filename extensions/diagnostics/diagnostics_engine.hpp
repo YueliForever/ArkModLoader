@@ -18,6 +18,7 @@
 
 #include "ark_api.h"
 #include "ark_diagnostics_api.h"
+#include "ark_extension_lifetime.hpp"
 #include "ark_host_lifecycle_api.h"
 #include "ark_host_lua_bridge_api.h"
 #include "ark_net_api.h"
@@ -41,12 +42,19 @@ public:
     bool initialize(const ArkModContext* ctx, const ArkHostAPI* host);
     void shutdown();
 
+    [[nodiscard]] bool can_manage_device() const noexcept {
+        return ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, can_manage_device) &&
+               services_->can_manage_device && services_->can_manage_device();
+    }
+
     [[nodiscard]] const ArkModContext* mod_context() const noexcept { return ctx_; }
     [[nodiscard]] const ArkHostLuaBridgeAPI* lua_bridge() const noexcept { return lua_bridge_; }
     [[nodiscard]] const ArkDiagnosticsAPI* c_api() const noexcept { return &api_; }
 
     [[nodiscard]] ArkDiagnosticsStatus status_snapshot() const;
     bool record_section(std::string_view section, std::string_view text, std::string* out_err = nullptr);
+    bool record_section_from_lua(std::string_view caller_mod_id, std::string_view section,
+                                 std::string_view text, std::string* out_err = nullptr);
     bool export_logs(std::string& out_path, std::string& out_notice);
     bool export_logs_to_dir(std::string_view dest_dir, std::string& out_path, std::string& out_notice);
     bool export_logs_interactive(bool force_picker, std::string* out_notice = nullptr);
@@ -65,9 +73,10 @@ private:
     void save_persisted_config();
     void register_mod_settings();
     void check_previous_crash();
-    bool write_snapshot(const std::filesystem::path& dest, std::string* out_err);
+    std::string host_snapshot(bool collect_platform) const;
+    bool write_snapshot(const std::filesystem::path& dest, std::string_view snapshot, std::string* out_err);
     void step_uploader(float dt);
-    void send_next_chunk_locked();
+    void send_next_chunk();
     void handle_upload_response(const ArkNetResponseView& resp);
     void record_retry_locked(const std::string& why);
     uint32_t count_pending_locked() const;
@@ -118,7 +127,7 @@ private:
     float frame_accum_ = 0.0f;
 };
 
-StandaloneDiagnosticsExtension* active_extension() noexcept;
+ark::sdk::ExtensionCallGate<StandaloneDiagnosticsExtension>::Lease active_extension() noexcept;
 bool register_diagnostics_lua_namespace(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua);
 void unregister_diagnostics_lua_namespace(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua);
 

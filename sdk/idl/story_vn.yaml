@@ -113,6 +113,84 @@ c_api:
           params: "const char* mod_id, const char* target_script_name, const char* replacement_vfs_path"
           lua_equiv: ark.story.register_vn_script_override
 lua:
+  types:
+    - name: ArkWorldReward
+      encoder: encode_reward
+      doc: "Reward attached to a World Mode map step."
+    - name: ArkWorldChapterInput
+      fields:
+        - [id, string]
+        - ["title?", string]
+        - ["subtitle?", string]
+        - ["banner_path?", string]
+        - ["order?", integer]
+      doc: "Chapter registration specification passed to ark.world.register_chapter."
+    - name: ArkWorldChapter
+      encoder: encode_chapter
+      doc: "Registered offline World Mode chapter metadata."
+    - name: ArkWorldStepRewardInput
+      fields:
+        - [id, string]
+        - ["kind?", string]
+        - ["target_id?", string]
+        - ["label?", string]
+        - ["amount?", integer]
+      doc: "Step reward specification inside ArkWorldStepInput."
+    - name: ArkWorldStepInput
+      fields:
+        - ["required_steps?", number]
+        - ["restrict_song_id?", string]
+        - ["restrict_pack_id?", string]
+        - ["restrict_difficulty?", integer]
+        - ["random_pool?", "string[]"]
+        - ["reward?", ArkWorldStepRewardInput]
+      doc: "Single step definition inside ArkWorldMapInput."
+    - name: ArkWorldMapInput
+      fields:
+        - [id, string]
+        - ["chapter_id?", string]
+        - ["title?", string]
+        - ["description?", string]
+        - ["is_beyond?", boolean]
+        - ["repeatable?", boolean]
+        - [steps, "ArkWorldStepInput[]"]
+      doc: "Map registration specification passed to ark.world.register_map."
+    - name: ArkWorldStep
+      element: encode_map.steps
+      doc: "Resolved World Mode step definition."
+    - name: ArkWorldMap
+      encoder: encode_map
+      types:
+        steps: "ArkWorldStep[]"
+      doc: "Registered offline World Mode map definition."
+    - name: ArkWorldProgress
+      encoder: encode_progress
+      doc: "Persisted offline step progress and claimed rewards for a World Mode map."
+    - name: ArkWorldStepFormulaInput
+      fields:
+        - [map_id, string]
+        - ["step_index?", integer]
+        - ["song_id?", string]
+        - ["difficulty?", integer]
+        - ["score?", integer]
+        - ["cleared?", boolean]
+        - ["partner_step_stat?", number]
+      doc: "Input context for simulating step progress via ark.world.compute_step."
+    - name: ArkWorldMapOverlayOptions
+      fields:
+        - ["map_id?", string]
+        - ["origin_x?", number]
+        - ["origin_y?", number]
+        - ["tile_width?", number]
+        - ["tile_height?", number]
+        - ["tile_spacing?", number]
+        - ["max_visible_tiles?", integer]
+        - ["z_order?", integer]
+        - ["hide_native_map?", boolean]
+      doc: "Layout options for ark.world.render_map_overlay."
+    - name: ArkWorldPresentationState
+      result: ark.world.get_presentation_state
+      doc: "Active World Mode map overlay presentation and animation state."
   codecs:
     encoders:
       - name: encode_story_choice
@@ -918,6 +996,7 @@ lua:
           source: extensions/world/world_lua_bridge.cpp
           bridge:
             ext_expr: "active_extension()"
+            ext_returns_lease: true
             lua_expr: "ext->lua_bridge()"
       functions:
         - name: register_chapter
@@ -928,6 +1007,7 @@ lua:
           since: "0.3"
           stability: stable
           auto_gate: false
+          signature: "(spec: ArkWorldChapterInput) -> boolean, string?"
           bind:
             method: register_chapter
             args:
@@ -950,6 +1030,7 @@ lua:
           since: "0.3"
           stability: stable
           auto_gate: false
+          signature: "(spec: ArkWorldMapInput) -> boolean, string?"
         - name: list_chapters
           c_fn: lua_world_list_chapters
           capability: ARK_CAP_NONE
@@ -958,6 +1039,7 @@ lua:
           since: "0.3"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkWorldChapter[]"
           bind:
             method: list_chapters
             result: array
@@ -970,6 +1052,7 @@ lua:
           since: "0.3"
           stability: stable
           auto_gate: false
+          signature: "(chapter_id?: string) -> ArkWorldMap[]"
           bind:
             method: list_maps
             args: [[call_fn, world_id, [mod_id], [opt_string_view, 1, ""]]]
@@ -983,6 +1066,7 @@ lua:
           since: "0.3"
           stability: stable
           auto_gate: false
+          signature: "(map_id: string) -> ArkWorldMap?"
           bind:
             method: get_map
             args: [[call_fn, world_id, [mod_id], [string_view, 1]]]
@@ -996,6 +1080,7 @@ lua:
           since: "0.3"
           stability: stable
           auto_gate: false
+          signature: "(chapter_id: string) -> boolean"
           bind:
             method: select_chapter
             args: [[call_fn, world_id, [mod_id], [string_view, 1]]]
@@ -1008,6 +1093,7 @@ lua:
           since: "0.3"
           stability: stable
           auto_gate: false
+          signature: "(map_id: string) -> boolean"
           bind:
             method: select_map
             args: [[call_fn, world_id, [mod_id], [string_view, 1]]]
@@ -1020,6 +1106,7 @@ lua:
           since: "0.3"
           stability: stable
           auto_gate: false
+          signature: "(step_index: integer) -> boolean"
           bind:
             method: select_step
             args: [[ranged_i32, 1, 0, "cpp:INT32_MAX"]]
@@ -1032,6 +1119,7 @@ lua:
           since: "0.3"
           stability: stable
           auto_gate: false
+          signature: "(map_id: string) -> ArkWorldProgress?"
           bind:
             method: get_progress
             args: [[call_fn, world_id, [mod_id], [string_view, 1]]]
@@ -1045,6 +1133,7 @@ lua:
           since: "0.3"
           stability: stable
           auto_gate: false
+          signature: "(map_id: string) -> boolean, string?"
           bind:
             method: reset_progress
             args: [[mod_id], [call_fn, world_id, [mod_id], [string_view, 1]]]
@@ -1058,6 +1147,7 @@ lua:
           since: "0.3"
           stability: stable
           auto_gate: false
+          signature: "(ctx: ArkWorldStepFormulaInput) -> number?"
         - name: start_attempt
           c_fn: lua_world_start_attempt
           capability: ARK_CAP_NONE
@@ -1066,6 +1156,7 @@ lua:
           since: "0.3"
           stability: stable
           auto_gate: false
+          signature: "(map_id: string, song_id: string, difficulty: integer) -> boolean, string?"
           bind:
             method: start_attempt
             args:
@@ -1081,6 +1172,7 @@ lua:
           since: "0.3"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean"
           bind:
             method: cancel_pending_attempt
             args: [[mod_id]]
@@ -1093,6 +1185,7 @@ lua:
           since: "0.3"
           stability: stable
           auto_gate: false
+          signature: "(opts?: ArkWorldMapOverlayOptions) -> boolean, string?"
           bind:
             method: render_map_overlay
             args:
@@ -1118,6 +1211,7 @@ lua:
           since: "0.3"
           stability: stable
           auto_gate: false
+          signature: "() -> boolean"
           bind:
             method: clear_map_overlay
             result: success
@@ -1129,6 +1223,7 @@ lua:
           since: "0.3"
           stability: stable
           auto_gate: false
+          signature: "(from_step: integer, to_step: integer, duration_sec?: number, reverse?: boolean) -> boolean"
           bind:
             method: play_step_animation
             args: [[i32, 1], [i32, 2], [float, 3, 0.65], [bool, 4, false]]
@@ -1141,6 +1236,7 @@ lua:
           since: "0.3"
           stability: stable
           auto_gate: false
+          signature: "(hidden?: boolean) -> boolean"
           bind:
             method: set_native_map_hidden
             args: [[bool, 1, false]]
@@ -1153,6 +1249,7 @@ lua:
           since: "0.3"
           stability: stable
           auto_gate: false
+          signature: "() -> ArkWorldPresentationState"
           bind:
             method: presentation_state
             result: record

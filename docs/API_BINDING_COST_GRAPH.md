@@ -21,7 +21,7 @@
 | Code Patches (`code_patches`) | 6 | **5** |
 | RTTI Targets (`rtti`) | 70 | 0 missing |
 
-- **Lua API Coverage Snapshot**: **320/899** functions (35.6%) referenced across `mods_builtin/` + `examples/`; **14/49** Lua namespaces carry zero direct game-binary binding cost (pure host/infra services).
+- **Lua API Coverage Snapshot**: **322/900** functions (35.8%) referenced across `mods_builtin/` + `examples/`; **14/49** Lua namespaces carry zero direct game-binary binding cost (pure host/infra services).
 
 ## 2. Runtime Modules & Standalone Extensions Ranked by Direct Binding Cost
 
@@ -99,13 +99,13 @@
 | `ark.storage` | `platform_bridge` | 15 | 11/15 (73%) | **2** | 56 | 0 | 0 | 2 | 0 | 0 | `storage` |
 | `ark.i18n` | `i18n_theme` | 11 | 4/11 (36%) | **2** | 2163 | 0 | 0 | 0 | 0 | 0 | `i18n_theme` |
 | `ark.theme` | `i18n_theme` | 10 | 2/10 (20%) | **2** | 2163 | 0 | 0 | 0 | 0 | 0 | `i18n_theme` |
-| `ark.manager` | `core` | 34 | 21/34 (62%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `mod_discovery`, `safety` |
+| `ark.manager` | `core` | 34 | 22/34 (65%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `mod_discovery`, `safety` |
 | `ark.modes` | `modes` | 33 | 6/33 (18%) | **0** | 2258 | 0 | 0 | 0 | 0 | 0 | `ark.modes` |
 | `ark.replay` | `replay` | 30 | 8/30 (27%) | **0** | 2258 | 0 | 0 | 0 | 0 | 0 | `ark.replay` |
 | `ark.ipc` | `lua_services` | 18 | 6/18 (33%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `ipc` |
 | `ark.world` | `story_vn` | 18 | 1/18 (6%) | **0** | 2234 | 0 | 0 | 0 | 0 | 0 | `ark.world` |
+| `ark.registry` | `core` | 11 | 3/11 (27%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `registry` |
 | `ark.hooks` | `core` | 10 | 1/10 (10%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `registry` |
-| `ark.registry` | `core` | 10 | 2/10 (20%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `registry` |
 | `ark.diagnostics` | `diagnostics` | 9 | 2/9 (22%) | **0** | 733 | 0 | 0 | 0 | 0 | 0 | `ark.diagnostics` |
 | `ark.updater` | `updater` | 7 | 0/7 (0%) | **0** | 336 | 0 | 0 | 0 | 0 | 0 | `ark.updater` |
 | `ark.events` | `core` | 6 | 6/6 (100%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `script_host` |
@@ -126,7 +126,7 @@
 | `ark:chart_pipeline` | `ark_chart_pipeline_api.h` | 24 | **369** | 491 | 40 | 11 | 27 | 3 | 11 | `chart_pipeline`, `catalog` |
 | `ark:input_pipeline` | `ark_input_pipeline_api.h` | 20 | **249** | 2151 | 46 | 4 | 8 | 0 | 1 | `input_pipeline`, `touch` |
 | `ark:live_catalog` | `ark_live_catalog_api.h` | 28 | **175** | 772 | 27 | 1 | 29 | 0 | 3 | `live_catalog`, `catalog` |
-| `ark:runtime_services` | `ark_runtime_services_api.h` | 61 | **141** | 336 | 21 | 0 | 15 | 0 | 3 | `c_abi_bridge`, `storage`, `registry`, `audio`, `catalog`, `vfs` |
+| `ark:runtime_services` | `ark_runtime_services_api.h` | 63 | **141** | 336 | 21 | 0 | 15 | 0 | 3 | `c_abi_bridge`, `storage`, `registry`, `audio`, `catalog`, `vfs` |
 | `ark:lifecycle` | `ark_host_lifecycle_api.h` | 9 | **79** | 466 | 7 | 1 | 10 | 0 | 2 | `ark_loader`, `scene_lifecycle`, `director_tick` |
 | `ark:graphics_media` | `ark_graphics_media_api.h` | 25 | **69** | 2149 | 5 | 4 | 21 | 0 | 5 | `gfx` |
 | `ark:story_vn` | `ark_story_vn_api.h` | 12 | **56** | 2309 | 3 | 8 | 0 | 1 | 2 | `ark.story` |

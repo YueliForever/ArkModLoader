@@ -97,4 +97,4 @@ Key takeaways:
 - If a consumer mod intentionally caches a function reference from an unloaded mod via `ark.mods.export`, that closure remains memory-safe (via `shared_ptr<ModIdentity>`) until the consumer drops its reference or is reloaded (which transitive-closure reload automatically does for declared manifest dependencies).
 
 **Future Escape Hatch**:
-- Because `HotReloadManager` and `RuntimeHost` depend only on the abstract [`IScriptEngine`](../../runtime/host/script_engine.hpp) interface (established in `M7.4`), an optional high-isolation Multi-VM `IScriptEngine` backend can be introduced in a future major version for untrusted remote/marketplace scripts without altering `core/`, `HotReloadManager`, or `RuntimeHost`.
+- Because `HotReloadManager` and `RuntimeHost` depend only on the abstract [`IScriptEngine`](../../runtime/host/base/include/host/script_engine.hpp) interface (established in `M7.4`), an optional high-isolation Multi-VM `IScriptEngine` backend can be introduced in a future major version for untrusted remote/marketplace scripts without altering `core/`, `HotReloadManager`, or `RuntimeHost`.

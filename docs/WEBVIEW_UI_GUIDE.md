@@ -151,3 +151,9 @@ python tools/ark_cli.py dev --watch examples/ark.webview_demo --token <PAIRING_T
   - [`examples/ark.chart_studio/`](../examples/ark.chart_studio/)（**星曜曲库 v1.3.0** — 纯离线 WebView 现代音游双层选包/选曲实战示例：浅/暗双主题 + 中英切换、自定义分区标签与曲包拖放排序、对角晶体转场幕帘、8 类可调音量合成音效、FMOD 试听进度条与小屏横屏/灵动岛安全区适配，可执行 `python tools/ark_cli.py preview-web examples/ark.chart_studio --entry web/index.html --open` 本地预览）。
 - **内置设置渲染器**：`SettingsUiInjector` 默认保持原生 CocosUI 配置页以兼容各类旧主题与低开销场景，并可通过 `ark.webview.open_settings()` 或工具箱切换至内置离线 WebView 设置渲染器（支持全部 8 类控件与实时保存）。
 - **内置 Mod 管理器**：`mods_builtin/ark.mod_manager` 默认使用经典 CocosUI，同时内置与原生 `Dialog.csb` 风格一致的现代 WebView 前端（`web/index.html`），可在工具箱顶部一键在 CocosUI 与 WebView 之间自由切换。
+
+## 管理与诊断面板的权限
+
+WebView 消息只携带请求参数。标题、路由、页面传入的 Mod ID 和菜单可见性都不能证明调用者身份。Lua 侧按当前激活实例检查权限，关闭、换场景、撤销后丢弃旧会话的迟到回执。不要把原始诊断端点、设备绝对路径、令牌或更新信任配置发给页面。
+
+需要展示故障摘要时，由已开启实验接口的 Lua 端请求 `ark.registry.diagnostics_snapshot({shareable = true})`。只转交页面需要的计数、原因码与重启提示。缺字段或截断时提示信息不全，禁止据此发起写入。参见[诊断契约](adr/ADR-012-unified-diagnostics-and-persistence-single-writer.md)。

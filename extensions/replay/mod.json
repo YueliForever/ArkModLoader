@@ -10,7 +10,7 @@
   "enabled": true,
   "entry_script": "libark_replay_ext.so",
   "permissions": ["hud_overlay", "timeline_control", "song_select"],
-  "depends": ["ark.modes"],
+  "depends": [],
   "required_binding_keys": [],
   "provided_capabilities": ["replay_recorder", "ghost_pace"]
 }
