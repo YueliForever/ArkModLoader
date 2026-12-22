@@ -2,14 +2,20 @@
 
 ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（34 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.2 / C++20 头文件**与本 Wiki 文档。
 
-::: warning Alpha 测试版说明（`4.0.0-alpha-1`）
-以下统计反映仓库 `4.0.0-alpha-1` IDL 中的基线定义；部分接口（尤其是新增扩展域与 `experimental` 接口）的实际运行表现仍可能随反馈微调。
-- **Lua SDK（`loader_api 1.2.0`）**：49 个命名空间、917 个函数、17 个根常量（另附内置只读 `ark_stdlib` 11 模块）
-- **原生 C-ABI（`v2.2`，严格兼容 `v2.0`）**：32 份头文件、35 张接口表、604 个 C 函数、50 个枚举
+::: warning Alpha 测试版说明（`4.0.0-alpha-2`）
+以下统计反映仓库 `4.0.0-alpha-2` IDL 中的基线定义；部分接口（尤其是新增扩展域与 `experimental` 接口）的实际运行表现仍可能随反馈微调。
+- **Lua SDK（`loader_api 1.2.0`）**：49 个命名空间、949 个函数、17 个根常量（另附内置只读 `ark_stdlib` 11 模块）
+- **原生 C-ABI（`v2.2`，严格兼容 `v2.0`）**：32 份头文件、35 张接口表、656 个 C 函数、51 个枚举
 - **领域事件目录**：23 个跨 C++ / C ModBus / Lua 事件
 :::
 
 ---
+
+### 4.0.0-alpha-2 原生自定义搭档生态、Spine 动态立绘、返回路由与触控焦点栈重构
+
+- **原生自定义搭档与搭档工坊（`ark.partners.*` / `ArkPartnerSkillAPI`）**：新增离线持久化 `PartnerStore`、原生 `char/characters.json` 合并与 `150..199` 槽位注入（`CommunityMode::{initCharacter,setOwnedCharacters,setCharacterSkillId,updateCharacterUi}` + `CommunityMode.offline_partner_ui`，离线/社区服均不锁定）、原版空壳技能描述注册与开局横幅语音、主菜单/选角/全部 8 类结算场景创建期一次到位立绘变换、头像裁剪 VFS 缓存即时热更新、多热区互动与 `.arkpartner.zip` 归档；新增配套参考 Mod `examples/ark.partner_studio/` 与 `examples/ark.partner_skill_demo/`。
+- **原生 Spine 动态立绘运行时（`ark.live_art.*` / `ArkLiveArtAPI`）**：新增 `spine::SkeletonAnimation` 绑定与运行时托管，支持 Spine 骨骼立绘与静态/Flipbook/Sprite3D 统一管理。
+- **返回路由全结算适配与焦点栈触控路由重构（`SceneLifecycleService` / `TouchRouterService`）**：新增 `TransitionShutter::onEnter` VTable 回退重定向与全部 8 类 `*GameResultScene` 规范映射，退歌/结算返回无缝直达自定义场景；引入单调焦点序列 `focus_seq_` 修复原生叠加层遮蔽底层热区与暂停页打开练习模式面板后触控/滑条/返回键锁死的问题；Lua SDK 扩充至 **49 命名空间 / 949 函数**，C-ABI v2.2 扩充至 **35 表 / 656 函数 / 51 枚举**，宿主机注册单测增至 **383** 项。
 
 ### 4.0.0-alpha-1 可组合自定义场景与转场、并发流式下载与加密会话、多语言管理器及架构加固
 
@@ -193,7 +199,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（34 个契约域）统一�
 ### 4. 运行时能力探测示例
 
 ```lua
-local ver = ark.get_version()         -- "4.0.0-alpha-1"
+local ver = ark.get_version()         -- "4.0.0-alpha-2"
 local bid = ark.get_build_id()
 local mode = ark.get_sandbox_mode()   -- "standard" 或 "offline"
 

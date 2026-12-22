@@ -306,6 +306,7 @@ public:
     // An empty path consumes the import inbox. The caller supplies a Main/GL observer.
     AsyncRequest submit_import(std::string path, AsyncRequest::Listener observer, std::string& error,
                                std::string display = {}, std::optional<bool> profile = {});
+    AsyncRequest submit_handoff(std::string staged_path, AsyncRequest::Listener observer, std::string& error);
     size_t import_pending_mods(std::string* out_error = nullptr);
     bool clear_mod_data(std::string_view mod_id, std::string* out_error = nullptr);
     bool delete_mod(std::string_view mod_id, std::string* out_error = nullptr);

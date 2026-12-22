@@ -499,7 +499,7 @@ function M.make_button(parent, opts)
         if opts.modal_only ~= nil then
             modal_only = (opts.modal_only == true)
         end
-        btn_id = ark.ui.register_button(bg, modal_only, function()
+        local function click()
             if bg_prs ~= 0 and ark.ui.is_valid(bg_prs) then
                 ark.ui.set_visible(bg_prs, false)
             end
@@ -508,14 +508,21 @@ function M.make_button(parent, opts)
             end
             M.play_click_sfx()
             if opts.on_click then opts.on_click() end
-        end, function(pressed)
+        end
+        local function press(pressed)
             if bg_prs ~= 0 and ark.ui.is_valid(bg_prs) then
                 ark.ui.set_visible(bg_prs, pressed)
             elseif bg ~= 0 and ark.ui.is_valid(bg) then
                 ark.ui.set_opacity(bg, pressed and 185 or 255)
             end
-        end)
-        if btn_id ~= 0 and type(opts.registry) == "table" then
+        end
+        if opts.native_region then
+            -- Child lifetime and occlusion follow the pill background.
+            if ark.ui.intercept_node_tap then btn_id = ark.ui.intercept_node_tap(bg, click) or 0 end
+        else
+            btn_id = ark.ui.register_button(bg, modal_only, click, press)
+        end
+        if not opts.native_region and btn_id ~= 0 and type(opts.registry) == "table" then
             opts.registry[#opts.registry + 1] = btn_id
         end
     end
@@ -547,7 +554,7 @@ function M.make_button(parent, opts)
 
     function obj:destroy()
         if self.btn_id ~= 0 then
-            pcall(ark.ui.unregister_button, self.btn_id)
+            pcall(opts.native_region and ark.ui.remove_node_interceptor or ark.ui.unregister_button, self.btn_id)
             self.btn_id = 0
         end
         for _, hnd in ipairs({ self.bg, self.bg_prs, self.icon, self.label }) do

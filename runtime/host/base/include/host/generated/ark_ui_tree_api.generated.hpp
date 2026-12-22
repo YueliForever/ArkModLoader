@@ -76,7 +76,17 @@ inline ArkUiTreeAPI make_ArkUiTreeAPI(
     decltype(ArkUiTreeAPI::find_child_recursive_handle) find_child_recursive_handle,
     decltype(ArkUiTreeAPI::get_texture_memory_stats) get_texture_memory_stats,
     decltype(ArkUiTreeAPI::set_texture_memory_budget) set_texture_memory_budget,
-    decltype(ArkUiTreeAPI::purge_unused_textures) purge_unused_textures) noexcept {
+    decltype(ArkUiTreeAPI::purge_unused_textures) purge_unused_textures,
+    decltype(ArkUiTreeAPI::register_touch_button) register_touch_button,
+    decltype(ArkUiTreeAPI::unregister_touch_button) unregister_touch_button,
+    decltype(ArkUiTreeAPI::register_drag_rect) register_drag_rect,
+    decltype(ArkUiTreeAPI::unregister_drag_rect) unregister_drag_rect,
+    decltype(ArkUiTreeAPI::push_modal) push_modal,
+    decltype(ArkUiTreeAPI::pop_modal) pop_modal,
+    decltype(ArkUiTreeAPI::set_game_input_blocked) set_game_input_blocked,
+    decltype(ArkUiTreeAPI::create_touch_region) create_touch_region,
+    decltype(ArkUiTreeAPI::register_button_redirect) register_button_redirect,
+    decltype(ArkUiTreeAPI::unregister_button_redirect) unregister_button_redirect) noexcept {
     return {
         .api_version = ARK_UI_TREE_API_VERSION,
         .struct_size = sizeof(ArkUiTreeAPI),
@@ -150,6 +160,16 @@ inline ArkUiTreeAPI make_ArkUiTreeAPI(
         .get_texture_memory_stats = get_texture_memory_stats,
         .set_texture_memory_budget = set_texture_memory_budget,
         .purge_unused_textures = purge_unused_textures,
+        .register_touch_button = register_touch_button,
+        .unregister_touch_button = unregister_touch_button,
+        .register_drag_rect = register_drag_rect,
+        .unregister_drag_rect = unregister_drag_rect,
+        .push_modal = push_modal,
+        .pop_modal = pop_modal,
+        .set_game_input_blocked = set_game_input_blocked,
+        .create_touch_region = create_touch_region,
+        .register_button_redirect = register_button_redirect,
+        .unregister_button_redirect = unregister_button_redirect,
     };
 }
 

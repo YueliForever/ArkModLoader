@@ -108,11 +108,14 @@ struct RuntimeServicesAudioOps {
     bool (*stop_sfx_file)(void* ctx, const char* path) = nullptr;
     bool (*set_bgm_source_override)(void* ctx, const char* owner_mod_id, const char* song_id,
                                     int32_t difficulty, float rate, const char* path) = nullptr;
+    bool (*unload_sfx_file)(void* ctx, const char* path) = nullptr;
 };
 
 struct RuntimeServicesVfsOps {
     void* ctx = nullptr;
     void (*purge_game_path_cache)(void* ctx) = nullptr;
+    bool (*read_original_string)(void* ctx, const char* asset_path,
+                                 char* out_buf, size_t out_cap, size_t* out_len) = nullptr;
 };
 
 struct RuntimeServicesLifecycleOps {
@@ -131,6 +134,13 @@ struct RuntimeServicesManagerOps {
     bool (*reload_all)(void* ctx) = nullptr;
     uint64_t (*import_async)(void* ctx, const char* path, const char* display, bool profile,
                              ArkPackageResultFn callback, void* user_data) = nullptr;
+    bool (*query_mod_consent_status)(void* ctx, const char* mod_id, ArkModConsentStatus* out_status) = nullptr;
+};
+
+struct RuntimeServicesIsolationOps {
+    void* ctx = nullptr;
+    bool (*set_custom_partner_active)(void* ctx, bool active, int32_t native_partner_id) = nullptr;
+    bool (*set_partner_catalog_active)(void* ctx, bool active) = nullptr;
 };
 
 struct RuntimeServicesSettingsUiOps {
@@ -175,6 +185,7 @@ public:
     virtual void register_manager_ops(const RuntimeServicesManagerOps& ops) noexcept = 0;
     virtual void register_settings_ui_ops(const RuntimeServicesSettingsUiOps& ops) noexcept = 0;
     virtual void register_diagnostics_ops(const RuntimeServicesDiagnosticsOps& ops) noexcept = 0;
+    virtual void register_isolation_ops(const RuntimeServicesIsolationOps& ops) noexcept = 0;
 };
 
 } // namespace ark::runtime

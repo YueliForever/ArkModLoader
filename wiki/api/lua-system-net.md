@@ -1,6 +1,6 @@
 # Lua SDK：平台、网络、更新诊断、IPC 与管理器
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **6 个命名空间 / 124 个 Lua 函数**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **6 个命名空间 / 125 个 Lua 函数**。
 
 涵盖 Android/iOS 原生弹窗/多字段表单/SAF 文件选择与安全 ZIP（`ark.platform`）、沙箱 HTTP/流式下载/社区服路由与官方服实时检测（`ark.net`）、可选第一方诊断日志与崩溃上报（`ark.diagnostics`）、可选第一方 Ed25519 签名社区自更新（`ark.updater`）、回环 JSON-RPC 2.0 IPC 调试服务（`ark.ipc`）以及内置 Mod 管理器控制与崩溃诊断接口（`ark.manager`）。
 
@@ -8,7 +8,7 @@
 
 | 命名空间 | 函数数 | 引入版本 | 功能简介 |
 | :--- | :---: | :---: | :--- |
-| [`ark.platform`](#arkplatform) | 34 | `0.5` | Capability-gated native dialogs, SAF file pickers, ZIP, and asset store |
+| [`ark.platform`](#arkplatform) | 35 | `0.5` | Capability-gated native dialogs, SAF file pickers, ZIP, and asset store |
 | [`ark.net`](#arknet) | 22 | `0.3` | Sandboxed HTTP client, streaming downloads, community server routing, and official/community server detection |
 | [`ark.diagnostics`](#arkdiagnostics) | 9 | `1.2` | First-party launch diagnostics, crash log export & resumable HTTPS report uploader |
 | [`ark.updater`](#arkupdater) | 7 | `1.2` | First-party Ed25519-verified community updater (L1 hot-updates + L2 Android APK / iOS IPA repacking) |
@@ -37,7 +37,7 @@ end)
 
 ## `ark.platform`
 
-Capability-gated native dialogs, SAF file pickers, ZIP, and asset store *（引入版本：`0.5`，所属契约域：`platform_bridge`，共 34 个函数）*
+Capability-gated native dialogs, SAF file pickers, ZIP, and asset store *（引入版本：`0.5`，所属契约域：`platform_bridge`，共 35 个函数）*
 
 | 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
@@ -55,6 +55,7 @@ Capability-gated native dialogs, SAF file pickers, ZIP, and asset store *（引�
 | `ark.platform.pick_directory` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | `ArkPlatformBridgeAPI.pick_directory` | - |
 | `ark.platform.pick_file` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | `ArkPlatformBridgeAPI.pick_file` | - |
 | `ark.platform.extract_zip_secure` | `(zip_path: string, dest_dir: string, opts?: ArkZipExtractOptions) -> boolean, integer\|string, integer?` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | `ArkPlatformBridgeAPI.extract_zip_secure` | Extract a ZIP archive safely into staging or mod private data. Default max_entries is 16384 (optional opts.max_entries up to 32768). |
+| `ark.platform.create_zip_secure` | `(src_dir: string, zip_path: string) -> boolean, integer\|string, integer?` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `file_import` | `main_gl` | `ArkPlatformBridgeAPI.create_zip_secure` | Atomically archive a confined directory into a ZIP file, rejecting symlinks and executable payloads. |
 | `ark.platform.sha256_file` | `(path: string) -> string?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | `ArkPlatformBridgeAPI.sha256_file` | Compute the lowercase hex SHA-256 digest of a confined file |
 | `ark.platform.store_commit` | `(namespace: string, item_id: string, staged_dir: string) -> ArkAssetStoreRecord?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | `ArkPlatformBridgeAPI.store_commit` | Atomically commit a staged directory into the SHA-256 revisioned private asset store |
 | `ark.platform.store_commit_async` | `(namespace: string, item_id: string, staged_dir: string, callback: ArkStoreCommitCallback) -> integer?, string?` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `file_import` | `main_gl` | - | Commit a staged directory on a worker. Keep the source unchanged until callback(record_or_nil, error, request_id) on Main/GL. A returned ID means accepted. Check store_get before taking further action on an unconfirmed result. |

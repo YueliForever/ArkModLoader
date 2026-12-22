@@ -1019,59 +1019,57 @@ bool CocosBridge::play_ui_sfx(int sfx_id) const {
     return ops_ && ops_->play_sfx(sfx_id);
 }
 
+namespace {
+// Project the content-box center and its two half axes through the entire
+// transform chain. Keeping the axes preserves rotation, reflections and the
+// shear induced by nested non-uniform scales.
+struct DesignBox {
+    Vec2f center, x_axis, y_axis;
+};
+
+std::optional<DesignBox> design_box(INodeOps* ops, void* node) {
+    if (!ops || !node) return std::nullopt;
+    const auto content = ops->get_content_size(node);
+    DesignBox box{{content.x / 2, content.y / 2}, {content.x / 2, 0}, {0, content.y / 2}};
+    for (int depth = 0; node; node = ops->get_parent(node)) {
+        if (++depth > 64) return std::nullopt;
+        const auto pos = ops->get_position(node);
+        const auto scale = ops->get_scale(node);
+        const auto size = ops->get_content_size(node);
+        const auto anchor = ops->get_anchor(node);
+        const Vec2f pivot{size.x * anchor.x, size.y * anchor.y};
+        const float angle = -ops->get_rotation(node) * 0.01745329252f;
+        const float c = std::cos(angle), s = std::sin(angle);
+        auto transform = [&](Vec2f v) -> Vec2f {
+            return {c * scale.x * v.x - s * scale.y * v.y, s * scale.x * v.x + c * scale.y * v.y};
+        };
+        box.center = transform({box.center.x - pivot.x, box.center.y - pivot.y});
+        const bool ignore = ops->is_ignore_anchor_point(node);
+        box.center.x += pos.x + (ignore ? pivot.x : 0);
+        box.center.y += pos.y + (ignore ? pivot.y : 0);
+        box.x_axis = transform(box.x_axis);
+        box.y_axis = transform(box.y_axis);
+    }
+    return box;
+}
+} // namespace
+
 std::optional<NodeBounds> CocosBridge::get_design_bounds(ArkNodeHandle h) const {
-    if (!ops_) return std::nullopt;
-    void* target = nullptr;
-    {
-        std::lock_guard lock(mutex_);
-        const auto* s = resolve_slot_locked(h);
-        if (!s) return std::nullopt;
-        target = s->native_ptr;
-    }
-    if (!target) return std::nullopt;
+    const auto box = design_box(ops_.get(), raw_node_of(h));
+    if (!box) return std::nullopt;
+    return NodeBounds{box->center.x, box->center.y,
+                      2 * (std::abs(box->x_axis.x) + std::abs(box->y_axis.x)),
+                      2 * (std::abs(box->x_axis.y) + std::abs(box->y_axis.y))};
+}
 
-    // Collect ancestor chain [root .. target] (max depth 32 to prevent cycles)
-    std::vector<void*> chain;
-    chain.reserve(16);
-    void* cur = target;
-    for (int i = 0; i < 32 && cur; ++i) {
-        chain.push_back(cur);
-        cur = ops_->get_parent(cur);
-    }
-    std::reverse(chain.begin(), chain.end());
-
-    // Forward-propagate Cocos2d-x parent origin & accumulated scale
-    float parent_origin_x = 0.0f;
-    float parent_origin_y = 0.0f;
-    float accum_sx = 1.0f;
-    float accum_sy = 1.0f;
-
-    NodeBounds result{};
-    for (void* node : chain) {
-        const Vec2f pos = ops_->get_position(node);
-        const Vec2f anc = ops_->is_ignore_anchor_point(node) ? Vec2f{0.0f, 0.0f} : ops_->get_anchor(node);
-        const Vec2f sz  = ops_->get_content_size(node);
-        const Vec2f sc  = ops_->get_scale(node);
-
-        const float world_pos_x = parent_origin_x + pos.x * accum_sx;
-        const float world_pos_y = parent_origin_y + pos.y * accum_sy;
-        const float node_sx = accum_sx * sc.x;
-        const float node_sy = accum_sy * sc.y;
-        const float world_w = sz.x * std::fabs(node_sx);
-        const float world_h = sz.y * std::fabs(node_sy);
-
-        // Local origin (0,0) of `node` in world space is bottom-left corner of its content box
-        parent_origin_x = world_pos_x - anc.x * sz.x * node_sx;
-        parent_origin_y = world_pos_y - anc.y * sz.y * node_sy;
-        accum_sx = node_sx;
-        accum_sy = node_sy;
-
-        result.cx = parent_origin_x + 0.5f * sz.x * node_sx;
-        result.cy = parent_origin_y + 0.5f * sz.y * node_sy;
-        result.width = world_w;
-        result.height = world_h;
-    }
-    return result;
+bool CocosBridge::contains_design_point(ArkNodeHandle h, float x, float y) const {
+    const auto box = design_box(ops_.get(), raw_node_of(h));
+    if (!box) return false;
+    const Vec2f p{x - box->center.x, y - box->center.y};
+    auto cross = [](Vec2f a, Vec2f b) { return a.x * b.y - a.y * b.x; };
+    const float det = std::abs(cross(box->x_axis, box->y_axis));
+    return det > 1e-6f && std::abs(cross(p, box->y_axis)) <= det &&
+           std::abs(cross(box->x_axis, p)) <= det;
 }
 
 bool CocosBridge::size_sprite(ArkNodeHandle h, float target_w, float target_h) {

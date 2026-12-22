@@ -28,6 +28,8 @@
     "CommunityMode::isBeyondAvailable",
     "CommunityMode::setOwnedCharacters",
     "CommunityMode::initCharacter",
+    "CommunityMode::setCharacterSkillId",
+    "CommunityMode::updateCharacterUi",
     "Song::getJacketPath",
     "Song::getAudioPath",
     "Song::getDifficulty",

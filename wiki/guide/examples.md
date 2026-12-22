@@ -1,8 +1,8 @@
 # 示例 Mod 说明
 
-仓库 `examples/` 目录保留了 **9 个示例 Mod**（含 2 个离线 WebView 示例、6 个 v2.0.0 Lua 示例与 1 个 WebAssembly 示例 `ark.wasm_visualizer`），可用于测试加载器基础能力或作为编写 Lua / WebView / Wasm Mod 的代码参考。
+仓库 `examples/` 目录保留了 **11 个示例 Mod**（含 3 个离线 WebView 示例、7 个 Lua 示例与 1 个 WebAssembly 示例 `ark.wasm_visualizer`），可用于测试加载器基础能力或作为编写 Lua / WebView / Wasm Mod 的代码参考。
 
-> 提示：这些示例 Mod 与加载器当前对应 `4.0.0-alpha-1`。其中 `examples/ark.chart_studio/`（**星曜曲库**）现已基于独立自定义 Cocos 场景 + 1:1 Cocos 对角水晶幕转场 + 离线 WebView 离屏预热与冻结帧交接重构，`examples/ark.webview_demo/` 演示全部 WebView 模式；原 6 个 Lua 示例已全部升级至 `2.0.0` v2.x 示范范式（声明式 `mod.json` `settings`、统一 `ark.settings`、内嵌只读 `ark_stdlib`、`ark.node-ids`、`Safe Area`、`ark.ui.fields`、`Event v2`、`ark.dispatch` RPC 与 `.plist` 精灵图集）。
+> 提示：这些示例 Mod 与加载器当前对应 `4.0.0-alpha-2`。其中 `examples/ark.chart_studio/`（**星曜曲库**）基于独立自定义 Cocos 场景 + 1:1 Cocos 对角水晶幕转场 + 离线 WebView 离屏预热与冻结帧交接构建；新增 `examples/ark.partner_studio/`（**搭档工坊**）与 `examples/ark.partner_skill_demo/`（**搭档技能示例**）完整演示自定义搭档、Spine 动态立绘与外部技能 Mod 绑定；`examples/ark.webview_demo/` 演示全部 WebView 模式；原 6 个 Lua 示例已全部升级至 `2.0.0` v2.x 示范范式（声明式 `mod.json` `settings`、统一 `ark.settings`、内嵌只读 `ark_stdlib`、`ark.node-ids`、`Safe Area`、`ark.ui.fields`、`Event v2`、`ark.dispatch` RPC 与 `.plist` 精灵图集）。
 
 | 序号 | 目录名 | Mod ID | 类型 | 所需权限 | 沙箱模式 |
 | :-: | :--- | :--- | :-: | :--- | :---: |
@@ -15,6 +15,8 @@
 | 7 | `ark.wasm_visualizer` | `ark.wasm_visualizer` | `VIS` | `platform_ui` | 标准模式（Wasm） |
 | 8 | `ark.chart_studio` | `ark.chart_studio` | `FUN` | `custom_chart`, `platform_ui`, `file_import`, `vfs_overlay`, `hud_overlay`, `song_select`, `audio_control` | 离线模式（WebView） |
 | 9 | `ark.webview_demo` | `ark.webview_demo` | `VIS` | `platform_ui` | 标准模式（WebView） |
+| 10 | `ark.partner_studio` | `ark.partner_studio` | `VIS` | `vfs_overlay`, `hud_overlay`, `platform_ui`, `file_import`, `audio_control` | 离线 / 社区模式（WebView） |
+| 11 | `ark.partner_skill_demo` | `ark.partner_skill_demo` | `FUN` | `hud_overlay`, `audio_control` | 离线模式 |
 
 ---
 
@@ -116,3 +118,15 @@
 **主要参考点**：
 - **模态弹窗与异步 JSON-RPC**：通过 `ark.webview.open({ entry = "ui/index.html", mode = "modal" })` 打开离线弹窗并演示 `window.arkWeb.invoke` / `emit` / `on` 双向通信。
 - **内置设置渲染器与透明混合场景**：演示 `ark.webview.open_settings()` 与 `ark.webview.open_scene({ mode = "hybrid_scene", transparent = true })`，详见 [离线 WebView UI 前端开发](/guide/webview-ui)。
+
+---
+
+## 10. 搭档工坊 (`ark.partner_studio`)
+
+**功能简介**：面向自定义搭档全生命周期的可视化离线 WebView 工作台，支持新建/编辑搭档资料、菱形头像交互裁剪与免重启热刷新、主菜单原生单指拖动/双指缩放立绘校准（同步生效于主菜单、选角与全 8 类结算场景）、Spine 动态立绘与静态立绘配置、触摸热区编辑、多组语音池管理、外部技能 Mod 绑定以及 `.arkpartner.zip` 归档导入导出，并附带完整示例搭档 `samples/lyra_starlight.arkpartner.zip`。
+
+---
+
+## 11. 搭档技能示例 (`ark.partner_skill_demo`)
+
+**功能简介**：面向离线模式的自定义搭档外部技能示范 Mod，通过 `ark.partners.register_skill` 注册技能 `ark.skill.starlight_resonance`（每 50 连击回复回忆率并触发自定义星辉 Cut-in 与音效），配合搭档工坊与 Mod 管理器知情同意流演示外部技能 Mod 绑定。

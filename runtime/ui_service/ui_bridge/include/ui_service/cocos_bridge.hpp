@@ -110,6 +110,8 @@ public:
     virtual void set_scale(void* node, float sx, float sy) = 0;
     virtual Vec2f get_scale(void* node) = 0;
     virtual void set_rotation(void* node, float degrees) = 0;
+    virtual float get_rotation(void*) { return 0.0f; }
+    virtual bool is_touch_target_enabled(void*) { return true; }
     virtual bool set_transform_3d(void*, ArkNodeTransform3D, const ArkVec3&) { return false; }
     virtual void set_anchor(void* node, float ax, float ay) = 0;
     virtual Vec2f get_anchor(void* node) { (void)node; return {0.5f, 0.5f}; }
@@ -238,6 +240,7 @@ public:
     bool play_ui_sfx(int sfx_id = 13) const override;
 
     [[nodiscard]] std::optional<NodeBounds> get_design_bounds(ArkNodeHandle h) const override;
+    [[nodiscard]] bool contains_design_point(ArkNodeHandle h, float x, float y) const override;
 
     bool size_sprite(ArkNodeHandle h, float target_w, float target_h) override;
 
@@ -292,6 +295,13 @@ public:
     bool set_bar_progress(ArkNodeHandle bar_root, float progress_0_to_1) override;
     [[nodiscard]] std::optional<float> get_bar_progress(ArkNodeHandle bar_root) const override;
 
+    ArkNodeHandle create_touch_region(std::string_view mod_id, ArkNodeHandle anchor,
+                                      NodeBounds normalized, std::function<void()> on_click) override;
+    void set_native_input_gate(NativeInputGate gate) override { native_input_gate_ = std::move(gate); }
+    [[nodiscard]] bool allows_native_click(void* owner_scene) const override {
+        return !native_input_gate_ || native_input_gate_(owner_scene);
+    }
+    void refresh_touch_regions();
     ArkNodeHandle create_draw_node(std::string_view mod_id,
                                    ArkNodeHandle parent,
                                    int z_order = 0) override;
@@ -424,6 +434,7 @@ public:
     void set_root_destroyed_callback(NodeInvalidatedCallback cb);
     void set_node_invalidated_callback(NodeInvalidatedCallback cb);
     void set_node_wrapped_callback(std::function<void(void*)> cb);
+    void set_touch_target_tracker(std::function<void(void*)> cb) { track_touch_target_ = std::move(cb); }
     [[nodiscard]] std::vector<void*> live_nodes() const;
     void notify_children_changed(ArkNodeHandle parent);
     [[nodiscard]] std::string get_node_name(ArkNodeHandle h) const;
@@ -508,6 +519,18 @@ private:
     core::ILogger* logger_ = nullptr;
     mutable std::mutex mutex_;
     std::vector<Slot> slots_;
+    struct TouchRegion {
+        ArkNodeHandle anchor;
+        NodeBounds rect;
+        Vec2f previous_size;
+        Vec2f texture_size;
+    };
+    std::unordered_map<ArkNodeHandle, TouchRegion> touch_regions_;
+    NativeInputGate native_input_gate_;
+    ArkNodeHandle create_button_impl(std::string_view mod_id, ArkNodeHandle parent,
+                                     std::string_view normal_tex, std::string_view pressed_tex,
+                                     int z_order, std::function<void()> on_click, bool silent);
+    bool update_touch_region(ArkNodeHandle node, TouchRegion& region);
     std::unordered_map<ArkNodeHandle, CustomBarInfo> bars_;
     std::unordered_map<ArkNodeHandle, SliderInfo> sliders_;
     std::vector<PersistentOverlayEntry> persistent_overlays_;
@@ -546,6 +569,7 @@ private:
     NodeInvalidatedCallback on_node_invalidated_;
     NodeInvalidatedCallback on_root_destroyed_;
     std::function<void(void*)> on_node_wrapped_;
+    std::function<void(void*)> track_touch_target_;
 
     static std::string make_texture_key(std::string_view mod_id, std::string_view path);
     static uint64_t estimate_texture_bytes(float width, float height, std::string_view path) noexcept;

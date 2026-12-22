@@ -1,0 +1,16 @@
+{
+  "manifest_version": 2,
+  "id": "ark.partner_skill_demo",
+  "name": "星辉共鸣 · 搭档技能示例 (Partner Skill Demo)",
+  "version": "1.0.0",
+  "author": "ArkModLoader",
+  "description": "演示 Manifest v2 外部搭档技能 Mod 的完整契约：声明 config_schema 供搭档工坊渲染可配置选项，响应选中/触摸交互/连击里程碑/结算多事件回调，且严格受 Mod Manager 权限授权与离线沙盒隔离约束。",
+  "loader_api": "^1.2.0",
+  "type": "FUN",
+  "sandbox": true,
+  "experimental_apis": true,
+  "entry_script": "main.lua",
+  "permissions": [
+    "hud_overlay"
+  ]
+}

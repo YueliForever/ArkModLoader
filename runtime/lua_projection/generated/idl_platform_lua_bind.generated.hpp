@@ -262,6 +262,28 @@ static int lua_platform_extract_zip_secure(lua_State* L) {
     return 3;
 }
 
+static int lua_platform_create_zip_secure(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    if (!host || (!host->has_capability(lua_bind::caller_mod_id(L), ARK_CAP_FILE_IMPORT))) {
+        lua_pushnil(L);
+        lua_pushliteral(L, "missing required capability 'file_import'");
+        return 2;
+    }
+    const auto arg1 = host;
+    const auto& arg2 = lua_bind::caller_mod_id(L);
+    const auto arg3 = luaL_checkstring(L, 1);
+    const auto arg4 = luaL_checkstring(L, 2);
+    const auto value = create_zip_secure_lua(arg1, arg2, arg3, arg4);
+    lua_pushboolean(L, value.ok ? 1 : 0);
+    if (!value.ok) {
+        lua_pushlstring(L, value.error.data(), value.error.size());
+        return 2;
+    }
+    lua_pushinteger(L, static_cast<lua_Integer>(value.file_count));
+    lua_pushinteger(L, static_cast<lua_Integer>(value.total_bytes));
+    return 3;
+}
+
 static int lua_platform_sha256_file(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     auto* service = platform_ports(host).platform_bridge_service;
@@ -774,6 +796,7 @@ static void idl_register_platform(ILuaBindingRegistrar& reg) {
         {"pick_directory", lua_platform_pick_directory, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},
         {"pick_file", lua_platform_pick_file, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},
         {"extract_zip_secure", lua_platform_extract_zip_secure, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(zip_path: string, dest_dir: string, opts?: ArkZipExtractOptions) -> boolean, integer|string, integer?", "0.5", "Extract a ZIP archive safely into staging or mod private data. Default max_entries is 16384 (optional opts.max_entries up to 32768).", false, LuaApiStability::Stable},
+        {"create_zip_secure", lua_platform_create_zip_secure, ARK_CAP_FILE_IMPORT, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(src_dir: string, zip_path: string) -> boolean, integer|string, integer?", "2.4", "Atomically archive a confined directory into a ZIP file, rejecting symlinks and executable payloads.", false, LuaApiStability::Stable},
         {"sha256_file", lua_platform_sha256_file, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(path: string) -> string?, string?", "0.5", "Compute the lowercase hex SHA-256 digest of a confined file", false, LuaApiStability::Stable},
         {"store_commit", lua_platform_store_commit, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(namespace: string, item_id: string, staged_dir: string) -> ArkAssetStoreRecord?, string?", "0.5", "Atomically commit a staged directory into the SHA-256 revisioned private asset store", false, LuaApiStability::Stable},
         {"store_commit_async", lua_platform_store_commit_async, ARK_CAP_FILE_IMPORT, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(namespace: string, item_id: string, staged_dir: string, callback: ArkStoreCommitCallback) -> integer?, string?", "3.3", "Commit a staged directory on a worker. Keep the source unchanged until callback(record_or_nil, error, request_id) on Main/GL. A returned ID means accepted. Check store_get before taking further action on an unconfirmed result.", false, LuaApiStability::Experimental},

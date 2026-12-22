@@ -13,7 +13,7 @@ c_api:
     - stdint.h
   mod_id: ark
   api_name: webview
-  version: "1.0"
+  version: "1.1"
   doc: |-
     Sandboxed Offline OS WebView ModBus service (`"ark"`, `"webview"`).
     Provides Android `android.webkit.WebView` and iOS `WKWebView` overlays strictly confined to
@@ -28,7 +28,7 @@ c_api:
       value: "\"webview\""
     - kind: macro
       name: ARK_WEBVIEW_API_VERSION
-      value: "0x00010000u"
+      value: "0x00010001u"
     - kind: enum
       name: ArkWebViewMode
       values:
@@ -88,6 +88,47 @@ c_api:
         - name: owner_mod_id
           type: "const char*"
         - name: mod_root_dir
+          type: "const char*"
+        - name: entry_path
+          type: "const char*"
+        - name: inline_html
+          type: "const char*"
+        - name: title
+          type: "const char*"
+        - name: initial_data_json
+          type: "const char*"
+    - kind: struct
+      name: ArkWebViewOpenSpecV2
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: mode
+          type: uint32_t
+        - name: width_ratio
+          type: float
+        - name: height_ratio
+          type: float
+        - name: transparent
+          type: uint8_t
+        - name: backdrop_dismiss
+          type: uint8_t
+        - name: close_on_back
+          type: uint8_t
+        - name: close_on_gameplay
+          type: uint8_t
+        - name: allow_vfs_assets
+          type: uint8_t
+        - name: push_scene
+          type: uint8_t
+        - name: persist_across_scenes
+          type: uint8_t
+        - name: reserved0
+          type: uint8_t
+        - name: owner_mod_id
+          type: "const char*"
+        - name: mod_root_dir
+          type: "const char*"
+        - name: mod_files_root
           type: "const char*"
         - name: entry_path
           type: "const char*"
@@ -176,6 +217,10 @@ c_api:
         - name: unregister_mod
           return_type: void
           params: "const char* owner_mod_id"
+        - name: open_v2
+          return_type: uint64_t
+          params: "const ArkWebViewOpenSpecV2* spec, const ArkWebViewCallbacks* callbacks, char* out_err, size_t out_err_cap"
+          doc: "Opens a sandboxed WebView with explicit mod_files_root and persist_across_scenes support (v1.1)."
 lua:
   types:
     - name: ArkWebViewMode

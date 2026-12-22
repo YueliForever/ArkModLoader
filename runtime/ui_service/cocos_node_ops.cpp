@@ -133,6 +133,7 @@ public:
             if (const auto* def_sprite = rtti->find_class("DeformableSprite")) deformable_sprite_vt_ = def_sprite->vtable_vaddr;
             if (const auto* image_view = rtti->find_class("N7cocos2d2ui9ImageViewE")) image_view_vt_ = image_view->vtable_vaddr;
             if (const auto* text = rtti->find_class("N7cocos2d2ui4TextE")) text_vt_ = text->vtable_vaddr;
+            if (const auto* button = rtti->find_class("N7cocos2d2ui6ButtonE")) button_vt_ = button->vtable_vaddr;
             if (const auto* mm = rtti->find_class("MainMenuScene")) main_menu_scene_vt_ = mm->vtable_vaddr;
         }
     }
@@ -342,6 +343,8 @@ public:
         auto gs_norm = make_borrowed_game_string(norm);
         auto gs_prs  = make_borrowed_game_string(prs);
         auto gs_dis  = make_borrowed_game_string(dis);
+        // Note: ui::Button::create() already calls Widget::setTouchEnabled(true), which sets
+        // _touchListener->setSwallowTouches(true) natively.
         return ui_button_create_(&gs_norm, &gs_prs, &gs_dis, 0);
     }
 
@@ -501,6 +504,17 @@ public:
         if (!node) return {1.0f, 1.0f};
         const bindings::CocosNodeView nv(node, *bindings_);
         return {nv.scale_x(), nv.scale_y()};
+    }
+
+    float get_rotation(void* node) override {
+        return node ? bindings::CocosNodeView(node, *bindings_).rotation() : 0.0f;
+    }
+
+    bool is_touch_target_enabled(void* node) override {
+        if (!node) return false;
+        if (!button_vt_ || canonical_vptr(node) != button_vt_) return true;
+        const bindings::CocosWidgetView button(node, *bindings_);
+        return button.enabled_field() && button.touch_enabled_field();
     }
 
     void set_rotation(void* node, float degrees) override {
@@ -798,6 +812,7 @@ private:
     void* (*sprite_create_file_)(const bindings::GameStdString*, int) = nullptr;
     void* (*sprite_create_)(const bindings::GameStdString*) = nullptr;
     uintptr_t sprite_vt_ = 0;
+    uintptr_t button_vt_ = 0;
     uintptr_t deformable_sprite_vt_ = 0;
     uintptr_t image_view_vt_ = 0;
     uintptr_t text_vt_ = 0;

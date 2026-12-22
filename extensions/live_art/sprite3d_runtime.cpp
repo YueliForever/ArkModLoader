@@ -188,6 +188,8 @@ bool StandaloneLiveArtExtension::try_attach_bg_char_direct(std::string_view scen
         for (auto& inst : instances_) {
             if (inst.handle == art_h) {
                 inst.partner_binding_id = matched->binding_id;
+                inst.bound_partner_id = partner_id;
+                inst.attached_scene_name = std::string(scene_name);
                 inst.bound_bg_char = bg_char;
                 inst.hidden_static_children = std::move(hidden_children);
                 break;
@@ -221,7 +223,7 @@ bool parse_partner_id_from_char_path(std::string_view path, int32_t& out_id) noe
     size_t i = 0;
     while (i < tail.size() && tail[i] >= '0' && tail[i] <= '9') {
         val = val * 10 + static_cast<int32_t>(tail[i] - '0');
-        if (val > 10000) return false;
+        if (val > 99999) return false;
         ++i;
     }
     out_id = val;
@@ -522,6 +524,8 @@ bool StandaloneLiveArtExtension::try_attach_main_menu_partner(std::string_view s
         for (auto& inst : instances_) {
             if (inst.handle == art_h) {
                 inst.partner_binding_id = matched->binding_id;
+                inst.bound_partner_id = partner_id;
+                inst.attached_scene_name = std::string(scene_name);
                 inst.bound_bg_char = container;
                 inst.mirror_container_handle = container_h;
                 inst.hidden_static_children = std::move(hidden_children);
@@ -686,7 +690,9 @@ void StandaloneLiveArtExtension::on_scene_enter(std::string_view scene_name, uin
                                                 int32_t current_partner_id) {
     if (!ui_tree_ || scene_root == kInvalidNodeHandle) return;
     if (scene_name != "MainMenuScene" && scene_name != "SongSelectScene" &&
-        scene_name != "PartnerSelectDialog") {
+        scene_name != "PartnerSelectDialog" && scene_name != "PartnerSelectExpandedViewLayer" &&
+        scene_name != "NormalGameResultScene" && scene_name != "WorldGameResultScene" &&
+        scene_name != "CourseGameResultScene" && scene_name != "ParallelGameResultScene") {
         return;
     }
 

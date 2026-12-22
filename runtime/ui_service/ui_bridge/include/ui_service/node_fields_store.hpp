@@ -36,6 +36,13 @@ public:
     }
     void unload(std::string_view owner);
     void clear();
+    [[nodiscard]] bool has_raw_node(void* raw) const noexcept {
+        if (!raw) return false;
+        for (const auto& field : fields_) {
+            if (field.node.raw == raw) return true;
+        }
+        return false;
+    }
 
 private:
     struct Field {

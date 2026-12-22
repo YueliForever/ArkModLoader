@@ -208,6 +208,39 @@ uint64_t StandaloneLiveArtExtension::spawn(std::string_view mod_id, uint64_t par
                 (void)gfx_->apply_shader_to_handle(root, shader_key);
             }
         }
+    } else if (spec.backend == LiveArtBackendKind::Spine) {
+        void* raw_root = ui_tree_->raw_node_of ? ui_tree_->raw_node_of(root) : nullptr;
+        void* spine_node = create_spine_raw(spec.model_path, spec.spine_atlas_path, spec.spine_scale);
+        if (!spine_node || !raw_root || !inst.owner_scene || !ui_tree_->add_child_raw || !ui_tree_->wrap_mod_node) {
+            if (ui_tree_->remove_handle_node) (void)ui_tree_->remove_handle_node(root);
+            return 0;
+        }
+        (void)ui_tree_->add_child_raw(raw_root, spine_node, 0);
+        inst.spine_raw = spine_node;
+        inst.spine_handle = ui_tree_->wrap_mod_node(mod_str.c_str(), spine_node, inst.owner_scene, root);
+        // Apply Arcaea 7.3.1 defaults immediately after spawn.
+        if (spine_set_two_color_addr_) {
+            using SpineSetTwoColorFn = void (*)(void*, bool);
+            reinterpret_cast<SpineSetTwoColorFn>(spine_set_two_color_addr_)(spine_node, spec.spine_two_color_tint);
+        }
+        if (!spec.spine_skin.empty() && spine_set_skin_addr_ && services_ &&
+            services_->init_game_std_string && services_->destroy_game_std_string) {
+            alignas(8) uint8_t gs_skin[24]{};
+            if (services_->init_game_std_string(gs_skin, spec.spine_skin.data(), spec.spine_skin.size())) {
+                using SpineSetSkinFn = bool (*)(void*, const void*);
+                (void)reinterpret_cast<SpineSetSkinFn>(spine_set_skin_addr_)(spine_node, gs_skin);
+                (void)services_->destroy_game_std_string(gs_skin);
+            }
+        }
+        if (!spec.spine_initial_animation.empty() && spine_set_anim_addr_ && services_ &&
+            services_->init_game_std_string && services_->destroy_game_std_string) {
+            alignas(8) uint8_t gs_anim[24]{};
+            if (services_->init_game_std_string(gs_anim, spec.spine_initial_animation.data(), spec.spine_initial_animation.size())) {
+                using SpineSetAnimFn = void* (*)(void*, int32_t, const void*, bool);
+                (void)reinterpret_cast<SpineSetAnimFn>(spine_set_anim_addr_)(spine_node, 0, gs_anim, spec.spine_loop_initial);
+                (void)services_->destroy_game_std_string(gs_anim);
+            }
+        }
     } else if (spec.backend == LiveArtBackendKind::ExternalPlugin) {
         ExternalBackendEntry drv_entry{};
         bool found = false;
@@ -249,6 +282,23 @@ bool StandaloneLiveArtExtension::destroy(std::string_view mod_id, uint64_t art_h
     if (!removed) return false;
     destroy_instance_internal(*removed);
     return true;
+}
+
+uint64_t StandaloneLiveArtExtension::art_node_of(uint64_t art_handle) const {
+    std::lock_guard lock(mutex_);
+    for (const auto& inst : instances_) {
+        if (inst.handle != art_handle) continue;
+        if (inst.spine_handle) return inst.spine_handle;
+        if (inst.flipbook_sprite) return inst.flipbook_sprite;
+        uint64_t first = 0;
+        for (const auto& part : inst.parts) {
+            if (!part.handle || part.spec.texture.empty()) continue;
+            if (part.spec.id == "body") return part.handle;
+            if (!first) first = part.handle;
+        }
+        return first ? first : inst.root;
+    }
+    return 0;
 }
 
 uint64_t StandaloneLiveArtExtension::root_node_of(uint64_t art_handle) const {
@@ -352,6 +402,8 @@ bool StandaloneLiveArtExtension::set_expression(uint64_t art_handle, std::string
 bool StandaloneLiveArtExtension::trigger_motion(uint64_t art_handle, std::string_view motion_name, float intensity) {
     bool found = false;
     bool is_external = false;
+    bool is_spine = false;
+    std::string spine_idle;
     void* ext_inst = nullptr;
     ArkLiveArtBackendDriver ext_drv{};
     std::string motion_owned(motion_name);
@@ -366,8 +418,11 @@ bool StandaloneLiveArtExtension::trigger_motion(uint64_t art_handle, std::string
             inst.motion_timer = 0.65f;
             clamped_intensity = std::clamp(std::isfinite(intensity) ? intensity : 1.0f, 0.1f, 3.0f);
             inst.motion_intensity = clamped_intensity;
-            if (inst.spec.backend == LiveArtBackendKind::ExternalPlugin &&
-                inst.external_instance && inst.external_driver.trigger_motion) {
+            if (inst.spec.backend == LiveArtBackendKind::Spine) {
+                is_spine = true;
+                spine_idle = inst.spec.spine_idle_animation;
+            } else if (inst.spec.backend == LiveArtBackendKind::ExternalPlugin &&
+                       inst.external_instance && inst.external_driver.trigger_motion) {
                 is_external = true;
                 ext_inst = inst.external_instance;
                 ext_drv = inst.external_driver;
@@ -376,6 +431,13 @@ bool StandaloneLiveArtExtension::trigger_motion(uint64_t art_handle, std::string
         }
     }
     if (!found) return false;
+    if (is_spine) {
+        const bool ok = spine_set_animation(art_handle, 0, motion_owned, false);
+        if (ok && !spine_idle.empty() && spine_idle != motion_owned) {
+            (void)spine_add_animation(art_handle, 0, spine_idle, true, 0.0f);
+        }
+        return ok;
+    }
     if (is_external) {
         return ext_drv.trigger_motion(ext_inst, motion_owned.c_str(), clamped_intensity, ext_drv.user_data);
     }

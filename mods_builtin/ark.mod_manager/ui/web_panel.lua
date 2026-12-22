@@ -38,6 +38,16 @@ function M.is_open()
     return active_handle ~= 0 and ark.webview and ark.webview.is_open and ark.webview.is_open(active_handle)
 end
 
+function M.focus_mod(mod_id)
+    if type(mod_id) ~= "string" or mod_id == "" then return false end
+    common.state.detail_mod_id = mod_id
+    if M.is_open() and ark.webview and ark.webview.post_message then
+        ark.webview.post_message(active_handle, "manager:focus_mod", { mod_id = mod_id })
+        return true
+    end
+    return false
+end
+
 function M.close()
     if active_settings_handle ~= 0 and ark.webview and ark.webview.close then
         local sh = active_settings_handle
@@ -215,6 +225,7 @@ local function build_snapshot()
         server_tag = srv_tag,
         mode_tag = mode_tag,
         status_text = common.t(common.state.status_text or ""),
+        initial_detail_mod_id = common.state.detail_mod_id,
         ipc = ipc_info,
         diagnostics = diagnostics_summary,
         mods = mods,

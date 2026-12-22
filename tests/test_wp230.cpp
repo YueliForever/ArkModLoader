@@ -1351,10 +1351,10 @@ void test_wp230b_compliant_native_display_bridge_and_restoration() {
     };
     MockNode* n_name  = make_lbl("partner_name", "Hikari");
     MockNode* n_quote = make_lbl("flavor_quote", "Original Quote");
-    MockNode* n_skill = make_lbl("skill_description", "Original Skill");
-    MockNode* n_frag  = make_lbl("frag_stat", "50");
-    MockNode* n_step  = make_lbl("step_stat", "55");
-    MockNode* n_over  = make_lbl("over_stat", "60");
+    MockNode* n_skill = make_lbl("skill_text", "Original Skill");
+    MockNode* n_frag  = make_lbl("frag_value", "50");
+    MockNode* n_step  = make_lbl("step_value", "55");
+    MockNode* n_over  = make_lbl("overdrive_value", "60");
 
     const ArkNodeHandle root_h = ui->register_scene_root(dlg, "PartnerSelectDialog");
     ui_tree->inject_scene_node_ids("PartnerSelectDialog", root_h);

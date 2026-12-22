@@ -430,10 +430,11 @@ static bool lua_live_art_status(ArkLuaCallContext* call, const char* caller_mod,
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const auto value = ext->status();
-    const ArkLuaTableHandle tbl = lua->lua_create_table(call, 0, 10);
+    const ArkLuaTableHandle tbl = lua->lua_create_table(call, 0, 11);
     if (tbl != ARK_INVALID_LUA_TABLE_HANDLE) {
         idl_bridge::set_field_bool(lua, call, tbl, "bound", static_cast<bool>(value.bound));
         idl_bridge::set_field_bool(lua, call, tbl, "sprite3d_ready", static_cast<bool>(value.sprite3d_ready));
+        idl_bridge::set_field_bool(lua, call, tbl, "spine_ready", static_cast<bool>(value.spine_ready));
         idl_bridge::set_field_bool(lua, call, tbl, "gyro_hook_installed", static_cast<bool>(value.gyro_hook_installed));
         idl_bridge::set_field_bool(lua, call, tbl, "alpha_video_ready", static_cast<bool>(value.alpha_video_ready));
         idl_bridge::set_field_int(lua, call, tbl, "active_instances", static_cast<int64_t>(value.active_instances));
@@ -638,6 +639,65 @@ static bool lua_live_art_list_backends(ArkLuaCallContext* call, const char* call
     return true;
 }
 
+static bool lua_live_art_is_spine_ready(ArkLuaCallContext* call, const char* caller_mod,
+                       const ArkValue* args, size_t argc, void* ud) {
+    (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
+    auto* ext = active_extension();
+    if (!ext || !ext->lua_bridge()) return false;
+    const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
+    idl_bridge::push_bool(lua, call, static_cast<bool>(ext->is_spine_ready()));
+    return true;
+}
+
+static bool lua_live_art_spine_set_animation(ArkLuaCallContext* call, const char* caller_mod,
+                       const ArkValue* args, size_t argc, void* ud) {
+    (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
+    auto* ext = active_extension();
+    if (!ext || !ext->lua_bridge()) return false;
+    const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
+    uint64_t arg1 = 0;
+    if (!idl_bridge::check_int_arg(lua, call, args, argc, 0, arg1)) return false;
+    int32_t arg2 = 0;
+    if (!idl_bridge::check_int_arg(lua, call, args, argc, 1, arg2, idl_bridge::IntDefault::IfNonNumeric)) return false;
+    std::string_view arg3;
+    if (!idl_bridge::check_string_arg(lua, call, args, argc, 2, arg3)) return false;
+    const bool arg4 = idl_bridge::arg_to_bool(args, argc, 3, true);
+    idl_bridge::push_bool(lua, call, static_cast<bool>(ext->spine_set_animation(arg1, arg2, arg3, arg4)));
+    return true;
+}
+
+static bool lua_live_art_spine_add_animation(ArkLuaCallContext* call, const char* caller_mod,
+                       const ArkValue* args, size_t argc, void* ud) {
+    (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
+    auto* ext = active_extension();
+    if (!ext || !ext->lua_bridge()) return false;
+    const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
+    uint64_t arg1 = 0;
+    if (!idl_bridge::check_int_arg(lua, call, args, argc, 0, arg1)) return false;
+    int32_t arg2 = 0;
+    if (!idl_bridge::check_int_arg(lua, call, args, argc, 1, arg2, idl_bridge::IntDefault::IfNonNumeric)) return false;
+    std::string_view arg3;
+    if (!idl_bridge::check_string_arg(lua, call, args, argc, 2, arg3)) return false;
+    const bool arg4 = idl_bridge::arg_to_bool(args, argc, 3, true);
+    const float arg5 = static_cast<float>(idl_bridge::opt_num_arg(args, argc, 4, 0.0));
+    idl_bridge::push_bool(lua, call, static_cast<bool>(ext->spine_add_animation(arg1, arg2, arg3, arg4, arg5)));
+    return true;
+}
+
+static bool lua_live_art_spine_set_skin(ArkLuaCallContext* call, const char* caller_mod,
+                       const ArkValue* args, size_t argc, void* ud) {
+    (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
+    auto* ext = active_extension();
+    if (!ext || !ext->lua_bridge()) return false;
+    const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
+    uint64_t arg1 = 0;
+    if (!idl_bridge::check_int_arg(lua, call, args, argc, 0, arg1)) return false;
+    std::string_view arg2;
+    if (!idl_bridge::check_string_arg(lua, call, args, argc, 1, arg2)) return false;
+    idl_bridge::push_bool(lua, call, static_cast<bool>(ext->spine_set_skin(arg1, arg2)));
+    return true;
+}
+
 static bool idl_register_live_art(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua) {
     if (!ctx || !lua || !lua->register_lua_namespace) return false;
     static constexpr ArkNativeLuaFunctionSpec k_live_art_functions[] = {
@@ -656,6 +716,10 @@ static bool idl_register_live_art(const ArkModContext* ctx, const ArkHostLuaBrid
         {"get_tilt", lua_live_art_get_tilt, nullptr, ARK_CAP_HUD_OVERLAY, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
         {"set_synthetic_tilt", lua_live_art_set_synthetic_tilt, nullptr, ARK_CAP_HUD_OVERLAY, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
         {"list_backends", lua_live_art_list_backends, nullptr, ARK_CAP_HUD_OVERLAY, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"is_spine_ready", lua_live_art_is_spine_ready, nullptr, ARK_CAP_HUD_OVERLAY, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "() -> boolean", "2.4", "Return true if Arcaea 7.3.1 built-in Spine 4.2.43 symbols are verified and available.", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"spine_set_animation", lua_live_art_spine_set_animation, nullptr, ARK_CAP_HUD_OVERLAY, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(art_handle: integer, track_index?: integer, anim_name: string, loop?: boolean) -> boolean", "2.4", "Play a Spine animation on the given track (track_index default 0, loop default true).", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"spine_add_animation", lua_live_art_spine_add_animation, nullptr, ARK_CAP_HUD_OVERLAY, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(art_handle: integer, track_index?: integer, anim_name: string, loop?: boolean, delay_sec?: number) -> boolean", "2.4", "Queue a follow-up Spine animation on the given track after delay_sec.", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"spine_set_skin", lua_live_art_spine_set_skin, nullptr, ARK_CAP_HUD_OVERLAY, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(art_handle: integer, skin_name: string) -> boolean", "2.4", "Set the active skin name on a Spine live-art instance.", false, {0, 0, 0, 0, 0, 0, 0}},
     };
     const ArkNativeLuaNamespaceSpec ns{
         "live_art",

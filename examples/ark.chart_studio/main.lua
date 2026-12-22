@@ -499,6 +499,7 @@ if events and events.on_scene_enter then
 
         if scene_name == "MainMenuScene" then
             state.runtime.launching_gameplay = false
+            if web_shell.release_handoff_state then web_shell.release_handoff_state() end
             state.runtime.switching_to_native = false
             state.runtime.switching_to_native_since = 0
             state.runtime.returning_to_main_menu = false
@@ -543,6 +544,7 @@ if events and events.on_scene_enter then
             end
         elseif scene_name == "SongSelectScene" then
             state.runtime.launching_gameplay = false
+            if web_shell.release_handoff_state then web_shell.release_handoff_state() end
             reopen_retry_count = 0
             main_menu.teardown()
 
@@ -583,6 +585,13 @@ if events and events.on_scene_enter then
                 shell.clear_passthrough_pill()
             end
         elseif scene_name == "GameScene" then
+            -- If Play hijack is enabled (and not in explicit native passthrough), ensure the kernel
+            -- return route is armed so both mid-game Quit and ResultScene Back return straight to Studio.
+            if state.settings.entry_mode == state.ENTRY_MODE.HIJACK_PLAY
+                and not state.runtime.native_passthrough
+                and web_shell.ensure_gameplay_return_route then
+                web_shell.ensure_gameplay_return_route()
+            end
             -- If a calibration sandbox (e.g. demo.judgement_bar) or another mod launched GameScene
             -- directly from inside Chart Studio, arm kernel return route (or legacy reopen fallback).
             if state.runtime.studio_open or web_shell.is_open() then
@@ -607,6 +616,13 @@ if events and events.on_scene_enter then
             reopen_retry_count = 0
         elseif scene_name == "ResultsScene"
             or (type(scene_name) == "string" and scene_name:find("ResultScene", 1, true) ~= nil) then
+            -- Re-verify kernel return route on ResultScene entry so Back redirects straight to
+            -- Chart Studio without flashing vanilla SongSelectScene (matching mid-game Quit).
+            if state.settings.entry_mode == state.ENTRY_MODE.HIJACK_PLAY
+                and not state.runtime.native_passthrough
+                and web_shell.ensure_gameplay_return_route then
+                web_shell.ensure_gameplay_return_route()
+            end
             audio_preview.stop()
             audio_preview.release_control()
             state.runtime.launching_gameplay = false

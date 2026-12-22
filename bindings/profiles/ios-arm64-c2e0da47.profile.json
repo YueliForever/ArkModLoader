@@ -33,6 +33,7 @@
     "audio_provider_set_sfx_volume": "_ZN20AudioProviderFMODiOS12setSFXVolumeEPKcf",
     "audio_provider_stop_sfx": "_ZN20AudioProviderFMODiOS7stopSFXEPKc",
     "audio_provider_unload_bgm": "_ZN20AudioProviderFMODiOS9unloadBGMEi",
+    "audio_provider_unload_sfx": "_ZN20AudioProviderFMODiOS9unloadSFXEPKc",
     "fmod_lib": "Arc-mobile"
   },
   "vtable_slots": {

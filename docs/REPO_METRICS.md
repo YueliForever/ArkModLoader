@@ -13,10 +13,10 @@
 | Standalone C-ABI first-party extensions | **8** | `extensions/*/mod.json` |
 | SDK IDL domains | **34** | `sdk/idl/manifest.yaml` |
 | Converged C-ABI version | **v2.2** (`ArkHostAPI`: **18** bootstrap methods) | `sdk/idl/manifest.yaml` / `sdk/c_api/abi_v2.0.lock.json` |
-| Public C-ABI headers / structs / enums | **32** / **186** / **50** | `sdk/c_api/*.h` |
+| Public C-ABI headers / structs / enums | **32** / **194** / **51** | `sdk/c_api/*.h` |
 | Unified IDL event catalog entries | **23** | `sdk/idl/*.yaml` |
-| Declarative Lua SDK namespaces / functions | **49** / **917** | `sdk/idl/*.yaml` |
-| Validated mod & extension manifests (`mod.json`) | **18** | `examples/`, `extensions/`, `mods_builtin/` |
+| Declarative Lua SDK namespaces / functions | **49** / **949** | `sdk/idl/*.yaml` |
+| Validated mod & extension manifests (`mod.json`) | **20** | `examples/`, `extensions/`, `mods_builtin/` |
 | Formal JSON Schemas (Draft 2020-12) | **5** | `schemas/*.schema.json` |
 | Non-proprietary binding fact snapshots | **5** | `bindings/profiles/*.facts.json` |
 
@@ -25,10 +25,10 @@
 | Profile ID | Game Version | Symbols | VTable Slots | Struct Offsets | Code Patches |
 | :--- | :--- | :---: | :---: | :---: | :---: |
 | `android-arm64-74c3213a` | `6.15.0` | 211 | 169 | 358 | 4 |
-| `android-arm64-831159a0` | `7.3.1` | 227 | 169 | 367 | 5 |
-| `android-arm64-bddf7389` | `7.3.1c` | 228 | 169 | 367 | 6 |
+| `android-arm64-831159a0` | `7.3.1` | 232 | 169 | 367 | 5 |
+| `android-arm64-bddf7389` | `7.3.1c` | 233 | 169 | 367 | 6 |
 | `ios-arm64-c2e0da47` | `6.15.0` | 211 | 169 | 358 | 4 |
-| `ios-arm64-e0598f23` | `7.3.1` | 268 | 169 | 367 | 5 |
+| `ios-arm64-e0598f23` | `7.3.1` | 273 | 169 | 367 | 5 |
 
 ## Vendored Third-Party Libraries (`third_party/SBOM.json`)
 
@@ -41,7 +41,7 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **371** across **26** suites
+- **Per-test CTest registrations**: **383** across **27** suites
 - **Python tooling tests (`tools/test_tools_suite.py`)**: **39**
 - **libFuzzer untrusted-input targets**: **7** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest, fuzz_wasm_module`)
 
@@ -64,13 +64,14 @@
 | `mods_sandbox` | 32 |
 | `ops_extensions` | 6 |
 | `package_trust` | 9 |
+| `partners_v2` | 10 |
 | `runtime_contracts` | 44 |
 | `sdk_audit` | 8 |
 | `sdk_contracts` | 15 |
-| `ui_ipc` | 23 |
+| `ui_ipc` | 24 |
 | `wasm_host` | 7 |
 | `webview` | 12 |
-| `wp210` | 6 |
+| `wp210` | 7 |
 | `wp220` | 4 |
 | `wp230` | 10 |
 

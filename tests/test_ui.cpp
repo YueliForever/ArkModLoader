@@ -1761,12 +1761,14 @@ void test_scene_transitions_overlay_lock_and_return_routes() {
         assert(#list == 1 and list[1].target == "demo.studio:studio" and list[1].once == true)
     )LUA", &err));
 
-    // Enter GameScene, retry GameScene, then move to NormalGameResultScene -> route remains armed!
+    // Enter GameScene, retry GameScene, then move to NormalGameResultScene (and Beyond/Breached variants) -> route remains armed!
     auto* fake_game = ops_raw->alloc_node("GameScene");
     const auto game_root = ui.register_scene_root(fake_game, "GameScene");
     scenes.enter_root("GameScene", game_root, true);
     ARK_CHECK(!scenes.simulate_native_replace_scene("GameScene", true));
     ARK_CHECK(!scenes.simulate_native_replace_scene("NormalGameResultScene", true));
+    ARK_CHECK(!scenes.simulate_native_replace_scene("BeyondGameResultScene", true));
+    ARK_CHECK(!scenes.simulate_native_replace_scene("BreachedGameResultScene", true));
     ARK_CHECK(scenes.list_return_routes("demo.studio").size() == 1);
 
     // Move presentation to NormalGameResultScene and exit toward SongSelectScene -> REDIRECTED!
@@ -1835,6 +1837,28 @@ void test_scene_transitions_overlay_lock_and_return_routes() {
         assert(_G.declined_fired == true)
     )LUA", &err));
 
+    // 3c. Beyond/Breached/LinkPlay ResultScene variants canonicalize to ResultsScene for return routes
+    ARK_CHECK(lua.execute_script("demo.studio", 0, R"LUA(
+        _G.result_back_hits = 0
+        assert(ark.scenes.set_return_route({
+            intercept = { "SongSelectScene" },
+            from = { "GameScene", "ResultsScene" },
+            keep_across = { "GameScene", "ResultsScene" },
+            target = "studio",
+            once = true,
+            on_intercept = function(ctx)
+                if ctx.from == "BeyondGameResultScene" then _G.result_back_hits = _G.result_back_hits + 1 end
+                return true
+            end,
+        }) ~= nil)
+    )LUA", &err));
+    const ArkNodeHandle beyond_res_root = ui.register_scene_root(reinterpret_cast<void*>(0x444400), "BeyondGameResultScene");
+    scenes.enter_root("BeyondGameResultScene", beyond_res_root, true);
+    ARK_CHECK(scenes.simulate_native_replace_scene("SongSelectScene", true));
+    ARK_CHECK(lua.execute_script("demo.studio", 0, R"LUA(
+        assert(_G.result_back_hits == 1)
+    )LUA", &err));
+
     // 4. Unloading a mod auto-releases custom transition locks & return routes
     ARK_CHECK(lua.execute_script("demo.studio", 0, R"LUA(
         assert(ark.scenes.begin_custom_transition("x") ~= nil)
@@ -1845,6 +1869,129 @@ void test_scene_transitions_overlay_lock_and_return_routes() {
     lua.remove_callbacks_for_mod("demo.studio");
     ARK_CHECK(!scenes.is_transitioning());
     ARK_CHECK(scenes.list_return_routes("demo.studio").empty());
+}
+
+void test_touch_router_modal_over_overlay_layer_focus_stack() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+
+    DummyBinaryImage img;
+    RttiResolver resolver(img);
+    WritableVTableHookBackend hook_backend;
+    NativeHookRegistry hooks(&img, &hook_backend);
+    TouchRouterService router(resolver, hooks, nullptr, nullptr);
+
+    void* const game_scene = reinterpret_cast<void*>(0x600001);
+    void* const pause_layer = reinterpret_cast<void*>(0x600002);
+    void* const main_menu = reinterpret_cast<void*>(0x600003);
+    void* const settings_layer = reinterpret_cast<void*>(0x600004);
+
+    router.set_running_scene_for_test(game_scene);
+    router.set_active_scene_context("GameScene", game_scene, 1);
+
+    int game_bg_clicks = 0;
+    int pause_btn_clicks = 0;
+    int practice_btn_clicks = 0;
+    int other_modal_clicks = 0;
+    int drag_events = 0;
+    float last_drag_x = 0.0f;
+    int back_hits = 0;
+
+    router.register_button("demo.hud", game_scene, kInvalidNodeHandle, {100.0f, 100.0f, 80.0f, 50.0f}, false,
+                           [&]() { ++game_bg_clicks; });
+    router.register_button("demo.pause", pause_layer, kInvalidNodeHandle, {200.0f, 100.0f, 80.0f, 50.0f}, false,
+                           [&]() { ++pause_btn_clicks; });
+
+    // 1. PauseLayer enters as OverlayLayer -> blocks GameScene non-modal button, allows PauseLayer button.
+    router.register_child_layer_context(pause_layer, 2, /*overlay=*/true);
+    ARK_CHECK(!router.dispatch_design_touch(0, 100.0f, 100.0f));
+    ARK_CHECK(!router.dispatch_design_touch(2, 100.0f, 100.0f));
+    ARK_CHECK(game_bg_clicks == 0);
+
+    ARK_CHECK(router.dispatch_design_touch(0, 200.0f, 100.0f));
+    ARK_CHECK(router.dispatch_design_touch(2, 200.0f, 100.0f));
+    ARK_CHECK(pause_btn_clicks == 1);
+
+    // 2. Practice Mode opens modal panel mounted on GameScene AFTER PauseLayer entered.
+    ModalOptions practice_modal{};
+    practice_modal.owner_scene = game_scene;
+    practice_modal.owner_mod_id = "ark.practice";
+    practice_modal.block_back_key = true;
+    practice_modal.on_back_key = [&]() { ++back_hits; };
+    router.push_modal_ex("ark.practice.panel", std::move(practice_modal));
+    ARK_CHECK(router.has_active_modal());
+    ARK_CHECK(router.top_modal_id() == "ark.practice.panel");
+
+    router.register_button("ark.practice", game_scene, kInvalidNodeHandle, {330.0f, 74.0f, 240.0f, 58.0f}, true,
+                           [&]() { ++practice_btn_clicks; });
+    router.register_button("other.mod", game_scene, kInvalidNodeHandle, {330.0f, 74.0f, 240.0f, 58.0f}, true,
+                           [&]() { ++other_modal_clicks; });
+    router.register_drag_area("ark.practice", game_scene, kInvalidNodeHandle, {742.0f, 536.0f, 712.0f, 68.0f}, true,
+                              [&](int /*phase*/, float x, float /*y*/, float /*dx*/, float /*dy*/) {
+                                  ++drag_events;
+                                  last_drag_x = x;
+                              });
+
+    // Practice button responds cleanly
+    ARK_CHECK(router.dispatch_design_touch(0, 330.0f, 74.0f));
+    ARK_CHECK(router.dispatch_design_touch(2, 330.0f, 74.0f));
+    ARK_CHECK(practice_btn_clicks == 1);
+    ARK_CHECK(other_modal_clicks == 0);
+
+    // Practice drag slider responds cleanly (begin + move + end)
+    ARK_CHECK(router.dispatch_design_touch(0, 600.0f, 536.0f));
+    ARK_CHECK(router.dispatch_design_touch(1, 780.0f, 536.0f));
+    ARK_CHECK(router.dispatch_design_touch(2, 820.0f, 536.0f));
+    ARK_CHECK(drag_events == 3);
+    ARK_CHECK(std::fabs(last_drag_x - 820.0f) < 1e-3f);
+
+    // Underlying GameScene & PauseLayer non-modal buttons stay blocked while modal swallows touches
+    ARK_CHECK(router.dispatch_design_touch(0, 100.0f, 100.0f));
+    ARK_CHECK(router.dispatch_design_touch(2, 100.0f, 100.0f));
+    ARK_CHECK(router.dispatch_design_touch(0, 200.0f, 100.0f));
+    ARK_CHECK(router.dispatch_design_touch(2, 200.0f, 100.0f));
+    ARK_CHECK(game_bg_clicks == 0);
+    ARK_CHECK(pause_btn_clicks == 1);
+
+    // Android Back key triggers Practice modal on_back_key
+    PlatformKeyEvent back_ev{};
+    back_ev.key_code = 4;
+    back_ev.action = 0;
+    back_ev.key_name = "back";
+    ARK_CHECK(router.dispatch_key_event(back_ev));
+    ARK_CHECK(back_hits == 1);
+
+    // Closing Practice modal restores PauseLayer focus while still blocking GameScene non-modal buttons
+    router.pop_modal("ark.practice.panel");
+    ARK_CHECK(!router.has_active_modal());
+    ARK_CHECK(router.dispatch_design_touch(0, 200.0f, 100.0f));
+    ARK_CHECK(router.dispatch_design_touch(2, 200.0f, 100.0f));
+    ARK_CHECK(pause_btn_clicks == 2);
+    ARK_CHECK(!router.dispatch_design_touch(0, 100.0f, 100.0f));
+    ARK_CHECK(game_bg_clicks == 0);
+
+    // 3. Opposite chronological order: scene-local modal pushed BEFORE a native OverlayLayer is suspended
+    //    when that native overlay opens on top, and resumes once the overlay exits.
+    router.set_running_scene_for_test(main_menu);
+    router.set_active_scene_context("MainMenuScene", main_menu, 3);
+    int menu_modal_back = 0;
+    ModalOptions older_modal{};
+    older_modal.owner_scene = main_menu;
+    older_modal.owner_mod_id = "demo.menu";
+    older_modal.block_back_key = true;
+    older_modal.on_back_key = [&]() { ++menu_modal_back; };
+    router.push_modal_ex("demo.menu.modal", std::move(older_modal));
+    ARK_CHECK(router.has_active_modal());
+
+    router.register_child_layer_context(settings_layer, 4, /*overlay=*/true);
+    ARK_CHECK(!router.has_active_modal());
+    ARK_CHECK(!router.dispatch_key_event(back_ev));
+    ARK_CHECK(menu_modal_back == 0);
+
+    router.cleanup_scene(settings_layer);
+    ARK_CHECK(router.has_active_modal());
+    ARK_CHECK(router.dispatch_key_event(back_ev));
+    ARK_CHECK(menu_modal_back == 1);
 }
 
 ARK_REGISTER_TEST(ui_ipc, test_activation_ui_input_and_scene_ownership);
@@ -1859,5 +2006,6 @@ ARK_REGISTER_TEST(ui_ipc, test_lifetime_bound_scene_handles_and_canonical_proper
 ARK_REGISTER_TEST(ui_ipc, test_separate_native_vs_mod_private_settings_ui);
 ARK_REGISTER_TEST(ui_ipc, test_touch_drag_passthrough_blank_exit_and_settings_mod_manager);
 ARK_REGISTER_TEST(ui_ipc, test_scene_transitions_overlay_lock_and_return_routes);
+ARK_REGISTER_TEST(ui_ipc, test_touch_router_modal_over_overlay_layer_focus_stack);
 
 } // namespace ark::tests

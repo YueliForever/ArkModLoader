@@ -2192,6 +2192,19 @@
 ---@field vfs_mount_generation integer
 ---@field synced_assets ArkThemeSyncedAsset[]
 
+---@class ArkPartnerTransform
+---@field offset_x? number
+---@field offset_y? number
+---@field scale? number
+---@field rotation? number
+
+---@class ArkPartnerGlobalToggles
+---@field spine_enabled? boolean
+---@field interaction_enabled? boolean
+---@field voice_enabled? boolean
+---@field lip_sync_enabled? boolean
+---@field native_catalog_enabled? boolean
+
 ---Reward attached to a World Mode map step.
 ---@class ArkWorldReward
 ---@field id string
@@ -5413,6 +5426,37 @@ function ark.live_art.set_synthetic_tilt(...) end
 ---@return any
 function ark.live_art.list_backends(...) end
 
+---Return true if Arcaea 7.3.1 built-in Spine 4.2.43 symbols are verified and available.
+---[stability=stable, tier=standard, thread=main_gl, since=2.4, cap=ARK_CAP_HUD_OVERLAY]
+---@return boolean
+function ark.live_art.is_spine_ready() end
+
+---Play a Spine animation on the given track (track_index default 0, loop default true).
+---[stability=stable, tier=standard, thread=main_gl, since=2.4, cap=ARK_CAP_HUD_OVERLAY]
+---@param art_handle integer
+---@param track_index? integer
+---@param anim_name string
+---@param loop? boolean
+---@return boolean
+function ark.live_art.spine_set_animation(art_handle, track_index, anim_name, loop) end
+
+---Queue a follow-up Spine animation on the given track after delay_sec.
+---[stability=stable, tier=standard, thread=main_gl, since=2.4, cap=ARK_CAP_HUD_OVERLAY]
+---@param art_handle integer
+---@param track_index? integer
+---@param anim_name string
+---@param loop? boolean
+---@param delay_sec? number
+---@return boolean
+function ark.live_art.spine_add_animation(art_handle, track_index, anim_name, loop, delay_sec) end
+
+---Set the active skin name on a Spine live-art instance.
+---[stability=stable, tier=standard, thread=main_gl, since=2.4, cap=ARK_CAP_HUD_OVERLAY]
+---@param art_handle integer
+---@param skin_name string
+---@return boolean
+function ark.live_art.spine_set_skin(art_handle, skin_name) end
+
 ---Built-in Mod Manager control, single-mod reload, and diagnostics (since 0.1)
 ---@class ark.manager
 ark.manager = {}
@@ -6319,6 +6363,167 @@ function ark.partners.apply_native_display(...) end
 ---@return any
 function ark.partners.restore_native_display(...) end
 
+---Create and persist a new custom partner from a Schema v1 JSON string. Returns (partner_id, native_id) or (nil, err).
+---[stability=stable, tier=standard, thread=main_gl, since=2.4]
+---@param partner_json string
+---@return string?
+---@return integer|string
+function ark.partners.create_partner_json(partner_json) end
+
+---Update a persisted custom partner using a Schema v1 JSON patch string. Returns (ok, err).
+---[stability=stable, tier=standard, thread=main_gl, since=2.4]
+---@param partner_id string
+---@param patch_json string
+---@return boolean
+---@return string?
+function ark.partners.update_partner_json(partner_id, patch_json) end
+
+---Delete a persisted custom partner and its local asset directory. Returns (ok, err).
+---[stability=stable, tier=standard, thread=main_gl, since=2.4]
+---@param partner_id string
+---@return boolean
+---@return string?
+function ark.partners.delete_partner(partner_id) end
+
+---Duplicate an existing persisted partner and its assets. Returns (new_id, native_id) or (nil, err).
+---[stability=stable, tier=standard, thread=main_gl, since=2.4]
+---@param source_partner_id string
+---@param new_name? string
+---@return string?
+---@return integer|string
+function ark.partners.duplicate_partner(source_partner_id, new_name) end
+
+---Get a persisted custom partner record serialized as Schema v1 JSON.
+---[stability=stable, tier=standard, thread=main_gl, since=2.4]
+---@param partner_id string
+---@return string?
+function ark.partners.get_partner_json(partner_id) end
+
+---List all persisted custom partner records serialized as a Schema v1 JSON array.
+---[stability=stable, tier=standard, thread=main_gl, since=2.4]
+---@return string
+function ark.partners.list_partners_json() end
+
+---Import an image, Spine JSON/atlas/texture, or voice clip into a partner slot. Returns (rel_path) or (nil, err).
+---[stability=stable, tier=standard, thread=main_gl, since=2.4]
+---@param partner_id string
+---@param asset_slot string
+---@param src_file_path string
+---@return string?
+---@return string?
+function ark.partners.set_partner_asset(partner_id, asset_slot, src_file_path) end
+
+---Persist position/scale/rotation transform for a partner globally ('default') or per scene key.
+---[stability=stable, tier=standard, thread=main_gl, since=2.4]
+---@param partner_id string
+---@param scene_key? string
+---@param spec ArkPartnerTransform
+---@return boolean
+function ark.partners.set_partner_transform(partner_id, scene_key, spec) end
+
+---Get effective transform table {offset_x, offset_y, scale, rotation} for a partner and scene key.
+---[stability=stable, tier=standard, thread=main_gl, since=2.4]
+---@param partner_id string
+---@param scene_key? string
+---@return ArkPartnerTransform
+function ark.partners.get_partner_transform(partner_id, scene_key) end
+
+---Update persisted global switches {spine_enabled, interaction_enabled, voice_enabled, lip_sync_enabled, native_catalog_enabled}.
+---[stability=stable, tier=standard, thread=main_gl, since=2.4]
+---@param toggles ArkPartnerGlobalToggles
+---@return boolean
+function ark.partners.set_global_toggles(toggles) end
+
+---Read persisted global switches for custom partner features.
+---[stability=stable, tier=standard, thread=main_gl, since=2.4]
+---@return ArkPartnerGlobalToggles
+function ark.partners.get_global_toggles() end
+
+---Re-synthesize char/characters.json and remount partner VFS assets and Spine bindings.
+---[stability=stable, tier=standard, thread=main_gl, since=2.4]
+---@return boolean
+function ark.partners.reload_native_catalog() end
+
+---Trigger a hit-zone interaction (Spine motion, voice pool, and bound skill on_interact).
+---[stability=stable, tier=standard, thread=main_gl, since=2.4]
+---@param partner_id? string
+---@param zone_id? string
+---@param scene_name? string
+---@return boolean
+function ark.partners.trigger_interaction(partner_id, zone_id, scene_name) end
+
+---Play a clip from a partner's voice group via the exclusive voice channel.
+---[stability=stable, tier=standard, thread=main_gl, since=2.4]
+---@param partner_id? string
+---@param voice_group string
+---@return boolean
+function ark.partners.play_voice(partner_id, voice_group) end
+
+---Stop and unload any active partner voice clip.
+---[stability=stable, tier=standard, thread=main_gl, since=2.4]
+---@return nil
+function ark.partners.stop_voice() end
+
+---Begin real-time scene drag-calibration mode for a partner.
+---[stability=stable, tier=standard, thread=main_gl, since=2.4]
+---@param partner_id string
+---@param scene_key? string
+---@return boolean
+function ark.partners.begin_drag_calibration(partner_id, scene_key) end
+
+---End drag-calibration mode, committing (true) or reverting (false).
+---[stability=stable, tier=standard, thread=main_gl, since=2.4]
+---@param commit? boolean
+---@return boolean
+function ark.partners.end_drag_calibration(commit) end
+
+---Preview a non-persisted transform on the live mounted partner art.
+---[stability=stable, tier=standard, thread=main_gl, since=2.4]
+---@param partner_id string
+---@param scene_key? string
+---@param spec ArkPartnerTransform
+---@return boolean
+function ark.partners.preview_partner_transform(partner_id, scene_key, spec) end
+
+---Bind/enable/disable a skill mod on a custom partner and optionally set its config JSON.
+---[stability=stable, tier=standard, thread=main_gl, since=2.4]
+---@param partner_id string
+---@param mod_id? string
+---@param skill_id string
+---@param enabled? boolean
+---@param config_json? string
+---@return boolean
+---@return string?
+function ark.partners.set_partner_skill_binding(partner_id, mod_id, skill_id, enabled, config_json) end
+
+---Read-only query of an external skill mod's consent and activation status as JSON.
+---[stability=stable, tier=standard, thread=main_gl, since=2.4]
+---@param mod_id string
+---@return string
+function ark.partners.get_skill_mod_status(mod_id) end
+
+---Ask ark.mod_manager to open the mod's detail/consent panel via ModBus (never grants permissions itself).
+---[stability=stable, tier=standard, thread=main_gl, since=2.4]
+---@param mod_id string
+---@return boolean
+function ark.partners.request_manager_consent(mod_id) end
+
+---Export a partner to a data-only .arkpartner.zip archive. Returns (report_json) or (nil, err).
+---[stability=stable, tier=standard, thread=main_gl, since=2.4]
+---@param partner_id string
+---@param dst_zip_path string
+---@return string?
+---@return string?
+function ark.partners.export_partner_archive(partner_id, dst_zip_path) end
+
+---Securely import a .arkpartner.zip archive with conflict policy ('reject'|'rename'|'overwrite'). Returns (report_json) or (nil, err).
+---[stability=stable, tier=standard, thread=main_gl, since=2.4]
+---@param src_zip_path string
+---@param conflict_policy? string
+---@return string?
+---@return string?
+function ark.partners.import_partner_archive(src_zip_path, conflict_policy) end
+
 ---Capability-gated native dialogs, SAF file pickers, ZIP, and asset store (since 0.5)
 ---@class ark.platform
 ark.platform = {}
@@ -6415,6 +6620,15 @@ function ark.platform.pick_file(...) end
 ---@return integer|string
 ---@return integer?
 function ark.platform.extract_zip_secure(zip_path, dest_dir, opts) end
+
+---Atomically archive a confined directory into a ZIP file, rejecting symlinks and executable payloads.
+---[stability=stable, tier=privileged, thread=main_gl, since=2.4, cap=ARK_CAP_FILE_IMPORT]
+---@param src_dir string
+---@param zip_path string
+---@return boolean
+---@return integer|string
+---@return integer?
+function ark.platform.create_zip_secure(src_dir, zip_path) end
 
 ---Compute the lowercase hex SHA-256 digest of a confined file
 ---[stability=stable, tier=privileged, thread=main_gl, since=0.5, cap=ARK_CAP_PLATFORM_UI]
@@ -7588,6 +7802,13 @@ function ark.storage.read_file(path, max_bytes) end
 ---@return string?
 function ark.storage.write_file(path, data) end
 
+---Decode a padded RFC 4648 Base64 byte string (up to 8 MiB encoded). Whitespace is ignored.
+---[stability=stable, tier=standard, thread=main_gl, since=3.2]
+---@param encoded string
+---@return string?
+---@return string?
+function ark.storage.decode_base64(encoded) end
+
 ---[stability=stable, tier=standard, thread=main_gl, since=2.1]
 ---@param path string
 ---@return boolean
@@ -8540,18 +8761,43 @@ function ark.ui.update_layout(container) end
 ---@return boolean
 function ark.ui.tap_node(node) end
 
----Intercept touches on a live Cocos2d-x node at GLView level before native widget dispatch
+---Redirect a node tap with a native child button. Removing the interceptor restores the original listener.
 ---[stability=stable, tier=standard, thread=main_gl, since=3.2, cap=ARK_CAP_HUD_OVERLAY]
 ---@param node integer
 ---@param on_tap fun()
 ---@return integer
 function ark.ui.intercept_node_tap(node, on_tap) end
 
+---Native hit region in anchor-local fractions, origin bottom left. Remove the returned node with ark.ui.remove.
+---[stability=stable, tier=standard, thread=main_gl, since=3.2, cap=ARK_CAP_HUD_OVERLAY]
+---@param anchor ArkNode
+---@param cx number
+---@param cy number
+---@param width number
+---@param height number
+---@param on_tap fun()
+---@return ArkNode
+function ark.ui.create_touch_region(anchor, cx, cy, width, height, on_tap) end
+
 ---Unregister a node tap interceptor created by ark.ui.intercept_node_tap
 ---[stability=stable, tier=standard, thread=main_gl, since=3.2, cap=ARK_CAP_HUD_OVERLAY]
 ---@param id integer
 ---@return boolean
 function ark.ui.remove_node_interceptor(id) end
+
+---Hook a native Cocos ui::Widget/Button click in descending priority order while preserving vanilla press animation. Return true to consume the click, or false/nil to fall through to lower priorities and vanilla behavior.
+---[stability=stable, tier=standard, thread=main_gl, since=3.3, cap=ARK_CAP_HUD_OVERLAY]
+---@param node ArkNode
+---@param on_click fun(node: ArkNode): boolean?
+---@param priority? integer
+---@return integer
+function ark.ui.register_button_redirect(node, on_click, priority) end
+
+---Unregister a prioritized button redirect created by ark.ui.register_button_redirect
+---[stability=stable, tier=standard, thread=main_gl, since=3.3, cap=ARK_CAP_HUD_OVERLAY]
+---@param redirect_id integer
+---@return boolean
+function ark.ui.unregister_button_redirect(redirect_id) end
 
 ---CSB load interception and declarative node patching (since 0.6)
 ---@class ark.ui.csb

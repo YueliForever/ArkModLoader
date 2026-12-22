@@ -128,6 +128,16 @@ static ZipExtractResult extract_zip_secure_lua(LuaScriptHost* host, const std::s
     return PlatformBridgeService::extract_zip_secure(zp, dp);
 }
 
+static ZipExtractResult create_zip_secure_lua(LuaScriptHost* host, const std::string& mod_id,
+                                              const char* src_dir, const char* zip_path) {
+    auto* b = platform_ports(host).platform_bridge_service;
+    if (!is_confined_import_path(host, b, mod_id, src_dir, true, false) ||
+        !is_confined_import_path(host, b, mod_id, zip_path, false, true)) {
+        return {false, 0, 0, "ZIP creation paths must stay within import staging, asset store, or mod private data directory"};
+    }
+    return PlatformBridgeService::create_zip_secure(src_dir ? src_dir : "", zip_path ? zip_path : "");
+}
+
 static std::optional<std::string> sha256_file_lua(PlatformBridgeService& b, LuaScriptHost* host, const std::string& m, const char* p, std::string* err) {
     if (!is_confined_import_path(host, &b, m, p, true, false)) { if (err) *err = "sha256_file path must stay within staging, mod data, or asset store"; return std::nullopt; }
     return PlatformBridgeService::sha256_file(p, err);

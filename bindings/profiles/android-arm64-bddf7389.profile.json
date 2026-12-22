@@ -36,6 +36,7 @@
     "audio_provider_set_sfx_volume": "_ZN24AudioProviderFMODAndroid12setSFXVolumeEPKcf",
     "audio_provider_stop_sfx": "_ZN24AudioProviderFMODAndroid7stopSFXEPKc",
     "audio_provider_unload_bgm": "_ZN24AudioProviderFMODAndroid9unloadBGMEi",
+    "audio_provider_unload_sfx": "_ZN24AudioProviderFMODAndroid9unloadSFXEPKc",
     "fmod_lib": "libfmod.so"
   },
   "vtable_slots": {
@@ -1482,6 +1483,26 @@
       "rva": "0x1af3d40",
       "bytes": "90 09 00 90 11 d2 44 f9 10 82 26 91 20 02 1f d6"
     },
+    "spine::SkeletonAnimation::addAnimation": {
+      "rva": "0x188f6cc",
+      "bytes": "ff 43 02 d1 e8 1b 00 fd fd 7b 04 a9 fa 67 05 a9"
+    },
+    "spine::SkeletonAnimation::createWithJsonFile": {
+      "rva": "0x100c9d4",
+      "bytes": "e8 0f 1d fc fd fb 00 a9 f5 0f 00 f9 f4 4f 02 a9"
+    },
+    "spine::SkeletonAnimation::setAnimation": {
+      "rva": "0xd20e20",
+      "bytes": "ff 03 02 d1 fd 7b 03 a9 fa 67 04 a9 f8 5f 05 a9"
+    },
+    "spine::SkeletonRenderer::setSkin": {
+      "rva": "0xd6b168",
+      "bytes": "ff c3 01 d1 fd 7b 03 a9 f7 23 00 f9 f6 57 05 a9"
+    },
+    "spine::SkeletonRenderer::setTwoColorTint": {
+      "rva": "0x16e0354",
+      "bytes": "21 00 00 12 d4 07 d2 17 28 04 40 f9 89 71 ff b0"
+    },
     "std::__tree_balance_after_insert": {
       "rva": "0x18fbc34",
       "bytes": "3f 00 00 eb e8 17 9f 1a 28 60 00 39 80 0c 00 54"
@@ -1712,7 +1733,9 @@
     "CommunityMode::isSongWorldUnlocked": "inline",
     "CommunityMode::isUnlockSatisfied": "inline",
     "CommunityMode::isWorldUnlocked": "inline",
+    "CommunityMode::setCharacterSkillId": "inline",
     "CommunityMode::setOwnedCharacters": "inline",
+    "CommunityMode::updateCharacterUi": "inline",
     "GameScene::relaunch": "inline",
     "GameTimeline::updateClock": "inline",
     "InputPipeline::arctap_hit_check": "inline",

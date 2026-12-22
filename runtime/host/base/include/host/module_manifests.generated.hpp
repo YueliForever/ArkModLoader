@@ -54,6 +54,7 @@ inline constexpr std::array<std::string_view, 2> kCAbiBridgeCoreFacets = {"mod_b
 inline constexpr std::array<std::string_view, 8> kIsolationRequiredBindings = {"symbol:ScorePolicy::cloud_clears", "symbol:ScorePolicy::cloud_scores", "symbol:ScorePolicy::normal_offline", "symbol:ScorePolicy::normal_submit", "symbol:ScorePolicy::online_eligible", "symbol:ScorePolicy::rebuild_score_objects", "symbol:ScorePolicy::reload_score_rows", "symbol:cocos2d::network::HttpClient::send"};
 inline constexpr std::array<std::string_view, 4> kIsolationDeclaredCapabilities = {"cloud_sync_filter", "custom_sqlite_purge", "native_isolated_scores", "not_saved_builders"};
 inline constexpr std::array<std::string_view, 1> kIsolationProvidesPorts = {"ISandboxIsolationPort"};
+inline constexpr std::array<std::string_view, 1> kIsolationOptionalPorts = {"IRuntimeServicesRegistryPort"};
 inline constexpr std::array<std::string_view, 1> kIsolationCoreFacets = {"hook"};
 inline constexpr std::array<std::string_view, 1> kAnomalyPublicDeps = {"isolation"};
 inline constexpr std::array<std::string_view, 1> kAnomalyRequiresPorts = {"ISandboxIsolationPort"};
@@ -118,7 +119,7 @@ inline constexpr std::array<std::string_view, 2> kTouchPublicDeps = {"platform_b
 inline constexpr std::array<std::string_view, 1> kTouchRequiredBindings = {"rtti:N7cocos2d10GLViewImplE"};
 inline constexpr std::array<std::string_view, 1> kTouchDeclaredCapabilities = {"native_touch_cancellation"};
 inline constexpr std::array<std::string_view, 1> kTouchProvidesPorts = {"ITouchRouterPort"};
-inline constexpr std::array<std::string_view, 2> kTouchOptionalPorts = {"IUiBridgePort", "IPlatformInputPort"};
+inline constexpr std::array<std::string_view, 3> kTouchOptionalPorts = {"IUiBridgePort", "IUiTreePort", "IPlatformInputPort"};
 inline constexpr std::array<std::string_view, 2> kTouchCoreFacets = {"hook", "rtti"};
 inline constexpr std::array<std::string_view, 1> kVfsDeps = {"storage"};
 inline constexpr std::array<std::string_view, 1> kVfsDeclaredCapabilities = {"vfs"};
@@ -260,7 +261,7 @@ inline constexpr ModuleManifest kIsolation = {
     /* declared_capabilities */ std::span<const std::string_view>{detail::kIsolationDeclaredCapabilities},
     /* provides_ports */ std::span<const std::string_view>{detail::kIsolationProvidesPorts},
     /* requires_ports */ std::span<const std::string_view>{},
-    /* optional_ports */ std::span<const std::string_view>{},
+    /* optional_ports */ std::span<const std::string_view>{detail::kIsolationOptionalPorts},
     /* core_facets */ std::span<const std::string_view>{detail::kIsolationCoreFacets},
     /* boot_phase */ 0u,
     /* capability_binding_keys */ std::span<const CapabilityBindingSpec>{},

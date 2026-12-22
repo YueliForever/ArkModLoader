@@ -1,6 +1,6 @@
 # 离线 WebView UI 前端开发 (`ark.webview`)
 
-> 本页同步自 `docs/WEBVIEW_UI_GUIDE.md`（适用于 `4.0.0-alpha-1` 及以上版本）。完整接口定义见 [UI、WebView、图形特效与立绘](/api/lua-ui-graphics#arkwebview) 与 [运行时服务接口表 (`ArkWebViewAPI`)](/api/c-abi-runtime#arkwebviewapi)。
+> 本页同步自 `docs/WEBVIEW_UI_GUIDE.md`（适用于 `4.0.0-alpha-2` 及以上版本）。完整接口定义见 [UI、WebView、图形特效与立绘](/api/lua-ui-graphics#arkwebview) 与 [运行时服务接口表 (`ArkWebViewAPI`)](/api/c-abi-runtime#arkwebviewapi)。
 
 ArkModLoader 内核提供原生离线 **WebView 子系统**（Android `android.webkit.WebView` / iOS `WKWebView`），允许 Mod 作者使用标准 **HTML5 / CSS3 / JavaScript** 编写现代化弹窗、配置面板与自定义/混合场景，同时严格保持**离线零外网沙盒**与官方服零污染隔离。
 

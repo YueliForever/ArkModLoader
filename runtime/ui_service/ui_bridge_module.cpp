@@ -33,6 +33,9 @@ public:
             cocos_bridge_->set_node_wrapped_callback([this](void* node) {
                 ui_tree_->track_class_node(node);
             });
+            cocos_bridge_->set_touch_target_tracker([this](void* node) {
+                (void)ui_tree_->track_node_lifetime(node);
+            });
         }
         if (rtti) {
             (void)ui_tree_->bind_host(*ctx.image, *rtti, bus);
@@ -80,6 +83,7 @@ public:
                 [](void* raw, const FrameTickEvent& ev) {
                     auto* self = static_cast<UiBridgeModule*>(raw);
                     if (self && self->tween_engine_) self->tween_engine_->tick(ev.dt);
+                    if (self && self->cocos_bridge_) self->cocos_bridge_->refresh_touch_regions();
                 },
                 this,
                 event_priority::kFrameModule);
@@ -133,6 +137,7 @@ public:
             cocos_bridge_->set_root_destroyed_callback({});
             cocos_bridge_->set_node_invalidated_callback({});
             cocos_bridge_->set_node_wrapped_callback({});
+            cocos_bridge_->set_touch_target_tracker({});
         }
         if (layout_engine_) layout_engine_->clear_all();
         if (shadow_) shadow_->clear();

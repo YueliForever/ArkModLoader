@@ -259,6 +259,11 @@ void hooked_http_send(void* client, void* request) {
                 iso->log_isolation_event("http_send_blocked", url_sv->substr(0, url_sv->find_first_of("?#")));
                 return;
             }
+            if (OnlineSyncIsolator::is_character_sync_http_request(req_type, *url_sv) &&
+                iso->should_block_http_character_sync(*url_sv)) {
+                iso->log_isolation_event("http_character_sync_blocked", url_sv->substr(0, url_sv->find_first_of("?#")));
+                return;
+            }
         }
     }
     if (auto next = load_chained_next<HttpSendFn>(st.next_http_send)) {
@@ -473,6 +478,26 @@ bool OnlineSyncIsolator::is_score_upload_http_request(int32_t req_type,
         path.remove_suffix(1);
     }
     return path == "score/song" || path.ends_with("/score/song");
+}
+
+namespace {
+std::string_view partner_endpoint(std::string_view url) noexcept {
+    auto path = url.substr(0, url.find_first_of("?#"));
+    while (path.ends_with('/')) path.remove_suffix(1);
+    const auto pos = path.rfind("/user/me/");
+    if (pos != std::string_view::npos) path.remove_prefix(pos + 1);
+    return path;
+}
+constexpr std::string_view kFavoriteCharacter = "user/me/setting/favorite_character";
+} // namespace
+
+bool OnlineSyncIsolator::is_character_sync_http_request(int32_t req_type,
+                                                        std::string_view url) noexcept {
+    // Cocos POST, PUT and DELETE. Leave profile reads and unrelated settings alone.
+    if (req_type < 1 || req_type > 3) return false;
+    const auto path = partner_endpoint(url);
+    return path == kFavoriteCharacter || path == "user/me/character" ||
+           path.starts_with("user/me/character/");
 }
 
 OnlineIsolationSignatureStatus OnlineSyncIsolator::verify_host_signatures(
@@ -1293,6 +1318,7 @@ bool OnlineSyncIsolator::should_block_online_submit(std::string_view song_id,
     if (current_.modified || reflect_isolation_latched_ || network_mode_ == ARK_NET_MODE_OFFLINE) return true;
     if (network_mode_ == ARK_NET_MODE_COMMUNITY && community_policy_.active)
         return custom_locked(song_id) && !community_policy_.allow_custom_song_scores;
+    if (custom_partner_active_.load(std::memory_order_acquire)) return true;
     return current_.official_sync == Destination::Blocked ||
            sandbox_mode_ == ARK_SANDBOX_OFFLINE || custom_locked(song_id);
 }
@@ -1306,7 +1332,49 @@ bool OnlineSyncIsolator::should_block_http_score_upload(std::string_view target_
         !target_url.empty() && !is_official_server_url(target_url) &&
         url_matches_origin_prefix(target_url, community_policy_.api_origin))
         return custom && !community_policy_.allow_custom_song_scores;
+    if (custom_partner_active_.load(std::memory_order_acquire)) return true;
     return custom || current_.official_sync == Destination::Blocked || sandbox_mode_ == ARK_SANDBOX_OFFLINE;
+}
+
+void OnlineSyncIsolator::set_custom_partner_active(bool active, int32_t native_partner_id) {
+    const bool eff_active = active && native_partner_id >= 150;
+    custom_partner_active_.store(eff_active, std::memory_order_release);
+    active_custom_partner_native_id_.store(eff_active ? native_partner_id : -1, std::memory_order_release);
+    if (logger_) {
+        logger_->log(ARK_LOG_INFO, "OnlineIsolator",
+                     eff_active ? ("Custom partner isolation armed: native_id=" + std::to_string(native_partner_id))
+                                : "Custom partner isolation disarmed");
+    }
+}
+
+bool OnlineSyncIsolator::is_custom_partner_active() const noexcept {
+    return custom_partner_active_.load(std::memory_order_acquire);
+}
+
+int32_t OnlineSyncIsolator::active_custom_partner_native_id() const noexcept {
+    return active_custom_partner_native_id_.load(std::memory_order_acquire);
+}
+
+bool OnlineSyncIsolator::should_block_http_character_sync(std::string_view target_url) const {
+    // The profile favorite can be a previewed character, independent of
+    // CharacterManager's current selection. Its ID is in the request body.
+    // Protect the whole time custom slots are exposed, including the first
+    // tap before the scene selection callback, on community servers too.
+    if (partner_endpoint(target_url) == kFavoriteCharacter) {
+        return partner_catalog_active_.load() || is_custom_partner_active();
+    }
+    if (!custom_partner_active_.load(std::memory_order_acquire)) {
+        return false;
+    }
+    if (target_url.empty() || is_official_server_url(target_url)) {
+        return true;
+    }
+    std::lock_guard lock(mutex_);
+    if (network_mode_ == ARK_NET_MODE_COMMUNITY && community_policy_.active &&
+        url_matches_origin_prefix(target_url, community_policy_.api_origin)) {
+        return false;
+    }
+    return true;
 }
 
 bool OnlineSyncIsolator::should_exclude_from_cloud_sync(std::string_view song_id) const {

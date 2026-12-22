@@ -619,6 +619,7 @@ bool FmodAudioService::bind_static_bgm(const core::IBinaryImage& image) {
     bind(provider.play_sfx, "AudioProvider::playSFX");
     bind(provider.stop_sfx, "AudioProvider::stopSFX");
     bind(provider.preload_sfx, "AudioProvider::preloadSFX");
+    bind(provider.unload_sfx, "AudioProvider::unloadSFX");
     bind(provider.set_sfx_volume, "AudioProvider::setSFXVolume");
     bind(provider.preload_sfx_internal, "AudioProvider::preloadSFXInternal");
     bind(provider.schedule_sfx, "AudioProvider::scheduleSFX");
@@ -959,6 +960,7 @@ void FmodAudioService::ensure_symbols_resolved() {
     bind(provider.play_sfx, "audio_provider_play_sfx");
     bind(provider.stop_sfx, "audio_provider_stop_sfx");
     bind(provider.preload_sfx, "audio_provider_preload_sfx");
+    bind(provider.unload_sfx, "audio_provider_unload_sfx");
     bind(provider.set_sfx_volume, "audio_provider_set_sfx_volume");
     bind(provider.preload_sfx_internal, "audio_provider_preload_sfx_internal");
     bind(provider.schedule_sfx, "audio_provider_schedule_sfx");

@@ -4,6 +4,7 @@
 
 #include "generated/touch_deps.generated.hpp"
 #include "ui_service/touch_router_service.hpp"
+#include "ui_service/ui_tree_port.hpp"
 
 namespace ark::runtime {
 namespace {
@@ -21,9 +22,78 @@ public:
         }
         ctx.publish->provide_service(touch_router_.get());
         ctx.publish->provide_port<ITouchRouterPort>(touch_router_.get());
+        if (touch_router_ && deps().ui_bridge) {
+            deps().ui_bridge->set_native_input_gate([this](void* scene) {
+                return touch_router_->allows_native_click(scene);
+            });
+        }
+        if (touch_router_ && deps().ui_tree) {
+            UiTreeTouchOps tops{};
+            tops.ctx = touch_router_.get();
+            tops.register_button = [](void* ud, const char* mod_id, void* owner_scene,
+                                      ArkNodeHandle visual_handle, float cx, float cy, float w, float h,
+                                      bool modal_only, void (*on_click)(void*),
+                                      void (*on_press)(bool, void*), void* user_data) -> uint64_t {
+                auto* tr = static_cast<TouchRouterService*>(ud);
+                if (!tr || !mod_id) return 0;
+                ButtonClickCallback click_cb;
+                if (on_click) {
+                    click_cb = [on_click, user_data]() { on_click(user_data); };
+                }
+                ButtonPressCallback press_cb;
+                if (on_press) {
+                    press_cb = [on_press, user_data](bool pressed) { on_press(pressed, user_data); };
+                }
+                return tr->register_button(mod_id, owner_scene, visual_handle,
+                                           DesignRect{cx, cy, w, h}, modal_only,
+                                           std::move(click_cb), std::move(press_cb));
+            };
+            tops.unregister_button = [](void* ud, uint64_t button_id) -> bool {
+                auto* tr = static_cast<TouchRouterService*>(ud);
+                return tr && tr->unregister_button(button_id);
+            };
+            tops.register_drag_rect = [](void* ud, const char* mod_id, void* owner_scene,
+                                         ArkNodeHandle bounds_handle, float cx, float cy, float w, float h,
+                                         bool modal_only,
+                                         bool (*on_drag)(int32_t, float, float, float, float, void*),
+                                         void* user_data) -> uint64_t {
+                auto* tr = static_cast<TouchRouterService*>(ud);
+                if (!tr || !mod_id || !on_drag) return 0;
+                return tr->register_drag_area_filter(
+                    mod_id, owner_scene, bounds_handle, DesignRect{cx, cy, w, h}, modal_only,
+                    [on_drag, user_data](int phase, float x, float y, float dx, float dy) -> bool {
+                        return on_drag(static_cast<int32_t>(phase), x, y, dx, dy, user_data);
+                    });
+            };
+            tops.unregister_drag_rect = [](void* ud, uint64_t drag_id) -> bool {
+                auto* tr = static_cast<TouchRouterService*>(ud);
+                return tr && tr->unregister_scroll_area(drag_id);
+            };
+            tops.push_modal = [](void* ud, const char* modal_id, void* owner_scene,
+                                 const char* owner_mod_id) -> bool {
+                auto* tr = static_cast<TouchRouterService*>(ud);
+                if (!tr || !modal_id) return false;
+                tr->push_modal(modal_id, owner_scene, owner_mod_id ? owner_mod_id : "");
+                return true;
+            };
+            tops.pop_modal = [](void* ud, const char* modal_id) -> bool {
+                auto* tr = static_cast<TouchRouterService*>(ud);
+                if (!tr || !modal_id) return false;
+                tr->pop_modal(modal_id);
+                return true;
+            };
+            tops.set_game_input_blocked = [](void* ud, const char* mod_id, bool blocked,
+                                             bool allow_ui_overlays) -> bool {
+                auto* tr = static_cast<TouchRouterService*>(ud);
+                if (!tr || !mod_id) return false;
+                GameInputBlockOptions opts{};
+                opts.allow_ui_overlays = allow_ui_overlays;
+                return tr->set_game_input_blocked(mod_id, blocked, opts);
+            };
+            deps().ui_tree->set_touch_ops(tops);
+        }
         if (ctx.events) {
             if (touch_router_ && ctx.has_rtti()) {
-                touch_router_->set_external_focus(false);
                 touch_router_->set_scene_interactive(false);
             }
             if (touch_router_) {
@@ -39,7 +109,7 @@ public:
             });
             subs_.subscribe<WebFocusEvent>(*ctx.events, [this](const WebFocusEvent& ev) {
                 web_focus_ = ev.visible != 0;
-                if (touch_router_) touch_router_->set_external_focus(!web_focus_ && focus_.window == 1 && !focus_.picker);
+                if (touch_router_) update_external_focus();
             });
             subs_.subscribe<FrameTickEvent>(*ctx.events, [this, events = ctx.events](const FrameTickEvent&) {
                 publish_focus_if_changed(events);
@@ -50,7 +120,8 @@ public:
                 if (ev.scene.is_main_scene()) {
                     touch_router_->set_active_scene_context(ev.scene.name, ev.scene.scene, ev.scene.generation);
                 } else if (ev.scene.scene) {
-                    touch_router_->register_child_layer_context(ev.scene.scene, ev.scene.generation);
+                    touch_router_->register_child_layer_context(ev.scene.scene, ev.scene.generation,
+                                                               ev.scene.role == SceneRole::OverlayLayer);
                 }
             }, event_priority::kSceneEnterModule);
             subs_.subscribe<SceneExitEvent>(*ctx.events, [this](const SceneExitEvent& ev) {
@@ -68,6 +139,10 @@ public:
     }
 
     void shutdown() override {
+        if (deps().ui_bridge) deps().ui_bridge->set_native_input_gate({});
+        if (deps().ui_tree) {
+            deps().ui_tree->set_touch_ops({});
+        }
         subs_.clear();
         if (touch_router_) {
             touch_router_->set_focus_changed_callback({});
@@ -82,6 +157,12 @@ public:
     }
 
 private:
+    void update_external_focus() {
+        // Some platforms do not report window focus until the first transition.
+        // An unknown initial state must not swallow every Cocos touch at startup.
+        touch_router_->set_external_focus(!web_focus_ && focus_.window != 0 && !focus_.picker);
+    }
+
     void publish_focus_if_changed(TypedEventBus* events) {
         if (!touch_router_ || !events) return;
         auto* input = deps().platform_input;
@@ -89,7 +170,7 @@ private:
                                     input && input->has_pending_dialog(), touch_router_->has_active_modal()};
         if (focus_.window == focus.window && focus_.picker == focus.picker && focus_.modal == focus.modal) return;
         focus_ = focus;
-        touch_router_->set_external_focus(!web_focus_ && focus.window == 1 && !focus.picker);
+        update_external_focus();
         events->publish(focus);
     }
 

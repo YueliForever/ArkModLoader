@@ -386,4 +386,35 @@ ark.events.on_scene_exit(function(scene_name, root)
 end)
 
 common.sync_extension_visibility_settings()
+
+-- Allow partner/extension workflows to guide the user to a specific mod's detail & consent page
+-- without ever delegating permission-granting authority outside ark.mod_manager (ADR-011).
+if ark.dispatch and ark.dispatch.register then
+    ark.dispatch.register("ark.mod_manager:open_mod_detail", function(payload)
+        local mod_id = type(payload) == "table" and payload.mod_id or nil
+        if type(mod_id) ~= "string" or mod_id == "" then
+            return { ok = false, error = "missing mod_id" }
+        end
+        state.detail_mod_id = mod_id
+        state.toolbox_open = false
+        local host_root = (state.settings_root ~= 0 and ark.ui.is_valid(state.settings_root))
+            and state.settings_root or state.scene_root
+        if web_panel and web_panel.is_open and web_panel.is_open() then
+            if web_panel.focus_mod then
+                pcall(web_panel.focus_mod, mod_id)
+            end
+            return { ok = true, mode = "webview", mod_id = mod_id }
+        end
+        if state.panel_open then
+            panel.rebuild_panel(false)
+            return { ok = true, mode = "cocos_rebuilt", mod_id = mod_id }
+        end
+        if host_root ~= 0 and ark.ui.is_valid(host_root) then
+            panel.open_panel(false, 0.0, host_root, false)
+            return { ok = true, mode = "opened", mod_id = mod_id }
+        end
+        return { ok = true, mode = "queued", mod_id = mod_id }
+    end)
+end
+
 ark.log("info", "Built-in Mod Manager UI initialized (version " .. (ark.get_version() or common.FALLBACK_VERSION) .. ")")

@@ -215,6 +215,16 @@ public:
                                                           uintptr_t return_rva = 0) const = 0;
     [[nodiscard]] virtual bool should_block_http_score_upload(std::string_view target_url,
                                                               std::string_view song_id = {}) const = 0;
+    virtual void set_custom_partner_active(bool active, int32_t native_partner_id) {
+        (void)active;
+        (void)native_partner_id;
+    }
+    [[nodiscard]] virtual bool is_custom_partner_active() const noexcept { return false; }
+    [[nodiscard]] virtual int32_t active_custom_partner_native_id() const noexcept { return -1; }
+    [[nodiscard]] virtual bool should_block_http_character_sync(std::string_view target_url) const {
+        (void)target_url;
+        return false;
+    }
     [[nodiscard]] virtual bool should_exclude_from_cloud_sync(std::string_view song_id) const = 0;
 
     /* Controlled engine reflection offline isolation guard (WP-2.2.0-A):

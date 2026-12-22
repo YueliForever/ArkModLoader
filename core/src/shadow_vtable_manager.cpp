@@ -300,6 +300,22 @@ void** ShadowVTableManager::canonical_vtable(const void* instance) {
     return inst == owner->second->state_->instances.end() ? load_vptr(raw) : inst->second.target.vtable;
 }
 
+bool ShadowVTableManager::is_tracked(void* instance) const {
+    if (!instance) return false;
+    std::lock_guard lock(index().mutex);
+    return state_->instances.contains(instance);
+}
+
+bool ShadowVTableManager::has_hooks_for(void* instance) const {
+    if (!instance) return false;
+    std::lock_guard lock(index().mutex);
+    const auto it = state_->instances.find(instance);
+    if (it == state_->instances.end()) return false;
+    void** orig = it->second.target.vtable;
+    return std::any_of(state_->hooks.begin(), state_->hooks.end(),
+                       [instance, orig](const auto& hook) { return hook->matches(instance, orig); });
+}
+
 bool ShadowVTableManager::has_class_hooks(void** vtable) const {
     std::lock_guard lock(index().mutex);
     return std::any_of(state_->hooks.begin(), state_->hooks.end(),

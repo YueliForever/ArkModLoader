@@ -111,6 +111,21 @@ public:
             item.staged_dir = dir_ / "new" / item.id;
             item.backup_dir = dir_ / "bak_dst" / item.id;
             if (!item.orig_dir.empty()) item.backup_orig_dir = dir_ / "bak_prior" / item.id;
+            // On iOS a directory copied in by another user can be readable but
+            // not writable. Moving it across parents updates ".." and can fail
+            // with EACCES. Journal a hidden, same-parent rename before swapping.
+            if (config.platform.starts_with("ios")) {
+                item.backup_dir = sibling_backup(item.dst_dir, "bak_dst", item.id);
+                if (!item.orig_dir.empty())
+                    item.backup_orig_dir = sibling_backup(item.orig_dir, "bak_prior", item.id);
+                for (const auto& backup : {item.backup_dir, item.backup_orig_dir}) {
+                    if (backup.empty()) continue;
+                    bool present = false;
+                    std::string error;
+                    if (!directory_present(backup, present, error)) return io_failure(error);
+                    if (present) return io_failure("Backup already exists for '" + item.id + "'");
+                }
+            }
             if (!valid_member(item)) return io_failure("Invalid install paths for '" + item.id + "'");
 
             std::string error;
@@ -297,6 +312,11 @@ private:
         return !relative.empty() && !core::path_to_generic_utf8(*relative.begin()).starts_with(".ark_");
     }
 
+    fs::path sibling_backup(const fs::path& live, std::string_view kind, const std::string& id) const {
+        const auto token = key + "/" + std::string(kind) + "/" + id;
+        return live.parent_path() / (".ark_bak_" + core::crypto::sha256_hex(token.data(), token.size()));
+    }
+
     bool valid_member(const InstallBatchItem& item) const {
         std::error_code ec;
         const auto canonical_tx = fs::weakly_canonical(dir_, ec);
@@ -305,12 +325,19 @@ private:
             return contained_path(path, canonical_tx) &&
                    paths_refer_to_same_dir(path, dir_ / kind / item.id);
         };
+        const auto valid_backup = [&](const fs::path& path, const fs::path& live, std::string_view kind) {
+            if (valid_slot(path, kind)) return true;
+            if (key.empty() || path != sibling_backup(live, kind, item.id)) return false;
+            bool present = false;
+            std::string error;
+            return contained_path(path, root_) && directory_present(path, present, error);
+        };
         return !item.id.empty() && (operation == "delete" || core::path_to_utf8(item.dst_dir.filename()) == item.id) &&
                live_path(item.dst_dir) && valid_slot(item.staged_dir, "new") &&
-               valid_slot(item.backup_dir, "bak_dst") &&
+               valid_backup(item.backup_dir, item.dst_dir, "bak_dst") &&
                (item.orig_dir.empty() || (live_path(item.orig_dir) &&
                 !paths_refer_to_same_dir(item.dst_dir, item.orig_dir) &&
-                valid_slot(item.backup_orig_dir, "bak_prior")));
+                valid_backup(item.backup_orig_dir, item.orig_dir, "bak_prior")));
     }
 
     static bool rename_directory(const fs::path& from, const fs::path& to, std::string& error) {
@@ -434,16 +461,36 @@ public:
         if (!directory_present(rollback, exists, error)) return io_failure(error);
         for (const auto& item : items) {
             const auto saved = rollback / item.id;
+            const auto& old = item.orig_dir.empty() ? item.backup_dir : item.backup_orig_dir;
+            bool retain_old = false;
             if (phase == "failed" || phase == "unconfirmed") {
-                const auto& old = item.orig_dir.empty() ? item.backup_dir : item.backup_orig_dir;
                 if (!item.previous.empty() && !fs::exists(saved, ec) && !ec) {
                     fs::create_directories(rollback, ec);
                     if (!ec) fs::rename(old, saved, ec);
+                    if (old.filename().string().starts_with(".ark_bak_") &&
+                        (ec == std::errc::permission_denied || ec == std::errc::operation_not_permitted)) {
+                        retain_old = true;
+                        if (config.logger) config.logger->log(ARK_LOG_WARN, "HotReload",
+                            "Rollback retained at " + core::path_to_generic_utf8(old));
+                        ec.clear();
+                    }
                 }
             } else if (exists && (phase == "applied" || operation == "delete")) {
                 fs::remove_all(saved, ec);
             }
             if (ec) return io_failure("Package rollback copy: " + ec.message());
+            // A read-only tree may also deny recursive removal. It is already
+            // outside discovery. Do not strand a committed transaction on GC.
+            const auto discard_sibling = [&](const fs::path& backup, const fs::path& live, std::string_view kind) {
+                if (live.empty() || backup != sibling_backup(live, kind, item.id) || (retain_old && backup == old))
+                    return;
+                fs::remove_all(backup, ec);
+                if (ec && config.logger) config.logger->log(ARK_LOG_WARN, "HotReload",
+                    "Inactive backup retained at " + core::path_to_generic_utf8(backup) + ": " + ec.message());
+                ec.clear();
+            };
+            discard_sibling(item.backup_dir, item.dst_dir, "bak_dst");
+            discard_sibling(item.backup_orig_dir, item.orig_dir, "bak_prior");
         }
         prune_previous_group_dirs();
         if (operation == "delete") prune_empty_ancestors(items.front().dst_dir.parent_path(), root_);

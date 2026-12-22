@@ -355,6 +355,42 @@ AsyncRequest HotReloadManager::submit_import(std::string path, AsyncRequest::Lis
     }, std::move(observer), error);
 }
 
+AsyncRequest HotReloadManager::submit_handoff(std::string staged_path, AsyncRequest::Listener observer,
+                                              std::string& error) {
+    if (!b_.platform.starts_with("ios")) return submit_import({}, std::move(observer), error);
+    const auto path = core::path_from_utf8(staged_path);
+    const auto inbox = core::path_from_utf8(b_.import_dir);
+    const auto claim = path.parent_path();
+    std::error_code ec;
+    if (inbox.empty() || claim.parent_path() != inbox ||
+        !core::path_to_utf8(claim.filename()).starts_with(".ark_handoff_") ||
+        !fs::is_directory(fs::symlink_status(claim, ec)) ||
+        !has_archive_extension(path) || !fs::is_regular_file(fs::symlink_status(path, ec))) {
+        error = "Invalid or missing staged archive";
+        return {};
+    }
+    // Release exactly the Open-In copy on every exit, including a busy gate,
+    // cancellation and exceptions. Never drain or delete the manual inbox.
+    struct HandoffCopy {
+        HandoffCopy(fs::path path, core::ILogger* log) : file(std::move(path)), logger(log) {}
+        fs::path file;
+        core::ILogger* logger;
+        ~HandoffCopy() {
+            std::error_code error;
+            fs::remove(file, error);
+            if (!error) fs::remove(file.parent_path(), error); // Only if empty.
+            if (error && logger) logger->log(ARK_LOG_WARN, "FileHandoff",
+                "Temporary archive cleanup deferred: " + error.message());
+        }
+    };
+    auto copy = std::make_shared<HandoffCopy>(path, b_.logger);
+    return submit_install([copy = std::move(copy)](HotReloadManager& self, const AsyncRequest& ticket) mutable {
+        auto result = self.import_archive_gated(core::path_to_generic_utf8(copy->file), {}, ticket);
+        copy.reset();
+        return result;
+    }, std::move(observer), error);
+}
+
 AsyncRequest HotReloadManager::submit_sync(std::string id, core::json::JsonArray changes, std::string& error) {
     return submit_install([id = std::move(id), changes = std::move(changes)]
                           (HotReloadManager& self, const AsyncRequest& ticket) {
@@ -412,7 +448,8 @@ ArchiveImportResult HotReloadManager::import_inbox(const AsyncRequest& request) 
         if (part.files_committed)
             batch.configuration_saved = (!batch.files_committed || batch.configuration_saved) && part.configuration_saved;
         batch.files_committed |= part.files_committed;
-        if (batch.error.empty() || part.unconfirmed) batch.stage = part.stage;
+        if (part.unconfirmed || (batch.error.empty() && (!part.error.empty() || batch.stage != "consent")))
+            batch.stage = part.stage;
         batch.requires_restart |= part.requires_restart;
         batch.unconfirmed |= part.unconfirmed;
         if (!part.error.empty())

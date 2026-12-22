@@ -4,8 +4,8 @@
 > Runtime reflection is also available directly inside Lua via `ark.registry.api_metadata([namespace], [stability])`.
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
-- **C-ABI Version**: `v2.2` (frozen) — `35` versioned tables, `604` C functions
-- **Lua SDK**: `49` namespaces (including root `ark`), `917` functions (`784` stable / `133` experimental / `0` deprecated), `17` root constants
+- **C-ABI Version**: `v2.2` (frozen) — `35` versioned tables, `656` C functions
+- **Lua SDK**: `49` namespaces (including root `ark`), `949` functions (`816` stable / `133` experimental / `0` deprecated), `17` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
 
@@ -32,14 +32,14 @@
 | `ArkChartPipelineAPI` | [`ark_chart_pipeline_api.h`](../sdk/c_api/ark_chart_pipeline_api.h) | `ark:chart_pipeline` | `1.1` | 24 |
 | `ArkLiveCatalogAPI` | [`ark_live_catalog_api.h`](../sdk/c_api/ark_live_catalog_api.h) | `ark:live_catalog` | `1.3` | 28 |
 | `ArkInputPipelineAPI` | [`ark_input_pipeline_api.h`](../sdk/c_api/ark_input_pipeline_api.h) | `ark:input_pipeline` | `1.3` | 20 |
-| `ArkUiTreeAPI` | [`ark_ui_tree_api.h`](../sdk/c_api/ark_ui_tree_api.h) | `ark:ui_tree` | `1.5` | 70 |
+| `ArkUiTreeAPI` | [`ark_ui_tree_api.h`](../sdk/c_api/ark_ui_tree_api.h) | `ark:ui_tree` | `1.8` | 80 |
 | `ArkGraphicsMediaAPI` | [`ark_graphics_media_api.h`](../sdk/c_api/ark_graphics_media_api.h) | `ark:graphics_media` | `1.1` | 25 |
-| `ArkPlatformBridgeAPI` | [`ark_platform_bridge_api.h`](../sdk/c_api/ark_platform_bridge_api.h) | `ark:platform_bridge` | `1.6` | 27 |
-| `ArkWebViewAPI` | [`ark_webview_api.h`](../sdk/c_api/ark_webview_api.h) | `ark:webview` | `1.0` | 11 |
+| `ArkPlatformBridgeAPI` | [`ark_platform_bridge_api.h`](../sdk/c_api/ark_platform_bridge_api.h) | `ark:platform_bridge` | `1.7` | 28 |
+| `ArkWebViewAPI` | [`ark_webview_api.h`](../sdk/c_api/ark_webview_api.h) | `ark:webview` | `1.1` | 12 |
 | `ArkI18nThemeAPI` | [`ark_i18n_theme_api.h`](../sdk/c_api/ark_i18n_theme_api.h) | `ark:i18n_theme` | `1.0` | 11 |
-| `ArkRuntimeServicesAPI` | [`ark_runtime_services_api.h`](../sdk/c_api/ark_runtime_services_api.h) | `ark:runtime_services` | `1.10` | 63 |
-| `ArkLiveArtAPI` | [`ark_live_art_api.h`](../sdk/c_api/ark_live_art_api.h) | `ark:live_art` | `1.1` | 11 |
-| `ArkPartnerSkillAPI` | [`ark_partner_api.h`](../sdk/c_api/ark_partner_api.h) | `ark:partners` | `1.1` | 14 |
+| `ArkRuntimeServicesAPI` | [`ark_runtime_services_api.h`](../sdk/c_api/ark_runtime_services_api.h) | `ark:runtime_services` | `1.12` | 68 |
+| `ArkLiveArtAPI` | [`ark_live_art_api.h`](../sdk/c_api/ark_live_art_api.h) | `ark:live_art` | `1.3` | 22 |
+| `ArkPartnerSkillAPI` | [`ark_partner_api.h`](../sdk/c_api/ark_partner_api.h) | `ark:partners` | `1.2` | 38 |
 | `ArkStoryVnAPI` | [`ark_story_vn_api.h`](../sdk/c_api/ark_story_vn_api.h) | `ark:story_vn` | `1.1` | 12 |
 | `ArkModesAPI` | [`ark_modes_api.h`](../sdk/c_api/ark_modes_api.h) | `ark:modes` | `1.0` | 16 |
 | `ArkReplayAPI` | [`ark_replay_api.h`](../sdk/c_api/ark_replay_api.h) | `ark:replay` | `1.0` | 18 |
@@ -98,15 +98,15 @@
 | [`ark.input_pipeline`](#arkinput_pipeline) | 14 | `0.5` | Multi-touch gesture recognizers and dynamic hitboxes |
 | [`ark.ipc`](#arkipc) | 18 | `0.2` | Capability-gated 127.0.0.1 loopback TCP/WebSocket IPC bridge |
 | [`ark.json`](#arkjson) | 3 | `0.6` | Safe bounded JSON encoder and decoder |
-| [`ark.live_art`](#arklive_art) | 15 | `0.6` | Dynamic Live-Art sprites, flipbooks, and Sprite3D backends |
+| [`ark.live_art`](#arklive_art) | 19 | `0.6` | Dynamic Live-Art sprites, flipbooks, and Sprite3D backends |
 | [`ark.manager`](#arkmanager) | 34 | `0.1` | Built-in Mod Manager control, single-mod reload, and diagnostics |
 | [`ark.modes`](#arkmodes) | 33 | `0.6` | Custom courses and composable gameplay modifiers |
 | [`ark.net`](#arknet) | 22 | `0.3` | Sandboxed HTTP client, streaming downloads, community server routing, and official/community server detection |
 | [`ark.notes`](#arknotes) | 5 | `0.4` | Composable custom AFF keywords, note types, and render transforms |
 | [`ark.object`](#arkobject) | 8 | `1.3` | Controlled managed/native object handle lifecycle (create, get/set field, construct, validate, atomic publish, release, inspect) |
 | [`ark.parser`](#arkparser) | 24 | `1.3` | Universal parser takeover (observe/transform/extend/replace), Unified IR, extension fields, validators & diagnostics |
-| [`ark.partners`](#arkpartners) | 19 | `0.6` | Custom partners, stat overrides, and polymorphic CharacterAbility hooks |
-| [`ark.platform`](#arkplatform) | 34 | `0.5` | Capability-gated native dialogs, SAF file pickers, ZIP, and asset store |
+| [`ark.partners`](#arkpartners) | 42 | `0.6` | Custom partners, stat overrides, and polymorphic CharacterAbility hooks |
+| [`ark.platform`](#arkplatform) | 35 | `0.5` | Capability-gated native dialogs, SAF file pickers, ZIP, and asset store |
 | [`ark.play`](#arkplay) | 10 | `0.1` | Programmatic play launch, intro cutscene hooks, and result listeners |
 | [`ark.profile`](#arkprofile) | 4 | `0.2` | Offline player profile display state |
 | [`ark.reflect`](#arkreflect) | 5 | `2.2` | Whitelist-driven controlled engine reflection (ark.reflect). Read-only inspection requires engine_reflect; field writes, mutating calls, and virtual method hooks strictly require ARK_SANDBOX_OFFLINE + NOT SAVED + OnlineSyncIsolator isolation. |
@@ -116,10 +116,10 @@
 | [`ark.scenes`](#arkscenes) | 34 | `0.2` | Active scene stack inspection, custom scene types, and scene/cache lifecycle controls |
 | [`ark.settings`](#arksettings) | 30 | `0.1` | Unified per-mod declarative & imperative configuration API (replaces legacy dual settings/mod_settings) |
 | [`ark.song_select`](#arksong_select) | 24 | `0.1` | SongSelect view model, sorting, filtering, and presentation takeover |
-| [`ark.storage`](#arkstorage) | 15 | `0.1` | Per-mod sandboxed persistent key-value storage |
+| [`ark.storage`](#arkstorage) | 16 | `0.1` | Per-mod sandboxed persistent key-value storage |
 | [`ark.story`](#arkstory) | 44 | `0.3` | Custom story routes, VN playback, and native VN asset hooks |
 | [`ark.theme`](#arktheme) | 10 | `0.6` | Multi-mod UI theme tokens and asset overrides |
-| [`ark.ui`](#arkui) | 92 | `0.1` | Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing |
+| [`ark.ui`](#arkui) | 95 | `0.1` | Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing |
 | [`ark.ui.csb`](#arkuicsb) | 4 | `0.6` | CSB load interception and declarative node patching |
 | [`ark.ui.tree`](#arkuitree) | 26 | `0.6` | Universal Cocos2d-x scene graph inspection and widget surgery |
 | [`ark.unlocks`](#arkunlocks) | 6 | `0.1` | Custom song unlock rules (never bypasses official DRM) |
@@ -2983,6 +2983,25 @@ Read-only localization, active theme, and font override diagnostics.
 - `vfs_mount_generation` (`integer`)
 - `synced_assets` (`ArkThemeSyncedAsset[]`)
 
+### `ArkPartnerTransform`
+
+
+
+- `offset_x?` (`number`)
+- `offset_y?` (`number`)
+- `scale?` (`number`)
+- `rotation?` (`number`)
+
+### `ArkPartnerGlobalToggles`
+
+
+
+- `spine_enabled?` (`boolean`)
+- `interaction_enabled?` (`boolean`)
+- `voice_enabled?` (`boolean`)
+- `lip_sync_enabled?` (`boolean`)
+- `native_catalog_enabled?` (`boolean`)
+
 ### `ArkWorldReward`
 
 Reward attached to a World Mode map step.
@@ -4741,6 +4760,10 @@ Requires the optional extension/live_art provider. Check the namespace before us
 | `ark.live_art.get_tilt` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkLiveArtAPI.get_tilt` |  |
 | `ark.live_art.set_synthetic_tilt` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | `ArkLiveArtAPI.set_synthetic_tilt` |  |
 | `ark.live_art.list_backends` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
+| `ark.live_art.is_spine_ready` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `2.4` | `ArkLiveArtAPI.is_spine_ready` | `() -> boolean` — Return true if Arcaea 7.3.1 built-in Spine 4.2.43 symbols are verified and available. |
+| `ark.live_art.spine_set_animation` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `2.4` | `ArkLiveArtAPI.spine_set_animation` | `(art_handle: integer, track_index?: integer, anim_name: string, loop?: boolean) -> boolean` — Play a Spine animation on the given track (track_index default 0, loop default true). |
+| `ark.live_art.spine_add_animation` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `2.4` | `ArkLiveArtAPI.spine_add_animation` | `(art_handle: integer, track_index?: integer, anim_name: string, loop?: boolean, delay_sec?: number) -> boolean` — Queue a follow-up Spine animation on the given track after delay_sec. |
+| `ark.live_art.spine_set_skin` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `2.4` | `ArkLiveArtAPI.spine_set_skin` | `(art_handle: integer, skin_name: string) -> boolean` — Set the active skin name on a Spine live-art instance. |
 
 ## `ark.manager`
 
@@ -4939,6 +4962,29 @@ Requires the optional extension/partners provider. Check the namespace before us
 | `ark.partners.get_active_display` | `stable` | `standard` | - | `main_gl` | `2.3` | - | Query compliant active partner display metadata (display_name, flavor_quote, skill_description, and offline-only custom 3D stats). |
 | `ark.partners.apply_native_display` | `stable` | `standard` | - | `main_gl` | `2.3` | - | Apply compliant partner display metadata to a native PartnerSelect or SongSelect UI root handle, snapshotting original labels for 100% restoration. |
 | `ark.partners.restore_native_display` | `stable` | `standard` | - | `main_gl` | `2.3` | - | Restore all native UI labels patched by the partner display bridge back to their original text. |
+| `ark.partners.create_partner_json` | `stable` | `standard` | - | `main_gl` | `2.4` | `ArkPartnerSkillAPI.create_partner_json` | `(partner_json: string) -> string?, integer\|string` — Create and persist a new custom partner from a Schema v1 JSON string. Returns (partner_id, native_id) or (nil, err). |
+| `ark.partners.update_partner_json` | `stable` | `standard` | - | `main_gl` | `2.4` | `ArkPartnerSkillAPI.update_partner_json` | `(partner_id: string, patch_json: string) -> boolean, string?` — Update a persisted custom partner using a Schema v1 JSON patch string. Returns (ok, err). |
+| `ark.partners.delete_partner` | `stable` | `standard` | - | `main_gl` | `2.4` | `ArkPartnerSkillAPI.delete_partner` | `(partner_id: string) -> boolean, string?` — Delete a persisted custom partner and its local asset directory. Returns (ok, err). |
+| `ark.partners.duplicate_partner` | `stable` | `standard` | - | `main_gl` | `2.4` | `ArkPartnerSkillAPI.duplicate_partner` | `(source_partner_id: string, new_name?: string) -> string?, integer\|string` — Duplicate an existing persisted partner and its assets. Returns (new_id, native_id) or (nil, err). |
+| `ark.partners.get_partner_json` | `stable` | `standard` | - | `main_gl` | `2.4` | `ArkPartnerSkillAPI.get_partner_json` | `(partner_id: string) -> string?` — Get a persisted custom partner record serialized as Schema v1 JSON. |
+| `ark.partners.list_partners_json` | `stable` | `standard` | - | `main_gl` | `2.4` | `ArkPartnerSkillAPI.list_partners_json` | `() -> string` — List all persisted custom partner records serialized as a Schema v1 JSON array. |
+| `ark.partners.set_partner_asset` | `stable` | `standard` | - | `main_gl` | `2.4` | `ArkPartnerSkillAPI.set_partner_asset` | `(partner_id: string, asset_slot: string, src_file_path: string) -> string?, string?` — Import an image, Spine JSON/atlas/texture, or voice clip into a partner slot. Returns (rel_path) or (nil, err). |
+| `ark.partners.set_partner_transform` | `stable` | `standard` | - | `main_gl` | `2.4` | `ArkPartnerSkillAPI.set_partner_transform` | `(partner_id: string, scene_key?: string, spec: ArkPartnerTransform) -> boolean` — Persist position/scale/rotation transform for a partner globally ('default') or per scene key. |
+| `ark.partners.get_partner_transform` | `stable` | `standard` | - | `main_gl` | `2.4` | `ArkPartnerSkillAPI.get_partner_transform` | `(partner_id: string, scene_key?: string) -> ArkPartnerTransform` — Get effective transform table {offset_x, offset_y, scale, rotation} for a partner and scene key. |
+| `ark.partners.set_global_toggles` | `stable` | `standard` | - | `main_gl` | `2.4` | `ArkPartnerSkillAPI.set_global_toggles` | `(toggles: ArkPartnerGlobalToggles) -> boolean` — Update persisted global switches {spine_enabled, interaction_enabled, voice_enabled, lip_sync_enabled, native_catalog_enabled}. |
+| `ark.partners.get_global_toggles` | `stable` | `standard` | - | `main_gl` | `2.4` | `ArkPartnerSkillAPI.get_global_toggles` | `() -> ArkPartnerGlobalToggles` — Read persisted global switches for custom partner features. |
+| `ark.partners.reload_native_catalog` | `stable` | `standard` | - | `main_gl` | `2.4` | `ArkPartnerSkillAPI.reload_native_catalog` | `() -> boolean` — Re-synthesize char/characters.json and remount partner VFS assets and Spine bindings. |
+| `ark.partners.trigger_interaction` | `stable` | `standard` | - | `main_gl` | `2.4` | `ArkPartnerSkillAPI.trigger_interaction` | `(partner_id?: string, zone_id?: string, scene_name?: string) -> boolean` — Trigger a hit-zone interaction (Spine motion, voice pool, and bound skill on_interact). |
+| `ark.partners.play_voice` | `stable` | `standard` | - | `main_gl` | `2.4` | `ArkPartnerSkillAPI.play_partner_voice` | `(partner_id?: string, voice_group: string) -> boolean` — Play a clip from a partner's voice group via the exclusive voice channel. |
+| `ark.partners.stop_voice` | `stable` | `standard` | - | `main_gl` | `2.4` | `ArkPartnerSkillAPI.stop_partner_voice` | `() -> nil` — Stop and unload any active partner voice clip. |
+| `ark.partners.begin_drag_calibration` | `stable` | `standard` | - | `main_gl` | `2.4` | `ArkPartnerSkillAPI.begin_drag_calibration` | `(partner_id: string, scene_key?: string) -> boolean` — Begin real-time scene drag-calibration mode for a partner. |
+| `ark.partners.end_drag_calibration` | `stable` | `standard` | - | `main_gl` | `2.4` | `ArkPartnerSkillAPI.end_drag_calibration` | `(commit?: boolean) -> boolean` — End drag-calibration mode, committing (true) or reverting (false). |
+| `ark.partners.preview_partner_transform` | `stable` | `standard` | - | `main_gl` | `2.4` | `ArkPartnerSkillAPI.preview_partner_transform` | `(partner_id: string, scene_key?: string, spec: ArkPartnerTransform) -> boolean` — Preview a non-persisted transform on the live mounted partner art. |
+| `ark.partners.set_partner_skill_binding` | `stable` | `standard` | - | `main_gl` | `2.4` | `ArkPartnerSkillAPI.set_partner_skill_binding` | `(partner_id: string, mod_id?: string, skill_id: string, enabled?: boolean, config_json?: string) -> boolean, string?` — Bind/enable/disable a skill mod on a custom partner and optionally set its config JSON. |
+| `ark.partners.get_skill_mod_status` | `stable` | `standard` | - | `main_gl` | `2.4` | `ArkPartnerSkillAPI.get_skill_mod_status_json` | `(mod_id: string) -> string` — Read-only query of an external skill mod's consent and activation status as JSON. |
+| `ark.partners.request_manager_consent` | `stable` | `standard` | - | `main_gl` | `2.4` | `ArkPartnerSkillAPI.request_manager_consent` | `(mod_id: string) -> boolean` — Ask ark.mod_manager to open the mod's detail/consent panel via ModBus (never grants permissions itself). |
+| `ark.partners.export_partner_archive` | `stable` | `standard` | - | `main_gl` | `2.4` | `ArkPartnerSkillAPI.export_partner_archive` | `(partner_id: string, dst_zip_path: string) -> string?, string?` — Export a partner to a data-only .arkpartner.zip archive. Returns (report_json) or (nil, err). |
+| `ark.partners.import_partner_archive` | `stable` | `standard` | - | `main_gl` | `2.4` | `ArkPartnerSkillAPI.import_partner_archive` | `(src_zip_path: string, conflict_policy?: string) -> string?, string?` — Securely import a .arkpartner.zip archive with conflict policy ('reject'\|'rename'\|'overwrite'). Returns (report_json) or (nil, err). |
 
 ## `ark.platform`
 
@@ -4960,6 +5006,7 @@ Capability-gated native dialogs, SAF file pickers, ZIP, and asset store *(since 
 | `ark.platform.pick_directory` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.pick_directory` |  |
 | `ark.platform.pick_file` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.pick_file` |  |
 | `ark.platform.extract_zip_secure` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.extract_zip_secure` | `(zip_path: string, dest_dir: string, opts?: ArkZipExtractOptions) -> boolean, integer\|string, integer?` — Extract a ZIP archive safely into staging or mod private data. Default max_entries is 16384 (optional opts.max_entries up to 32768). |
+| `ark.platform.create_zip_secure` | `stable` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `2.4` | `ArkPlatformBridgeAPI.create_zip_secure` | `(src_dir: string, zip_path: string) -> boolean, integer\|string, integer?` — Atomically archive a confined directory into a ZIP file, rejecting symlinks and executable payloads. |
 | `ark.platform.sha256_file` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.sha256_file` | `(path: string) -> string?, string?` — Compute the lowercase hex SHA-256 digest of a confined file |
 | `ark.platform.store_commit` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.store_commit` | `(namespace: string, item_id: string, staged_dir: string) -> ArkAssetStoreRecord?, string?` — Atomically commit a staged directory into the SHA-256 revisioned private asset store |
 | `ark.platform.store_commit_async` | `experimental` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `3.3` | - | `(namespace: string, item_id: string, staged_dir: string, callback: ArkStoreCommitCallback) -> integer?, string?` — Commit a staged directory on a worker. Keep the source unchanged until callback(record_or_nil, error, request_id) on Main/GL. A returned ID means accepted. Check store_get before taking further action on an unconfirmed result. |
@@ -5218,6 +5265,7 @@ Per-mod sandboxed persistent key-value storage *(since `0.1`)*
 | `ark.storage.list_files` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(path?: string) -> ArkStorageFile[]` |
 | `ark.storage.read_file` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(path: string, max_bytes?: integer) -> string?, string?` — Byte string, default limit 16777216 bytes. Nil and error on failure. |
 | `ark.storage.write_file` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(path: string, data: string) -> boolean, string?` |
+| `ark.storage.decode_base64` | `stable` | `standard` | - | `main_gl` | `3.2` | - | `(encoded: string) -> string?, string?` — Decode a padded RFC 4648 Base64 byte string (up to 8 MiB encoded). Whitespace is ignored. |
 | `ark.storage.delete_file` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(path: string) -> boolean, string?` |
 | `ark.storage.clear_dir` | `stable` | `standard` | - | `main_gl` | `2.1` | - | `(path?: string) -> boolean, string?` |
 
@@ -5387,8 +5435,11 @@ Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing *(since `
 | `ark.ui.clear_layout` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | `ArkUiTreeAPI.clear_layout` | `(container: integer) -> boolean` — Detach any AxisLayout or AnchorLayout managed on a container node |
 | `ark.ui.update_layout` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | `ArkUiTreeAPI.update_layout` | `(container: integer) -> boolean` — Recompute child layout positions and scales for a layout-managed container |
 | `ark.ui.tap_node` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `3.2` | - | `(node: integer) -> boolean` — Synthesize a native touch tap at the center of a Cocos2d-x node |
-| `ark.ui.intercept_node_tap` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `3.2` | - | `(node: integer, on_tap: fun()) -> integer` — Intercept touches on a live Cocos2d-x node at GLView level before native widget dispatch |
+| `ark.ui.intercept_node_tap` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `3.2` | - | `(node: integer, on_tap: fun()) -> integer` — Redirect a node tap with a native child button. Removing the interceptor restores the original listener. |
+| `ark.ui.create_touch_region` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `3.2` | `ArkUiTreeAPI.create_touch_region` | `(anchor: ArkNode, cx: number, cy: number, width: number, height: number, on_tap: fun()) -> ArkNode` — Native hit region in anchor-local fractions, origin bottom left. Remove the returned node with ark.ui.remove. |
 | `ark.ui.remove_node_interceptor` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `3.2` | - | `(id: integer) -> boolean` — Unregister a node tap interceptor created by ark.ui.intercept_node_tap |
+| `ark.ui.register_button_redirect` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `3.3` | `ArkUiTreeAPI.register_button_redirect` | `(node: ArkNode, on_click: fun(node: ArkNode): boolean?, priority?: integer) -> integer` — Hook a native Cocos ui::Widget/Button click in descending priority order while preserving vanilla press animation. Return true to consume the click, or false/nil to fall through to lower priorities and vanilla behavior. |
+| `ark.ui.unregister_button_redirect` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `3.3` | `ArkUiTreeAPI.unregister_button_redirect` | `(redirect_id: integer) -> boolean` — Unregister a prioritized button redirect created by ark.ui.register_button_redirect |
 
 ## `ark.ui.csb`
 

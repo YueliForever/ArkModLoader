@@ -45,7 +45,30 @@ public:
         return ok;
     }
 
+    void on_runtime_ready(RuntimeContext&) override {
+        if (auto* rs = deps().runtime_services_registry; rs && isolator_) {
+            RuntimeServicesIsolationOps ops{};
+            ops.ctx = isolator_.get();
+            ops.set_custom_partner_active = [](void* ud, bool active, int32_t native_partner_id) -> bool {
+                auto* iso = static_cast<OnlineSyncIsolator*>(ud);
+                if (!iso) return false;
+                iso->set_custom_partner_active(active, native_partner_id);
+                return true;
+            };
+            ops.set_partner_catalog_active = [](void* ud, bool active) -> bool {
+                auto* iso = static_cast<OnlineSyncIsolator*>(ud);
+                if (!iso) return false;
+                iso->set_partner_catalog_active(active);
+                return !active || iso->runtime_status().http_send_guard_hooked;
+            };
+            rs->register_isolation_ops(ops);
+        }
+    }
+
     void shutdown() override {
+        if (auto* rs = deps().runtime_services_registry; rs && isolator_) {
+            rs->withdraw(isolator_.get());
+        }
         subs_.clear();
         if (isolator_) isolator_->uninstall_inline_hooks();
     }

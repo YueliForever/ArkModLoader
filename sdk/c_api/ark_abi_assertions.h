@@ -394,7 +394,8 @@ ARK_STATIC_ASSERT(offsetof(ArkGraphicsMediaAPI, get_capabilities_status) == 200,
 ARK_STATIC_ASSERT(sizeof(ArkAxisLayoutSpec) == 40, "ArkAxisLayoutSpec size lock");
 ARK_STATIC_ASSERT(sizeof(ArkAnchorLayoutSpec) == 24, "ArkAnchorLayoutSpec size lock");
 ARK_STATIC_ASSERT(sizeof(ArkUiTextureMemoryStats) == 40, "ArkUiTextureMemoryStats size lock");
-ARK_STATIC_ASSERT(sizeof(ArkUiTreeAPI) == 568, "ArkUiTreeAPI v1.5 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkUiDesignRect) == 16, "ArkUiDesignRect size lock");
+ARK_STATIC_ASSERT(sizeof(ArkUiTreeAPI) == 648, "ArkUiTreeAPI v1.8 size lock");
 ARK_STATIC_ASSERT(sizeof(ArkDispatchAPI) == 32, "ArkDispatchAPI v1.0 size lock");
 ARK_STATIC_ASSERT(sizeof(ArkEventV2API) == 32, "ArkEventV2API v1.0 size lock");
 ARK_STATIC_ASSERT(sizeof(ArkShadowVTableAPI) == 56, "ArkShadowVTableAPI v1.2 size lock");
@@ -414,15 +415,28 @@ ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, erase_field_blob) == 520, "ArkUiTreeAPI
 ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, get_handle_text) == 528, "ArkUiTreeAPI v1.5 get_handle_text offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, get_texture_memory_stats) == 544, "ArkUiTreeAPI v1.5 get_texture_memory_stats offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, purge_unused_textures) == 560, "ArkUiTreeAPI v1.5 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, register_touch_button) == 568, "ArkUiTreeAPI v1.6 register_touch_button offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, set_game_input_blocked) == 616, "ArkUiTreeAPI v1.6 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, create_touch_region) == 624, "ArkUiTreeAPI v1.7 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, register_button_redirect) == 632, "ArkUiTreeAPI v1.8 register_button_redirect offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, unregister_button_redirect) == 640, "ArkUiTreeAPI v1.8 tail offset lock");
 
-ARK_STATIC_ASSERT(sizeof(ArkLiveArtAPI) == 96, "ArkLiveArtAPI v1.1 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkLiveArtSpineSpec) == 72, "ArkLiveArtSpineSpec 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkLiveArtAPI) == 184, "ArkLiveArtAPI v1.3 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkLiveArtAPI, unregister_mod) == 56, "ArkLiveArtAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkLiveArtAPI, trigger_motion) == 88, "ArkLiveArtAPI v1.1 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkLiveArtAPI, is_spine_ready) == 96, "ArkLiveArtAPI v1.2 is_spine_ready offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkLiveArtAPI, get_partner_instance_handle) == 168, "ArkLiveArtAPI v1.2 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkLiveArtAPI, get_instance_art_node) == 176, "ArkLiveArtAPI v1.3 tail offset lock");
 
-ARK_STATIC_ASSERT(sizeof(ArkRuntimeServicesAPI) == 512, "ArkRuntimeServicesAPI v1.10 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkModConsentStatus) == 860, "ArkModConsentStatus size lock");
+ARK_STATIC_ASSERT(sizeof(ArkRuntimeServicesAPI) == 552, "ArkRuntimeServicesAPI v1.12 size lock");
+ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, isolation_set_partner_catalog_active) == 544, "ArkRuntimeServicesAPI v1.12 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, manager_import_async) == 488, "ArkRuntimeServicesAPI v1.9 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, can_manage_device) == 496, "ArkRuntimeServicesAPI v1.10 authority offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, diagnostics_get_snapshot_json) == 504, "ArkRuntimeServicesAPI v1.10 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, audio_unload_sfx_file) == 512, "ArkRuntimeServicesAPI v1.11 audio_unload_sfx_file offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, isolation_set_custom_partner_active) == 536, "ArkRuntimeServicesAPI v1.11 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, audio_set_bgm_source_override) == 384, "ArkRuntimeServicesAPI v1.4 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, manager_get_crash_status) == 392, "ArkRuntimeServicesAPI v1.5 manager_get_crash_status offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, manager_reload_all) == 416, "ArkRuntimeServicesAPI v1.5 tail offset lock");
@@ -454,7 +468,7 @@ ARK_STATIC_ASSERT(sizeof(ArkImageProcessSpec) == 64, "ArkImageProcessSpec 64-bit
 ARK_STATIC_ASSERT(sizeof(ArkPlaceholderCoverSpec) == 72, "ArkPlaceholderCoverSpec 64-bit size lock");
 ARK_STATIC_ASSERT(sizeof(ArkSafeAreaInsets) == 16, "ArkSafeAreaInsets size lock");
 ARK_STATIC_ASSERT(sizeof(ArkPlatformCapabilities) == 56, "ArkPlatformCapabilities size lock");
-ARK_STATIC_ASSERT(sizeof(ArkPlatformBridgeAPI) == 224, "ArkPlatformBridgeAPI v1.6 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkPlatformBridgeAPI) == 232, "ArkPlatformBridgeAPI v1.7 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, unregister_mod) == 104, "ArkPlatformBridgeAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, show_form) == 112, "ArkPlatformBridgeAPI v1.1 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, show_toast) == 120, "ArkPlatformBridgeAPI v1.2 show_toast offset lock");
@@ -464,15 +478,22 @@ ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, repackage_and_install_update) =
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, get_safe_area_insets) == 200, "ArkPlatformBridgeAPI v1.4 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, export_file_to_directory) == 208, "ArkPlatformBridgeAPI v1.5 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, get_capabilities) == 216, "ArkPlatformBridgeAPI v1.6 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, create_zip_secure) == 224, "ArkPlatformBridgeAPI v1.7 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkI18nThemeAPI) == 96, "ArkI18nThemeAPI v1.0 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkI18nThemeAPI, unregister_mod) == 88, "ArkI18nThemeAPI tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkPartnerDisplayInfo) == 788, "ArkPartnerDisplayInfo 64-bit size lock");
-ARK_STATIC_ASSERT(sizeof(ArkPartnerSkillAPI) == 120, "ArkPartnerSkillAPI v1.1 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkPartnerTransformSpec) == 20, "ArkPartnerTransformSpec 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkPartnerGlobalToggles) == 12, "ArkPartnerGlobalToggles 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkPartnerSkillEventContext) == 104, "ArkPartnerSkillEventContext 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkPartnerSkillV2Spec) == 56, "ArkPartnerSkillV2Spec 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkPartnerSkillAPI) == 312, "ArkPartnerSkillAPI v1.2 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkPartnerSkillAPI, unregister_mod) == 88, "ArkPartnerSkillAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkPartnerSkillAPI, get_active_world_step_multiplier) == 96, "ArkPartnerSkillAPI v1.1 get_active_world_step_multiplier offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkPartnerSkillAPI, get_selected_custom_display) == 112, "ArkPartnerSkillAPI v1.1 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkPartnerSkillAPI, create_partner_json) == 120, "ArkPartnerSkillAPI v1.2 create_partner_json offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkPartnerSkillAPI, import_partner_archive) == 304, "ArkPartnerSkillAPI v1.2 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkModesAPI) == 136, "ArkModesAPI v1.2 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkModesAPI, unregister_mod) == 104, "ArkModesAPI v1.0 tail offset lock");
@@ -503,9 +524,11 @@ ARK_STATIC_ASSERT(offsetof(ArkUpdaterAPI, cleanup_temp_packages) == 56, "ArkUpda
 
 ARK_STATIC_ASSERT(sizeof(ArkWebViewStatus) == 16, "ArkWebViewStatus size lock");
 ARK_STATIC_ASSERT(sizeof(ArkWebViewOpenSpec) == 72, "ArkWebViewOpenSpec 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkWebViewOpenSpecV2) == 80, "ArkWebViewOpenSpecV2 64-bit size lock");
 ARK_STATIC_ASSERT(sizeof(ArkWebViewCallbacks) == 48, "ArkWebViewCallbacks 64-bit size lock");
-ARK_STATIC_ASSERT(sizeof(ArkWebViewAPI) == 96, "ArkWebViewAPI v1.0 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkWebViewAPI) == 104, "ArkWebViewAPI v1.1 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkWebViewAPI, unregister_mod) == 88, "ArkWebViewAPI v1.0 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkWebViewAPI, open_v2) == 96, "ArkWebViewAPI v1.1 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkAudioBgmCommand) == 40, "ArkAudioBgmCommand 64-bit size lock");
 ARK_STATIC_ASSERT(sizeof(ArkAudioSfxCommand) == 40, "ArkAudioSfxCommand 64-bit size lock");

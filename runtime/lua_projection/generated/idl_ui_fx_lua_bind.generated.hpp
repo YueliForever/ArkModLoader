@@ -5,7 +5,10 @@ int lua_ui_create_button(lua_State* L);
 int lua_ui_fields(lua_State* L);
 int lua_ui_tap_node(lua_State* L);
 int lua_ui_intercept_node_tap(lua_State* L);
+int lua_ui_create_touch_region(lua_State* L);
 int lua_ui_remove_node_interceptor(lua_State* L);
+int lua_ui_register_button_redirect(lua_State* L);
+int lua_ui_unregister_button_redirect(lua_State* L);
 
 [[maybe_unused]] inline void encode_platform_key_event(lua_State* L, const PlatformKeyEvent& value) {
     lua_createtable(L, 0, 6);
@@ -1684,8 +1687,11 @@ static void idl_register_ui(ILuaBindingRegistrar& reg) {
         {"clear_layout", lua_ui_clear_layout, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(container: integer) -> boolean", "1.5", "Detach any AxisLayout or AnchorLayout managed on a container node", false, LuaApiStability::Stable},
         {"update_layout", lua_ui_update_layout, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(container: integer) -> boolean", "1.5", "Recompute child layout positions and scales for a layout-managed container", false, LuaApiStability::Stable},
         {"tap_node", lua_ui_tap_node, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: integer) -> boolean", "3.2", "Synthesize a native touch tap at the center of a Cocos2d-x node", false, LuaApiStability::Stable},
-        {"intercept_node_tap", lua_ui_intercept_node_tap, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: integer, on_tap: fun()) -> integer", "3.2", "Intercept touches on a live Cocos2d-x node at GLView level before native widget dispatch", false, LuaApiStability::Stable},
+        {"intercept_node_tap", lua_ui_intercept_node_tap, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: integer, on_tap: fun()) -> integer", "3.2", "Redirect a node tap with a native child button. Removing the interceptor restores the original listener.", false, LuaApiStability::Stable},
+        {"create_touch_region", lua_ui_create_touch_region, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(anchor: ArkNode, cx: number, cy: number, width: number, height: number, on_tap: fun()) -> ArkNode", "3.2", "Native hit region in anchor-local fractions, origin bottom left. Remove the returned node with ark.ui.remove.", false, LuaApiStability::Stable},
         {"remove_node_interceptor", lua_ui_remove_node_interceptor, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(id: integer) -> boolean", "3.2", "Unregister a node tap interceptor created by ark.ui.intercept_node_tap", false, LuaApiStability::Stable},
+        {"register_button_redirect", lua_ui_register_button_redirect, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: ArkNode, on_click: fun(node: ArkNode): boolean?, priority?: integer) -> integer", "3.3", "Hook a native Cocos ui::Widget/Button click in descending priority order while preserving vanilla press animation. Return true to consume the click, or false/nil to fall through to lower priorities and vanilla behavior.", false, LuaApiStability::Stable},
+        {"unregister_button_redirect", lua_ui_unregister_button_redirect, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(redirect_id: integer) -> boolean", "3.3", "Unregister a prioritized button redirect created by ark.ui.register_button_redirect", false, LuaApiStability::Stable},
     };
     reg.register_namespace({"ui", k_ui_functions, std::size(k_ui_functions), "0.1", "Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing", LuaApiStability::Stable});
 }

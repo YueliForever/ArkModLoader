@@ -6,13 +6,13 @@
   "arch": "arm64",
   "build_id": "e0598f23b9ad36739b2f86feeeea682a",
   "baseline_elf_sha256": "81d1383f8ee4147c9cb18772153adbbf8596f5931bcf96beb67bde9360b16de7",
-  "layout_digest_sha256": "037cca2c20fd6334b14e7cd53766fd84b8a7b4ea7987ebfd2021299b73c5cb73",
+  "layout_digest_sha256": "e0a16bc8242cf7b891f95970a129e0c94252e65517ecbc7c75382da6dd097093",
   "counts": {
     "total_rtti_classes": 1008,
     "special_scene_count": 30,
     "core_target_names": 68,
     "vn_script_classes": 17,
-    "profile_symbols": 266,
+    "profile_symbols": 271,
     "code_patches": 5,
     "vtable_slots": 169,
     "struct_offsets": 367,
@@ -1721,6 +1721,31 @@
     "operator new@plt": {
       "rva": "0x120bd00",
       "prologue_sha256": "7b8f70b8e7b9539b1d6c076249e424dfa4f2bdab04cbbfc61c6028b810612a9e",
+      "inline_safe": false
+    },
+    "spine::SkeletonAnimation::addAnimation": {
+      "rva": "0xf3e968",
+      "prologue_sha256": "ebb3bcf9fea96ee28531eb9272399930e3b2271886ea49bf155b06f1a5403002",
+      "inline_safe": true
+    },
+    "spine::SkeletonAnimation::createWithJsonFile": {
+      "rva": "0xf3e3b0",
+      "prologue_sha256": "d9176e8c53345f858ef58c77f02dae07176a5fc54810f68d23f91f2b77c780c9",
+      "inline_safe": true
+    },
+    "spine::SkeletonAnimation::setAnimation": {
+      "rva": "0xf3e8b0",
+      "prologue_sha256": "fbe683e9e276dcb4a3da4a8d09495d6eaeb9863cf16f8eb20e5c02507b663995",
+      "inline_safe": true
+    },
+    "spine::SkeletonRenderer::setSkin": {
+      "rva": "0xf3cfec",
+      "prologue_sha256": "38d3a04589b554af88cd98dff3130c58da8b02f868285840d0784a1080c5f2dc",
+      "inline_safe": true
+    },
+    "spine::SkeletonRenderer::setTwoColorTint": {
+      "rva": "0xf3b044",
+      "prologue_sha256": "c286da50375d23f970102225f0f6a5ec09b5660dc7c033ae1e796d233badfd01",
       "inline_safe": false
     },
     "std::__tree_balance_after_insert": {

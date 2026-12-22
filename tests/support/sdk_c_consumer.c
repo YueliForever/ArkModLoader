@@ -470,7 +470,7 @@ int ark_test_c_scene_selection(const ArkHostAPI* host, const ArkModContext* ctx,
 _Static_assert(sizeof(void*) != 8 || sizeof(ArkFrameGeometry) == 304, "frame geometry ABI");
 _Static_assert(sizeof(void*) != 8 || sizeof(ArkGeometryAPI) == 176, "geometry v1.1 ABI");
 _Static_assert(sizeof(void*) != 8 || sizeof(ArkPlatformCapabilities) == 56, "platform caps ABI");
-_Static_assert(sizeof(void*) != 8 || sizeof(ArkPlatformBridgeAPI) == 224, "platform bridge v1.6 ABI");
+_Static_assert(sizeof(void*) != 8 || sizeof(ArkPlatformBridgeAPI) == 232, "platform bridge v1.7 ABI");
 
 static void observe_viewport(const ArkFrameGeometry* snap, uint64_t prev_gen, void* user) {
     if (snap && user) {
@@ -549,7 +549,7 @@ int ark_test_c_a14_geometry_and_platform(const ArkHostAPI* host,
     return 0;
 }
 
-_Static_assert(sizeof(void*) != 8 || sizeof(ArkRuntimeServicesAPI) == 512, "runtime services v1.10 ABI");
+_Static_assert(sizeof(void*) != 8 || sizeof(ArkRuntimeServicesAPI) == 552, "runtime services v1.12 ABI");
 
 int ark_test_c_a15_diagnostics_snapshot(const ArkHostAPI* host,
                                         bool shareable_redacted,

@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -60,6 +62,20 @@ public:
                 if (auto* self = static_cast<VfsModule*>(ud)) {
                     self->purge_cache();
                 }
+            };
+            ops.read_original_string = [](void* ud, const char* asset_path,
+                                          char* out_buf, size_t out_cap, size_t* out_len) -> bool {
+                auto* self = static_cast<VfsModule*>(ud);
+                if (!self || !self->vfs_hooks_ || !asset_path || !asset_path[0]) return false;
+                auto content = self->vfs_hooks_->read_original_string(nullptr, asset_path);
+                if (!content) return false;
+                if (out_len) *out_len = content->size();
+                if (out_buf && out_cap > 0) {
+                    const size_t n = std::min(content->size(), out_cap - 1);
+                    if (n > 0) std::memcpy(out_buf, content->data(), n);
+                    out_buf[n] = '\0';
+                }
+                return true;
             };
             rs->register_vfs_ops(ops);
         }

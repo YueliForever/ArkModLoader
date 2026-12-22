@@ -471,6 +471,12 @@ ArkNodeHandle CocosBridge::create_native_button(std::string_view mod_id,
                                                 std::string_view pressed_tex,
                                                 int z_order,
                                                 std::function<void()> on_click) {
+    return create_button_impl(mod_id, parent, normal_tex, pressed_tex, z_order, std::move(on_click), false);
+}
+
+ArkNodeHandle CocosBridge::create_button_impl(std::string_view mod_id, ArkNodeHandle parent,
+                                             std::string_view normal_tex, std::string_view pressed_tex,
+                                             int z_order, std::function<void()> on_click, bool silent) {
     if (!track_nodes(mod_id)) return kInvalidNodeHandle;
     if (!ops_) return kInvalidNodeHandle;
     void* parent_ptr = nullptr;
@@ -488,16 +494,25 @@ ArkNodeHandle CocosBridge::create_native_button(std::string_view mod_id,
 
     uint64_t cb_id = 0;
     if (on_click) {
-        cb_id = NativeClickRegistry::instance().add([this, cb = std::move(on_click)]() {
-            play_ui_sfx(bindings::AudioConstants::kDefaultClickSfxId);
+        cb_id = NativeClickRegistry::instance().add([this, btn, parent, scene_ptr, silent, cb = std::move(on_click)]() {
+            if (native_input_gate_ && !native_input_gate_(scene_ptr)) return;
+            if (!ops_->is_visible(btn) || ops_->get_parent(btn) != raw_node_of(parent)) return;
+            if (!is_visible_in_hierarchy(parent)) return;
+            if (silent && !ops_->is_touch_target_enabled(raw_node_of(parent))) return;
+            if (!silent) play_ui_sfx(bindings::AudioConstants::kDefaultClickSfxId);
             cb();
         });
         if (!ops_->set_ui_button_click_callback(btn, cb_id, &NativeClickRegistry::dispatch)) {
             NativeClickRegistry::instance().remove(cb_id);
-            cb_id = 0;
+            return kInvalidNodeHandle;
         }
     }
 
+    if (silent) {
+        ops_->set_cascade_opacity(btn, true);
+        ops_->set_opacity(btn, 0);
+        ops_->set_visible(btn, false);
+    }
     ops_->add_child(parent_ptr, btn, z_order);
 
     ArkNodeHandle h = kInvalidNodeHandle;
@@ -515,6 +530,65 @@ ArkNodeHandle CocosBridge::create_native_button(std::string_view mod_id,
     }
     notify_children_changed(parent);
     return h;
+}
+
+ArkNodeHandle CocosBridge::create_touch_region(std::string_view mod_id, ArkNodeHandle anchor,
+                                             NodeBounds rect, std::function<void()> on_click) {
+    if (!on_click || !std::isfinite(rect.cx) || !std::isfinite(rect.cy) ||
+        !std::isfinite(rect.width) || !std::isfinite(rect.height) ||
+        rect.width <= 0 || rect.height <= 0) return kInvalidNodeHandle;
+    // A child of the actual target inherits every ancestor transform, its
+    // clipping chain and its position in Cocos' scene-graph event order.
+    // Leave the original widget's listeners intact for native passthrough.
+    const auto node = create_button_impl(mod_id, anchor, "img/white.png", "img/white.png",
+                                         1, std::move(on_click), true);
+    if (!node) return kInvalidNodeHandle;
+    const auto tex = get_content_size(node);
+    if (!tex || !(tex->x > 0 && tex->y > 0)) {
+        remove_node(node);
+        return kInvalidNodeHandle;
+    }
+    set_anchor(node, 0.5f, 0.5f);
+    if (track_touch_target_) track_touch_target_(raw_node_of(anchor));
+    TouchRegion region{anchor, rect, {-1, -1}, *tex};
+    if (!update_touch_region(node, region)) {
+        remove_node(node);
+        return kInvalidNodeHandle;
+    }
+    touch_regions_.emplace(node, region);
+    return node;
+}
+
+bool CocosBridge::update_touch_region(ArkNodeHandle node, TouchRegion& region) {
+    void* child = raw_node_of(node);
+    void* parent = raw_node_of(region.anchor);
+    if (!child || !parent || ops_->get_parent(child) != parent) return false;
+    const auto size = ops_->get_content_size(parent);
+    const bool enabled = size.x > 0 && size.y > 0 && std::isfinite(size.x) && std::isfinite(size.y) &&
+                         ops_->is_touch_target_enabled(parent);
+    if (enabled && (size.x != region.previous_size.x || size.y != region.previous_size.y)) {
+        const auto& r = region.rect;
+        ops_->set_position(child, size.x * r.cx, size.y * r.cy);
+        ops_->set_scale(child, size.x * r.width / region.texture_size.x,
+                                size.y * r.height / region.texture_size.y);
+        region.previous_size = size;
+    }
+    if (ops_->is_visible(child) != enabled) ops_->set_visible(child, enabled);
+    return true;
+}
+
+void CocosBridge::refresh_touch_regions() {
+    // Called on the same GL thread as registration. Position/rotation/zoom
+    // require no writes. Only a change in local content size needs a refit.
+    std::vector<ArkNodeHandle> detached;
+    std::erase_if(touch_regions_, [&](auto& entry) {
+        if (update_touch_region(entry.first, entry.second)) return false;
+        if (is_valid(entry.first)) detached.push_back(entry.first);
+        return true;
+    });
+    // An owned button is retained even if the game detaches its parent.
+    // Retire its handle and callback so clients can bind a replacement.
+    for (auto node : detached) remove_node(node);
 }
 
 

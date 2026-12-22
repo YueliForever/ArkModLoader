@@ -157,6 +157,7 @@ public:
     [[nodiscard]] virtual Vec2f get_win_size() const = 0;
     [[nodiscard]] virtual VisibleRect get_visible_rect() const = 0;
     [[nodiscard]] virtual std::optional<NodeBounds> get_design_bounds(ArkNodeHandle h) const = 0;
+    [[nodiscard]] virtual bool contains_design_point(ArkNodeHandle h, float x, float y) const = 0;
 
     // Unified per-frame read-only geometry snapshot (H14 / P1-6)
     using SafeAreaDesignProvider = std::function<std::array<float, 4>(float vis_w, float vis_h)>;
@@ -236,6 +237,16 @@ public:
                                                std::string_view pressed_tex,
                                                int z_order,
                                                std::function<void()> on_click) = 0;
+    // The native dispatcher owns hit testing, clipping and gesture capture. The
+    // rectangle is relative to the anchor's content box, with Y pointing up.
+    virtual ArkNodeHandle create_touch_region(std::string_view mod_id, ArkNodeHandle anchor,
+                                              NodeBounds normalized, std::function<void()> on_click) = 0;
+    using NativeInputGate = std::function<bool(void* owner_scene)>;
+    virtual void set_native_input_gate(NativeInputGate gate) = 0;
+    [[nodiscard]] virtual bool allows_native_click(void* owner_scene) const {
+        (void)owner_scene;
+        return true;
+    }
     virtual ArkNodeHandle create_draw_node(std::string_view mod_id,
                                            ArkNodeHandle parent,
                                            int z_order = 0) = 0;

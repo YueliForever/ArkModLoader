@@ -71,6 +71,8 @@ bool SceneLifecycleService::bind_scene_factory(const core::IBinaryImage& image) 
         std::lock_guard lock(state_->mutex);
         state_->director_get_instance = native_director_get_instance_;
         state_->shutter_create = native_shutter_create_;
+        state_->ref_retain = native_ref_retain_;
+        state_->ref_release = native_ref_release_;
         state_->bindings.set_from_image(image);
     }
     (void)install_replace_scene_hook();
@@ -601,7 +603,13 @@ SceneTransitionCapabilities SceneLifecycleService::transition_capabilities() con
     caps.custom_scenes = has_native_scene_factory();
     caps.shutter_transition = has_native_scene_factory() && native_shutter_create_ != nullptr;
     caps.song_banner_shutter = has_native_scene_factory() && native_shutter_create_with_song_ != nullptr;
-    caps.return_route_redirect = replace_scene_hook_handle_ != 0;
+    bool has_shutter_vtable = false;
+    {
+        std::lock_guard lock(state_->mutex);
+        has_shutter_vtable = (state_->shutter_vtable != nullptr);
+    }
+    caps.return_route_redirect = (replace_scene_hook_handle_ != 0) ||
+                                 (has_shutter_vtable && native_ref_retain_ != nullptr && native_ref_release_ != nullptr);
     caps.persistent_overlay = (has_native_scene_factory() && native_ref_retain_ != nullptr);
     caps.native_start_scene = can_return_to_start_scene();
     caps.native_main_menu = native_op_new_ != nullptr && native_main_menu_ctor_ != nullptr &&

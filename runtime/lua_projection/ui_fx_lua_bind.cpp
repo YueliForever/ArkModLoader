@@ -363,42 +363,76 @@ int lua_ui_tap_node(lua_State* L) {
     return 1;
 }
 
-int lua_ui_intercept_node_tap(lua_State* L) {
+static int bind_native_tap(lua_State* L, NodeBounds rect, int callback_index) {
     const auto handle = check_handle(L, 1);
-    luaL_checktype(L, 2, LUA_TFUNCTION);
+    luaL_checktype(L, callback_index, LUA_TFUNCTION);
     auto* host = get_host(L);
-    auto* tr = ui_fx_ports(host).touch_router;
     auto* ui = ui_fx_ports(host).ui_bridge;
-    if (!tr || !ui || handle == kInvalidNodeHandle || !ui->is_valid(handle)) {
+    if (!ui || handle == kInvalidNodeHandle || !ui->is_valid(handle)) {
         lua_pushinteger(L, 0);
         return 1;
     }
-    void* scene = ui->owner_scene_of(handle);
     const std::string mod_id = caller_mod_id(L);
-    auto guard = retain_lua_ref(L, host, 2);
-    DesignRect fallback{};
-    if (auto b = ui->get_design_bounds(handle)) {
-        fallback = {b->cx, b->cy, b->width, b->height};
-    }
-    const uint64_t id = tr->register_button(
-        mod_id,
-        scene,
-        handle,
-        fallback,
-        /*modal_only=*/false,
+    auto guard = retain_lua_ref(L, host, callback_index);
+    const uint64_t id = ui->create_touch_region(mod_id, handle, rect,
         [host, guard, mod_id]() {
             invoke_lua_callback(host, guard, mod_id, "Node tap interceptor error", 0, [](lua_State*) {});
-        },
-        nullptr);
+        });
     lua_pushinteger(L, static_cast<lua_Integer>(id));
     return 1;
+}
+
+int lua_ui_intercept_node_tap(lua_State* L) {
+    return bind_native_tap(L, {0.5f, 0.5f, 1, 1}, 2);
+}
+
+int lua_ui_create_touch_region(lua_State* L) {
+    return bind_native_tap(L, {static_cast<float>(luaL_checknumber(L, 2)),
+                               static_cast<float>(luaL_checknumber(L, 3)),
+                               static_cast<float>(luaL_checknumber(L, 4)),
+                               static_cast<float>(luaL_checknumber(L, 5))}, 6);
 }
 
 int lua_ui_remove_node_interceptor(lua_State* L) {
     const uint64_t id = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     auto* host = get_host(L);
-    auto* tr = ui_fx_ports(host).touch_router;
-    const bool ok = (tr != nullptr && id != 0) && tr->unregister_button(id);
+    auto* ui = ui_fx_ports(host).ui_bridge;
+    const bool ok = ui && ui->is_owned_by_mod(id, caller_mod_id(L)) && ui->remove_node(id);
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+}
+
+int lua_ui_register_button_redirect(lua_State* L) {
+    const auto handle = check_handle(L, 1);
+    luaL_checktype(L, 2, LUA_TFUNCTION);
+    const int32_t priority = static_cast<int32_t>(luaL_optinteger(L, 3, 0));
+    auto* host = get_host(L);
+    auto* tree = ui_fx_ports(host).ui_tree_service;
+    if (!tree || handle == kInvalidNodeHandle) {
+        lua_pushinteger(L, 0);
+        return 1;
+    }
+    const std::string mod_id = caller_mod_id(L);
+    auto guard = retain_lua_ref(L, host, 2);
+    const uint64_t id = tree->register_button_redirect(
+        mod_id, handle, priority,
+        [host, guard, mod_id](ArkNodeHandle btn_handle) -> bool {
+            bool consumed = false;
+            invoke_lua_callback_ret(
+                host, guard, mod_id, "Button redirect callback error", 1, 1,
+                [btn_handle](lua_State* vm) { lua_pushinteger(vm, static_cast<lua_Integer>(btn_handle)); },
+                [&consumed](lua_State* vm) { consumed = (lua_toboolean(vm, -1) != 0); });
+            return consumed;
+        });
+    lua_pushinteger(L, static_cast<lua_Integer>(id));
+    return 1;
+}
+
+int lua_ui_unregister_button_redirect(lua_State* L) {
+    const uint64_t id = static_cast<uint64_t>(luaL_checkinteger(L, 1));
+    auto* host = get_host(L);
+    auto* tree = ui_fx_ports(host).ui_tree_service;
+    const bool ok = tree && id != 0 && tree->unregister_button_redirect(caller_mod_id(L), id);
     lua_pushboolean(L, ok ? 1 : 0);
     return 1;
 }

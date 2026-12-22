@@ -88,6 +88,9 @@ public:
     /* Check if a native HttpClient request is a score submission POST (/score/song) */
     static bool is_score_upload_http_request(int32_t req_type, std::string_view url) noexcept;
 
+    /* Check if a native HttpClient request is a partner/character mutation (/user/me/character*) */
+    static bool is_character_sync_http_request(int32_t req_type, std::string_view url) noexcept;
+
     /* Returns true if URL targets an official *.lowiro.com host (always strictly isolated). */
     static bool is_official_server_url(std::string_view url) noexcept;
 
@@ -189,6 +192,13 @@ public:
      */
     [[nodiscard]] bool should_block_http_score_upload(std::string_view target_url,
                                                       std::string_view song_id = {}) const override;
+
+    /* Defense-in-depth guard preventing custom partner IDs (>= 10000) from syncing to official *.lowiro.com */
+    void set_custom_partner_active(bool active, int32_t native_partner_id) override;
+    void set_partner_catalog_active(bool active) noexcept { partner_catalog_active_.store(active); }
+    [[nodiscard]] bool is_custom_partner_active() const noexcept override;
+    [[nodiscard]] int32_t active_custom_partner_native_id() const noexcept override;
+    [[nodiscard]] bool should_block_http_character_sync(std::string_view target_url) const override;
 
     /**
      * Cloud-sync filter predicate: returns true if the song record must be stripped
@@ -304,6 +314,9 @@ private:
     std::atomic<ArkSandboxMode> sandbox_mode_{ARK_SANDBOX_STANDARD};
     bindings::BindingsHolder bindings_{};
     std::atomic<ArkNetworkMode> network_mode_{ARK_NET_MODE_OFFICIAL};
+    std::atomic<bool> custom_partner_active_{false};
+    std::atomic<bool> partner_catalog_active_{false};
+    std::atomic<int32_t> active_custom_partner_native_id_{-1};
 
     mutable std::mutex mutex_;
     CommunityIsolationPolicy community_policy_{};

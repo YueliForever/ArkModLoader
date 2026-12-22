@@ -128,6 +128,7 @@ public:
     }
     void set_tween_engine(TweenEngine* tween) noexcept { tween_ = tween; }
     void set_layout_engine(LayoutEngine* layout) noexcept { layout_ = layout; }
+    void set_touch_ops(const UiTreeTouchOps& ops) override;
     bool bind_host(const core::IBinaryImage& image,
                    const core::RttiResolver& rtti,
                    core::ModBus* mod_bus = nullptr);
@@ -259,6 +260,14 @@ public:
     bool unregister_csb_patch(std::string_view mod_id, uint64_t handle) override;
     size_t unregister_mod(std::string_view mod_id) override;
 
+    /* Prioritized per-instance native Widget::releaseUpEvent() button redirect chain */
+    uint64_t register_button_redirect(std::string_view mod_id,
+                                      ArkNodeHandle button_handle,
+                                      int32_t priority,
+                                      ButtonRedirectCallback cb) override;
+    bool unregister_button_redirect(std::string_view mod_id, uint64_t redirect_id) override;
+    bool dispatch_button_release_up(void* raw_widget) override;
+
     /* Public entry point also usable by tests & scene-enter fallback */
     void on_csb_loaded(std::string_view csb_path, void* root_node, void* owner_scene = nullptr);
     [[nodiscard]] std::vector<std::string> recent_csb_loads() const;
@@ -328,6 +337,12 @@ private:
     const core::RttiResolver* native_rtti_ = nullptr;
     ArkUiTreeAPI exported_api_{};
 
+    mutable std::mutex touch_ops_mutex_;
+    UiTreeTouchOps touch_ops_{};
+    std::unordered_map<uint64_t, std::string> touch_button_owners_;
+    std::unordered_map<uint64_t, std::string> drag_rect_owners_;
+    std::unordered_map<std::string, std::string> modal_owners_;
+
     mutable std::mutex mutex_;
     std::vector<CsbPatchEntry> csb_patches_;
     std::deque<std::string> recent_csb_loads_;
@@ -343,9 +358,35 @@ private:
         std::string owner_mod_id;
         core::OwnerToken owner;
     };
+    struct ButtonRedirectEntry {
+        uint64_t id = 0;
+        uint64_t seq = 0;
+        std::string owner_mod_id;
+        core::OwnerToken owner = core::current_owner();
+        ArkNodeHandle button_handle = kInvalidNodeHandle;
+        int32_t priority = 0;
+        ButtonRedirectCallback callback;
+    };
+    struct WidgetRedirectState {
+        void* owner_scene = nullptr;
+        uint64_t shadow_hook_id = 0;
+        bool owned_tracking = false;
+        std::vector<ButtonRedirectEntry> entries;
+    };
+    struct PendingRedirectCleanup {
+        void* raw = nullptr;
+        uint64_t shadow_hook_id = 0;
+        bool owned_tracking = false;
+    };
+    void finish_redirect_cleanups(const std::vector<PendingRedirectCleanup>& cleanups);
+
     std::unordered_map<void*, NodeId> raw_to_node_id_;
     std::unordered_map<void*, std::unordered_map<std::string, void*>> scene_node_ids_;
     std::vector<InspectorHighlightEntry> inspector_highlights_;
+    std::unordered_map<void*, WidgetRedirectState> button_redirects_;
+    std::unordered_map<uint64_t, void*> redirect_id_to_raw_;
+    uint64_t next_redirect_id_ = 1;
+    uint64_t next_redirect_seq_ = 1;
     core::ServiceInstanceSlot<UiTreeService>::Guard active_guard_;
 };
 

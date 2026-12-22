@@ -1657,6 +1657,8 @@ void test_chart_studio_mod_end_to_end() {
     SettingsRegistry settings;
 
     TestLuaBindings sb;
+    UiTreeService ui_tree(&ui);
+    ops_raw->button_release_dispatcher = [&](void* raw) { return ui_tree.dispatch_button_release_up(raw); };
     sb.vfs = &vfs;
     sb.catalog = &catalog;
     sb.live_catalog = &live;
@@ -1664,6 +1666,7 @@ void test_chart_studio_mod_end_to_end() {
     sb.platform_bridge = &bridge;
     sb.storage = &storage;
     sb.ui = &ui;
+    sb.ui_tree = &ui_tree;
     sb.touch = &touch;
     sb.settings = &settings;
     TestLuaHost lua(std::move(sb));
@@ -1820,6 +1823,48 @@ void test_chart_studio_mod_end_to_end() {
         &err));
     ARK_CHECK(err.empty());
     ARK_CHECK(!touch.has_active_modal());
+
+    // Redirect via prioritized Widget::releaseUpEvent() chain (zero dummy child widgets,
+    // preserves vanilla press animation & falls through cleanly on teardown / passthrough).
+    auto* menu = ops_raw->alloc_node("MainMenuScene");
+    auto* solo = ops_raw->alloc_node("soloButton");
+    int vanilla_clicks = 0;
+    solo->vanilla_click = [&]() { ++vanilla_clicks; };
+    ops_raw->add_child(menu, solo, 0);
+    menu->named_children["soloButton"] = solo;
+    const auto menu_h = ui.register_scene_root(menu, "MainMenuScene");
+    ui.set_native_input_gate([&](void* owner) { return touch.allows_native_click(owner); });
+    touch.set_running_scene_for_test(menu);
+    touch.set_active_scene_context("MainMenuScene", menu, 1);
+    ARK_CHECK(lua.execute_script("ark.chart_studio", 0,
+        "local root = " + std::to_string(menu_h) + "\n" + R"LUA(
+        local state = require("core.state")
+        state.settings.entry_mode = state.ENTRY_MODE.HIJACK_PLAY
+        state.runtime.native_passthrough = false
+        state.runtime.studio_open = false
+        local mm = require("bridge.main_menu")
+        _G.redirects = 0
+        mm.set_on_open_studio(function() _G.redirects = _G.redirects + 1 end)
+        mm.apply(root)
+        mm.sync()
+        assert(mm.is_attached_to(root))
+    )LUA", &err));
+    ARK_CHECK(solo->children.empty());
+    ARK_CHECK(!touch.dispatch_design_touch(0, 0, 0));
+    ops_raw->simulate_native_click(solo);
+    ARK_CHECK(vanilla_clicks == 0);
+    // Child overlay layer blocks both redirect and vanilla click
+    touch.register_child_layer_context(ss_root, 2);
+    ops_raw->simulate_native_click(solo);
+    ARK_CHECK(vanilla_clicks == 0);
+    touch.cleanup_scene(ss_root);
+    // Teardown restores vanilla Play
+    ARK_CHECK(lua.execute_script("ark.chart_studio", 0,
+        "assert(_G.redirects == 1)\nrequire('bridge.main_menu').teardown()", &err));
+    ARK_CHECK(solo->children.empty());
+    ops_raw->simulate_native_click(solo);
+    ARK_CHECK(vanilla_clicks == 1);
+    ui.set_native_input_gate({});
 }
 
 void test_chart_studio_webview_frontend_end_to_end() {
@@ -1961,6 +2006,8 @@ void test_chart_studio_webview_frontend_end_to_end() {
     wv_svc.set_vfs_facet(&vfs_facet);
 
     TestLuaBindings sb;
+    UiTreeService ui_tree(&ui);
+    ops_raw->button_release_dispatcher = [&](void* raw) { return ui_tree.dispatch_button_release_up(raw); };
     sb.vfs = &vfs;
     sb.catalog = &catalog;
     sb.live_catalog = &live;
@@ -1968,6 +2015,7 @@ void test_chart_studio_webview_frontend_end_to_end() {
     sb.platform_bridge = &bridge;
     sb.storage = &storage;
     sb.ui = &ui;
+    sb.ui_tree = &ui_tree;
     sb.touch = &touch;
     sb.settings = &settings;
     sb.webview = &wv_svc;
@@ -2593,6 +2641,7 @@ void test_chart_studio_phase1_bg_hash_chain_unknown_and_aggregated() {
     PlatformBridgeService bridge(store_root.generic_string(), stage_root.generic_string(), nullptr, &dispatcher);
     ModStorageService storage(storage_root.generic_string());
     auto ops = std::make_unique<MockNodeOps>();
+    auto* ops_raw = ops.get();
     CocosBridge ui(std::move(ops));
     DummyBinaryImage dummy_img;
     RttiResolver dummy_rtti(dummy_img);
@@ -2602,6 +2651,8 @@ void test_chart_studio_phase1_bg_hash_chain_unknown_and_aggregated() {
     SettingsRegistry settings;
 
     TestLuaBindings sb;
+    UiTreeService ui_tree(&ui);
+    ops_raw->button_release_dispatcher = [&](void* raw) { return ui_tree.dispatch_button_release_up(raw); };
     sb.vfs = &vfs;
     sb.catalog = &catalog;
     sb.live_catalog = &live;
@@ -2609,6 +2660,7 @@ void test_chart_studio_phase1_bg_hash_chain_unknown_and_aggregated() {
     sb.platform_bridge = &bridge;
     sb.storage = &storage;
     sb.ui = &ui;
+    sb.ui_tree = &ui_tree;
     sb.touch = &touch;
     sb.settings = &settings;
     TestLuaHost lua(std::move(sb));

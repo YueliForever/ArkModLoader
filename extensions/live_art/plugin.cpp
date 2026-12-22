@@ -86,6 +86,68 @@ bool capi_trigger_motion(uint64_t art_handle, const char* motion_name, float int
     return svc && motion_name && svc->trigger_motion(art_handle, motion_name, intensity);
 }
 
+bool capi_is_spine_ready(void) {
+    auto* svc = g_ext.load(std::memory_order_acquire);
+    return svc && svc->is_spine_ready();
+}
+
+uint64_t capi_spawn_spine(const char* owner_mod_id, uint64_t parent_handle,
+                          const ArkLiveArtSpineSpec* spec) {
+    auto* svc = g_ext.load(std::memory_order_acquire);
+    return (svc && owner_mod_id && spec) ? svc->spawn_spine(owner_mod_id, parent_handle, *spec) : 0;
+}
+
+bool capi_spine_set_animation(uint64_t art_handle, int32_t track_index,
+                              const char* anim_name, bool loop) {
+    auto* svc = g_ext.load(std::memory_order_acquire);
+    return svc && anim_name && svc->spine_set_animation(art_handle, track_index, anim_name, loop);
+}
+
+bool capi_spine_add_animation(uint64_t art_handle, int32_t track_index,
+                              const char* anim_name, bool loop, float delay_sec) {
+    auto* svc = g_ext.load(std::memory_order_acquire);
+    return svc && anim_name && svc->spine_add_animation(art_handle, track_index, anim_name, loop, delay_sec);
+}
+
+bool capi_spine_set_skin(uint64_t art_handle, const char* skin_name) {
+    auto* svc = g_ext.load(std::memory_order_acquire);
+    return svc && skin_name && svc->spine_set_skin(art_handle, skin_name);
+}
+
+bool capi_spine_set_two_color_tint(uint64_t art_handle, bool enabled) {
+    auto* svc = g_ext.load(std::memory_order_acquire);
+    return svc && svc->spine_set_two_color_tint(art_handle, enabled);
+}
+
+bool capi_set_instance_transform(uint64_t art_handle, float x, float y,
+                                 float scale_x, float scale_y, float rotation) {
+    auto* svc = g_ext.load(std::memory_order_acquire);
+    return svc && svc->set_transform(art_handle, x, y, scale_x, scale_y, rotation);
+}
+
+uint64_t capi_bind_partner_spine(const char* owner_mod_id, int32_t partner_id,
+                                 bool hide_static_art, const ArkLiveArtSpineSpec* spec) {
+    auto* svc = g_ext.load(std::memory_order_acquire);
+    return (svc && owner_mod_id && spec)
+               ? svc->bind_partner_spine(owner_mod_id, partner_id, hide_static_art, *spec)
+               : 0;
+}
+
+bool capi_unbind_partner_binding(const char* owner_mod_id, uint64_t binding_id) {
+    auto* svc = g_ext.load(std::memory_order_acquire);
+    return svc && svc->unbind_background_character(owner_mod_id ? owner_mod_id : "", binding_id);
+}
+
+uint64_t capi_get_partner_instance_handle(int32_t partner_id, const char* scene_name_or_null) {
+    auto* svc = g_ext.load(std::memory_order_acquire);
+    return svc ? svc->get_partner_instance_handle(partner_id, scene_name_or_null ? scene_name_or_null : "") : 0;
+}
+
+uint64_t capi_get_instance_art_node(uint64_t handle) {
+    auto* svc = g_ext.load(std::memory_order_acquire);
+    return svc ? svc->art_node_of(handle) : 0;
+}
+
 const ArkLiveArtAPI kLiveArtApi = {
     ARK_LIVE_ART_API_VERSION,
     static_cast<uint32_t>(sizeof(ArkLiveArtAPI)),
@@ -100,6 +162,17 @@ const ArkLiveArtAPI kLiveArtApi = {
     &capi_destroy_instance,
     &capi_set_expression,
     &capi_trigger_motion,
+    &capi_is_spine_ready,
+    &capi_spawn_spine,
+    &capi_spine_set_animation,
+    &capi_spine_add_animation,
+    &capi_spine_set_skin,
+    &capi_spine_set_two_color_tint,
+    &capi_set_instance_transform,
+    &capi_bind_partner_spine,
+    &capi_unbind_partner_binding,
+    &capi_get_partner_instance_handle,
+    &capi_get_instance_art_node,
 };
 
 constexpr ArkModMetadata kMetadata{
@@ -145,6 +218,26 @@ bool StandaloneLiveArtExtension::init(const ArkModContext* ctx, const ArkHostAPI
         sym = {};
         if (sdk_.binding()->query_symbol(sdk_.ctx(), "Sprite3D::create(modelPath)", &sym) && sym.verified) {
             sprite3d_create_file_addr_ = sym.resolved_addr;
+        }
+        sym = {};
+        if (sdk_.binding()->query_symbol(sdk_.ctx(), "spine::SkeletonAnimation::createWithJsonFile", &sym) && sym.verified) {
+            spine_create_json_addr_ = sym.resolved_addr;
+        }
+        sym = {};
+        if (sdk_.binding()->query_symbol(sdk_.ctx(), "spine::SkeletonAnimation::setAnimation", &sym) && sym.verified) {
+            spine_set_anim_addr_ = sym.resolved_addr;
+        }
+        sym = {};
+        if (sdk_.binding()->query_symbol(sdk_.ctx(), "spine::SkeletonAnimation::addAnimation", &sym) && sym.verified) {
+            spine_add_anim_addr_ = sym.resolved_addr;
+        }
+        sym = {};
+        if (sdk_.binding()->query_symbol(sdk_.ctx(), "spine::SkeletonRenderer::setSkin", &sym) && sym.verified) {
+            spine_set_skin_addr_ = sym.resolved_addr;
+        }
+        sym = {};
+        if (sdk_.binding()->query_symbol(sdk_.ctx(), "spine::SkeletonRenderer::setTwoColorTint", &sym) && sym.verified) {
+            spine_set_two_color_addr_ = sym.resolved_addr;
         }
     }
 
@@ -201,6 +294,7 @@ bool StandaloneLiveArtExtension::init(const ArkModContext* ctx, const ArkHostAPI
     if (services_ && services_->registry_add_host_capabilities) {
         std::vector<const char*> caps;
         if (sprite3d_create_file_addr_ != 0) caps.push_back("sprite3d");
+        if (is_spine_ready()) caps.push_back("live_art_spine");
         if (gyro_hook_installed_) caps.push_back("live_art_gyro");
         if (!caps.empty()) {
             (void)services_->registry_add_host_capabilities(caps.data(), caps.size());
@@ -363,6 +457,7 @@ LiveArtStatus StandaloneLiveArtExtension::status() const {
     LiveArtStatus st{};
     st.bound = bound_;
     st.sprite3d_ready = (sprite3d_create_file_addr_ != 0);
+    st.spine_ready = is_spine_ready();
     st.gyro_hook_installed = gyro_hook_installed_;
     st.alpha_video_ready = video_ready && shader_ready;
     st.active_instances = instances_.size();

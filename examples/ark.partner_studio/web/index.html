@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>搭档工坊 · Partner Studio</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Fullscreen Transparent Native MainMenu Calibration Surface -->
+  <div id="calGestureCanvas" class="cal-gesture-canvas" style="display:none"></div>
+
+  <!-- Slim Top Floating MainMenu Calibration HUD Bar -->
+  <div id="calibrationHud" class="cal-hud" style="display:none">
+    <div class="cal-left">
+      <div class="brand-diamond small"></div>
+      <div class="cal-meta">
+        <div class="cal-title" id="calTitle">主菜单立绘调整</div>
+        <div class="cal-sub" id="calHint">实时同步为默认全局偏移</div>
+      </div>
+    </div>
+    <div class="cal-controls">
+      <label class="cal-field">
+        <span>X</span>
+        <input id="calX" type="number" step="5" class="input num-xs">
+      </label>
+      <label class="cal-field">
+        <span>Y</span>
+        <input id="calY" type="number" step="5" class="input num-xs">
+      </label>
+      <label class="cal-field">
+        <span data-i18n="lblScale">缩放</span>
+        <input id="calScale" type="number" step="0.05" min="0.2" max="4" class="input num-xs">
+      </label>
+      <label class="cal-field">
+        <span data-i18n="lblRot">旋转</span>
+        <input id="calRot" type="number" step="1" min="-180" max="180" class="input num-xs">
+      </label>
+    </div>
+    <div class="cal-actions">
+      <button id="calReset" class="btn btn-ghost btn-sm" data-i18n="btnReset">重置</button>
+      <button id="calCancel" class="btn btn-secondary btn-sm" data-i18n="btnCancelRevert">取消</button>
+      <button id="calCommit" class="btn btn-primary btn-sm" data-i18n="btnCommitCal">保存</button>
+    </div>
+  </div>
+
+  <!-- Full Partner Studio Modal Shell -->
+  <div id="studioShell" class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-diamond"></div>
+        <div class="brand-text">
+          <div class="brand-title" data-i18n="studioTitle">搭档工坊 · Partner Studio</div>
+          <div class="brand-sub" id="brandSub">自定义搭档可视化工作台</div>
+        </div>
+      </div>
+
+      <div class="status-pills">
+        <span id="pillMode" class="status-pill pill-info">离线沙盒</span>
+        <span id="pillSpine" class="status-pill pill-muted">Spine 4.2</span>
+      </div>
+
+      <div class="top-actions">
+        <button id="btnNewPartner" class="btn btn-primary" data-i18n="btnNew">+ 新建搭档</button>
+        <button id="btnImportArchive" class="btn btn-secondary" data-i18n="btnImport">导入</button>
+        <button id="btnExportArchive" class="btn btn-secondary" data-i18n="btnExport">导出</button>
+        <button id="btnTheme" class="btn btn-ghost" title="切换浅色/暗色主题">☾</button>
+        <button id="btnClose" class="btn btn-ghost" data-i18n="btnClose">关闭</button>
+      </div>
+    </header>
+
+    <div id="isolationBanner" class="banner-notice" style="display:none"></div>
+
+    <div class="studio-body">
+      <!-- Left Column: Partner Strip + Live Interactive Preview Stage -->
+      <section class="stage-column">
+        <div class="partner-rail" id="partnerRail"></div>
+
+        <div class="stage-card">
+          <div class="stage-toolbar">
+            <span class="stage-toolbar-title">立绘与热区预览</span>
+            <div class="stage-toggles">
+              <label class="mini-check">
+                <input type="checkbox" id="chkPreviewAwakened">
+                <span data-i18n="chkAwakened">觉醒</span>
+              </label>
+              <label class="mini-check">
+                <input type="checkbox" id="chkShowHitZones" checked>
+                <span data-i18n="chkZones">热区</span>
+              </label>
+            </div>
+          </div>
+
+          <div id="previewStage" class="preview-stage">
+            <div id="stagePortraitFrame" class="stage-portrait-frame">
+              <img id="stageArtImg" class="stage-art-img" alt="" draggable="false" style="display:none">
+              <div id="stageHitZones" class="stage-hitzones"></div>
+            </div>
+            <div id="stageArtPlaceholder" class="stage-art-placeholder">
+              <div class="placeholder-diamond"></div>
+              <div class="placeholder-title" id="placeholderName">暂无立绘</div>
+              <div class="placeholder-sub" data-i18n="stagePlaceholderSub">在右侧「立绘与头像」导入立绘后可在此查看立绘与测试热区</div>
+            </div>
+            <div id="stageFxToast" class="stage-fx-toast" style="display:none"></div>
+          </div>
+
+          <div class="stage-footer">
+            <div class="stage-partner-badge">
+              <div class="diamond-avatar-wrap">
+                <div class="diamond-avatar">
+                  <img id="stageDiamondImg" alt="" style="display:none">
+                  <span id="stageDiamondFallback">✦</span>
+                </div>
+              </div>
+              <div class="stage-partner-meta">
+                <div class="stage-partner-name-row">
+                  <span id="stagePartnerName" class="stage-partner-name">—</span>
+                  <span id="stageNativeId" class="badge b-core">#10000</span>
+                </div>
+                <div id="stagePartnerQuote" class="stage-partner-quote"></div>
+                <div class="stage-stats-mini">
+                  <span>FRAG <strong id="statMiniFrag">50</strong></span>
+                  <span>STEP <strong id="statMiniStep">50</strong></span>
+                  <span>OVER <strong id="statMiniOver">50</strong></span>
+                </div>
+              </div>
+            </div>
+            <div class="stage-footer-actions">
+              <button id="btnSelectPartner" class="btn btn-primary" data-i18n="btnSetActive">设为当前搭档</button>
+              <button id="btnEnterNativeDrag" class="btn btn-accent" data-i18n="btnNativeDrag">在主菜单拖动调整</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: 5-Tab Workbench -->
+      <section class="workbench-column">
+        <nav class="tab-bar" id="workbenchTabs">
+          <button class="tab-btn active" data-tab="profile" data-i18n="tabProfile">资料</button>
+          <button class="tab-btn" data-tab="art" data-i18n="tabArt">立绘与头像</button>
+          <button class="tab-btn" data-tab="transform" data-i18n="tabTransform">立绘位置</button>
+          <button class="tab-btn" data-tab="dynamic" data-i18n="tabDynamic">动态与语音</button>
+          <button class="tab-btn" data-tab="skills" data-i18n="tabSkills">技能配置</button>
+        </nav>
+
+        <div id="emptyWorkbench" class="empty-workbench" style="display:none">
+          <div class="placeholder-diamond"></div>
+          <h3 data-i18n="emptyTitle">还没有自定义搭档</h3>
+          <p data-i18n="emptyDesc">点击「+ 新建搭档」创建一个全新角色，或导入已打包的 .arkpartner.zip 归档。</p>
+          <div class="empty-actions">
+            <button id="btnEmptyCreate" class="btn btn-primary" data-i18n="btnNew">+ 新建搭档</button>
+            <button id="btnEmptyImport" class="btn btn-secondary" data-i18n="btnImport">导入归档</button>
+          </div>
+        </div>
+
+        <div id="workbenchPanels" class="workbench-scroll">
+          <!-- TAB 1: Profile & Stats -->
+          <div class="tab-panel active" data-panel="profile">
+            <div class="card">
+              <div class="card-head">
+                <h3 data-i18n="secBasic">基础信息</h3>
+                <span id="lblPartnerIdBadge" class="mono-muted"></span>
+              </div>
+              <div class="form-grid">
+                <label class="field">
+                  <span data-i18n="lblName">角色名称</span>
+                  <input id="inpName" class="input" maxlength="64" placeholder="例如：光 (Custom)">
+                </label>
+                <label class="field">
+                  <span data-i18n="lblTitle">称号 / 副标题</span>
+                  <input id="inpTitle" class="input" maxlength="64" placeholder="例如：Starlight Prism">
+                </label>
+                <label class="field">
+                  <span data-i18n="lblCharType">类型</span>
+                  <select id="selCharType" class="input">
+                    <option value="0">Balance / 平衡型</option>
+                    <option value="1">Support / 辅助型</option>
+                    <option value="2">Challenge / 挑战型</option>
+                  </select>
+                </label>
+                <label class="field check-inline">
+                  <input id="chkAwakened" type="checkbox">
+                  <span data-i18n="lblAwakenedState">默认使用觉醒形态</span>
+                </label>
+                <label class="field span-2">
+                  <span data-i18n="lblQuote">展示台词 (Flavor Quote)</span>
+                  <input id="inpQuote" class="input" maxlength="180" placeholder="在角色页与主菜单显示的经典台词...">
+                </label>
+                <label class="field span-2">
+                  <span data-i18n="lblDesc">角色描述</span>
+                  <textarea id="inpDesc" class="input textarea" rows="2" maxlength="400" placeholder="角色的背景设定与简介..."></textarea>
+                </label>
+                <label class="field span-2">
+                  <span data-i18n="lblSkillDesc">技能展示文案</span>
+                  <input id="inpSkillDesc" class="input" maxlength="200" placeholder="在原生角色卡片展示的技能说明...">
+                </label>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h3 data-i18n="secStats">三维数值（仅离线/社区服生效）</h3>
+                <span class="badge b-info">Offline Only</span>
+              </div>
+              <div class="stats-grid">
+                <div class="slider-row">
+                  <div class="slider-head"><span>FRAG (残片)</span><strong id="valFrag">50</strong></div>
+                  <input id="rngFrag" type="range" min="0" max="200" step="1" value="50">
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>STEP (爬梯)</span><strong id="valStep">50</strong></div>
+                  <input id="rngStep" type="range" min="0" max="200" step="1" value="50">
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>OVER (超限)</span><strong id="valOver">50</strong></div>
+                  <input id="rngOver" type="range" min="0" max="200" step="1" value="50">
+                </div>
+              </div>
+            </div>
+
+            <div class="card-actions-bar">
+              <button id="btnSaveProfile" class="btn btn-primary" data-i18n="btnSaveProfile">保存资料</button>
+              <button id="btnDuplicatePartner" class="btn btn-secondary" data-i18n="btnDuplicate">复制搭档</button>
+              <button id="btnDeletePartner" class="btn btn-danger" data-i18n="btnDelete">删除搭档</button>
+            </div>
+          </div>
+
+          <!-- TAB 2: Standing Art & Interactive Diamond Icon Cropper -->
+          <div class="tab-panel" data-panel="art">
+            <div class="card">
+              <div class="card-head">
+                <h3 data-i18n="secArtSlots">立绘与演出资源</h3>
+                <span class="muted-xs">PNG / JPG / WEBP</span>
+              </div>
+              <div class="asset-grid">
+                <div class="asset-slot">
+                  <div class="asset-info">
+                    <div class="asset-title" data-i18n="slotStanding">常驻立绘 (Standing)</div>
+                    <div class="asset-path" id="pathStanding">未设置</div>
+                  </div>
+                  <button class="btn btn-secondary btn-sm" data-pick-slot="standing" data-i18n="btnPick">选择图片</button>
+                </div>
+                <div class="asset-slot">
+                  <div class="asset-info">
+                    <div class="asset-title" data-i18n="slotAwakened">觉醒立绘 (Awakened)</div>
+                    <div class="asset-path" id="pathAwakened">未设置</div>
+                  </div>
+                  <button class="btn btn-secondary btn-sm" data-pick-slot="awakened" data-i18n="btnPick">选择图片</button>
+                </div>
+                <div class="asset-slot">
+                  <div class="asset-info">
+                    <div class="asset-title" data-i18n="slotIconDirect">菱形头像直接导入 (Icon)</div>
+                    <div class="asset-path" id="pathIcon">未设置</div>
+                  </div>
+                  <button class="btn btn-secondary btn-sm" data-pick-slot="icon" data-i18n="btnPick">直接导入</button>
+                </div>
+                <div class="asset-slot">
+                  <div class="asset-info">
+                    <div class="asset-title" data-i18n="slotCutin">Cut-in 技能演出图</div>
+                    <div class="asset-path" id="pathCutinImage">未设置</div>
+                  </div>
+                  <button class="btn btn-secondary btn-sm" data-pick-slot="cutin_image" data-i18n="btnPick">选择图片</button>
+                </div>
+                <div class="asset-slot">
+                  <div class="asset-info">
+                    <div class="asset-title" data-i18n="slotCutinSfx">Cut-in 演出音效</div>
+                    <div class="asset-path" id="pathCutinSfx">未设置</div>
+                  </div>
+                  <button class="btn btn-secondary btn-sm" data-pick-slot="cutin_sfx" data-i18n="btnPickAudio">选择音频</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h3 data-i18n="secCropper">交互式菱形头像裁切器</h3>
+                <span class="badge b-core">256×256 PNG</span>
+              </div>
+              <div class="cropper-source-bar">
+                <button id="btnCropFromStanding" class="chip active" data-i18n="cropUseStanding">从常驻立绘裁切</button>
+                <button id="btnCropFromAwakened" class="chip" data-i18n="cropUseAwakened">从觉醒立绘裁切</button>
+                <button id="btnCropImportImage" class="chip" data-i18n="cropImportOther">导入独立图片裁切</button>
+              </div>
+              <div class="cropper-body">
+                <div class="cropper-canvas-wrap">
+                  <canvas id="cropCanvas" width="220" height="220"></canvas>
+                </div>
+                <div class="cropper-side">
+                  <div class="crop-preview-box">
+                    <div class="muted-xs" data-i18n="cropResultLbl">裁切效果预览</div>
+                    <canvas id="cropPreviewCanvas" width="96" height="96"></canvas>
+                  </div>
+                  <div class="slider-row">
+                    <div class="slider-head"><span data-i18n="lblZoom">缩放</span><strong id="valCropZoom">1.20×</strong></div>
+                    <input id="rngCropZoom" type="range" min="0.5" max="4.0" step="0.05" value="1.2">
+                  </div>
+                  <label class="field check-inline">
+                    <input id="chkCropBorder" type="checkbox" checked>
+                    <span data-i18n="cropCrystalRim">附带原版晶棱白边</span>
+                  </label>
+                  <div class="crop-btns">
+                    <button id="btnCropReset" class="btn btn-ghost btn-sm" data-i18n="btnReset">重置</button>
+                    <button id="btnCropSave" class="btn btn-primary btn-sm" data-i18n="btnCropSave">裁切并保存头像</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 3: Global Standing Art Transform -->
+          <div class="tab-panel" data-panel="transform">
+            <div class="card">
+              <div class="card-head">
+                <h3 data-i18n="secTransform">全局默认偏移、缩放与旋转</h3>
+                <span class="badge b-core">全部场景通用</span>
+              </div>
+              <div class="transform-sliders">
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <span>Offset X</span>
+                    <input id="numTx" type="number" step="1" class="input num-xs" value="0">
+                  </div>
+                  <input id="rngTx" type="range" min="-600" max="600" step="1" value="0">
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <span>Offset Y</span>
+                    <input id="numTy" type="number" step="1" class="input num-xs" value="0">
+                  </div>
+                  <input id="rngTy" type="range" min="-450" max="450" step="1" value="0">
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <span data-i18n="lblScale">缩放 (Scale)</span>
+                    <input id="numTscale" type="number" step="0.02" min="0.2" max="4.0" class="input num-xs" value="1">
+                  </div>
+                  <input id="rngTscale" type="range" min="0.25" max="3.0" step="0.02" value="1">
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <span data-i18n="lblRot">旋转 (Rotation °)</span>
+                    <input id="numTrot" type="number" step="1" min="-180" max="180" class="input num-xs" value="0">
+                  </div>
+                  <input id="rngTrot" type="range" min="-180" max="180" step="1" value="0">
+                </div>
+              </div>
+              <div class="card-actions-bar">
+                <button id="btnSaveTransform" class="btn btn-primary" data-i18n="btnSaveTransform">保存默认偏移</button>
+                <button id="btnResetTransform" class="btn btn-ghost" data-i18n="btnReset">恢复默认</button>
+                <button id="btnTabEnterNativeDrag" class="btn btn-accent" data-i18n="btnNativeDrag">在主菜单拖动调整</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 4: Spine 4.2 Dynamic Art, Hit-Zones & Voice Pools -->
+          <div class="tab-panel" data-panel="dynamic">
+            <div class="card">
+              <div class="card-head">
+                <h3 data-i18n="secGlobalToggles">全局独立开关</h3>
+                <button id="btnReloadCatalog" class="btn btn-ghost btn-sm" data-i18n="btnReloadCatalog">刷新原生角色表</button>
+              </div>
+              <div class="toggle-grid">
+                <label class="switch-item"><input type="checkbox" id="gtSpine"><span data-i18n="gtSpine">全局 Spine 动态立绘</span></label>
+                <label class="switch-item"><input type="checkbox" id="gtInteract"><span data-i18n="gtInteract">全局点击触摸反馈</span></label>
+                <label class="switch-item"><input type="checkbox" id="gtVoice"><span data-i18n="gtVoice">全局角色语音</span></label>
+                <label class="switch-item"><input type="checkbox" id="gtLipSync"><span data-i18n="gtLipSync">全局口型同步</span></label>
+                <label class="switch-item span-2"><input type="checkbox" id="gtCatalog"><span data-i18n="gtCatalog">原生角色选择器注入（仅离线/社区服）</span></label>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h3 data-i18n="secSpine">Spine 4.2.43 动态立绘</h3>
+                <span class="badge b-core">Spine 4.2 · Live2D 预留</span>
+              </div>
+              <div class="inline-tip" data-i18n="spineFormatTip">
+                Arcaea 7.3.1 原生内置 Spine 4.2.43 运行时，请导入 .json 骨骼 + .atlas 图集 + .png 贴图（不支持 .skel 二进制）。
+              </div>
+              <div class="toggle-grid">
+                <label class="switch-item"><input type="checkbox" id="ptDynamicEnabled"><span data-i18n="ptDyn">启用本角色动态立绘</span></label>
+                <label class="switch-item"><input type="checkbox" id="ptTouchEnabled"><span data-i18n="ptTouch">启用本角色触摸交互</span></label>
+                <label class="switch-item"><input type="checkbox" id="ptVoiceEnabled"><span data-i18n="ptVoice">启用本角色语音</span></label>
+                <label class="switch-item"><input type="checkbox" id="ptLipSync"><span data-i18n="ptLip">启用口型同步</span></label>
+              </div>
+              <div class="asset-grid compact-grid">
+                <div class="asset-slot">
+                  <div class="asset-info"><div class="asset-title">Spine Model (.json)</div><div class="asset-path" id="pathSpineModel">未设置</div></div>
+                  <button class="btn btn-secondary btn-sm" data-pick-slot="spine_model" data-i18n="btnImportFile">导入</button>
+                </div>
+                <div class="asset-slot">
+                  <div class="asset-info"><div class="asset-title">Spine Atlas (.atlas)</div><div class="asset-path" id="pathSpineAtlas">未设置</div></div>
+                  <button class="btn btn-secondary btn-sm" data-pick-slot="spine_atlas" data-i18n="btnImportFile">导入</button>
+                </div>
+                <div class="asset-slot">
+                  <div class="asset-info"><div class="asset-title">Spine Texture (.png)</div><div class="asset-path" id="pathSpineTex">未设置</div></div>
+                  <button class="btn btn-secondary btn-sm" data-pick-slot="spine_texture" data-i18n="btnImportFile">导入</button>
+                </div>
+              </div>
+              <div class="form-grid compact-fields">
+                <label class="field"><span>Idle 动画</span><input id="inpAnimIdle" class="input" placeholder="idle"></label>
+                <label class="field"><span>Greeting 动画</span><input id="inpAnimGreeting" class="input" placeholder="greeting"></label>
+                <label class="field"><span>Select 动画</span><input id="inpAnimSelect" class="input" placeholder="select"></label>
+                <label class="field"><span>Result Clear 动画</span><input id="inpAnimClear" class="input" placeholder="result_clear"></label>
+                <label class="field"><span>Result Fail 动画</span><input id="inpAnimFail" class="input" placeholder="result_fail"></label>
+                <label class="field"><span>Skin / 皮肤名</span><input id="inpSpineSkin" class="input" placeholder="default"></label>
+              </div>
+              <div class="card-actions-bar">
+                <button id="btnSaveDynamic" class="btn btn-primary" data-i18n="btnSaveDynamic">保存动态配置</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h3 data-i18n="secZones">触摸热区配置 (Hit Zones)</h3>
+                <button id="btnAddHitZone" class="btn btn-secondary btn-sm" data-i18n="btnAddZone">+ 添加热区</button>
+              </div>
+              <div id="hitZonesList" class="zone-list"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <h3 data-i18n="secVoices">角色语音池与触发策略</h3>
+                <button id="btnStopVoice" class="btn btn-ghost btn-sm" data-i18n="btnStopVoice">停止播放</button>
+              </div>
+              <div class="voice-policy-box">
+                <div class="voice-policy-row">
+                  <label class="switch-item">
+                    <input type="checkbox" id="chkGameStartVoice" checked>
+                    <span>开局技能横幅出现时播放语音</span>
+                  </label>
+                  <button id="btnSaveVoicePolicy" class="btn btn-primary btn-sm">保存语音策略</button>
+                </div>
+              </div>
+              <div id="voiceGroupsList" class="voice-list"></div>
+            </div>
+          </div>
+
+          <!-- TAB 5: External Skill Mods & Manager Consent -->
+          <div class="tab-panel" data-panel="skills">
+            <div class="inline-tip warn-tip" data-i18n="skillBoundaryTip">
+              安全边界：技能脚本须在外部以 Manifest v2 Mod 形式编写并由 Mod Manager 安装与授权。搭档工坊仅提供绑定开关、声明式配置选项编辑及跳转至 Manager 授权，绝不在游戏内编辑脚本或直接授予权限。
+            </div>
+            <div id="skillsList" class="skill-list"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <footer class="statusbar">
+      <div id="statusText" class="status-text">就绪</div>
+      <div id="statsText" class="stats-text">0 位自定义搭档</div>
+    </footer>
+  </div>
+
+  <!-- Create Partner Modal -->
+  <div id="createModal" class="modal-backdrop" style="display:none">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 data-i18n="modalCreateTitle">创建自定义搭档</h3>
+        <button id="btnCloseCreate" class="btn btn-ghost btn-sm">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <label class="field span-2">
+            <span data-i18n="lblName">角色名称 *</span>
+            <input id="newName" class="input" maxlength="64" placeholder="例如：星璃 (Starlit)">
+          </label>
+          <label class="field span-2">
+            <span data-i18n="lblTitle">称号 / 副标题</span>
+            <input id="newTitle" class="input" maxlength="64" placeholder="例如：Prism Walker">
+          </label>
+          <label class="field span-2">
+            <span data-i18n="lblQuote">展示台词</span>
+            <input id="newQuote" class="input" maxlength="160" placeholder="在碎片折射的光里重逢。">
+          </label>
+          <label class="field span-2">
+            <span data-i18n="lblCustomId">自定义 ID（可选，仅字母数字下划线）</span>
+            <input id="newId" class="input" maxlength="64" placeholder="留空自动生成">
+          </label>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button id="btnCancelCreate" class="btn btn-ghost" data-i18n="btnCancel">取消</button>
+        <button id="btnConfirmCreate" class="btn btn-primary" data-i18n="btnCreateConfirm">立即创建</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Import / Export Archive Modal -->
+  <div id="importModal" class="modal-backdrop" style="display:none">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 data-i18n="modalImportTitle">导入 .arkpartner.zip 搭档包</h3>
+        <button id="btnCloseImport" class="btn btn-ghost btn-sm">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="inline-tip" data-i18n="importSecurityTip">
+          仅接受纯数据归档（自动校验 SHA-256 并严格拒绝任何 .lua / .so / .dylib / .dll / .wasm 可执行载荷）。若归档声明了外部技能依赖，请在导入后前往 Mod Manager 授权安装。
+        </div>
+        <div class="field">
+          <span data-i18n="lblConflictPolicy">ID 冲突策略</span>
+          <select id="selConflictPolicy" class="input">
+            <option value="rename">自动重命名保留两者 (rename · 推荐)</option>
+            <option value="overwrite">覆盖同名搭档 (overwrite)</option>
+            <option value="reject">遇冲突时拒绝导入 (reject)</option>
+          </select>
+        </div>
+        <div id="importReportBox" class="import-report" style="display:none"></div>
+      </div>
+      <div class="modal-foot">
+        <button id="btnCancelImport" class="btn btn-ghost" data-i18n="btnClose">关闭</button>
+        <button id="btnPickImportZip" class="btn btn-primary" data-i18n="btnPickZip">选择 .arkpartner.zip 文件</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

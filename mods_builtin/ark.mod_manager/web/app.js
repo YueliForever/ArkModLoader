@@ -766,16 +766,35 @@
   };
 
   var booted = false;
+  function focusModById(modId){
+    if(!modId) return;
+    currentView = 'mods';
+    detailModId = String(modId);
+    render();
+  }
   function boot(){
     if(booted || !window.arkWeb) return;
     booted = true;
-    if(window.arkWeb.initialData){ appState = window.arkWeb.initialData; render(); }
-    else { refreshState(); }
+    if(window.arkWeb.initialData){
+      appState = window.arkWeb.initialData;
+      if(appState.initial_detail_mod_id){ detailModId = String(appState.initial_detail_mod_id); }
+      render();
+    } else {
+      refreshState();
+    }
     window.arkWeb.on('ark:back', function(){
       if(detailModId) closeDetail();
       else window.arkWeb.close('back_pressed');
     });
     window.arkWeb.on('manager:refresh', refreshState);
+    window.arkWeb.on('manager:focus_mod', function(payload){
+      var id = payload && payload.mod_id;
+      if(!id) return;
+      invoke('get_state', {}).then(function(st){
+        appState = st || appState;
+        focusModById(id);
+      }).catch(function(){ focusModById(id); });
+    });
     window.arkWeb.ready();
   }
   if(window.arkWeb) boot();

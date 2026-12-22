@@ -271,6 +271,78 @@ uint64_t capi_open(const ArkWebViewOpenSpec* raw_spec,
     return res.handle;
 }
 
+uint64_t capi_open_v2(const ArkWebViewOpenSpecV2* raw_spec,
+                      const ArkWebViewCallbacks* raw_cb,
+                      char* out_err,
+                      size_t out_err_cap) {
+    if (!raw_spec || raw_spec->struct_size < sizeof(ArkWebViewOpenSpecV2)) {
+        copy_cstr("Invalid ArkWebViewOpenSpecV2", out_err, out_err_cap);
+        return 0;
+    }
+    auto* svc = CAbiSlot::get();
+    if (!svc) {
+        copy_cstr("WebViewService unavailable", out_err, out_err_cap);
+        return 0;
+    }
+
+    WebViewOpenSpec spec;
+    spec.owner_mod_id = raw_spec->owner_mod_id ? raw_spec->owner_mod_id : "";
+    core::OwnerScope executor(core::current_owner() ? core::OwnerToken{} : core::native_resource_owner(spec.owner_mod_id));
+    const auto active_owner = core::current_owner();
+    spec.mod_root_dir = raw_spec->mod_root_dir ? raw_spec->mod_root_dir : "";
+    spec.mod_files_root = raw_spec->mod_files_root ? raw_spec->mod_files_root : "";
+    spec.entry_path = raw_spec->entry_path ? raw_spec->entry_path : "";
+    spec.inline_html = raw_spec->inline_html ? raw_spec->inline_html : "";
+    spec.title = raw_spec->title ? raw_spec->title : "";
+    spec.initial_data_json = raw_spec->initial_data_json ? raw_spec->initial_data_json : "";
+    spec.mode = raw_spec->mode <= static_cast<uint32_t>(WebViewMode::HybridScene)
+                    ? static_cast<WebViewMode>(raw_spec->mode)
+                    : WebViewMode::Modal;
+    spec.width_ratio = raw_spec->width_ratio > 0.0f ? raw_spec->width_ratio : 0.86f;
+    spec.height_ratio = raw_spec->height_ratio > 0.0f ? raw_spec->height_ratio : 0.84f;
+    spec.transparent = raw_spec->transparent != 0;
+    spec.backdrop_dismiss = raw_spec->backdrop_dismiss != 0;
+    spec.close_on_back = raw_spec->close_on_back != 0;
+    spec.close_on_gameplay = raw_spec->close_on_gameplay != 0;
+    spec.allow_vfs_assets = raw_spec->allow_vfs_assets != 0;
+    spec.caller_has_vfs_cap = core::is_manager() || (active_owner && active_owner->permits(ARK_CAP_VFS_OVERLAY));
+    spec.push_scene = raw_spec->push_scene != 0;
+    spec.persist_across_scenes = raw_spec->persist_across_scenes != 0;
+
+    WebViewCallbacks cbs;
+    if (raw_cb && raw_cb->struct_size >= sizeof(ArkWebViewCallbacks)) {
+        void* ud = raw_cb->user_data;
+        if (raw_cb->on_message) {
+            auto fn = raw_cb->on_message;
+            cbs.on_message = [fn, ud](uint64_t h, const std::string& ev, const std::string& pl) {
+                fn(h, ev.c_str(), pl.c_str(), ud);
+            };
+        }
+        if (raw_cb->on_invoke) {
+            auto fn = raw_cb->on_invoke;
+            cbs.on_invoke = [fn, ud](uint64_t h, uint64_t req_id, const std::string& method, const std::string& pl) {
+                fn(h, req_id, method.c_str(), pl.c_str(), ud);
+            };
+        }
+        if (raw_cb->on_close) {
+            auto fn = raw_cb->on_close;
+            cbs.on_close = [fn, ud](uint64_t h, const std::string& reason) {
+                fn(h, reason.c_str(), ud);
+            };
+        }
+        if (raw_cb->on_ready) {
+            auto fn = raw_cb->on_ready;
+            cbs.on_ready = [fn, ud](uint64_t h) { fn(h, ud); };
+        }
+    }
+
+    const auto res = svc->open(std::move(spec), std::move(cbs));
+    if (res.handle == 0) {
+        copy_cstr(res.error, out_err, out_err_cap);
+    }
+    return res.handle;
+}
+
 bool capi_close(uint64_t handle, const char* reason) {
     auto* svc = CAbiSlot::get();
     return svc && svc->close(handle, reason ? std::string_view(reason) : std::string_view("closed"));
@@ -377,7 +449,7 @@ WebViewService::WebViewService(std::string mods_root_dir,
       c_api_(idl::make_ArkWebViewAPI(
           &capi_get_status, &capi_open, &capi_close, &capi_post_message, &capi_reply,
           &capi_set_visible, &capi_reload, &capi_is_open, &capi_close_all_for_mod,
-          &capi_mount_virtual_file, &capi_unregister_mod)),
+          &capi_mount_virtual_file, &capi_unregister_mod, &capi_open_v2)),
       callback_registration_(this),
       capi_registration_(this) {}
 
@@ -564,8 +636,9 @@ bool WebViewService::is_blocked_asset_extension(std::string_view rel_path) noexc
 
 bool WebViewService::is_allowed_vfs_media_extension(std::string_view rel_path) noexcept {
     const std::string lower = ascii_lower(rel_path);
-    static constexpr std::array<std::string_view, 10> kAllowed = {
-        ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".woff2", ".woff", ".ttf", ".otf"
+    static constexpr std::array<std::string_view, 12> kAllowed = {
+        ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".woff2", ".woff", ".ttf", ".otf",
+        ".ogg", ".wav"
     };
     for (std::string_view ext : kAllowed) {
         if (lower.ends_with(ext)) return true;
@@ -603,6 +676,11 @@ std::string WebViewService::mime_type_for_path(std::string_view path) {
     if (lower.ends_with(".woff")) return "font/woff";
     if (lower.ends_with(".ttf")) return "font/ttf";
     if (lower.ends_with(".otf")) return "font/otf";
+    if (lower.ends_with(".ogg")) return "audio/ogg";
+    if (lower.ends_with(".wav")) return "audio/wav";
+    if (lower.ends_with(".mp3")) return "audio/mpeg";
+    if (lower.ends_with(".atlas")) return "text/plain; charset=utf-8";
+    if (lower.ends_with(".skel")) return "application/octet-stream";
     if (lower.ends_with(".txt")) return "text/plain; charset=utf-8";
     return "application/octet-stream";
 }

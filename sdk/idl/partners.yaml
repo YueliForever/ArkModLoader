@@ -8,11 +8,12 @@ c_api:
   header: ark_partner_api.h
   guard: ARK_PARTNER_API_H
   includes:
+    - stdbool.h
     - stddef.h
     - stdint.h
   mod_id: ark
   api_name: partners
-  version: "1.1"
+  version: "1.2"
   declarations:
     - kind: macro
       name: ARK_PARTNER_API_MOD_ID
@@ -22,7 +23,7 @@ c_api:
       value: "\"partners\""
     - kind: macro
       name: ARK_PARTNER_API_VERSION
-      value: "0x00010001u"
+      value: "0x00010002u"
     - kind: enum
       name: ArkPartnerGaugeKind
       values:
@@ -221,6 +222,119 @@ c_api:
         - name: skill_description
           type: char
           array: "256"
+    - kind: struct
+      name: ArkPartnerTransformSpec
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: offset_x
+          type: float
+        - name: offset_y
+          type: float
+        - name: scale
+          type: float
+        - name: rotation
+          type: float
+    - kind: struct
+      name: ArkPartnerGlobalToggles
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: spine_enabled
+          type: uint8_t
+        - name: interaction_enabled
+          type: uint8_t
+        - name: voice_enabled
+          type: uint8_t
+        - name: lip_sync_enabled
+          type: uint8_t
+        - name: native_catalog_enabled
+          type: uint8_t
+        - name: reserved
+          type: uint8_t
+          array: "3"
+    - kind: enum
+      name: ArkPartnerSkillEventKind
+      values:
+        - name: ARK_PARTNER_EVENT_SELECTED
+          value: "0"
+        - name: ARK_PARTNER_EVENT_INTERACT
+          value: "1"
+        - name: ARK_PARTNER_EVENT_GAMEPLAY_ENTER
+          value: "2"
+        - name: ARK_PARTNER_EVENT_JUDGE
+          value: "3"
+        - name: ARK_PARTNER_EVENT_COMBO_MILESTONE
+          value: "4"
+        - name: ARK_PARTNER_EVENT_HP_THRESHOLD
+          value: "5"
+        - name: ARK_PARTNER_EVENT_TICK
+          value: "6"
+        - name: ARK_PARTNER_EVENT_GAMEPLAY_EXIT
+          value: "7"
+        - name: ARK_PARTNER_EVENT_SETTLE
+          value: "8"
+    - kind: struct
+      name: ArkPartnerSkillEventContext
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: event_kind
+          type: uint32_t
+        - name: dt
+          type: float
+        - name: native_partner_id
+          type: int32_t
+        - name: tick_state
+          type: ArkSkillTickState
+        - name: cleared
+          type: uint8_t
+        - name: track_lost
+          type: uint8_t
+        - name: full_recall
+          type: uint8_t
+        - name: pure_memory
+          type: uint8_t
+        - name: reserved0
+          type: uint32_t
+        - name: partner_id
+          type: "const char*"
+        - name: scene_name
+          type: "const char*"
+        - name: zone_id
+          type: "const char*"
+        - name: config_json
+          type: "const char*"
+    - kind: callback
+      name: ArkPartnerSkillEventFn
+      return_type: void
+      params: "const ArkPartnerSkillEventContext* ctx, ArkSkillDecision* out_decision, void* user_data"
+    - kind: struct
+      name: ArkPartnerSkillV2Spec
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: event_mask
+          type: uint32_t
+        - name: requires_offline
+          type: uint8_t
+        - name: reserved0
+          type: uint8_t
+          array: "3"
+        - name: combo_milestone_step
+          type: int32_t
+        - name: hp_threshold
+          type: float
+        - name: reserved1
+          type: uint32_t
+        - name: base
+          type: "const ArkCustomSkillSpec*"
+        - name: config_schema_json
+          type: "const char*"
+        - name: on_event
+          type: ArkPartnerSkillEventFn
+        - name: user_data
+          type: "void*"
     - kind: api_table
       name: ArkPartnerSkillAPI
       methods:
@@ -278,7 +392,140 @@ c_api:
           return_type: bool
           params: "ArkPartnerDisplayInfo* out_info"
           doc: "Resolve compliant display metadata for the currently selected custom partner (3D stats enabled strictly in ARK_SANDBOX_OFFLINE)."
+        - name: create_partner_json
+          return_type: bool
+          params: "const char* partner_json, char* out_id_buf, size_t out_id_cap, int32_t* out_native_id, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.partners.create_partner_json
+          doc: "Create and persist a new custom partner from Schema v1 JSON, allocating an isolated native_id in 10000..19999."
+        - name: update_partner_json
+          return_type: bool
+          params: "const char* partner_id, const char* patch_json, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.partners.update_partner_json
+          doc: "Patch and persist an existing custom partner record, refreshing LivePartnerCatalog mounts."
+        - name: delete_partner
+          return_type: bool
+          params: "const char* partner_id, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.partners.delete_partner
+          doc: "Delete a persisted custom partner and remove its asset directory and VFS mounts."
+        - name: duplicate_partner
+          return_type: bool
+          params: "const char* source_partner_id, const char* new_name_or_null, char* out_id_buf, size_t out_id_cap, int32_t* out_native_id, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.partners.duplicate_partner
+          doc: "Duplicate a persisted custom partner and all of its local assets into a new unique partner record."
+        - name: get_partner_json
+          return_type: bool
+          params: "const char* partner_id, char* out_json, size_t out_cap, size_t* out_len"
+          lua_equiv: ark.partners.get_partner_json
+          doc: "Serialize a persisted custom partner record to Schema v1 UTF-8 JSON."
+        - name: list_partners_json
+          return_type: bool
+          params: "char* out_json, size_t out_cap, size_t* out_len"
+          lua_equiv: ark.partners.list_partners_json
+          doc: "Serialize all persisted custom partner records to a UTF-8 JSON array."
+        - name: set_partner_asset
+          return_type: bool
+          params: "const char* partner_id, const char* asset_slot, const char* src_file_path, char* out_rel_buf, size_t out_rel_cap, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.partners.set_partner_asset
+          doc: "Import and atomically copy a validated image, Spine JSON/atlas/texture, or voice clip into a partner slot."
+        - name: set_partner_transform
+          return_type: bool
+          params: "const char* partner_id, const char* scene_key, const ArkPartnerTransformSpec* spec"
+          lua_equiv: ark.partners.set_partner_transform
+          doc: "Persist position offset, scale, and rotation for a partner globally ('default') or per native scene."
+        - name: get_partner_transform
+          return_type: bool
+          params: "const char* partner_id, const char* scene_key, ArkPartnerTransformSpec* out_spec"
+          lua_equiv: ark.partners.get_partner_transform
+          doc: "Query effective transform for a partner in a given scene key (falling back to 'default')."
+        - name: set_global_toggles
+          return_type: bool
+          params: "const ArkPartnerGlobalToggles* toggles"
+          lua_equiv: ark.partners.set_global_toggles
+          doc: "Update persisted global switches for Spine rendering, touch interaction, voice, lip-sync, and native catalog injection."
+        - name: get_global_toggles
+          return_type: bool
+          params: "ArkPartnerGlobalToggles* out_toggles"
+          lua_equiv: ark.partners.get_global_toggles
+          doc: "Read persisted global switches for custom partner features."
+        - name: reload_native_catalog
+          return_type: bool
+          params: void
+          lua_equiv: ark.partners.reload_native_catalog
+          doc: "Re-synthesize char/characters.json, remount partner VFS assets, and synchronize Spine bindings according to active sandbox/network policy."
+        - name: trigger_interaction
+          return_type: bool
+          params: "const char* partner_id_or_null, const char* zone_id_or_null, const char* scene_name_or_null"
+          lua_equiv: ark.partners.trigger_interaction
+          doc: "Trigger a hit-zone interaction (Spine motion, voice pool with cooldown debounce, and bound skill on_interact)."
+        - name: play_partner_voice
+          return_type: bool
+          params: "const char* partner_id_or_null, const char* voice_group"
+          lua_equiv: ark.partners.play_voice
+          doc: "Play a voice clip from a partner's voice group using the exclusive voice channel (stopping/unloading any prior voice)."
+        - name: stop_partner_voice
+          return_type: void
+          params: void
+          lua_equiv: ark.partners.stop_voice
+          doc: "Immediately stop and unload the currently playing partner voice clip."
+        - name: begin_drag_calibration
+          return_type: bool
+          params: "const char* partner_id, const char* scene_key"
+          lua_equiv: ark.partners.begin_drag_calibration
+          doc: "Enter real-time scene drag-calibration mode for positioning a partner directly on the active native scene."
+        - name: end_drag_calibration
+          return_type: bool
+          params: "bool commit"
+          lua_equiv: ark.partners.end_drag_calibration
+          doc: "Exit drag-calibration mode, committing the new transform to PartnerStore or reverting to the original transform."
+        - name: preview_partner_transform
+          return_type: bool
+          params: "const char* partner_id, const char* scene_key, const ArkPartnerTransformSpec* spec"
+          lua_equiv: ark.partners.preview_partner_transform
+          doc: "Apply a non-persisted live transform preview to the currently mounted partner art."
+        - name: register_skill_v2
+          return_type: bool
+          params: "const char* owner_mod_id, const ArkPartnerSkillV2Spec* spec"
+          doc: "Register a multi-event custom partner skill with declarative config_schema_json and offline policy."
+        - name: set_partner_skill_binding
+          return_type: bool
+          params: "const char* partner_id, const char* mod_id, const char* skill_id, bool enabled, const char* config_json_or_null, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.partners.set_partner_skill_binding
+          doc: "Enable/disable an external skill mod binding on a partner and optionally update its per-partner config JSON."
+        - name: get_skill_mod_status_json
+          return_type: bool
+          params: "const char* mod_id, char* out_json, size_t out_cap, size_t* out_len"
+          lua_equiv: ark.partners.get_skill_mod_status
+          doc: "Read-only query of an external skill mod's installation, enabled, and Manager permission-consent status."
+        - name: request_manager_consent
+          return_type: bool
+          params: "const char* mod_id"
+          lua_equiv: ark.partners.request_manager_consent
+          doc: "Publish a ModBus request asking ark.mod_manager to open the mod's detail/consent panel (never grants permissions itself)."
+        - name: export_partner_archive
+          return_type: bool
+          params: "const char* partner_id, const char* dst_zip_path, char* out_report_json, size_t out_report_cap, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.partners.export_partner_archive
+          doc: "Export a data-only portable .arkpartner.zip archive (manifest_meta.json + SHA-256 + assets; zero executable code)."
+        - name: import_partner_archive
+          return_type: bool
+          params: "const char* src_zip_path, const char* conflict_policy, char* out_report_json, size_t out_report_cap, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.partners.import_partner_archive
+          doc: "Securely import a .arkpartner.zip archive (rejecting executables/traversal) with conflict policy ('reject'|'rename'|'overwrite') and skill dependency report."
 lua:
+  types:
+    - name: ArkPartnerTransform
+      fields:
+        - ["offset_x?", number]
+        - ["offset_y?", number]
+        - ["scale?", number]
+        - ["rotation?", number]
+    - name: ArkPartnerGlobalToggles
+      fields:
+        - ["spine_enabled?", boolean]
+        - ["interaction_enabled?", boolean]
+        - ["voice_enabled?", boolean]
+        - ["lip_sync_enabled?", boolean]
+        - ["native_catalog_enabled?", boolean]
   codecs:
     encoders:
       - name: encode_custom_partner
@@ -530,8 +777,19 @@ lua:
                     - [float, lost_hp_delta, lost_hp_delta, 0.0]
                     - [float, drain_hp_per_sec, drain_hp_per_sec, 0.0]
                     - [float, world_step_multiplier, world_step_multiplier, 1.0]
+                    - [bool, requires_offline, requires_offline, true]
+                    - [i32, combo_milestone_step, combo_milestone_step, 0]
+                    - [float, hp_threshold, hp_threshold, 0.0]
+                    - [string, config_schema_json, config_schema_json]
                     - [callback_ref, on_judge, lua_on_judge]
                     - [callback_ref, on_tick, lua_on_tick]
+                    - [callback_ref, on_partner_selected, lua_on_partner_selected]
+                    - [callback_ref, on_interact, lua_on_interact]
+                    - [callback_ref, on_gameplay_enter, lua_on_gameplay_enter]
+                    - [callback_ref, on_combo_milestone, lua_on_combo_milestone]
+                    - [callback_ref, on_hp_threshold, lua_on_hp_threshold]
+                    - [callback_ref, on_gameplay_exit, lua_on_gameplay_exit]
+                    - [callback_ref, on_settle, lua_on_settle]
             result: bool
         - name: unregister_skill
           c_fn: lua_partners_unregister_skill
@@ -559,11 +817,16 @@ lua:
             result: array
             fields:
               - [string, id, id]
+              - [string, owner_mod_id, owner_mod_id]
               - [string, name, name]
               - [string, description, description]
               - [number, initial_hp, initial_hp]
               - [number, max_hp, max_hp]
               - [bool, fail_on_zero, fail_on_zero]
+              - [bool, requires_offline, requires_offline]
+              - [integer, combo_milestone_step, combo_milestone_step]
+              - [number, hp_threshold, hp_threshold]
+              - [string, config_schema_json, config_schema_json]
         - name: set_active_skill
           c_fn: lua_partners_set_active_skill
           capability: ARK_CAP_NONE
@@ -678,3 +941,282 @@ lua:
           bind:
             method: restore_native_display
             result: integer
+        - name: create_partner_json
+          c_fn: lua_partners_create_partner_json
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.create_partner_json
+          signature: "(partner_json: string) -> string?, integer|string"
+          doc: "Create and persist a new custom partner from a Schema v1 JSON string. Returns (partner_id, native_id) or (nil, err)."
+        - name: update_partner_json
+          c_fn: lua_partners_update_partner_json
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.update_partner_json
+          signature: "(partner_id: string, patch_json: string) -> boolean, string?"
+          doc: "Update a persisted custom partner using a Schema v1 JSON patch string. Returns (ok, err)."
+        - name: delete_partner
+          c_fn: lua_partners_delete_partner
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.delete_partner
+          signature: "(partner_id: string) -> boolean, string?"
+          doc: "Delete a persisted custom partner and its local asset directory. Returns (ok, err)."
+        - name: duplicate_partner
+          c_fn: lua_partners_duplicate_partner
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.duplicate_partner
+          signature: "(source_partner_id: string, new_name?: string) -> string?, integer|string"
+          doc: "Duplicate an existing persisted partner and its assets. Returns (new_id, native_id) or (nil, err)."
+        - name: get_partner_json
+          c_fn: lua_partners_get_partner_json
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.get_partner_json
+          signature: "(partner_id: string) -> string?"
+          doc: "Get a persisted custom partner record serialized as Schema v1 JSON."
+        - name: list_partners_json
+          c_fn: lua_partners_list_partners_json
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.list_partners_json
+          signature: "() -> string"
+          doc: "List all persisted custom partner records serialized as a Schema v1 JSON array."
+        - name: set_partner_asset
+          c_fn: lua_partners_set_partner_asset
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.set_partner_asset
+          signature: "(partner_id: string, asset_slot: string, src_file_path: string) -> string?, string?"
+          doc: "Import an image, Spine JSON/atlas/texture, or voice clip into a partner slot. Returns (rel_path) or (nil, err)."
+        - name: set_partner_transform
+          c_fn: lua_partners_set_partner_transform
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.set_partner_transform
+          signature: "(partner_id: string, scene_key?: string, spec: ArkPartnerTransform) -> boolean"
+          doc: "Persist position/scale/rotation transform for a partner globally ('default') or per scene key."
+        - name: get_partner_transform
+          c_fn: lua_partners_get_partner_transform
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.get_partner_transform
+          signature: "(partner_id: string, scene_key?: string) -> ArkPartnerTransform"
+          doc: "Get effective transform table {offset_x, offset_y, scale, rotation} for a partner and scene key."
+        - name: set_global_toggles
+          c_fn: lua_partners_set_global_toggles
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.set_global_toggles
+          signature: "(toggles: ArkPartnerGlobalToggles) -> boolean"
+          doc: "Update persisted global switches {spine_enabled, interaction_enabled, voice_enabled, lip_sync_enabled, native_catalog_enabled}."
+        - name: get_global_toggles
+          c_fn: lua_partners_get_global_toggles
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.get_global_toggles
+          signature: "() -> ArkPartnerGlobalToggles"
+          doc: "Read persisted global switches for custom partner features."
+        - name: reload_native_catalog
+          c_fn: lua_partners_reload_native_catalog
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.reload_native_catalog
+          signature: "() -> boolean"
+          doc: "Re-synthesize char/characters.json and remount partner VFS assets and Spine bindings."
+          bind:
+            method: reload_native_catalog
+            result: bool
+        - name: trigger_interaction
+          c_fn: lua_partners_trigger_interaction
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.trigger_interaction
+          signature: "(partner_id?: string, zone_id?: string, scene_name?: string) -> boolean"
+          doc: "Trigger a hit-zone interaction (Spine motion, voice pool, and bound skill on_interact)."
+          bind:
+            method: trigger_interaction
+            args: [[nil_or_string_view, 1], [nil_or_string_view, 2], [nil_or_string_view, 3]]
+            result: bool
+        - name: play_voice
+          c_fn: lua_partners_play_voice
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.play_partner_voice
+          signature: "(partner_id?: string, voice_group: string) -> boolean"
+          doc: "Play a clip from a partner's voice group via the exclusive voice channel."
+          bind:
+            method: play_partner_voice
+            args: [[nil_or_string_view, 1], [string_view, 2]]
+            result: bool
+        - name: stop_voice
+          c_fn: lua_partners_stop_voice
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.stop_partner_voice
+          signature: "() -> nil"
+          doc: "Stop and unload any active partner voice clip."
+          bind:
+            method: stop_partner_voice
+            result: void
+        - name: begin_drag_calibration
+          c_fn: lua_partners_begin_drag_calibration
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.begin_drag_calibration
+          signature: "(partner_id: string, scene_key?: string) -> boolean"
+          doc: "Begin real-time scene drag-calibration mode for a partner."
+          bind:
+            method: begin_drag_calibration
+            args: [[string_view, 1], [nil_or_string_view, 2]]
+            result: bool
+        - name: end_drag_calibration
+          c_fn: lua_partners_end_drag_calibration
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.end_drag_calibration
+          signature: "(commit?: boolean) -> boolean"
+          doc: "End drag-calibration mode, committing (true) or reverting (false)."
+          bind:
+            method: end_drag_calibration
+            args: [[bool, 1, true]]
+            result: bool
+        - name: preview_partner_transform
+          c_fn: lua_partners_preview_partner_transform
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.preview_partner_transform
+          signature: "(partner_id: string, scene_key?: string, spec: ArkPartnerTransform) -> boolean"
+          doc: "Preview a non-persisted transform on the live mounted partner art."
+        - name: set_partner_skill_binding
+          c_fn: lua_partners_set_partner_skill_binding
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.set_partner_skill_binding
+          signature: "(partner_id: string, mod_id?: string, skill_id: string, enabled?: boolean, config_json?: string) -> boolean, string?"
+          doc: "Bind/enable/disable a skill mod on a custom partner and optionally set its config JSON."
+        - name: get_skill_mod_status
+          c_fn: lua_partners_get_skill_mod_status
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.get_skill_mod_status_json
+          signature: "(mod_id: string) -> string"
+          doc: "Read-only query of an external skill mod's consent and activation status as JSON."
+        - name: request_manager_consent
+          c_fn: lua_partners_request_manager_consent
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.request_manager_consent
+          signature: "(mod_id: string) -> boolean"
+          doc: "Ask ark.mod_manager to open the mod's detail/consent panel via ModBus (never grants permissions itself)."
+          bind:
+            method: request_manager_consent
+            args: [[string_view, 1]]
+            result: bool
+        - name: export_partner_archive
+          c_fn: lua_partners_export_partner_archive
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.export_partner_archive
+          signature: "(partner_id: string, dst_zip_path: string) -> string?, string?"
+          doc: "Export a partner to a data-only .arkpartner.zip archive. Returns (report_json) or (nil, err)."
+        - name: import_partner_archive
+          c_fn: lua_partners_import_partner_archive
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.import_partner_archive
+          signature: "(src_zip_path: string, conflict_policy?: string) -> string?, string?"
+          doc: "Securely import a .arkpartner.zip archive with conflict policy ('reject'|'rename'|'overwrite'). Returns (report_json) or (nil, err)."

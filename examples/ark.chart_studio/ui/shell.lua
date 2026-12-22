@@ -18,7 +18,6 @@ local shell = {
     scene_root = 0,
     host_mode = nil,
     passthrough_nodes = {},
-    passthrough_btns = {},
     rescan_conflicts_cb = nil,
     reopen_studio_cb = nil,
     open_studio_curtain_cb = nil,
@@ -36,10 +35,12 @@ end
 function M.set_curtain_callbacks(open_studio_fn, open_native_fn)
     shell.open_studio_curtain_cb = open_studio_fn
     shell.open_native_curtain_cb = open_native_fn
+    if web_shell.set_curtain_callbacks then
+        web_shell.set_curtain_callbacks(open_studio_fn, open_native_fn)
+    end
 end
 
 function M.clear_passthrough_pill()
-    theme.clear_handles(shell.passthrough_btns, nil)
     for i = #shell.passthrough_nodes, 1, -1 do
         local h = shell.passthrough_nodes[i]
         if h and h ~= 0 and ark and ark.ui and ark.ui.is_valid and ark.ui.is_valid(h) then
@@ -82,7 +83,7 @@ function M.mount_passthrough_pill(scene_root)
         modal_only = false,
         style = "primary", icon = theme.TEX.icon.native, icon_size = 16,
         text = "星曜曲库", text_scale = 0.56, font_role = "ui",
-        registry = shell.passthrough_btns,
+        native_region = true,
         on_click = function()
             state.runtime.native_passthrough = false
             M.clear_passthrough_pill()

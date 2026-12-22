@@ -69,7 +69,12 @@ inline ArkRuntimeServicesAPI make_ArkRuntimeServicesAPI(
     decltype(ArkRuntimeServicesAPI::settings_mod_set_option) settings_mod_set_option,
     decltype(ArkRuntimeServicesAPI::manager_import_async) manager_import_async,
     decltype(ArkRuntimeServicesAPI::can_manage_device) can_manage_device,
-    decltype(ArkRuntimeServicesAPI::diagnostics_get_snapshot_json) diagnostics_get_snapshot_json) noexcept {
+    decltype(ArkRuntimeServicesAPI::diagnostics_get_snapshot_json) diagnostics_get_snapshot_json,
+    decltype(ArkRuntimeServicesAPI::audio_unload_sfx_file) audio_unload_sfx_file,
+    decltype(ArkRuntimeServicesAPI::vfs_read_original_string) vfs_read_original_string,
+    decltype(ArkRuntimeServicesAPI::manager_query_mod_consent_status) manager_query_mod_consent_status,
+    decltype(ArkRuntimeServicesAPI::isolation_set_custom_partner_active) isolation_set_custom_partner_active,
+    decltype(ArkRuntimeServicesAPI::isolation_set_partner_catalog_active) isolation_set_partner_catalog_active) noexcept {
     return {
         .api_version = ARK_RUNTIME_SERVICES_API_VERSION,
         .struct_size = sizeof(ArkRuntimeServicesAPI),
@@ -136,6 +141,11 @@ inline ArkRuntimeServicesAPI make_ArkRuntimeServicesAPI(
         .manager_import_async = manager_import_async,
         .can_manage_device = can_manage_device,
         .diagnostics_get_snapshot_json = diagnostics_get_snapshot_json,
+        .audio_unload_sfx_file = audio_unload_sfx_file,
+        .vfs_read_original_string = vfs_read_original_string,
+        .manager_query_mod_consent_status = manager_query_mod_consent_status,
+        .isolation_set_custom_partner_active = isolation_set_custom_partner_active,
+        .isolation_set_partner_catalog_active = isolation_set_partner_catalog_active,
     };
 }
 

@@ -13,7 +13,7 @@ extern "C" {
 
 #define ARK_PLATFORM_BRIDGE_API_MOD_ID "ark"
 #define ARK_PLATFORM_BRIDGE_API_NAME "platform_bridge"
-#define ARK_PLATFORM_BRIDGE_API_VERSION 0x00010006u
+#define ARK_PLATFORM_BRIDGE_API_VERSION 0x00010007u
 #define ARK_PLATFORM_CAP_FILE_PICKER (1u << 0)
 #define ARK_PLATFORM_CAP_DIRECTORY_PICKER (1u << 1)
 #define ARK_PLATFORM_CAP_FILE_EXPORT (1u << 2)
@@ -165,6 +165,7 @@ typedef struct ArkPlatformBridgeAPI {
     int32_t (*get_safe_area_insets)(ArkSafeAreaInsets* out_insets);
     uint64_t (*export_file_to_directory)(const char* owner_mod_id, const char* src_path, const char* suggested_name, const char* mime_type, ArkPickerResultFn cb, void* user_data);
     int32_t (*get_capabilities)(ArkPlatformCapabilities* out_caps);
+    int32_t (*create_zip_secure)(const char* src_dir, const char* zip_path, uint32_t* out_file_count, uint64_t* out_total_bytes, char* out_err, size_t out_err_cap);
 } ArkPlatformBridgeAPI;
 
 #ifdef __cplusplus

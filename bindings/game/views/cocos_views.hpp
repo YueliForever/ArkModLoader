@@ -384,9 +384,21 @@ public:
     void set_custom_size_height_field(float h) const noexcept {
         write<float>(wlayout().custom_size_height_offset, h);
     }
-    [[nodiscard]] bool touch_enabled_field() const noexcept { return read<uint8_t>(wlayout().touch_enabled_offset) != 0; }
+    // Cocos2d-x 3.12 ui::Widget bool fields at enabled_offset are contiguous:
+    //   +0: _enabled (0x312 Android / 0x2b2 iOS)
+    //   +1: _bright  (0x313 / 0x2b3)
+    //   +2: _touchEnabled (0x314 / 0x2b4, verified in Widget::setTouchEnabled slot 172)
+    // Legacy profile keys `CocosWidgetSlots.SetTouchEnabled` (174) / `IsTouchEnabled` (175) /
+    // `SetSwallowTouches` (176) / `IsSwallowTouches` (177) / `TouchEnabledOffset` (0x370) /
+    // `SwallowTouchesOffset` (0x371) actually map to `setFlippedX` / `isFlippedX` /
+    // `setFlippedY` / `isFlippedY` / `_flippedX` / `_flippedY`.
+    [[nodiscard]] bool touch_enabled_field() const noexcept {
+        return read<uint8_t>(wlayout().enabled_offset + 2) != 0;
+    }
+    [[nodiscard]] bool flipped_x_field() const noexcept { return read<uint8_t>(wlayout().touch_enabled_offset) != 0; }
+    [[nodiscard]] bool flipped_y_field() const noexcept { return read<uint8_t>(wlayout().swallow_touches_offset) != 0; }
     [[nodiscard]] bool swallow_touches_field() const noexcept {
-        return read<uint8_t>(wlayout().swallow_touches_offset) != 0;
+        return touch_enabled_field();
     }
     [[nodiscard]] std::optional<std::string_view> text_font_name_view() const noexcept {
         return detail::read_game_string_view(ptr_, wlayout().text_font_name_offset, 256);
@@ -411,22 +423,24 @@ public:
         if (auto fn = vslot<void (*)(void*, bool)>(wlayout().set_enabled_slot)) fn(ptr_, enabled);
     }
     void set_touch_enabled(bool enabled) const {
-        if (auto fn = vslot<void (*)(void*, bool)>(wlayout().set_touch_enabled_slot)) fn(ptr_, enabled);
+        // Widget::setTouchEnabled(bool) immediately follows Widget::setEnabled(bool) (slot 172).
+        if (wlayout().set_enabled_slot > 0) {
+            if (auto fn = vslot<void (*)(void*, bool)>(wlayout().set_enabled_slot + 1)) fn(ptr_, enabled);
+        }
     }
     [[nodiscard]] bool is_touch_enabled() const {
-        auto fn = vslot<bool (*)(void*)>(wlayout().is_touch_enabled_slot);
-        return fn ? fn(ptr_) : false;
-    }
-    [[nodiscard]] bool touch_enabled() const {
-        if (auto fn = vslot<bool (*)(void*)>(wlayout().is_touch_enabled_slot)) return fn(ptr_);
         return touch_enabled_field();
     }
-    void set_swallow_touches(bool swallow) const {
-        if (auto fn = vslot<void (*)(void*, bool)>(wlayout().set_swallow_touches_slot)) fn(ptr_, swallow);
+    [[nodiscard]] bool touch_enabled() const {
+        return touch_enabled_field();
+    }
+    void set_swallow_touches(bool) const {
+        // Widget::setSwallowTouches(bool) is non-virtual in Cocos2d-x 3.12; Widget::setTouchEnabled(true)
+        // automatically configures `_touchListener->setSwallowTouches(true)`. Never invoke slot 176
+        // (`Widget::setFlippedY`) here, as doing so flips widgets and all child labels upside down.
     }
     [[nodiscard]] bool is_swallow_touches() const {
-        auto fn = vslot<bool (*)(void*)>(wlayout().is_swallow_touches_slot);
-        return fn ? fn(ptr_) : false;
+        return touch_enabled_field();
     }
     [[nodiscard]] void* create_clone_instance() const {
         auto fn = vslot<void* (*)(void*)>(wlayout().create_clone_instance_slot);

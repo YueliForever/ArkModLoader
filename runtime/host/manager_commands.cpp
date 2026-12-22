@@ -266,6 +266,45 @@ ManagerCommands::ManagerCommands(ServiceLocator& services, IRuntimeServicesRegis
             }
             return true;
         };
+        mops.query_mod_consent_status = [](void* ctx, const char* mod_id, ArkModConsentStatus* out) -> bool {
+            auto* self = static_cast<ManagerCommands*>(ctx);
+            if (!self || !self->manager_ || !mod_id || !mod_id[0] || !out ||
+                out->struct_size < sizeof(ArkModConsentStatus)) {
+                return false;
+            }
+            const uint32_t sz = out->struct_size;
+            std::memset(out, 0, sizeof(ArkModConsentStatus));
+            out->struct_size = sz;
+            auto cp = [](char* dst, size_t cap, std::string_view src) {
+                if (!dst || cap == 0) return;
+                const size_t n = std::min(src.size(), cap - 1);
+                if (n > 0) std::memcpy(dst, src.data(), n);
+                dst[n] = '\0';
+            };
+            const std::string_view target_id(mod_id);
+            for (const auto& mod : self->manager_->list_mods()) {
+                if (mod.id != target_id) continue;
+                out->installed = 1u;
+                out->enabled = mod.enabled ? 1u : 0u;
+                out->loaded = mod.loaded ? 1u : 0u;
+                out->awaiting_consent = mod.awaiting_consent ? 1u : 0u;
+                out->requires_restart = mod.requires_restart ? 1u : 0u;
+                out->quarantined = mod.quarantined ? 1u : 0u;
+                out->capabilities = mod.capabilities;
+                out->granted_capabilities = mod.granted_capabilities;
+                out->high_risk_capabilities = mod.high_risk_capabilities;
+                cp(out->version, sizeof(out->version), mod.version);
+                std::string pending_csv;
+                for (size_t i = 0; i < mod.pending_permissions.size(); ++i) {
+                    if (i > 0) pending_csv.push_back(',');
+                    pending_csv.append(mod.pending_permissions[i]);
+                }
+                cp(out->pending_permissions, sizeof(out->pending_permissions), pending_csv);
+                cp(out->last_error, sizeof(out->last_error), mod.last_error);
+                return true;
+            }
+            return true;
+        };
         facade_->register_manager_ops(mops);
     }
 }
@@ -349,21 +388,22 @@ void ManagerCommands::archive_dropped(std::string staged_path) {
                          "External archive staged into import/: " + staged_path);
     }
     if (!main_thread_) return;
-    if (!main_thread_->post([weak = weak_manager(), logger = logger_] {
+    if (!main_thread_->post([weak = weak_manager(), logger = logger_, path = std::move(staged_path)] {
         const auto manager = weak.lock();
         if (!manager) return;
         std::string reason;
-        const auto ticket = manager->submit_import({}, [logger](const RequestReceipt& receipt) {
+        const auto ticket = manager->submit_handoff(path, [logger](const RequestReceipt& receipt) {
             if (!logger) return;
             const auto* result = std::any_cast<ArchiveImportResult>(&receipt.result);
             const auto count = result ? result->imported_count : 0u;
             const auto detail = !receipt.error.empty() ? receipt.error :
-                result && result->requires_restart ? "Restart required" : "Applied";
+                result && result->requires_restart ? "Restart required" :
+                result && result->stage == "consent" ? "Awaiting permission consent" : "Applied";
             logger->log(receipt.phase == RequestPhase::Succeeded ? ARK_LOG_INFO : ARK_LOG_WARN,
                         "FileHandoff", "Packages committed: " + std::to_string(count) + ". " + detail);
         }, reason);
-        if (!ticket && logger) logger->log(ARK_LOG_WARN, "FileHandoff", "Inbox retained: " + reason);
-    }) && logger_) logger_->log(ARK_LOG_WARN, "FileHandoff", "Inbox retained. Dispatcher unavailable");
+        if (!ticket && logger) logger->log(ARK_LOG_WARN, "FileHandoff", "Handoff rejected: " + reason);
+    }) && logger_) logger_->log(ARK_LOG_WARN, "FileHandoff", "Dispatcher unavailable");
 }
 
 } // namespace ark::runtime

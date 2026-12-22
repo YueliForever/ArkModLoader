@@ -21,10 +21,13 @@ std::string resolve_scene_name_locked(const SceneLifecycleState& st, void* scene
 
 void* unwrap_shutter_target_locked(const SceneLifecycleState& st, void* scene_ptr, bool* out_was_shutter) {
     if (out_was_shutter) *out_was_shutter = false;
-    if (!scene_ptr || !st.shutter_vtable) return scene_ptr;
+    if (!scene_ptr) return scene_ptr;
     void** vptr = core::ShadowVTableManager::canonical_vtable(scene_ptr);
-    if (vptr != st.shutter_vtable) return scene_ptr;
-    if (out_was_shutter) *out_was_shutter = true;
+    if (!vptr) return scene_ptr;
+    const bool is_shutter = (st.shutter_vtable != nullptr && vptr == st.shutter_vtable);
+    const bool is_transition = is_shutter || st.transition_vtables.contains(vptr);
+    if (!is_transition) return scene_ptr;
+    if (out_was_shutter) *out_was_shutter = is_transition;
     const size_t in_off = st.bindings.get().director.scene_alloc_size;
     if (in_off < 0x100) return scene_ptr;
     void* in_scene = nullptr;
@@ -76,23 +79,112 @@ void hooked_shutter_on_enter(void* self) {
     if (!route) return;
     auto& st = *route;
     LifecycleFn orig = nullptr;
+    std::optional<ReturnRouteInfo> matched;
+    ReturnRouteResolver resolver;
+    SceneLifecycleService* svc = nullptr;
+    core::ILogger* log = nullptr;
+    void (*ref_retain)(void*) = nullptr;
+    void (*ref_release)(void*) = nullptr;
+    void* old_target = nullptr;
+    size_t in_off = 0;
+    std::string from_name;
+    std::string to_name;
     {
         std::lock_guard lock(st.mutex);
         orig = core::load_chained_next_slot<LifecycleFn>(st.next_shutter_on_enter);
         if (!orig) orig = st.fallback_shutter_on_enter;
         bool was_shutter = false;
         void* target = unwrap_shutter_target_locked(st, self, &was_shutter);
-        const std::string to_name = resolve_scene_name_locked(st, target);
+        to_name = resolve_scene_name_locked(st, target);
+        from_name = st.presentation.view.name;
         auto& fsm = st.transition_fsm;
         fsm.active_shutter = self;
         fsm.state.active = true;
         fsm.state.phase = NativeTransitionPhase::Closing;
         fsm.state.used_shutter = true;
-        fsm.state.from_scene = st.presentation.view.name;
+        fsm.state.from_scene = from_name;
         if (!to_name.empty()) fsm.state.to_scene = to_name;
         fsm.state.transition_id = fsm.next_id++;
         fsm.state.started_ms = steady_now_ms();
+
+        // Fallback return-route redirection via TransitionShutter VTable swap when
+        // Director::replaceScene inline hooking is unavailable (e.g. AOT-bridged APK
+        // without an inline stub at Director::replaceScene).
+        const bool replace_hook_active = (st.next_replace_scene != nullptr);
+        in_off = st.bindings.get().director.scene_alloc_size;
+        if (!replace_hook_active && !replace_scene_bypass_flag() && was_shutter &&
+            target != nullptr && target != self && !to_name.empty() &&
+            in_off >= 0x100 && st.ref_retain && st.ref_release && st.owner_service) {
+            matched = evaluate_return_route_locked(st, from_name, to_name);
+            if (matched) {
+                resolver = st.return_route_resolver;
+                svc = st.owner_service;
+                log = st.logger;
+                ref_retain = st.ref_retain;
+                ref_release = st.ref_release;
+                old_target = target;
+                if (!matched->spec.target_scene.empty()) {
+                    fsm.state.to_scene = matched->spec.target_scene;
+                    fsm.state.redirected = true;
+                }
+            }
+        }
     }
+
+    if (matched && svc && old_target && !matched->spec.target_scene.empty()) {
+        struct BypassGuard {
+            bool prev;
+            BypassGuard() : prev(replace_scene_bypass_flag()) { replace_scene_bypass_flag() = true; }
+            ~BypassGuard() { replace_scene_bypass_flag() = prev; }
+        } guard;
+
+        void* new_scene = nullptr;
+        ArkNodeHandle new_root = kInvalidNodeHandle;
+        std::string redirected_name = matched->spec.target_scene;
+
+        if (is_supported_native_scene_target(matched->spec.target_scene)) {
+            std::string err;
+            // TransitionShutter invokes _inScene->init() at shutter midpoint; keep uninitialized now.
+            new_scene = svc->construct_native_scene_object(matched->spec.target_scene, /*call_init_now=*/false, &err);
+            if (!new_scene && log) {
+                log->log(ARK_LOG_WARN, "SceneLifecycle",
+                         "Return route #" + std::to_string(matched->id) + " shutter-swap native target failed: " + err);
+            }
+        } else if (resolver) {
+            RedirectSceneResult res = resolver(*matched, to_name);
+            if (res.native_scene != nullptr) {
+                new_scene = res.native_scene;
+                new_root = res.root;
+                if (!res.scene_name.empty()) redirected_name = res.scene_name;
+            }
+        }
+
+        if (new_scene != nullptr) {
+            // Swap TransitionShutter::_inScene before orig(self) runs so the original target
+            // scene (e.g. SongSelectScene) is released uninitialized and never flashes on screen.
+            ref_retain(new_scene);
+            std::memcpy(static_cast<uint8_t*>(self) + in_off, &new_scene, sizeof(new_scene));
+            ref_release(old_target);
+            {
+                std::lock_guard lock(st.mutex);
+                st.transition_fsm.state.to_scene = redirected_name;
+                st.transition_fsm.state.redirected = true;
+            }
+            if (log) {
+                log->log(ARK_LOG_INFO, "SceneLifecycle",
+                         "Return route #" + std::to_string(matched->id) + " redirected " + to_name +
+                         " -> " + redirected_name + " (TransitionShutter VTable swap)");
+            }
+            if (new_root != kInvalidNodeHandle) {
+                (void)svc->notify_custom_scene_enter(redirected_name, new_root);
+            }
+        } else {
+            std::lock_guard lock(st.mutex);
+            st.transition_fsm.state.to_scene = to_name;
+            st.transition_fsm.state.redirected = false;
+        }
+    }
+
     if (orig) orig(self);
 }
 
@@ -147,8 +239,11 @@ void hooked_director_replace_scene(void* director, void* incoming_scene) {
     ReturnRouteResolver resolver;
     SceneLifecycleService* svc = nullptr;
     core::ILogger* log = nullptr;
+    size_t route_count_before = 0;
     {
         std::lock_guard lock(st.mutex);
+        route_count_before = st.return_routes.size();
+        log = st.logger;
         void* unwrapped = unwrap_shutter_target_locked(st, incoming_scene, &incoming_was_shutter);
         target_name = resolve_scene_name_locked(st, unwrapped);
         from_scene_name = st.presentation.view.name;
@@ -158,11 +253,16 @@ void hooked_director_replace_scene(void* director, void* incoming_scene) {
         if (matched) {
             resolver = st.return_route_resolver;
             svc = st.owner_service;
-            log = st.logger;
         }
     }
 
     if (!matched || !svc) {
+        if (route_count_before > 0 && log) {
+            log->log(ARK_LOG_DEBUG, "SceneLifecycle",
+                     "replaceScene pass-through: from='" + from_scene_name + "' target='" + target_name +
+                     "' wrapped=" + std::string(incoming_was_shutter ? "1" : "0") +
+                     " active_routes=" + std::to_string(route_count_before));
+        }
         orig(director, incoming_scene);
         return;
     }
@@ -288,9 +388,23 @@ void hooked_director_replace_scene(void* director, void* incoming_scene) {
 using namespace scene_lifecycle_detail;
 
 bool SceneLifecycleService::install_transition_shutter_hooks() {
+    bindings_.set_from_image(resolver_.image());
+    {
+        std::lock_guard lock(state_->mutex);
+        state_->transition_vtables.clear();
+        for (const auto& [cls_name, cls_info] : resolver_.classes()) {
+            if (!cls_info.vtable_vaddr) continue;
+            if (cls_name == "TransitionShutter" ||
+                cls_name == "N7cocos2d15TransitionSceneE" ||
+                cls_name == "TransitionScene" ||
+                resolver_.is_derived_from(cls_name, "N7cocos2d15TransitionSceneE") ||
+                resolver_.is_derived_from(cls_name, "TransitionScene")) {
+                state_->transition_vtables.insert(reinterpret_cast<void**>(cls_info.vtable_vaddr));
+            }
+        }
+    }
     const auto* rc = resolver_.find_class("TransitionShutter");
     if (!rc) return false;
-    bindings_.set_from_image(resolver_.image());
     const auto& cn = bindings_.get().cocos_node;
     void** vtable_base = reinterpret_cast<void**>(rc->vtable_vaddr);
     if (!vtable_base || rc->vfunc_count() <= std::max(cn.on_enter_slot, cn.on_exit_slot)) return false;
@@ -353,8 +467,19 @@ bool SceneLifecycleService::install_replace_scene_hook() {
                                              reinterpret_cast<void*>(&hooked_director_replace_scene),
                                              50, &res)) {
         if (logger_) {
-            logger_->log(ARK_LOG_WARN, "SceneLifecycle",
-                         "Could not install Director::replaceScene inline hook; return route redirect degraded");
+            bool has_shutter_fallback = false;
+            {
+                std::lock_guard lock(state_->mutex);
+                has_shutter_fallback =
+                    (state_->shutter_vtable != nullptr && state_->ref_retain != nullptr && state_->ref_release != nullptr);
+            }
+            if (has_shutter_fallback) {
+                logger_->log(ARK_LOG_INFO, "SceneLifecycle",
+                             "Director::replaceScene inline hook unavailable; using TransitionShutter VTable return-route redirect");
+            } else {
+                logger_->log(ARK_LOG_WARN, "SceneLifecycle",
+                             "Could not install Director::replaceScene inline hook; return route redirect degraded");
+            }
         }
         return false;
     }

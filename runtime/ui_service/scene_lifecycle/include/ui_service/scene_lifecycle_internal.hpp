@@ -13,6 +13,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "ark/core/callback_route.hpp"
@@ -45,7 +46,9 @@ inline std::string canonical_route_scene_name(std::string_view raw) {
     if (raw == "Game" || raw == "GameScene") return "GameScene";
     if (raw == "Results" || raw == "ResultsScene" ||
         raw == "NormalGameResultScene" || raw == "CourseGameResultScene" ||
-        raw == "WorldGameResultScene" || raw == "ParallelGameResultScene") {
+        raw == "WorldGameResultScene" || raw == "ParallelGameResultScene" ||
+        raw == "BeyondGameResultScene" || raw == "BreachedGameResultScene" ||
+        raw == "LinkPlayGameResultScene" || raw == "ParallelLinkPlayGameResultScene") {
         return "ResultsScene";
     }
     return std::string(raw);
@@ -214,6 +217,7 @@ struct SceneLifecycleState {
     std::function<void(std::string_view, void*, ArkNodeHandle, uint64_t)> custom_scene_enter_publisher;
     TransitionFsm transition_fsm;
     void** shutter_vtable = nullptr;
+    std::unordered_set<void**> transition_vtables;
     void* const* next_shutter_on_enter = nullptr;
     void* const* next_shutter_on_exit = nullptr;
     scene_lifecycle_detail::LifecycleFn fallback_shutter_on_enter = nullptr;
@@ -221,6 +225,8 @@ struct SceneLifecycleState {
     void* const* next_replace_scene = nullptr;
     scene_lifecycle_detail::ReplaceSceneFn fallback_replace_scene = nullptr;
     void* (*shutter_create)(void* scene, int32_t style) = nullptr;
+    void (*ref_retain)(void* ref) = nullptr;
+    void (*ref_release)(void* ref) = nullptr;
     SceneLifecycleService* owner_service = nullptr;
     core::ILogger* logger = nullptr;
     void* (*director_get_instance)() = nullptr;

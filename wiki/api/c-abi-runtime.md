@@ -1,6 +1,6 @@
 # C-ABI v2.2：运行时服务接口表 (16 表)
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **16 张接口表 / 402 个 C 方法**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **16 张接口表 / 419 个 C 方法**。
 
 ArkModLoader 模块化运行时宿主通过 ModBus 导出的 16 张领域服务接口表，涵盖音频、时钟、玩法遥测、场景生命周期、选曲、3D 几何、谱面管线、曲库、输入管线、UI 树、图形媒体、平台桥接、离线 WebView UI（`ArkWebViewAPI`）、本地化/主题、综合运行时服务与沙箱网络。
 
@@ -17,12 +17,12 @@ ArkModLoader 模块化运行时宿主通过 ModBus 导出的 16 张领域服务�
 | [`ArkChartPipelineAPI`](#arkchartpipelineapi) | `ark_chart_pipeline_api.h` | `ark:chart_pipeline` | `1.1` | 24 |
 | [`ArkLiveCatalogAPI`](#arklivecatalogapi) | `ark_live_catalog_api.h` | `ark:live_catalog` | `1.3` | 28 |
 | [`ArkInputPipelineAPI`](#arkinputpipelineapi) | `ark_input_pipeline_api.h` | `ark:input_pipeline` | `1.3` | 20 |
-| [`ArkUiTreeAPI`](#arkuitreeapi) | `ark_ui_tree_api.h` | `ark:ui_tree` | `1.5` | 70 |
+| [`ArkUiTreeAPI`](#arkuitreeapi) | `ark_ui_tree_api.h` | `ark:ui_tree` | `1.8` | 80 |
 | [`ArkGraphicsMediaAPI`](#arkgraphicsmediaapi) | `ark_graphics_media_api.h` | `ark:graphics_media` | `1.1` | 25 |
-| [`ArkPlatformBridgeAPI`](#arkplatformbridgeapi) | `ark_platform_bridge_api.h` | `ark:platform_bridge` | `1.6` | 27 |
-| [`ArkWebViewAPI`](#arkwebviewapi) | `ark_webview_api.h` | `ark:webview` | `1.0` | 11 |
+| [`ArkPlatformBridgeAPI`](#arkplatformbridgeapi) | `ark_platform_bridge_api.h` | `ark:platform_bridge` | `1.7` | 28 |
+| [`ArkWebViewAPI`](#arkwebviewapi) | `ark_webview_api.h` | `ark:webview` | `1.1` | 12 |
 | [`ArkI18nThemeAPI`](#arki18nthemeapi) | `ark_i18n_theme_api.h` | `ark:i18n_theme` | `1.0` | 11 |
-| [`ArkRuntimeServicesAPI`](#arkruntimeservicesapi) | `ark_runtime_services_api.h` | `ark:runtime_services` | `1.10` | 63 |
+| [`ArkRuntimeServicesAPI`](#arkruntimeservicesapi) | `ark_runtime_services_api.h` | `ark:runtime_services` | `1.12` | 68 |
 | [`ArkNetAPI`](#arknetapi) | `ark_net_api.h` | `ark:net` | `1.0` | 12 |
 
 ---
@@ -2372,11 +2372,11 @@ typedef struct ArkReplaySeekState {
 ## `ArkUiTreeAPI`
 
 - **头文件**：`sdk/c_api/ark_ui_tree_api.h`
-- **版本**：`v1.5`
+- **版本**：`v1.8`
 - **说明**：Cocos2d-x UI Tree Inspector, .csb Patcher, Overlay HUD, FX & Native Settings
 - **ModBus 发现**：`host->import_mod_api("ark", "ui_tree", min_ver, &exp)`
 
-### 方法列表（70 项）
+### 方法列表（80 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -2450,8 +2450,18 @@ typedef struct ArkReplaySeekState {
 | `get_texture_memory_stats` | `bool` | `const char* mod_id_or_null, ArkUiTextureMemoryStats* out_stats` | `ark.ui.get_texture_stats` |
 | `set_texture_memory_budget` | `bool` | `uint64_t budget_bytes` | `ark.ui.set_texture_memory_budget` |
 | `purge_unused_textures` | `uint32_t` | `void` | `ark.ui.purge_unused_textures` |
+| `register_touch_button` | `uint64_t` | `const char* mod_id, void* owner_scene, uint64_t visual_handle, const ArkUiDesignRect* fallback_rect, bool modal_only, ArkUiButtonClickFn on_click, ArkUiButtonPressFn on_press, void* user_data` | - |
+| `unregister_touch_button` | `bool` | `uint64_t button_id` | - |
+| `register_drag_rect` | `uint64_t` | `const char* mod_id, void* owner_scene, uint64_t bounds_handle, const ArkUiDesignRect* fallback_rect, bool modal_only, ArkUiTouchDragFn on_drag, void* user_data` | - |
+| `unregister_drag_rect` | `bool` | `uint64_t drag_id` | - |
+| `push_modal` | `bool` | `const char* modal_id, void* owner_scene, const char* owner_mod_id` | - |
+| `pop_modal` | `bool` | `const char* modal_id` | - |
+| `set_game_input_blocked` | `bool` | `const char* mod_id, bool blocked, bool allow_ui_overlays` | - |
+| `create_touch_region` | `uint64_t` | `const char* mod_id, uint64_t anchor, const ArkUiDesignRect* normalized, ArkUiButtonClickFn on_click, void* user_data` | `ark.ui.create_touch_region` |
+| `register_button_redirect` | `uint64_t` | `const char* mod_id, uint64_t button_handle, int32_t priority, ArkUiButtonRedirectFn on_click, void* user_data` | `ark.ui.register_button_redirect` |
+| `unregister_button_redirect` | `bool` | `const char* mod_id, uint64_t redirect_id` | `ark.ui.unregister_button_redirect` |
 
-### `ark_ui_tree_api.h` 结构体定义（6 项）
+### `ark_ui_tree_api.h` 结构体定义（7 项）
 
 #### `struct ArkUiVisibleRect`
 
@@ -2571,6 +2581,17 @@ typedef struct ArkUiTextureMemoryStats {
 } ArkUiTextureMemoryStats;
 ```
 
+#### `struct ArkUiDesignRect`
+
+```c
+typedef struct ArkUiDesignRect {
+    float cx;
+    float cy;
+    float width;
+    float height;
+} ArkUiDesignRect;
+```
+
 ### `ark_ui_tree_api.h` 回调与类型定义
 
 ```c
@@ -2582,7 +2603,7 @@ typedef struct ArkUiTextureMemoryStats {
 | :--- | :--- |
 | `ARK_UI_TREE_API_MOD_ID` | `"ark"` |
 | `ARK_UI_TREE_API_NAME` | `"ui_tree"` |
-| `ARK_UI_TREE_API_VERSION` | `0x00010005u` |
+| `ARK_UI_TREE_API_VERSION` | `0x00010008u` |
 
 ---
 
@@ -2670,11 +2691,11 @@ typedef struct ArkQuadVertex3D {
 ## `ArkPlatformBridgeAPI`
 
 - **头文件**：`sdk/c_api/ark_platform_bridge_api.h`
-- **版本**：`v1.6`
+- **版本**：`v1.7`
 - **说明**：Native OS Dialogs, SAF Pickers, Asset Import & Key-Value Storage
 - **ModBus 发现**：`host->import_mod_api("ark", "platform_bridge", min_ver, &exp)`
 
-### 方法列表（27 项）
+### 方法列表（28 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -2705,6 +2726,7 @@ typedef struct ArkQuadVertex3D {
 | `get_safe_area_insets` | `int32_t` | `ArkSafeAreaInsets* out_insets` | `ark.platform.get_safe_area_insets` |
 | `export_file_to_directory` | `uint64_t` | `const char* owner_mod_id, const char* src_path, const char* suggested_name, const char* mime_type, ArkPickerResultFn cb, void* user_data` | `ark.platform.export_file_to_directory` |
 | `get_capabilities` | `int32_t` | `ArkPlatformCapabilities* out_caps` | `ark.platform.capabilities` |
+| `create_zip_secure` | `int32_t` | `const char* src_dir, const char* zip_path, uint32_t* out_file_count, uint64_t* out_total_bytes, char* out_err, size_t out_err_cap` | `ark.platform.create_zip_secure` |
 
 ### `ark_platform_bridge_api.h` 结构体定义（8 项）
 
@@ -2842,18 +2864,18 @@ typedef struct ArkPlatformCapabilities {
 | :--- | :--- |
 | `ARK_PLATFORM_BRIDGE_API_MOD_ID` | `"ark"` |
 | `ARK_PLATFORM_BRIDGE_API_NAME` | `"platform_bridge"` |
-| `ARK_PLATFORM_BRIDGE_API_VERSION` | `0x00010006u` |
+| `ARK_PLATFORM_BRIDGE_API_VERSION` | `0x00010007u` |
 
 ---
 
 ## `ArkWebViewAPI`
 
 - **头文件**：`sdk/c_api/ark_webview_api.h`
-- **版本**：`v1.0`
+- **版本**：`v1.1`
 - **说明**：Sandboxed Offline OS WebView Surfaces for Mod Popups, Config UIs & Custom Scenes
 - **ModBus 发现**：`host->import_mod_api("ark", "webview", min_ver, &exp)`
 
-### 方法列表（11 项）
+### 方法列表（12 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -2868,6 +2890,7 @@ typedef struct ArkPlatformCapabilities {
 | `close_all_for_mod` | `uint32_t` | `const char* owner_mod_id, const char* reason` | `ark.webview.close_all` |
 | `mount_virtual_file` | `bool` | `uint64_t handle, const char* rel_path, const char* content_utf8, size_t content_len, const char* mime_type` | - |
 | `unregister_mod` | `void` | `const char* owner_mod_id` | - |
+| `open_v2` | `uint64_t` | `const ArkWebViewOpenSpecV2* spec, const ArkWebViewCallbacks* callbacks, char* out_err, size_t out_err_cap` | - |
 
 ### `ark_webview_api.h` 枚举定义（1 项）
 
@@ -2883,7 +2906,7 @@ typedef enum ArkWebViewMode {
 } ArkWebViewMode;
 ```
 
-### `ark_webview_api.h` 结构体定义（3 项）
+### `ark_webview_api.h` 结构体定义（4 项）
 
 #### `struct ArkWebViewStatus`
 
@@ -2923,6 +2946,32 @@ typedef struct ArkWebViewOpenSpec {
 } ArkWebViewOpenSpec;
 ```
 
+#### `struct ArkWebViewOpenSpecV2`
+
+```c
+typedef struct ArkWebViewOpenSpecV2 {
+    uint32_t struct_size;
+    uint32_t mode;
+    float width_ratio;
+    float height_ratio;
+    uint8_t transparent;
+    uint8_t backdrop_dismiss;
+    uint8_t close_on_back;
+    uint8_t close_on_gameplay;
+    uint8_t allow_vfs_assets;
+    uint8_t push_scene;
+    uint8_t persist_across_scenes;
+    uint8_t reserved0;
+    const char* owner_mod_id;
+    const char* mod_root_dir;
+    const char* mod_files_root;
+    const char* entry_path;
+    const char* inline_html;
+    const char* title;
+    const char* initial_data_json;
+} ArkWebViewOpenSpecV2;
+```
+
 #### `struct ArkWebViewCallbacks`
 
 ```c
@@ -2948,7 +2997,7 @@ typedef struct ArkWebViewCallbacks {
 | :--- | :--- |
 | `ARK_WEBVIEW_API_MOD_ID` | `"ark"` |
 | `ARK_WEBVIEW_API_NAME` | `"webview"` |
-| `ARK_WEBVIEW_API_VERSION` | `0x00010000u` |
+| `ARK_WEBVIEW_API_VERSION` | `0x00010001u` |
 
 ---
 
@@ -2988,11 +3037,11 @@ typedef struct ArkWebViewCallbacks {
 ## `ArkRuntimeServicesAPI`
 
 - **头文件**：`sdk/c_api/ark_runtime_services_api.h`
-- **版本**：`v1.10`
+- **版本**：`v1.12`
 - **说明**：Kernel Storage, Descriptor Registry, Hook Arbitration, Settings, Catalog, Audio & Game String Services
 - **ModBus 发现**：`host->import_mod_api("ark", "runtime_services", min_ver, &exp)`
 
-### 方法列表（63 项）
+### 方法列表（68 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -3059,8 +3108,13 @@ typedef struct ArkWebViewCallbacks {
 | `manager_import_async` | `uint64_t` | `const char* path, const char* display_name, bool profile, ArkPackageResultFn callback, void* user_data` | `ark.manager.import_async` |
 | `can_manage_device` | `bool` | `void` | - |
 | `diagnostics_get_snapshot_json` | `bool` | `bool shareable_redacted, char* out_json, size_t out_cap, size_t* out_len` | `ark.registry.diagnostics_snapshot` |
+| `audio_unload_sfx_file` | `bool` | `const char* path` | - |
+| `vfs_read_original_string` | `bool` | `const char* asset_path, char* out_buf, size_t out_cap, size_t* out_len` | - |
+| `manager_query_mod_consent_status` | `bool` | `const char* mod_id, ArkModConsentStatus* out_status` | - |
+| `isolation_set_custom_partner_active` | `bool` | `bool active, int32_t native_partner_id` | - |
+| `isolation_set_partner_catalog_active` | `bool` | `bool active` | - |
 
-### `ark_runtime_services_api.h` 结构体定义（4 项）
+### `ark_runtime_services_api.h` 结构体定义（5 项）
 
 #### `struct ArkRegistryAttrPair`
 
@@ -3115,6 +3169,28 @@ typedef struct ArkCrashStatusSnapshot {
 } ArkCrashStatusSnapshot;
 ```
 
+#### `struct ArkModConsentStatus`
+
+```c
+typedef struct ArkModConsentStatus {
+    uint32_t struct_size;
+    uint8_t installed;
+    uint8_t enabled;
+    uint8_t loaded;
+    uint8_t awaiting_consent;
+    uint8_t requires_restart;
+    uint8_t quarantined;
+    uint8_t reserved[2];
+    uint32_t capabilities;
+    uint32_t granted_capabilities;
+    uint32_t high_risk_capabilities;
+    uint32_t reserved1;
+    char version[64];
+    char pending_permissions[512];
+    char last_error[256];
+} ArkModConsentStatus;
+```
+
 ### `ark_runtime_services_api.h` 回调与类型定义
 
 ```c
@@ -3126,7 +3202,7 @@ typedef struct ArkCrashStatusSnapshot {
 | :--- | :--- |
 | `ARK_RUNTIME_SERVICES_API_MOD_ID` | `"ark"` |
 | `ARK_RUNTIME_SERVICES_API_NAME` | `"runtime_services"` |
-| `ARK_RUNTIME_SERVICES_API_VERSION` | `0x0001000Au` |
+| `ARK_RUNTIME_SERVICES_API_VERSION` | `0x0001000Cu` |
 
 ---
 

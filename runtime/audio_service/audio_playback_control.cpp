@@ -1169,6 +1169,40 @@ bool FmodAudioService::stop_sfx_file(std::string_view path) {
     }
 }
 
+bool FmodAudioService::unload_sfx_file(std::string_view path) {
+    if (path.empty()) return false;
+    std::string owned(path);
+    void* prov = resolve_audio_provider();
+    bool native_unloaded = false;
+    if (prov) {
+        if (provider_api_.stop_sfx) {
+            try {
+                provider_api_.stop_sfx(prov, owned.c_str());
+            } catch (...) {}
+        }
+        if (provider_api_.unload_sfx) {
+            try {
+                provider_api_.unload_sfx(prov, owned.c_str());
+                native_unloaded = true;
+            } catch (...) {}
+        }
+    }
+    bool tracked = false;
+    {
+        std::lock_guard lock(sfx_resolver_mutex_);
+        tracked = preloaded_sfx_.erase(owned) > 0;
+        if (auto it = preloaded_sfx_owners_.find(owned); it != preloaded_sfx_owners_.end()) {
+            if (it->second) {
+                if (auto* ledger = it->second->budget_if_allocated()) {
+                    ledger->release(core::BudgetBucket::AudioPreloadSfx, 1);
+                }
+            }
+            preloaded_sfx_owners_.erase(it);
+        }
+    }
+    return native_unloaded || tracked;
+}
+
 bool FmodAudioService::preload_sfx_file(std::string_view path) {
     void* prov = resolve_audio_provider();
     if (!prov || !provider_api_.preload_sfx || path.empty()) return false;

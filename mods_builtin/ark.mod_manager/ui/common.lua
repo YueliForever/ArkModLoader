@@ -21,7 +21,7 @@ function M.set_text(lbl, text)
     return ark.ui.set_text(lbl, l10n.t(text))
 end
 
-M.FALLBACK_VERSION     = "4.0.0-alpha-1"
+M.FALLBACK_VERSION     = "4.0.0-alpha-2"
 M.MOD_MODAL_ID         = "ark.mod_manager.modal"
 M.BTN_NORMAL_TEX       = "img/1080/ark_mod_manager/mod_manager_button.png"
 M.BTN_PRESSED_TEX      = "img/1080/ark_mod_manager/mod_manager_button_pressed.png"
@@ -917,6 +917,8 @@ function M.import_packages(refresh)
                     tostring(stage or ""), M.truncate_str(reason, 58))
             elseif restart then
                 msg = msg .. M.tr("，重启后检查生效状态", ", restart game to apply")
+            elseif stage == "consent" then
+                msg = msg .. M.tr("，请在「待授权」Mod 详情中确认权限", ", review permissions in Mods marked Needs Consent")
             else
                 msg = msg .. M.tr("，已生效", ", active now")
             end

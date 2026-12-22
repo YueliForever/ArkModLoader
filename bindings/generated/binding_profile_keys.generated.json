@@ -764,6 +764,11 @@
       "cocos2d::ui::Widget::addTouchEventListener",
       "cocos2d::ui::Widget::updateSizeAndPosition",
       "operator new@plt",
+      "spine::SkeletonAnimation::addAnimation",
+      "spine::SkeletonAnimation::createWithJsonFile",
+      "spine::SkeletonAnimation::setAnimation",
+      "spine::SkeletonRenderer::setSkin",
+      "spine::SkeletonRenderer::setTwoColorTint",
       "std::__tree_balance_after_insert",
       "ui::Button::create",
       "ui::ImageView::loadTexture(file,type)",
@@ -1371,6 +1376,7 @@
       "audio_provider_set_sfx_volume",
       "audio_provider_stop_sfx",
       "audio_provider_unload_bgm",
+      "audio_provider_unload_sfx",
       "fmod_lib"
     ]
   }

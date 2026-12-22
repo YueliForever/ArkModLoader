@@ -120,14 +120,15 @@ public:
     void set_return_route_resolver(ReturnRouteResolver resolver) override;
     bool simulate_native_replace_scene(std::string_view target_scene_name, bool with_shutter = true) override;
 
+    void* construct_native_scene_object(std::string_view scene_name,
+                                        bool call_init_now,
+                                        std::string* out_error);
+
 private:
     bool track_observer();
     void retire_observers();
     bool install_transition_shutter_hooks();
     bool install_replace_scene_hook();
-    void* construct_native_scene_object(std::string_view scene_name,
-                                        bool call_init_now,
-                                        std::string* out_error);
     void* wrap_with_shutter(void* scene_ptr, int32_t shutter_style) const noexcept;
     void invoke_director_replace_raw(void* director, void* scene_ptr) const;
     void cleanup_persistent_overlay();

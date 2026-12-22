@@ -35,6 +35,8 @@ static LiveArtSpec parse_live_art_spec(const ArkHostLuaBridgeAPI* lua, ArkLuaCal
         spec.backend = LiveArtBackendKind::Sprite3D;
     } else if (backend_str == "alpha_video" || backend_str == "video") {
         spec.backend = LiveArtBackendKind::AlphaVideo;
+    } else if (backend_str == "spine" || backend_str == "spine42") {
+        spec.backend = LiveArtBackendKind::Spine;
     } else {
         spec.backend = LiveArtBackendKind::ExternalPlugin;
         spec.external_backend_name = backend_str;
@@ -70,6 +72,18 @@ static LiveArtSpec parse_live_art_spec(const ArkHostLuaBridgeAPI* lua, ArkLuaCal
     spec.spin_y_deg_per_sec = idl_bridge::field_float(lua, call, tbl, "spin_y_deg_per_sec", spec.spin_y_deg_per_sec);
     spec.gyro_rot_x_deg = idl_bridge::field_float(lua, call, tbl, "gyro_rot_x_deg", spec.gyro_rot_x_deg);
     spec.gyro_rot_y_deg = idl_bridge::field_float(lua, call, tbl, "gyro_rot_y_deg", spec.gyro_rot_y_deg);
+    spec.spine_atlas_path = idl_bridge::field_string(lua, call, tbl, "atlas_path");
+    if (spec.spine_atlas_path.empty()) spec.spine_atlas_path = idl_bridge::field_string(lua, call, tbl, "atlas");
+    spec.spine_scale = idl_bridge::field_float(lua, call, tbl, "spine_scale", spec.spine_scale);
+    spec.spine_two_color_tint = idl_bridge::field_bool(lua, call, tbl, "two_color_tint", spec.spine_two_color_tint);
+    spec.spine_loop_initial = idl_bridge::field_bool(lua, call, tbl, "loop_initial", spec.spine_loop_initial);
+    if (std::string init_anim = idl_bridge::field_string(lua, call, tbl, "initial_animation"); !init_anim.empty()) {
+        spec.spine_initial_animation = init_anim;
+    }
+    if (std::string idle_anim = idl_bridge::field_string(lua, call, tbl, "idle_animation"); !idle_anim.empty()) {
+        spec.spine_idle_animation = idle_anim;
+    }
+    spec.spine_skin = idl_bridge::field_string(lua, call, tbl, "skin");
 
     ArkValue parts_v{};
     if (lua->lua_table_get_field(call, tbl, "parts", &parts_v) && parts_v.type == ARK_VAL_TABLE) {
@@ -124,7 +138,7 @@ static LiveArtSpec parse_live_art_spec(const ArkHostLuaBridgeAPI* lua, ArkLuaCal
 }
 
 static std::vector<std::string> collect_live_art_backends(StandaloneLiveArtExtension* ext) {
-    std::vector<std::string> out{"layered", "frames", "sprite3d", "alpha_video"};
+    std::vector<std::string> out{"layered", "frames", "sprite3d", "alpha_video", "spine"};
     for (auto& name : ext->list_external_backends()) out.push_back(std::move(name));
     return out;
 }

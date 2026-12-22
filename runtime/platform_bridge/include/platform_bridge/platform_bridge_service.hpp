@@ -364,12 +364,14 @@ public:
                                       const std::string& mime_type,
                                       PickerCallback cb);
 
-    /* Secure Streaming ZIP Extractor (no artificial size cap) */
+    /* Secure Streaming ZIP Extractor & Writer (no artificial size cap) */
     [[nodiscard]] static ZipExtractResult extract_zip_secure(const std::string& zip_path,
                                                              const std::string& dest_dir);
     [[nodiscard]] static ZipExtractResult extract_zip_secure(const std::string& zip_path,
                                                              const std::string& dest_dir,
                                                              uint32_t max_entries);
+    [[nodiscard]] static ZipExtractResult create_zip_secure(const std::string& src_dir,
+                                                            const std::string& zip_path);
 
     /* Safe binary file copy for confined mod staging/data directories */
     bool copy_import_file(const std::string& src_path,

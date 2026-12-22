@@ -30,6 +30,7 @@ struct MockNode {
     bool detached = false;
     uint64_t native_click_cb_id = 0;
     void (*native_click_dispatch)(uint64_t) = nullptr;
+    std::function<void()> vanilla_click;
     MockNode* parent = nullptr;
     std::vector<MockNode*> children;
     std::unordered_map<std::string, MockNode*> named_children;
@@ -55,6 +56,7 @@ public:
     std::vector<std::string> preloaded_plists;
     std::unordered_map<void*, void*> dialog_v2_content_map;
     bool draw_node_supported = true;
+    std::function<bool(void*)> button_release_dispatcher;
 
     bool supports_draw_node() const noexcept override { return draw_node_supported; }
 
@@ -178,7 +180,15 @@ public:
         return true;
     }
     void simulate_native_click(MockNode* btn) {
-        if (btn && btn->native_click_dispatch && btn->native_click_cb_id != 0) {
+        if (!btn) return;
+        if (button_release_dispatcher && button_release_dispatcher(btn)) {
+            return;
+        }
+        if (btn->vanilla_click) {
+            btn->vanilla_click();
+            return;
+        }
+        if (btn->native_click_dispatch && btn->native_click_cb_id != 0) {
             btn->native_click_dispatch(btn->native_click_cb_id);
         }
     }
@@ -258,6 +268,7 @@ public:
     ark::runtime::Vec2f get_content_size(void* n) override { auto* m = as_mock(n); return m ? m->size : ark::runtime::Vec2f{}; }
     void set_visible(void* n, bool v) override { if (auto* m = as_mock(n)) m->visible = v; }
     bool is_visible(void* n) override { auto* m = as_mock(n); return m ? m->visible : true; }
+    float get_rotation(void* n) override { auto* m = as_mock(n); return m ? m->rotation : 0; }
     void set_opacity(void* n, uint8_t o) override { if (auto* m = as_mock(n)) m->opacity = o; }
     void set_cascade_opacity(void* n, bool en) override { if (auto* m = as_mock(n)) m->cascade_opacity = en; }
     void set_color(void* n, ark::runtime::Color3u8 c) override { if (auto* m = as_mock(n)) m->color = c; }

@@ -69,6 +69,24 @@ struct UiHitTestResult {
     bool visible = true;
 };
 
+struct UiTreeTouchOps {
+    void* ctx = nullptr;
+    uint64_t (*register_button)(void* ctx, const char* mod_id, void* owner_scene,
+                                ArkNodeHandle visual_handle, float cx, float cy, float w, float h,
+                                bool modal_only, void (*on_click)(void*), void (*on_press)(bool, void*),
+                                void* user_data) = nullptr;
+    bool (*unregister_button)(void* ctx, uint64_t button_id) = nullptr;
+    uint64_t (*register_drag_rect)(void* ctx, const char* mod_id, void* owner_scene,
+                                   ArkNodeHandle bounds_handle, float cx, float cy, float w, float h,
+                                   bool modal_only,
+                                   bool (*on_drag)(int32_t, float, float, float, float, void*),
+                                   void* user_data) = nullptr;
+    bool (*unregister_drag_rect)(void* ctx, uint64_t drag_id) = nullptr;
+    bool (*push_modal)(void* ctx, const char* modal_id, void* owner_scene, const char* owner_mod_id) = nullptr;
+    bool (*pop_modal)(void* ctx, const char* modal_id) = nullptr;
+    bool (*set_game_input_blocked)(void* ctx, const char* mod_id, bool blocked, bool allow_ui_overlays) = nullptr;
+};
+
 /**
  * Narrow Pure-Virtual Service Port for Declarative `.csb` Load Patching,
  * Semantic Node IDs, Tree Inspection & Object Lifetime Tracking (`ui_bridge`).
@@ -79,8 +97,29 @@ public:
 
     using FieldConstructFn = bool (*)(void*, void*);
     using FieldDestroyFn = void (*)(void*);
+    using ButtonRedirectCallback = std::function<bool(ArkNodeHandle)>;
 
     virtual ~IUiTreePort() = default;
+
+    virtual uint64_t register_button_redirect(std::string_view mod_id,
+                                              ArkNodeHandle button_handle,
+                                              int32_t priority,
+                                              ButtonRedirectCallback cb) {
+        (void)mod_id;
+        (void)button_handle;
+        (void)priority;
+        (void)cb;
+        return 0;
+    }
+    virtual bool unregister_button_redirect(std::string_view mod_id, uint64_t redirect_id) {
+        (void)mod_id;
+        (void)redirect_id;
+        return false;
+    }
+    virtual bool dispatch_button_release_up(void* raw_widget) {
+        (void)raw_widget;
+        return false;
+    }
 
     virtual uint64_t register_declarative_csb_patch(std::string_view mod_id,
                                                     std::string_view path_pattern,
@@ -109,6 +148,7 @@ public:
                                       FieldDestroyFn destroy, void* context, bool lua = false) = 0;
     virtual bool track_node_lifetime(void* node) = 0;
     virtual void track_existing_class_nodes() = 0;
+    virtual void set_touch_ops(const UiTreeTouchOps& ops) { (void)ops; }
 };
 
 } // namespace ark::runtime

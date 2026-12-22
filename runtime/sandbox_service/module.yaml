@@ -18,6 +18,8 @@ extra_links:
   - ark_data
 provides_ports:
   - ISandboxIsolationPort
+optional_ports:
+  - IRuntimeServicesRegistryPort
 required_binding_keys:
   - symbol:ScorePolicy::cloud_clears
   - symbol:ScorePolicy::cloud_scores

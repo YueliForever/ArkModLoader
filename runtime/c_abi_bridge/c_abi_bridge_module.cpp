@@ -455,6 +455,41 @@ bool abi_diagnostics_get_snapshot_json(bool shareable_redacted, char* out_json, 
                                  out_json, out_cap, out_len);
 }
 
+bool abi_audio_unload_sfx_file(const char* path) {
+    auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
+    return f && path && f->audio_ops().unload_sfx_file &&
+           f->audio_ops().unload_sfx_file(f->audio_ops().ctx, path);
+}
+
+bool abi_vfs_read_original_string(const char* asset_path, char* out_buf, size_t out_cap, size_t* out_len) {
+    if (out_len) *out_len = 0;
+    if (out_buf && out_cap > 0) out_buf[0] = '\0';
+    auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
+    return f && asset_path && asset_path[0] && f->vfs_ops().read_original_string &&
+           f->vfs_ops().read_original_string(f->vfs_ops().ctx, asset_path, out_buf, out_cap, out_len);
+}
+
+bool abi_manager_query_mod_consent_status(const char* mod_id, ArkModConsentStatus* out_status) {
+    if (!mod_id || !mod_id[0] || !out_status || out_status->struct_size < sizeof(ArkModConsentStatus)) {
+        return false;
+    }
+    auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
+    const auto ops = f ? f->manager_ops() : RuntimeServicesManagerOps{};
+    return ops.query_mod_consent_status && ops.query_mod_consent_status(ops.ctx, mod_id, out_status);
+}
+
+bool abi_isolation_set_custom_partner_active(bool active, int32_t native_partner_id) {
+    auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
+    const auto ops = f ? f->isolation_ops() : RuntimeServicesIsolationOps{};
+    return ops.set_custom_partner_active && ops.set_custom_partner_active(ops.ctx, active, native_partner_id);
+}
+
+bool abi_isolation_set_partner_catalog_active(bool active) {
+    auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
+    const auto ops = f ? f->isolation_ops() : RuntimeServicesIsolationOps{};
+    return ops.set_partner_catalog_active && ops.set_partner_catalog_active(ops.ctx, active);
+}
+
 class CAbiBridgeModule final : public CAbiBridgeModuleBase {
 public:
     bool on_init(RuntimeContext& ctx) override {
@@ -512,6 +547,7 @@ void RuntimeServicesFacade::reset_to_defaults() noexcept {
     manager_ops_ = {};
     settings_ui_ops_ = {};
     diagnostics_ops_ = {};
+    isolation_ops_ = {};
     services_api_ = idl::make_ArkRuntimeServicesAPI(
         abi_storage_get_string,
         abi_storage_set_string,
@@ -575,7 +611,12 @@ void RuntimeServicesFacade::reset_to_defaults() noexcept {
         abi_settings_mod_set_option,
         abi_manager_import_async,
         &core::is_trusted_host_or_first_party,
-        abi_diagnostics_get_snapshot_json);
+        abi_diagnostics_get_snapshot_json,
+        abi_audio_unload_sfx_file,
+        abi_vfs_read_original_string,
+        abi_manager_query_mod_consent_status,
+        abi_isolation_set_custom_partner_active,
+        abi_isolation_set_partner_catalog_active);
 }
 
 bool RuntimeServicesFacade::export_to_mod_bus(core::ModBus& bus) {
@@ -615,6 +656,7 @@ void RuntimeServicesFacade::withdraw(void* owner) noexcept {
     if (manager_ops_.ctx == owner) manager_ops_ = {};
     if (settings_ui_ops_.ctx == owner) settings_ui_ops_ = {};
     if (diagnostics_ops_.ctx == owner) diagnostics_ops_ = {};
+    if (isolation_ops_.ctx == owner) isolation_ops_ = {};
 }
 
 void RuntimeServicesFacade::register_storage_ops(const RuntimeServicesStorageOps& ops) noexcept {
@@ -659,6 +701,10 @@ void RuntimeServicesFacade::register_settings_ui_ops(const RuntimeServicesSettin
 
 void RuntimeServicesFacade::register_diagnostics_ops(const RuntimeServicesDiagnosticsOps& ops) noexcept {
     diagnostics_ops_ = ops;
+}
+
+void RuntimeServicesFacade::register_isolation_ops(const RuntimeServicesIsolationOps& ops) noexcept {
+    isolation_ops_ = ops;
 }
 
 std::unique_ptr<IRuntimeModule> create_c_abi_bridge_module() {

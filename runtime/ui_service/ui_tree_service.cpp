@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "ark/core/shadow_vtable_manager.hpp"
 #include "ark/core/signature_resolver.hpp"
 #include "ark/core/trampoline_slot_pool.hpp"
 #include "cocos312/game_string.hpp"
@@ -68,6 +69,11 @@ UiTreeService::UiTreeService(CocosBridge* ui, core::ILogger* logger)
 UiTreeService::~UiTreeService() {
     fields_.clear();
     unbind();
+}
+
+void UiTreeService::set_touch_ops(const UiTreeTouchOps& ops) {
+    std::lock_guard lock(touch_ops_mutex_);
+    touch_ops_ = ops;
 }
 
 void UiTreeService::log(ArkLogLevel level, std::string_view msg) const {
@@ -251,6 +257,29 @@ void UiTreeService::init_exported_api_table() {
                                               normal_tex ? normal_tex : "",
                                               pressed_tex ? pressed_tex : "",
                                               z_order, std::move(cb));
+    };
+    const auto ui_tree_create_touch_region = [](const char* mod_id, uint64_t anchor, const ArkUiDesignRect* rect,
+                                                ArkUiButtonClickFn on_click, void* data) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod_id ? mod_id : ""));
+        auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
+        if (!svc || !svc->ui_ || !mod_id || !*mod_id || !on_click) return kInvalidNodeHandle;
+        const auto r = rect ? NodeBounds{rect->cx, rect->cy, rect->width, rect->height}
+                            : NodeBounds{0.5f, 0.5f, 1, 1};
+        return svc->ui_->create_touch_region(mod_id, anchor, r, [on_click, data] { on_click(data); });
+    };
+    const auto ui_tree_register_button_redirect = [](const char* mod_id, uint64_t button_handle, int32_t priority,
+                                                     ArkUiButtonRedirectFn on_click, void* user_data) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod_id ? mod_id : ""));
+        auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
+        if (!svc || !mod_id || !*mod_id || button_handle == kInvalidNodeHandle || !on_click) return 0;
+        return svc->register_button_redirect(
+            mod_id, button_handle, priority,
+            [on_click, user_data](ArkNodeHandle h) -> bool { return on_click(h, user_data); });
+    };
+    const auto ui_tree_unregister_button_redirect = [](const char* mod_id, uint64_t redirect_id) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(mod_id ? mod_id : ""));
+        auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
+        return svc && mod_id && *mod_id && redirect_id != 0 && svc->unregister_button_redirect(mod_id, redirect_id);
     };
     const auto ui_tree_draw_line = [](uint64_t draw_node_handle, float x1, float y1, float x2, float y2,
                                  float thickness, uint8_t r, uint8_t g, uint8_t b, uint8_t a) -> bool {
@@ -498,7 +527,9 @@ void UiTreeService::init_exported_api_table() {
         auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
         if (!svc || !svc->ui_ || !name || !name[0]) return kInvalidNodeHandle;
         const int depth = max_depth > 0 ? std::min<int>(max_depth, 32) : 12;
-        return svc->ui_->find_child_recursive(parent_handle, name, depth);
+        const auto child = svc->ui_->find_child_recursive(parent_handle, name, depth);
+        if (child) (void)svc->track_node_lifetime(svc->ui_->raw_node_of(child));
+        return child;
     };
     const auto ui_tree_get_texture_memory_stats = [](const char* mod_id, ArkUiTextureMemoryStats* out) -> bool {
         core::OwnerScope executor(core::native_resource_owner(mod_id ? mod_id : ""));
@@ -523,6 +554,154 @@ void UiTreeService::init_exported_api_table() {
     const auto ui_tree_purge_unused_textures = []() -> uint32_t {
         auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
         return (svc && svc->ui_) ? svc->ui_->purge_unused_textures() : 0u;
+    };
+    const auto ui_tree_register_touch_button = [](const char* mod_id, void* owner_scene,
+                                                  uint64_t visual_handle,
+                                                  const ArkUiDesignRect* fallback_rect,
+                                                  bool modal_only,
+                                                  ArkUiButtonClickFn on_click,
+                                                  ArkUiButtonPressFn on_press,
+                                                  void* user_data) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod_id ? mod_id : ""));
+        auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
+        if (!svc || !mod_id || !mod_id[0]) return 0;
+        UiTreeTouchOps ops{};
+        {
+            std::lock_guard lock(svc->touch_ops_mutex_);
+            ops = svc->touch_ops_;
+        }
+        if (!ops.register_button) return 0;
+        const float cx = fallback_rect ? fallback_rect->cx : 0.0f;
+        const float cy = fallback_rect ? fallback_rect->cy : 0.0f;
+        const float w  = fallback_rect ? fallback_rect->width : 0.0f;
+        const float h  = fallback_rect ? fallback_rect->height : 0.0f;
+        const uint64_t id = ops.register_button(ops.ctx, mod_id, owner_scene, visual_handle, cx, cy, w, h,
+                                                modal_only, on_click, on_press, user_data);
+        if (id != 0) {
+            std::lock_guard lock(svc->touch_ops_mutex_);
+            svc->touch_button_owners_[id] = mod_id;
+        }
+        return id;
+    };
+    const auto ui_tree_unregister_touch_button = [](uint64_t button_id) -> bool {
+        auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
+        if (!svc || button_id == 0) return false;
+        UiTreeTouchOps ops{};
+        std::string owner_mod;
+        {
+            std::lock_guard lock(svc->touch_ops_mutex_);
+            ops = svc->touch_ops_;
+            if (auto it = svc->touch_button_owners_.find(button_id); it != svc->touch_button_owners_.end()) {
+                owner_mod = it->second;
+            }
+        }
+        if (!ops.unregister_button) return false;
+        core::OwnerScope executor(!owner_mod.empty() ? core::native_resource_owner(owner_mod) : core::OwnerToken{});
+        const bool ok = ops.unregister_button(ops.ctx, button_id);
+        if (ok) {
+            std::lock_guard lock(svc->touch_ops_mutex_);
+            svc->touch_button_owners_.erase(button_id);
+        }
+        return ok;
+    };
+    const auto ui_tree_register_drag_rect = [](const char* mod_id, void* owner_scene,
+                                               uint64_t bounds_handle,
+                                               const ArkUiDesignRect* fallback_rect,
+                                               bool modal_only,
+                                               ArkUiTouchDragFn on_drag,
+                                               void* user_data) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod_id ? mod_id : ""));
+        auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
+        if (!svc || !mod_id || !mod_id[0] || !on_drag) return 0;
+        UiTreeTouchOps ops{};
+        {
+            std::lock_guard lock(svc->touch_ops_mutex_);
+            ops = svc->touch_ops_;
+        }
+        if (!ops.register_drag_rect) return 0;
+        const float cx = fallback_rect ? fallback_rect->cx : 0.0f;
+        const float cy = fallback_rect ? fallback_rect->cy : 0.0f;
+        const float w  = fallback_rect ? fallback_rect->width : 0.0f;
+        const float h  = fallback_rect ? fallback_rect->height : 0.0f;
+        const uint64_t id = ops.register_drag_rect(ops.ctx, mod_id, owner_scene, bounds_handle, cx, cy, w, h,
+                                                   modal_only, on_drag, user_data);
+        if (id != 0) {
+            std::lock_guard lock(svc->touch_ops_mutex_);
+            svc->drag_rect_owners_[id] = mod_id;
+        }
+        return id;
+    };
+    const auto ui_tree_unregister_drag_rect = [](uint64_t drag_id) -> bool {
+        auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
+        if (!svc || drag_id == 0) return false;
+        UiTreeTouchOps ops{};
+        std::string owner_mod;
+        {
+            std::lock_guard lock(svc->touch_ops_mutex_);
+            ops = svc->touch_ops_;
+            if (auto it = svc->drag_rect_owners_.find(drag_id); it != svc->drag_rect_owners_.end()) {
+                owner_mod = it->second;
+            }
+        }
+        if (!ops.unregister_drag_rect) return false;
+        core::OwnerScope executor(!owner_mod.empty() ? core::native_resource_owner(owner_mod) : core::OwnerToken{});
+        const bool ok = ops.unregister_drag_rect(ops.ctx, drag_id);
+        if (ok) {
+            std::lock_guard lock(svc->touch_ops_mutex_);
+            svc->drag_rect_owners_.erase(drag_id);
+        }
+        return ok;
+    };
+    const auto ui_tree_push_modal = [](const char* modal_id, void* owner_scene,
+                                       const char* owner_mod_id) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(owner_mod_id ? owner_mod_id : ""));
+        auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
+        if (!svc || !modal_id || !modal_id[0]) return false;
+        UiTreeTouchOps ops{};
+        {
+            std::lock_guard lock(svc->touch_ops_mutex_);
+            ops = svc->touch_ops_;
+        }
+        const bool ok = ops.push_modal && ops.push_modal(ops.ctx, modal_id, owner_scene, owner_mod_id);
+        if (ok && owner_mod_id && owner_mod_id[0]) {
+            std::lock_guard lock(svc->touch_ops_mutex_);
+            svc->modal_owners_[modal_id] = owner_mod_id;
+        }
+        return ok;
+    };
+    const auto ui_tree_pop_modal = [](const char* modal_id) -> bool {
+        auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
+        if (!svc || !modal_id || !modal_id[0]) return false;
+        UiTreeTouchOps ops{};
+        std::string owner_mod;
+        {
+            std::lock_guard lock(svc->touch_ops_mutex_);
+            ops = svc->touch_ops_;
+            if (auto it = svc->modal_owners_.find(modal_id); it != svc->modal_owners_.end()) {
+                owner_mod = it->second;
+            }
+        }
+        if (!ops.pop_modal) return false;
+        core::OwnerScope executor(!owner_mod.empty() ? core::native_resource_owner(owner_mod) : core::OwnerToken{});
+        const bool ok = ops.pop_modal(ops.ctx, modal_id);
+        if (ok) {
+            std::lock_guard lock(svc->touch_ops_mutex_);
+            svc->modal_owners_.erase(modal_id);
+        }
+        return ok;
+    };
+    const auto ui_tree_set_game_input_blocked = [](const char* mod_id, bool blocked,
+                                                   bool allow_ui_overlays) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(mod_id ? mod_id : ""));
+        auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
+        if (!svc || !mod_id || !mod_id[0]) return false;
+        UiTreeTouchOps ops{};
+        {
+            std::lock_guard lock(svc->touch_ops_mutex_);
+            ops = svc->touch_ops_;
+        }
+        return ops.set_game_input_blocked &&
+               ops.set_game_input_blocked(ops.ctx, mod_id, blocked, allow_ui_overlays);
     };
 
     exported_api_ = idl::make_ArkUiTreeAPI(
@@ -595,7 +774,17 @@ void UiTreeService::init_exported_api_table() {
         ui_tree_find_child_recursive_handle,
         ui_tree_get_texture_memory_stats,
         ui_tree_set_texture_memory_budget,
-        ui_tree_purge_unused_textures);
+        ui_tree_purge_unused_textures,
+        ui_tree_register_touch_button,
+        ui_tree_unregister_touch_button,
+        ui_tree_register_drag_rect,
+        ui_tree_unregister_drag_rect,
+        ui_tree_push_modal,
+        ui_tree_pop_modal,
+        ui_tree_set_game_input_blocked,
+        ui_tree_create_touch_region,
+        ui_tree_register_button_redirect,
+        ui_tree_unregister_button_redirect);
 }
 
 bool UiTreeService::bind_host(const core::IBinaryImage& image,
@@ -692,11 +881,26 @@ void UiTreeService::unbind() {
     unexport_from_mod_bus();
     active_guard_.reset();
     bound_ = false;
-    std::lock_guard lock(mutex_);
-    csb_patches_.clear();
-    recent_csb_loads_.clear();
-    raw_to_node_id_.clear();
-    scene_node_ids_.clear();
+    std::vector<PendingRedirectCleanup> pending_redirects;
+    {
+        std::lock_guard lock(mutex_);
+        csb_patches_.clear();
+        recent_csb_loads_.clear();
+        raw_to_node_id_.clear();
+        scene_node_ids_.clear();
+        for (const auto& [raw, st] : button_redirects_) {
+            pending_redirects.push_back({raw, st.shadow_hook_id, st.owned_tracking});
+        }
+        button_redirects_.clear();
+        redirect_id_to_raw_.clear();
+    }
+    {
+        std::lock_guard lock(touch_ops_mutex_);
+        touch_button_owners_.clear();
+        drag_rect_owners_.clear();
+        modal_owners_.clear();
+    }
+    finish_redirect_cleanups(pending_redirects);
 }
 
 UiTreeStatus UiTreeService::status() const {
@@ -795,22 +999,226 @@ size_t UiTreeService::unregister_mod(std::string_view mod_id) {
     if (const auto& caller = core::current_owner(); caller && caller->mod_id != mod_id) return 0;
     fields_.unload(core::resource_key(mod_id));
     size_t removed = clear_inspector_highlights(mod_id);
-    std::lock_guard lock(mutex_);
-    const size_t before = csb_patches_.size();
-    std::erase_if(csb_patches_, [&](const CsbPatchEntry& e) { return e.owner_mod_id == mod_id && e.owner == core::current_owner(); });
-    removed += before - csb_patches_.size();
-    if (const auto& owner = core::current_owner()) {
-        for (auto& [scene, ids] : scene_node_ids_) {
-            std::erase_if(ids, [&](const auto& item) {
-                const auto it = raw_to_node_id_.find(item.second);
-                if (it == raw_to_node_id_.end() || it->second.owner != owner) return false;
-                raw_to_node_id_.erase(it);
-                ++removed;
-                return true;
+    std::vector<PendingRedirectCleanup> pending_redirects;
+    {
+        std::lock_guard lock(mutex_);
+        const size_t before = csb_patches_.size();
+        std::erase_if(csb_patches_, [&](const CsbPatchEntry& e) { return e.owner_mod_id == mod_id && e.owner == core::current_owner(); });
+        removed += before - csb_patches_.size();
+        for (auto it = button_redirects_.begin(); it != button_redirects_.end();) {
+            auto& entries = it->second.entries;
+            const size_t prev_n = entries.size();
+            std::erase_if(entries, [&](const ButtonRedirectEntry& e) {
+                if (e.owner_mod_id == mod_id && e.owner == core::current_owner()) {
+                    redirect_id_to_raw_.erase(e.id);
+                    return true;
+                }
+                return false;
             });
+            removed += prev_n - entries.size();
+            if (entries.empty()) {
+                pending_redirects.push_back({it->first, it->second.shadow_hook_id, it->second.owned_tracking});
+                it = button_redirects_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        if (const auto& owner = core::current_owner()) {
+            for (auto& [scene, ids] : scene_node_ids_) {
+                std::erase_if(ids, [&](const auto& item) {
+                    const auto it = raw_to_node_id_.find(item.second);
+                    if (it == raw_to_node_id_.end() || it->second.owner != owner) return false;
+                    raw_to_node_id_.erase(it);
+                    ++removed;
+                    return true;
+                });
+            }
         }
     }
+    finish_redirect_cleanups(pending_redirects);
     return removed;
+}
+
+void UiTreeService::finish_redirect_cleanups(const std::vector<PendingRedirectCleanup>& cleanups) {
+    if (!shadow_ || cleanups.empty()) return;
+    for (const auto& c : cleanups) {
+        if (c.shadow_hook_id != 0) {
+            (void)shadow_->unhook(c.shadow_hook_id, "ark.ui_tree.button_redirect");
+        }
+        if (c.owned_tracking && c.raw && !shadow_->has_hooks_for(c.raw) && !fields_.has_raw_node(c.raw)) {
+            (void)shadow_->detach(c.raw);
+        }
+    }
+}
+
+uint64_t UiTreeService::register_button_redirect(std::string_view mod_id,
+                                                 ArkNodeHandle button_handle,
+                                                 int32_t priority,
+                                                 ButtonRedirectCallback cb) {
+    if (!ui_ || mod_id.empty() || button_handle == kInvalidNodeHandle || !cb) return 0;
+    if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 480)) return 0;
+    void* raw = resolve_live_raw(button_handle);
+    if (!raw) return 0;
+    void* owner_scene = ui_->owner_scene_of(button_handle);
+
+    size_t release_up_slot = 0;
+    const bool use_native_shadow = (native_rtti_ != nullptr);
+    if (use_native_shadow) {
+        if (!shadow_ || !is_widget_node(raw)) return 0;
+        const size_t set_enabled_slot = bindings_.get().cocos_widget.set_enabled_slot;
+        if (set_enabled_slot == 0) return 0;
+        // Cocos2d-x 3.12 Widget::releaseUpEvent() is verified at setEnabled + 27 (slot 198 across all 5 profiles).
+        release_up_slot = set_enabled_slot + 27u;
+        if (release_up_slot >= core::kVCallSlotCount) return 0;
+        const auto cls = identify_rtti_class(raw);
+        const auto* resolved = native_rtti_->find_class(cls);
+        if (!resolved || release_up_slot >= resolved->vfunc_count()) return 0;
+    }
+
+    bool need_hook = false;
+    {
+        std::lock_guard lock(mutex_);
+        auto it = button_redirects_.find(raw);
+        if (it != button_redirects_.end()) {
+            const uint64_t id = next_redirect_id_++;
+            const uint64_t seq = next_redirect_seq_++;
+            ButtonRedirectEntry entry{};
+            entry.id = id;
+            entry.seq = seq;
+            entry.owner_mod_id = std::string(mod_id);
+            entry.owner = core::current_owner();
+            entry.button_handle = button_handle;
+            entry.priority = priority;
+            entry.callback = std::move(cb);
+            it->second.entries.push_back(std::move(entry));
+            std::stable_sort(it->second.entries.begin(), it->second.entries.end(),
+                             [](const ButtonRedirectEntry& a, const ButtonRedirectEntry& b) {
+                                 if (a.priority != b.priority) return a.priority > b.priority;
+                                 return a.seq < b.seq;
+                             });
+            redirect_id_to_raw_[id] = raw;
+            return id;
+        }
+        need_hook = use_native_shadow;
+    }
+
+    uint64_t shadow_hook_id = 0;
+    bool owned_tracking = false;
+    if (need_hook) {
+        const bool was_tracked = shadow_->is_tracked(raw);
+        if (!track_node_lifetime(raw)) return 0;
+        owned_tracking = !was_tracked;
+        shadow_hook_id = shadow_->hook_instance_vslot(
+            "ark.ui_tree.button_redirect", raw, release_up_slot, core::VCallSignature::Void_This, 0,
+            [this](ArkVCallFrame& frame) -> ArkEventResult {
+                return dispatch_button_release_up(reinterpret_cast<void*>(static_cast<uintptr_t>(frame.gpr[0])))
+                    ? ARK_EVENT_STOP_AND_CANCEL_DEFAULT
+                    : ARK_EVENT_PROPAGATE;
+            });
+        if (shadow_hook_id == 0) {
+            if (owned_tracking && !shadow_->has_hooks_for(raw) && !fields_.has_raw_node(raw)) {
+                (void)shadow_->detach(raw);
+            }
+            return 0;
+        }
+    }
+
+    uint64_t redundant_hook_id = 0;
+    uint64_t assigned_id = 0;
+    {
+        std::lock_guard lock(mutex_);
+        auto& state = button_redirects_[raw];
+        if (state.shadow_hook_id != 0 && shadow_hook_id != 0) {
+            redundant_hook_id = shadow_hook_id;
+        } else {
+            state.owner_scene = owner_scene;
+            if (shadow_hook_id != 0) {
+                state.shadow_hook_id = shadow_hook_id;
+                state.owned_tracking = owned_tracking;
+            }
+        }
+        assigned_id = next_redirect_id_++;
+        const uint64_t seq = next_redirect_seq_++;
+        ButtonRedirectEntry entry{};
+        entry.id = assigned_id;
+        entry.seq = seq;
+        entry.owner_mod_id = std::string(mod_id);
+        entry.owner = core::current_owner();
+        entry.button_handle = button_handle;
+        entry.priority = priority;
+        entry.callback = std::move(cb);
+        state.entries.push_back(std::move(entry));
+        std::stable_sort(state.entries.begin(), state.entries.end(),
+                         [](const ButtonRedirectEntry& a, const ButtonRedirectEntry& b) {
+                             if (a.priority != b.priority) return a.priority > b.priority;
+                             return a.seq < b.seq;
+                         });
+        redirect_id_to_raw_[assigned_id] = raw;
+    }
+    if (redundant_hook_id != 0 && shadow_) {
+        (void)shadow_->unhook(redundant_hook_id, "ark.ui_tree.button_redirect");
+    }
+    return assigned_id;
+}
+
+bool UiTreeService::unregister_button_redirect(std::string_view mod_id, uint64_t redirect_id) {
+    if (redirect_id == 0) return false;
+    std::vector<PendingRedirectCleanup> pending_redirects;
+    bool removed = false;
+    {
+        std::lock_guard lock(mutex_);
+        const auto id_it = redirect_id_to_raw_.find(redirect_id);
+        if (id_it == redirect_id_to_raw_.end()) return false;
+        void* raw = id_it->second;
+        const auto st_it = button_redirects_.find(raw);
+        if (st_it == button_redirects_.end()) {
+            redirect_id_to_raw_.erase(id_it);
+            return false;
+        }
+        auto& entries = st_it->second.entries;
+        const auto entry_it = std::find_if(entries.begin(), entries.end(), [&](const ButtonRedirectEntry& e) {
+            return e.id == redirect_id && core::same_owner(e.owner) &&
+                   (mod_id.empty() || e.owner_mod_id == mod_id);
+        });
+        if (entry_it == entries.end()) return false;
+        entries.erase(entry_it);
+        redirect_id_to_raw_.erase(id_it);
+        removed = true;
+        if (entries.empty()) {
+            pending_redirects.push_back({raw, st_it->second.shadow_hook_id, st_it->second.owned_tracking});
+            button_redirects_.erase(st_it);
+        }
+    }
+    finish_redirect_cleanups(pending_redirects);
+    return removed;
+}
+
+bool UiTreeService::dispatch_button_release_up(void* raw_widget) {
+    if (!raw_widget) return false;
+    void* owner_scene = nullptr;
+    std::vector<ButtonRedirectEntry> snapshot;
+    {
+        std::lock_guard lock(mutex_);
+        const auto it = button_redirects_.find(raw_widget);
+        if (it == button_redirects_.end() || it->second.entries.empty()) return false;
+        owner_scene = it->second.owner_scene;
+        snapshot = it->second.entries;
+    }
+    if (ui_ && !ui_->allows_native_click(owner_scene)) {
+        return true; // Block click through active modal, WebView, child layer, or input block.
+    }
+    for (const auto& entry : snapshot) {
+        core::OwnerScope scope(entry.owner);
+        if (!scope.entered()) continue;
+        {
+            std::lock_guard lock(mutex_);
+            if (!redirect_id_to_raw_.contains(entry.id)) continue;
+        }
+        if (entry.callback && entry.callback(entry.button_handle)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void UiTreeService::apply_declarative_ops(void* root_node,

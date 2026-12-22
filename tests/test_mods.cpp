@@ -33,6 +33,7 @@
 #include "ark/core/rtti_resolver.hpp"
 #include "ark/core/vfs.hpp"
 #include "host/builtin_mod_bundle.hpp"
+#include "host/main_thread_dispatcher.hpp"
 #include "chart_service/custom_chart_service.hpp"
 #include "chart_service/catalog_service.hpp"
 #include "cocos312/game_string.hpp"
@@ -1731,6 +1732,93 @@ void test_multilevel_mods_and_zip_archive_importer() {
     ARK_CHECK(fs::is_regular_file(mods_dir / "MultiPack_2026" / "demo.mod_a" / "mod.json"));
     ARK_CHECK(fs::is_regular_file(mods_dir / "MultiPack_2026" / "demo.mod_b" / "mod.json"));
 
+    // A bundle can replace an active, previously granted mod. Only its new
+    // revision waits for consent, including when importing the very same ZIP.
+    const auto mixed = zips_dir / "Mixed.zip";
+    write_stored_zip(mixed, {
+        {"a/mod.json", R"({"manifest_version":2,"id":"ark.practice","version":"2.0.0","entry_script":"main.lua","permissions":["timeline_control"]})"},
+        {"a/main.lua", "PRACTICE_LOADED = true\n"},
+        {"b/mod.json", R"({"id":"demo.free","version":"1.0.0","entry_script":"main.lua"})"},
+        {"b/main.lua", "FREE_LOADED = true\n"},
+    });
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        const auto result = mgr.import_mod_archive(mixed.generic_string());
+        ARK_CHECK(result.ok && result.files_committed && result.configuration_saved);
+        ARK_CHECK(result.imported_count == 2 && result.error.empty() && result.stage == "consent");
+        ARK_CHECK(mgr.granted_mod_permissions("ark.practice") == ARK_CAP_NONE);
+        const auto states = mgr.list_mods();
+        const auto practice = std::ranges::find(states, "ark.practice", &ModRuntimeState::id);
+        ARK_CHECK(practice != states.end() && practice->awaiting_consent && !practice->loaded);
+        ARK_CHECK(!mgr.activation_owner("ark.practice", Backend::Lua));
+        ARK_CHECK(lua.execute_script("demo.free", 1, "assert(FREE_LOADED)", &err));
+        ARK_CHECK(mgr.grant_mod_permissions("ark.practice"));
+        ARK_CHECK(lua.execute_script("ark.practice", 1, "assert(PRACTICE_LOADED)", &err));
+    }
+
+    // A stale iOS file must not reset grants on startup or when opening another ZIP.
+    {
+        MainThreadDispatcher main;
+        main.bind_current_thread_as_main();
+        HotReloadConfig ios;
+        const auto inbox = tmp / "ios" / "import";
+        fs::create_directories(inbox);
+        ios.platform = "ios-arm64";
+        ios.mods_root_dir = (tmp / "ios" / "mods").generic_string();
+        ios.state_file_path = (tmp / "ios" / "mods_state.dat").generic_string();
+        ios.import_dir = inbox.generic_string();
+        ios.main_thread = &main;
+        {
+            HotReloadManager initial(ios);
+            ARK_CHECK(initial.import_mod_archive(mixed.generic_string()).stage == "consent");
+            ARK_CHECK(initial.grant_mod_permissions("ark.practice"));
+        }
+        const auto stale = inbox / "Mixed_2.zip";
+        const auto selected = inbox / ".ark_handoff_1" / "SoloMod.zip";
+        fs::create_directory(selected.parent_path());
+        fs::copy_file(mixed, stale);
+        fs::copy_file(solo_zip, selected);
+        auto reopened = std::make_shared<HotReloadManager>(ios);
+        (void)reopened->load_initial_mods();
+        const auto granted = reopened->granted_mod_permissions("ark.practice");
+        ARK_CHECK(granted != ARK_CAP_NONE);
+        const auto deliver = [&](const fs::path& file, RequestPhase expected) {
+            const auto request = reopened->submit_handoff(file.generic_string(), {}, err);
+            ARK_CHECK(request);
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while ((!main.workers_drained() || !request.terminal()) && std::chrono::steady_clock::now() < until) {
+                main.drain();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            main.drain();
+            ARK_CHECK(main.workers_drained() && request.phase() == expected);
+        };
+        deliver(selected, RequestPhase::Succeeded);
+        ARK_CHECK(!fs::exists(selected.parent_path()) && fs::exists(stale));
+        ARK_CHECK(!reopened->submit_handoff(selected.generic_string(), {}, err));
+        ARK_CHECK(!reopened->submit_handoff(mixed.generic_string(), {}, err));
+        ARK_CHECK(!reopened->submit_handoff(stale.generic_string(), {}, err));
+        const auto bad = inbox / ".ark_handoff_2" / "bad.zip";
+        fs::create_directory(bad.parent_path());
+        std::ofstream(bad) << "broken";
+        deliver(bad, RequestPhase::Failed);
+        ARK_CHECK(!fs::exists(bad.parent_path()));
+        fs::create_directory(bad.parent_path());
+        fs::copy_file(mixed, bad);
+        HotReloadConfig offline = ios;
+        offline.main_thread = nullptr;
+        auto unavailable = std::make_shared<HotReloadManager>(offline);
+        ARK_CHECK(!unavailable->submit_handoff(bad.generic_string(), {}, err));
+        ARK_CHECK(!fs::exists(bad.parent_path()));
+        ARK_CHECK(fs::exists(mixed) && fs::exists(stale));
+        ARK_CHECK(reopened->granted_mod_permissions("ark.practice") == granted);
+        const auto again = inbox / ".ark_handoff_3" / "Mixed.zip";
+        fs::create_directory(again.parent_path());
+        fs::copy_file(mixed, again);
+        deliver(again, RequestPhase::Succeeded); // Explicit reimport still resets consent.
+        ARK_CHECK(!fs::exists(again.parent_path()) && fs::exists(stale));
+        ARK_CHECK(reopened->granted_mod_permissions("ark.practice") == ARK_CAP_NONE);
+    }
+
     // Format 3: Nested ZIP-of-ZIPs archive -> creates 2nd-level subfolder mods/<outer_stem>/<mod_id>/
     const std::string inner_c = write_stored_zip(zips_dir / "inner_c.zip", {
         {"mod.json", R"({"id":"demo.mod_c","name":"Mod C","version":"1.0.0","entry_script":"main.lua"})"},
@@ -2097,6 +2185,46 @@ void test_atomic_mod_updates_and_archive_rollback() {
     ARK_CHECK(recovered_doc.ok());
     const auto* enabled = recovered_doc.payload.find("enabled");
     ARK_CHECK(enabled && enabled->find("demo.editable") && enabled->find("demo.editable")->as_bool());
+
+    // Simulate an iOS directory whose contents are readable but whose ".."
+    // cannot be updated. Exercise regrouping, recovery, replacement and delete.
+    const auto ios_root = tmp / "ios_mods";
+    const auto original = ios_root / "manual_folder";
+    fs::create_directories(original);
+    std::ofstream(original / "mod.json") << R"({"id":"demo.pack_a","version":"1.0.0"})";
+    bool reject_commit = true;
+    int backups = 0;
+    HotReloadConfig ios;
+    ios.platform = "ios-arm64";
+    ios.mods_root_dir = ios_root.generic_string();
+    ios.state_file_path = (tmp / "ios_state.dat").generic_string();
+    ios.rename_mod_dir = [&](std::string_view, const std::string& from, const std::string& to, std::string& why) {
+        const fs::path src(from), dst(to);
+        if (from.find(".ark_tx_") == std::string::npos) {
+            if (src.parent_path() != dst.parent_path()) {
+                why = "Permission denied";
+                return false;
+            }
+            ARK_EXPECT(dst.filename().string().starts_with(".ark_bak_"));
+            ++backups;
+        }
+        fs::rename(src, dst);
+        return true;
+    };
+    ios.allow_install_journal_write = [&](std::string_view phase) {
+        return !reject_commit || phase != "committed";
+    };
+    HotReloadManager ios_mgr(ios);
+    (void)ios_mgr.load_initial_mods();
+    ARK_CHECK(!ios_mgr.import_mod_archive(pack_v2_zip.generic_string()).files_committed);
+    ARK_CHECK(backups == 1 && fs::is_regular_file(original / "mod.json") && !has_tx_leftover(ios_root));
+    reject_commit = false;
+    ARK_CHECK(ios_mgr.import_mod_archive(pack_v2_zip.generic_string()).imported_count == 2);
+    ARK_CHECK(!fs::exists(original));
+    ARK_CHECK(ios_mgr.import_mod_archive(pack_v2_zip.generic_string()).imported_count == 2);
+    ARK_CHECK(ios_mgr.delete_mod("demo.pack_a", &err));
+    ARK_CHECK(ios_mgr.delete_mod("demo.pack_b", &err));
+    ARK_CHECK(backups == 6 && !fs::exists(ios_root / "BundleV2") && !has_tx_leftover(ios_root));
 }
 
 void test_mod_install_recovery_at_each_rename() {

@@ -21,6 +21,7 @@ provides_ports:
   - ITouchRouterPort
 optional_ports:
   - IUiBridgePort
+  - IUiTreePort
   - IPlatformInputPort
 required_binding_keys:
   - rtti:N7cocos2d10GLViewImplE

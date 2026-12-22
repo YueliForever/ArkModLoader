@@ -269,6 +269,7 @@ def build_baseline_profile() -> dict:
         "audio_provider_set_sfx_volume": "_ZN24AudioProviderFMODAndroid12setSFXVolumeEPKcf",
         "audio_provider_stop_sfx": "_ZN24AudioProviderFMODAndroid7stopSFXEPKc",
         "audio_provider_unload_bgm": "_ZN24AudioProviderFMODAndroid9unloadBGMEi",
+        "audio_provider_unload_sfx": "_ZN24AudioProviderFMODAndroid9unloadSFXEPKc",
         "fmod_lib": "libfmod.so",
     }
 
@@ -359,7 +360,7 @@ def pack_embedded_header(out_path: pathlib.Path) -> None:
 
 
 def platform_specific_symbols(profile: dict) -> set[str]:
-    prefixes = ("CommunityMode::",)
+    prefixes = ("CommunityMode::", "spine::")
     if profile.get("platform") == "ios-arm64":
         prefixes += ("FMOD::", "AudioProvider::")
     return {name for name in profile.get("symbols", {}) if name.startswith(prefixes)}

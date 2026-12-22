@@ -107,6 +107,10 @@ public:
                 return audio && owner && song &&
                        audio->register_bgm_source_override(owner, song, difficulty, rate, path ? path : "");
             };
+            ops.unload_sfx_file = [](void* ud, const char* path) -> bool {
+                auto* audio = static_cast<FmodAudioService*>(ud);
+                return audio && path && audio->unload_sfx_file(path);
+            };
             rs->register_audio_ops(ops);
         }
     }

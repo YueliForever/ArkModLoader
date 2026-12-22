@@ -14,7 +14,7 @@ extern "C" {
 
 #define ARK_RUNTIME_SERVICES_API_MOD_ID "ark"
 #define ARK_RUNTIME_SERVICES_API_NAME "runtime_services"
-#define ARK_RUNTIME_SERVICES_API_VERSION 0x0001000Au
+#define ARK_RUNTIME_SERVICES_API_VERSION 0x0001000Cu
 
 typedef void (*ArkPackageResultFn)(uint64_t request_id, uint32_t committed, bool applied, bool requires_restart, const char* stage, const char* error, void* user_data);
 typedef bool (*ArkPauseTimelineQueryFn)(int32_t* current_ms, int32_t* duration_ms, void* user_data);
@@ -62,6 +62,24 @@ typedef struct ArkCrashStatusSnapshot {
     char last_crash_phase[64];
     char safe_mode_reason[256];
 } ArkCrashStatusSnapshot;
+
+typedef struct ArkModConsentStatus {
+    uint32_t struct_size;
+    uint8_t installed;
+    uint8_t enabled;
+    uint8_t loaded;
+    uint8_t awaiting_consent;
+    uint8_t requires_restart;
+    uint8_t quarantined;
+    uint8_t reserved[2];
+    uint32_t capabilities;
+    uint32_t granted_capabilities;
+    uint32_t high_risk_capabilities;
+    uint32_t reserved1;
+    char version[64];
+    char pending_permissions[512];
+    char last_error[256];
+} ArkModConsentStatus;
 
 typedef struct ArkRuntimeServicesAPI {
     uint32_t api_version;
@@ -130,6 +148,11 @@ typedef struct ArkRuntimeServicesAPI {
     uint64_t (*manager_import_async)(const char* path, const char* display_name, bool profile, ArkPackageResultFn callback, void* user_data);
     bool (*can_manage_device)(void);
     bool (*diagnostics_get_snapshot_json)(bool shareable_redacted, char* out_json, size_t out_cap, size_t* out_len);
+    bool (*audio_unload_sfx_file)(const char* path);
+    bool (*vfs_read_original_string)(const char* asset_path, char* out_buf, size_t out_cap, size_t* out_len);
+    bool (*manager_query_mod_consent_status)(const char* mod_id, ArkModConsentStatus* out_status);
+    bool (*isolation_set_custom_partner_active)(bool active, int32_t native_partner_id);
+    bool (*isolation_set_partner_catalog_active)(bool active);
 } ArkRuntimeServicesAPI;
 
 #ifdef __cplusplus

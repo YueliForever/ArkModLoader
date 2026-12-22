@@ -127,6 +127,20 @@ int32_t capi_extract_zip_secure(const char* zip_path, const char* dest_dir,
     return r.ok ? 1 : 0;
 }
 
+int32_t capi_create_zip_secure(const char* src_dir, const char* zip_path,
+                               uint32_t* out_files, uint64_t* out_bytes,
+                               char* out_err, size_t out_err_cap) {
+    if (!src_dir || !zip_path) {
+        copy_cstr("invalid path", out_err, out_err_cap);
+        return 0;
+    }
+    const auto r = PlatformBridgeService::create_zip_secure(src_dir, zip_path);
+    if (out_files) *out_files = r.file_count;
+    if (out_bytes) *out_bytes = r.total_bytes;
+    if (!r.ok) copy_cstr(r.error, out_err, out_err_cap);
+    return r.ok ? 1 : 0;
+}
+
 int32_t capi_sha256_file(const char* path, char out_hex[65], char* out_err, size_t out_err_cap) {
     if (!path || !out_hex) return 0;
     std::string err;
@@ -474,7 +488,8 @@ PlatformBridgeService::PlatformBridgeService(std::string store_root,
         &capi_repackage_and_install_update,
         &capi_get_safe_area_insets,
         &capi_export_file_to_directory,
-        &capi_get_capabilities);
+        &capi_get_capabilities,
+        &capi_create_zip_secure);
     (void)sweep_uncommitted_staging();
 }
 

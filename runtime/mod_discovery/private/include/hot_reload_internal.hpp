@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <variant>
 #include <vector>
 
@@ -46,6 +47,7 @@ namespace ark::runtime {
 
 struct HotReloadManager::ChangePlan {
     std::vector<std::string> targets;
+    std::unordered_set<std::string> pending_consent;
     hot_reload_detail::ReloadCandidates candidates;
     hot_reload_detail::ReloadPlan reload;
     std::vector<ModRuntimeState> states;

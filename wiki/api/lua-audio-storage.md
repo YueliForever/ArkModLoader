@@ -1,6 +1,6 @@
 # Lua SDK：音频、VFS 与存储设置
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **6 个命名空间 / 107 个 Lua 函数**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **6 个命名空间 / 108 个 Lua 函数**。
 
 涵盖 FMOD BGM/SFX 播放与音效路径解析器（`ark.audio`）、虚拟文件系统挂载与解析（`ark.vfs`）、每 Mod 沙箱键值与文件存储（`ark.storage`）、统一 Mod/原生配置系统（`ark.settings`，默认当前 Mod 作用域，支持可选 `mod_id` 及 `"@native"` 原生设置页）、离线成绩历史（`ark.history`）及离线玩家档案（`ark.profile`）。
 
@@ -10,7 +10,7 @@
 | :--- | :---: | :---: | :--- |
 | [`ark.audio`](#arkaudio) | 32 | `0.1` | FMOD BGM/SFX playback, rate control, and SFX resolvers |
 | [`ark.vfs`](#arkvfs) | 16 | `0.1` | Virtual file system asset mounting and resolution |
-| [`ark.storage`](#arkstorage) | 15 | `0.1` | Per-mod sandboxed persistent key-value storage |
+| [`ark.storage`](#arkstorage) | 16 | `0.1` | Per-mod sandboxed persistent key-value storage |
 | [`ark.settings`](#arksettings) | 30 | `0.1` | Unified per-mod declarative & imperative configuration API (replaces legacy dual settings/mod_settings) |
 | [`ark.history`](#arkhistory) | 10 | `0.2` | Offline play history, best scores, and clear lamps |
 | [`ark.profile`](#arkprofile) | 4 | `0.2` | Offline player profile display state |
@@ -99,7 +99,7 @@ Virtual file system asset mounting and resolution *（引入版本：`0.1`，所
 
 ## `ark.storage`
 
-Per-mod sandboxed persistent key-value storage *（引入版本：`0.1`，所属契约域：`platform_bridge`，共 15 个函数）*
+Per-mod sandboxed persistent key-value storage *（引入版本：`0.1`，所属契约域：`platform_bridge`，共 16 个函数）*
 
 | 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
@@ -116,6 +116,7 @@ Per-mod sandboxed persistent key-value storage *（引入版本：`0.1`，所属
 | `ark.storage.list_files` | `(path?: string) -> ArkStorageFile[]` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.storage.read_file` | `(path: string, max_bytes?: integer) -> string?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Byte string, default limit 16777216 bytes. Nil and error on failure. |
 | `ark.storage.write_file` | `(path: string, data: string) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.storage.decode_base64` | `(encoded: string) -> string?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Decode a padded RFC 4648 Base64 byte string (up to 8 MiB encoded). Whitespace is ignored. |
 | `ark.storage.delete_file` | `(path: string) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.storage.clear_dir` | `(path?: string) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 

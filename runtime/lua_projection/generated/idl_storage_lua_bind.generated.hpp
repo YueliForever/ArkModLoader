@@ -289,6 +289,7 @@ static void idl_register_storage(ILuaBindingRegistrar& reg) {
         {"list_files", lua_storage_list_files, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(path?: string) -> ArkStorageFile[]", "2.1", nullptr, false, LuaApiStability::Stable},
         {"read_file", lua_storage_read_file, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(path: string, max_bytes?: integer) -> string?, string?", "2.1", "Byte string, default limit 16777216 bytes. Nil and error on failure.", false, LuaApiStability::Stable},
         {"write_file", lua_storage_write_file, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(path: string, data: string) -> boolean, string?", "2.1", nullptr, false, LuaApiStability::Stable},
+        {"decode_base64", lua_storage_decode_base64, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(encoded: string) -> string?, string?", "3.2", "Decode a padded RFC 4648 Base64 byte string (up to 8 MiB encoded). Whitespace is ignored.", false, LuaApiStability::Stable},
         {"delete_file", lua_storage_delete_file, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(path: string) -> boolean, string?", "2.1", nullptr, false, LuaApiStability::Stable},
         {"clear_dir", lua_storage_clear_dir, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(path?: string) -> boolean, string?", "2.1", nullptr, false, LuaApiStability::Stable},
     };

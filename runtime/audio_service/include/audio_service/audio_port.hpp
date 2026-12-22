@@ -185,6 +185,7 @@ public:
     virtual bool play_sfx_file(std::string_view path, bool loop = false, float volume = 1.0f) = 0;
     virtual bool stop_sfx_file(std::string_view path) = 0;
     virtual bool preload_sfx_file(std::string_view path) = 0;
+    virtual bool unload_sfx_file(std::string_view path) { (void)path; return false; }
 
     virtual uint64_t add_sfx_path_resolver(std::string_view owner_mod_id,
                                            SfxPathResolverFn resolver,

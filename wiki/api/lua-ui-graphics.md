@@ -1,6 +1,6 @@
 # Lua SDK：UI、WebView、图形特效与立绘
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **9 个命名空间 / 204 个 Lua 函数**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **9 个命名空间 / 211 个 Lua 函数**。
 
 涵盖托管式 Cocos2d-x 节点与矢量 DrawNode（`ark.ui`）、离线原生 WebView 前端界面与双向 JSON-RPC（`ark.webview`）、`.csb` 拦截补丁（`ark.ui.csb`）、全场景树检查与改造（`ark.ui.tree`）、动态 GLSL 着色器与 3D 精灵四边形（`ark.gfx`）、帧驱动 Tween 动画（`ark.fx`）、动态立绘与 Sprite3D（`ark.live_art`）、多 Mod 主题（`ark.theme`）与 `.mo` 本地化（`ark.i18n`）。
 
@@ -8,13 +8,13 @@
 
 | 命名空间 | 函数数 | 引入版本 | 功能简介 |
 | :--- | :---: | :---: | :--- |
-| [`ark.ui`](#arkui) | 92 | `0.1` | Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing |
+| [`ark.ui`](#arkui) | 95 | `0.1` | Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing |
 | [`ark.webview`](#arkwebview) | 14 | `1.2` | Sandboxed offline OS WebView surfaces for Mod popups, config UIs, and custom scenes |
 | [`ark.ui.csb`](#arkuicsb) | 4 | `0.6` | CSB load interception and declarative node patching |
 | [`ark.ui.tree`](#arkuitree) | 26 | `0.6` | Universal Cocos2d-x scene graph inspection and widget surgery |
 | [`ark.gfx`](#arkgfx) | 21 | `0.5` | Dynamic GLSL shaders, screen FX, 3D quads, video, and presentation masks |
 | [`ark.fx`](#arkfx) | 11 | `0.1` | Frame-driven tween and visual effect presets |
-| [`ark.live_art`](#arklive_art) | 15 | `0.6` | Dynamic Live-Art sprites, flipbooks, and Sprite3D backends |
+| [`ark.live_art`](#arklive_art) | 19 | `0.6` | Dynamic Live-Art sprites, flipbooks, and Sprite3D backends |
 | [`ark.theme`](#arktheme) | 10 | `0.6` | Multi-mod UI theme tokens and asset overrides |
 | [`ark.i18n`](#arki18n) | 11 | `0.6` | Gettext .mo localization and string lookup overrides |
 
@@ -36,7 +36,7 @@ end)
 
 ## `ark.ui`
 
-Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing *（引入版本：`0.1`，所属契约域：`ui_tree`，共 92 个函数）*
+Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing *（引入版本：`0.1`，所属契约域：`ui_tree`，共 95 个函数）*
 
 | 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
@@ -130,8 +130,11 @@ Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing *（引�
 | `ark.ui.clear_layout` | `(container: integer) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | `ArkUiTreeAPI.clear_layout` | Detach any AxisLayout or AnchorLayout managed on a container node |
 | `ark.ui.update_layout` | `(container: integer) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | `ArkUiTreeAPI.update_layout` | Recompute child layout positions and scales for a layout-managed container |
 | `ark.ui.tap_node` | `(node: integer) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | Synthesize a native touch tap at the center of a Cocos2d-x node |
-| `ark.ui.intercept_node_tap` | `(node: integer, on_tap: fun()) -> integer` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | Intercept touches on a live Cocos2d-x node at GLView level before native widget dispatch |
+| `ark.ui.intercept_node_tap` | `(node: integer, on_tap: fun()) -> integer` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | Redirect a node tap with a native child button. Removing the interceptor restores the original listener. |
+| `ark.ui.create_touch_region` | `(anchor: ArkNode, cx: number, cy: number, width: number, height: number, on_tap: fun()) -> ArkNode` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | `ArkUiTreeAPI.create_touch_region` | Native hit region in anchor-local fractions, origin bottom left. Remove the returned node with ark.ui.remove. |
 | `ark.ui.remove_node_interceptor` | `(id: integer) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | Unregister a node tap interceptor created by ark.ui.intercept_node_tap |
+| `ark.ui.register_button_redirect` | `(node: ArkNode, on_click: fun(node: ArkNode): boolean?, priority?: integer) -> integer` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | `ArkUiTreeAPI.register_button_redirect` | Hook a native Cocos ui::Widget/Button click in descending priority order while preserving vanilla press animation. Return true to consume the click, or false/nil to fall through to lower priorities and vanilla behavior. |
+| `ark.ui.unregister_button_redirect` | `(redirect_id: integer) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | `ArkUiTreeAPI.unregister_button_redirect` | Unregister a prioritized button redirect created by ark.ui.register_button_redirect |
 
 ---
 
@@ -258,7 +261,7 @@ Frame-driven tween and visual effect presets *（引入版本：`0.1`，所属�
 
 ## `ark.live_art`
 
-Dynamic Live-Art sprites, flipbooks, and Sprite3D backends *（引入版本：`0.6`，所属契约域：`live_art`，共 15 个函数）*
+Dynamic Live-Art sprites, flipbooks, and Sprite3D backends *（引入版本：`0.6`，所属契约域：`live_art`，共 19 个函数）*
 
 | 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
@@ -271,12 +274,16 @@ Dynamic Live-Art sprites, flipbooks, and Sprite3D backends *（引入版本：`0
 | `ark.live_art.trigger_motion` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | `ArkLiveArtAPI.trigger_motion` | - |
 | `ark.live_art.set_paused` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
 | `ark.live_art.set_speed` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
-| `ark.live_art.set_transform` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
+| `ark.live_art.set_transform` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | `ArkLiveArtAPI.set_instance_transform` | - |
 | `ark.live_art.bind_background_character` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
-| `ark.live_art.unbind_background_character` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
+| `ark.live_art.unbind_background_character` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | `ArkLiveArtAPI.unbind_partner_binding` | - |
 | `ark.live_art.get_tilt` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | `ArkLiveArtAPI.get_tilt` | - |
 | `ark.live_art.set_synthetic_tilt` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | `ArkLiveArtAPI.set_synthetic_tilt` | - |
 | `ark.live_art.list_backends` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
+| `ark.live_art.is_spine_ready` | `() -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | `ArkLiveArtAPI.is_spine_ready` | Return true if Arcaea 7.3.1 built-in Spine 4.2.43 symbols are verified and available. |
+| `ark.live_art.spine_set_animation` | `(art_handle: integer, track_index?: integer, anim_name: string, loop?: boolean) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | `ArkLiveArtAPI.spine_set_animation` | Play a Spine animation on the given track (track_index default 0, loop default true). |
+| `ark.live_art.spine_add_animation` | `(art_handle: integer, track_index?: integer, anim_name: string, loop?: boolean, delay_sec?: number) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | `ArkLiveArtAPI.spine_add_animation` | Queue a follow-up Spine animation on the given track after delay_sec. |
+| `ark.live_art.spine_set_skin` | `(art_handle: integer, skin_name: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | `ArkLiveArtAPI.spine_set_skin` | Set the active skin name on a Spine live-art instance. |
 
 ---
 

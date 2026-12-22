@@ -39,8 +39,12 @@ void reconcile_replaced_custom_scenes(SceneLifecycleState& st) {
         void** stack_end = dir.scenes_stack_end();
 
         auto shutter_holds_scene = [&](void* wrapper, void* target) -> bool {
-            if (!wrapper || !target || !st.shutter_vtable) return false;
-            if (core::ShadowVTableManager::canonical_vtable(wrapper) != st.shutter_vtable) return false;
+            if (!wrapper || !target) return false;
+            void** vptr = core::ShadowVTableManager::canonical_vtable(wrapper);
+            if (!vptr) return false;
+            const bool is_trans = (st.shutter_vtable != nullptr && vptr == st.shutter_vtable) ||
+                                  st.transition_vtables.contains(vptr);
+            if (!is_trans) return false;
             const size_t in_off = st.bindings.get().director.scene_alloc_size;
             if (in_off < 0x100) return false;
             void* in_scene = nullptr;
@@ -539,7 +543,8 @@ SceneRole SceneLifecycleService::classify_role(std::string_view name) noexcept {
     using Names = bindings::CoreTargetNames;
     if (name == Names::kTopBar) return SceneRole::Embedded;
     if (name == Names::kPauseLayer || name == Names::kSettingsLayerV2 ||
-        name == Names::kPartnerSelectDialog || name == Names::kHiddenSongIntroLayer ||
+        name == Names::kPartnerSelectDialog || name == Names::kPartnerSelectExpanded ||
+        name == Names::kHiddenSongIntroLayer ||
         name == Names::kFinaleSongIntroLayer || name == "KonzetsuChallengeHubLayer" ||
         name == "KonzetsuSongIntroLayer" || name == "KonzetsuChallengeDialog") {
         return SceneRole::OverlayLayer;
@@ -746,6 +751,10 @@ size_t SceneLifecycleService::install_default_scenes() {
         bindings::CoreTargetNames::kCourseGameResultScene,
         bindings::CoreTargetNames::kWorldGameResultScene,
         "ParallelGameResultScene",
+        "BeyondGameResultScene",
+        "BreachedGameResultScene",
+        "LinkPlayGameResultScene",
+        "ParallelLinkPlayGameResultScene",
         bindings::CoreTargetNames::kHiddenSongIntroLayer,
         bindings::CoreTargetNames::kFinaleSongIntroLayer,
         bindings::CoreTargetNames::kStorySceneV2,
@@ -758,6 +767,7 @@ size_t SceneLifecycleService::install_default_scenes() {
         bindings::CoreTargetNames::kSettingsLayerV2,
         bindings::CoreTargetNames::kPauseLayer,
         bindings::CoreTargetNames::kPartnerSelectDialog,
+        bindings::CoreTargetNames::kPartnerSelectExpanded,
         /* Arcaea 7.3.1+ optional Konzetsu challenge UI scenes (gracefully skipped when absent on 6.x) */
         "KonzetsuChallengeHubLayer",
         "KonzetsuSongIntroLayer",
@@ -929,6 +939,7 @@ void SceneLifecycleService::uninstall() {
     st.return_route_resolver = {};
     st.transition_fsm = {};
     st.shutter_vtable = nullptr;
+    st.transition_vtables.clear();
     st.next_shutter_on_enter = nullptr;
     st.next_shutter_on_exit = nullptr;
     st.fallback_shutter_on_enter = nullptr;
@@ -936,6 +947,8 @@ void SceneLifecycleService::uninstall() {
     st.next_replace_scene = nullptr;
     st.fallback_replace_scene = nullptr;
     st.shutter_create = nullptr;
+    st.ref_retain = nullptr;
+    st.ref_release = nullptr;
     st.director_get_instance = nullptr;
     st.pre_init_subs.clear();
     st.init_subs.clear();

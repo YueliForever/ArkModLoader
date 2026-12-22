@@ -13,7 +13,7 @@ c_api:
     - stdint.h
   mod_id: ark
   api_name: runtime_services
-  version: "1.10"
+  version: "1.12"
   declarations:
     - kind: macro
       name: ARK_RUNTIME_SERVICES_API_MOD_ID
@@ -23,7 +23,7 @@ c_api:
       value: "\"runtime_services\""
     - kind: macro
       name: ARK_RUNTIME_SERVICES_API_VERSION
-      value: "0x0001000Au"
+      value: "0x0001000Cu"
     - kind: callback
       name: ArkPackageResultFn
       return_type: void
@@ -127,6 +127,43 @@ c_api:
           type: char
           array: "64"
         - name: safe_mode_reason
+          type: char
+          array: "256"
+    - kind: struct
+      name: ArkModConsentStatus
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: installed
+          type: uint8_t
+        - name: enabled
+          type: uint8_t
+        - name: loaded
+          type: uint8_t
+        - name: awaiting_consent
+          type: uint8_t
+        - name: requires_restart
+          type: uint8_t
+        - name: quarantined
+          type: uint8_t
+        - name: reserved
+          type: uint8_t
+          array: "2"
+        - name: capabilities
+          type: uint32_t
+        - name: granted_capabilities
+          type: uint32_t
+        - name: high_risk_capabilities
+          type: uint32_t
+        - name: reserved1
+          type: uint32_t
+        - name: version
+          type: char
+          array: "64"
+        - name: pending_permissions
+          type: char
+          array: "512"
+        - name: last_error
           type: char
           array: "256"
     - kind: api_table
@@ -332,5 +369,25 @@ c_api:
           return_type: bool
           params: "bool shareable_redacted, char* out_json, size_t out_cap, size_t* out_len"
           lua_equiv: ark.registry.diagnostics_snapshot
+        - name: audio_unload_sfx_file
+          return_type: bool
+          params: "const char* path"
+          doc: "Unload a preloaded SFX/voice file from FMOD AudioProvider and release its SFX cache budget slot (v1.11)."
+        - name: vfs_read_original_string
+          return_type: bool
+          params: "const char* asset_path, char* out_buf, size_t out_cap, size_t* out_len"
+          doc: "Read the pristine game asset string bypassing VFS mounts; supports two-pass sizing via out_len (v1.11)."
+        - name: manager_query_mod_consent_status
+          return_type: bool
+          params: "const char* mod_id, ArkModConsentStatus* out_status"
+          doc: "Read-only query of a mod's installation, load, and Manager permission consent state (v1.11)."
+        - name: isolation_set_custom_partner_active
+          return_type: bool
+          params: "bool active, int32_t native_partner_id"
+          doc: "Notify OnlineSyncIsolator when a custom partner is active so official server character sync and score uploads are blocked (v1.11)."
+        - name: isolation_set_partner_catalog_active
+          return_type: bool
+          params: "bool active"
+          doc: "Protect profile favorite writes whenever custom character slots are exposed. Activation returns whether the HTTP guard is installed (v1.12)."
 lua:
   namespaces: []

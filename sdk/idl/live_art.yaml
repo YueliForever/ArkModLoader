@@ -13,7 +13,7 @@ c_api:
     - stdint.h
   mod_id: ark
   api_name: live_art
-  version: "1.1"
+  version: "1.3"
   declarations:
     - kind: macro
       name: ARK_LIVE_ART_API_MOD_ID
@@ -23,7 +23,7 @@ c_api:
       value: "\"live_art\""
     - kind: macro
       name: ARK_LIVE_ART_API_VERSION
-      value: "0x00010001u"
+      value: "0x00010003u"
     - kind: struct
       name: ArkLiveArtTilt
       fields:
@@ -113,6 +113,40 @@ c_api:
           type: "const ArkLiveArtSimpleExpr*"
         - name: expression_count
           type: size_t
+    - kind: struct
+      name: ArkLiveArtSpineSpec
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: x
+          type: float
+        - name: y
+          type: float
+        - name: scale_x
+          type: float
+        - name: scale_y
+          type: float
+        - name: rotation
+          type: float
+        - name: z_order
+          type: int32_t
+        - name: spine_scale
+          type: float
+        - name: two_color_tint
+          type: uint8_t
+        - name: loop_initial
+          type: uint8_t
+        - name: reserved
+          type: uint8_t
+          array: "6"
+        - name: skeleton_json_path
+          type: "const char*"
+        - name: atlas_path
+          type: "const char*"
+        - name: initial_animation
+          type: "const char*"
+        - name: initial_skin
+          type: "const char*"
     - kind: api_table
       name: ArkLiveArtAPI
       methods:
@@ -156,6 +190,56 @@ c_api:
           return_type: bool
           params: "uint64_t art_handle, const char* motion_name, float intensity"
           lua_equiv: ark.live_art.trigger_motion
+        - name: is_spine_ready
+          return_type: bool
+          params: void
+          lua_equiv: ark.live_art.is_spine_ready
+          doc: "Return true when Arcaea 7.3.1 built-in Spine 4.2.43 symbols are bound and verified."
+        - name: spawn_spine
+          return_type: uint64_t
+          params: "const char* owner_mod_id, uint64_t parent_handle, const ArkLiveArtSpineSpec* spec"
+          doc: "Spawn a Spine 4.2.43 SkeletonAnimation instance (JSON + atlas) attached to parent_handle."
+        - name: spine_set_animation
+          return_type: bool
+          params: "uint64_t art_handle, int32_t track_index, const char* anim_name, bool loop"
+          lua_equiv: ark.live_art.spine_set_animation
+          doc: "Replace the active Spine animation on track_index."
+        - name: spine_add_animation
+          return_type: bool
+          params: "uint64_t art_handle, int32_t track_index, const char* anim_name, bool loop, float delay_sec"
+          lua_equiv: ark.live_art.spine_add_animation
+          doc: "Queue a follow-up Spine animation on track_index after delay_sec."
+        - name: spine_set_skin
+          return_type: bool
+          params: "uint64_t art_handle, const char* skin_name"
+          lua_equiv: ark.live_art.spine_set_skin
+          doc: "Switch the active Spine skeleton skin by name."
+        - name: spine_set_two_color_tint
+          return_type: bool
+          params: "uint64_t art_handle, bool enabled"
+          doc: "Configure SkeletonRenderer::setTwoColorTint (Arcaea 7.3.1 defaults to false)."
+        - name: set_instance_transform
+          return_type: bool
+          params: "uint64_t art_handle, float x, float y, float scale_x, float scale_y, float rotation"
+          lua_equiv: ark.live_art.set_transform
+          doc: "Update position, scale, and rotation of a live-art instance in real time."
+        - name: bind_partner_spine
+          return_type: uint64_t
+          params: "const char* owner_mod_id, int32_t partner_id, bool hide_static_art, const ArkLiveArtSpineSpec* spec"
+          doc: "Bind a Spine 4.2.43 partner rig to native partner scenes (MainMenu, PartnerSelect, Result)."
+        - name: unbind_partner_binding
+          return_type: bool
+          params: "const char* owner_mod_id, uint64_t binding_id"
+          lua_equiv: ark.live_art.unbind_background_character
+          doc: "Remove a previously registered partner background binding."
+        - name: get_partner_instance_handle
+          return_type: uint64_t
+          params: "int32_t partner_id, const char* scene_name_or_null"
+          doc: "Return the live-art instance handle currently attached to partner_id (optionally filtered by scene name)."
+        - name: get_instance_art_node
+          return_type: uint64_t
+          params: "uint64_t art_handle"
+          doc: "Return the borrowed UI node of the rendered body, Spine rig or flipbook for attaching local touch regions. The handle expires with the instance."
 lua:
   codecs:
     decoders:
@@ -230,6 +314,7 @@ lua:
             fields:
               - [bool, bound, bound]
               - [bool, sprite3d_ready, sprite3d_ready]
+              - [bool, spine_ready, spine_ready]
               - [bool, gyro_hook_installed, gyro_hook_installed]
               - [bool, alpha_video_ready, alpha_video_ready]
               - [integer, active_instances, active_instances]
@@ -398,3 +483,62 @@ lua:
             function: collect_live_art_backends
             args: [[ext]]
             result: string_array
+        - name: is_spine_ready
+          c_fn: lua_live_art_is_spine_ready
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkLiveArtAPI.is_spine_ready
+          signature: "() -> boolean"
+          doc: "Return true if Arcaea 7.3.1 built-in Spine 4.2.43 symbols are verified and available."
+          bind:
+            method: is_spine_ready
+            result: bool
+        - name: spine_set_animation
+          c_fn: lua_live_art_spine_set_animation
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkLiveArtAPI.spine_set_animation
+          signature: "(art_handle: integer, track_index?: integer, anim_name: string, loop?: boolean) -> boolean"
+          doc: "Play a Spine animation on the given track (track_index default 0, loop default true)."
+          bind:
+            method: spine_set_animation
+            args: [[u64, 1], [i32, 2, 0], [string_view, 3], [bool, 4, true]]
+            result: bool
+        - name: spine_add_animation
+          c_fn: lua_live_art_spine_add_animation
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkLiveArtAPI.spine_add_animation
+          signature: "(art_handle: integer, track_index?: integer, anim_name: string, loop?: boolean, delay_sec?: number) -> boolean"
+          doc: "Queue a follow-up Spine animation on the given track after delay_sec."
+          bind:
+            method: spine_add_animation
+            args: [[u64, 1], [i32, 2, 0], [string_view, 3], [bool, 4, true], [float, 5, 0.0]]
+            result: bool
+        - name: spine_set_skin
+          c_fn: lua_live_art_spine_set_skin
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "2.4"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkLiveArtAPI.spine_set_skin
+          signature: "(art_handle: integer, skin_name: string) -> boolean"
+          doc: "Set the active skin name on a Spine live-art instance."
+          bind:
+            method: spine_set_skin
+            args: [[u64, 1], [string_view, 2]]
+            result: bool

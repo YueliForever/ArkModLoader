@@ -1,6 +1,6 @@
 # C-ABI v2.2：第一方扩展接口表 (7 表)
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **7 张接口表 / 87 个 C 方法**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **7 张接口表 / 122 个 C 方法**。
 
 8 个独立第一方扩展中对外通过 ModBus 导出 C-ABI 服务的 7 张接口表（动态立绘、搭档技能、剧情/VN、段位修饰符、回放与 Ghost，以及可选运维网络组的诊断上报与社区自更新），第三方原生 Mod 可直接导入复用。
 
@@ -8,8 +8,8 @@
 
 | 接口表 | 头文件 (`sdk/c_api/`) | ModBus ID | 版本 | 方法数 |
 | :--- | :--- | :--- | :---: | :---: |
-| [`ArkLiveArtAPI`](#arkliveartapi) | `ark_live_art_api.h` | `ark:live_art` | `1.1` | 11 |
-| [`ArkPartnerSkillAPI`](#arkpartnerskillapi) | `ark_partner_api.h` | `ark:partners` | `1.1` | 14 |
+| [`ArkLiveArtAPI`](#arkliveartapi) | `ark_live_art_api.h` | `ark:live_art` | `1.3` | 22 |
+| [`ArkPartnerSkillAPI`](#arkpartnerskillapi) | `ark_partner_api.h` | `ark:partners` | `1.2` | 38 |
 | [`ArkStoryVnAPI`](#arkstoryvnapi) | `ark_story_vn_api.h` | `ark:story_vn` | `1.1` | 12 |
 | [`ArkModesAPI`](#arkmodesapi) | `ark_modes_api.h` | `ark:modes` | `1.0` | 16 |
 | [`ArkReplayAPI`](#arkreplayapi) | `ark_replay_api.h` | `ark:replay` | `1.0` | 18 |
@@ -21,11 +21,11 @@
 ## `ArkLiveArtAPI`
 
 - **头文件**：`sdk/c_api/ark_live_art_api.h`
-- **版本**：`v1.1`
+- **版本**：`v1.3`
 - **说明**：Multi-Backend Live-Art Engine & Animation Controllers
 - **ModBus 发现**：`host->import_mod_api("ark", "live_art", min_ver, &exp)`
 
-### 方法列表（11 项）
+### 方法列表（22 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -40,8 +40,19 @@
 | `destroy_instance` | `bool` | `const char* owner_mod_id, uint64_t art_handle` | `ark.live_art.destroy` |
 | `set_expression` | `bool` | `uint64_t art_handle, const char* expression_name` | `ark.live_art.set_expression` |
 | `trigger_motion` | `bool` | `uint64_t art_handle, const char* motion_name, float intensity` | `ark.live_art.trigger_motion` |
+| `is_spine_ready` | `bool` | `void` | `ark.live_art.is_spine_ready` |
+| `spawn_spine` | `uint64_t` | `const char* owner_mod_id, uint64_t parent_handle, const ArkLiveArtSpineSpec* spec` | - |
+| `spine_set_animation` | `bool` | `uint64_t art_handle, int32_t track_index, const char* anim_name, bool loop` | `ark.live_art.spine_set_animation` |
+| `spine_add_animation` | `bool` | `uint64_t art_handle, int32_t track_index, const char* anim_name, bool loop, float delay_sec` | `ark.live_art.spine_add_animation` |
+| `spine_set_skin` | `bool` | `uint64_t art_handle, const char* skin_name` | `ark.live_art.spine_set_skin` |
+| `spine_set_two_color_tint` | `bool` | `uint64_t art_handle, bool enabled` | - |
+| `set_instance_transform` | `bool` | `uint64_t art_handle, float x, float y, float scale_x, float scale_y, float rotation` | `ark.live_art.set_transform` |
+| `bind_partner_spine` | `uint64_t` | `const char* owner_mod_id, int32_t partner_id, bool hide_static_art, const ArkLiveArtSpineSpec* spec` | - |
+| `unbind_partner_binding` | `bool` | `const char* owner_mod_id, uint64_t binding_id` | `ark.live_art.unbind_background_character` |
+| `get_partner_instance_handle` | `uint64_t` | `int32_t partner_id, const char* scene_name_or_null` | - |
+| `get_instance_art_node` | `uint64_t` | `uint64_t art_handle` | - |
 
-### `ark_live_art_api.h` 结构体定义（5 项）
+### `ark_live_art_api.h` 结构体定义（6 项）
 
 #### `struct ArkLiveArtTilt`
 
@@ -105,6 +116,28 @@ typedef struct ArkLiveArtSimpleSpawnSpec {
 } ArkLiveArtSimpleSpawnSpec;
 ```
 
+#### `struct ArkLiveArtSpineSpec`
+
+```c
+typedef struct ArkLiveArtSpineSpec {
+    uint32_t struct_size;
+    float x;
+    float y;
+    float scale_x;
+    float scale_y;
+    float rotation;
+    int32_t z_order;
+    float spine_scale;
+    uint8_t two_color_tint;
+    uint8_t loop_initial;
+    uint8_t reserved[6];
+    const char* skeleton_json_path;
+    const char* atlas_path;
+    const char* initial_animation;
+    const char* initial_skin;
+} ArkLiveArtSpineSpec;
+```
+
 ### `ark_live_art_api.h` 回调与类型定义
 
 ```c
@@ -116,18 +149,18 @@ typedef struct ArkLiveArtSimpleSpawnSpec {
 | :--- | :--- |
 | `ARK_LIVE_ART_API_MOD_ID` | `"ark"` |
 | `ARK_LIVE_ART_API_NAME` | `"live_art"` |
-| `ARK_LIVE_ART_API_VERSION` | `0x00010001u` |
+| `ARK_LIVE_ART_API_VERSION` | `0x00010003u` |
 
 ---
 
 ## `ArkPartnerSkillAPI`
 
 - **头文件**：`sdk/c_api/ark_partner_api.h`
-- **版本**：`v1.1`
+- **版本**：`v1.2`
 - **说明**：Custom Partners & Polymorphic CharacterAbility Skill Engine
 - **ModBus 发现**：`host->import_mod_api("ark", "partners", min_ver, &exp)`
 
-### 方法列表（14 项）
+### 方法列表（38 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -145,8 +178,32 @@ typedef struct ArkLiveArtSimpleSpawnSpec {
 | `get_active_world_step_multiplier` | `float` | `void` | `ark.partners.get_world_step_multiplier` |
 | `get_display_override` | `bool` | `int32_t official_partner_id, ArkPartnerDisplayInfo* out_info` | - |
 | `get_selected_custom_display` | `bool` | `ArkPartnerDisplayInfo* out_info` | - |
+| `create_partner_json` | `bool` | `const char* partner_json, char* out_id_buf, size_t out_id_cap, int32_t* out_native_id, char* out_err, size_t out_err_cap` | `ark.partners.create_partner_json` |
+| `update_partner_json` | `bool` | `const char* partner_id, const char* patch_json, char* out_err, size_t out_err_cap` | `ark.partners.update_partner_json` |
+| `delete_partner` | `bool` | `const char* partner_id, char* out_err, size_t out_err_cap` | `ark.partners.delete_partner` |
+| `duplicate_partner` | `bool` | `const char* source_partner_id, const char* new_name_or_null, char* out_id_buf, size_t out_id_cap, int32_t* out_native_id, char* out_err, size_t out_err_cap` | `ark.partners.duplicate_partner` |
+| `get_partner_json` | `bool` | `const char* partner_id, char* out_json, size_t out_cap, size_t* out_len` | `ark.partners.get_partner_json` |
+| `list_partners_json` | `bool` | `char* out_json, size_t out_cap, size_t* out_len` | `ark.partners.list_partners_json` |
+| `set_partner_asset` | `bool` | `const char* partner_id, const char* asset_slot, const char* src_file_path, char* out_rel_buf, size_t out_rel_cap, char* out_err, size_t out_err_cap` | `ark.partners.set_partner_asset` |
+| `set_partner_transform` | `bool` | `const char* partner_id, const char* scene_key, const ArkPartnerTransformSpec* spec` | `ark.partners.set_partner_transform` |
+| `get_partner_transform` | `bool` | `const char* partner_id, const char* scene_key, ArkPartnerTransformSpec* out_spec` | `ark.partners.get_partner_transform` |
+| `set_global_toggles` | `bool` | `const ArkPartnerGlobalToggles* toggles` | `ark.partners.set_global_toggles` |
+| `get_global_toggles` | `bool` | `ArkPartnerGlobalToggles* out_toggles` | `ark.partners.get_global_toggles` |
+| `reload_native_catalog` | `bool` | `void` | `ark.partners.reload_native_catalog` |
+| `trigger_interaction` | `bool` | `const char* partner_id_or_null, const char* zone_id_or_null, const char* scene_name_or_null` | `ark.partners.trigger_interaction` |
+| `play_partner_voice` | `bool` | `const char* partner_id_or_null, const char* voice_group` | `ark.partners.play_voice` |
+| `stop_partner_voice` | `void` | `void` | `ark.partners.stop_voice` |
+| `begin_drag_calibration` | `bool` | `const char* partner_id, const char* scene_key` | `ark.partners.begin_drag_calibration` |
+| `end_drag_calibration` | `bool` | `bool commit` | `ark.partners.end_drag_calibration` |
+| `preview_partner_transform` | `bool` | `const char* partner_id, const char* scene_key, const ArkPartnerTransformSpec* spec` | `ark.partners.preview_partner_transform` |
+| `register_skill_v2` | `bool` | `const char* owner_mod_id, const ArkPartnerSkillV2Spec* spec` | - |
+| `set_partner_skill_binding` | `bool` | `const char* partner_id, const char* mod_id, const char* skill_id, bool enabled, const char* config_json_or_null, char* out_err, size_t out_err_cap` | `ark.partners.set_partner_skill_binding` |
+| `get_skill_mod_status_json` | `bool` | `const char* mod_id, char* out_json, size_t out_cap, size_t* out_len` | `ark.partners.get_skill_mod_status` |
+| `request_manager_consent` | `bool` | `const char* mod_id` | `ark.partners.request_manager_consent` |
+| `export_partner_archive` | `bool` | `const char* partner_id, const char* dst_zip_path, char* out_report_json, size_t out_report_cap, char* out_err, size_t out_err_cap` | `ark.partners.export_partner_archive` |
+| `import_partner_archive` | `bool` | `const char* src_zip_path, const char* conflict_policy, char* out_report_json, size_t out_report_cap, char* out_err, size_t out_err_cap` | `ark.partners.import_partner_archive` |
 
-### `ark_partner_api.h` 枚举定义（1 项）
+### `ark_partner_api.h` 枚举定义（2 项）
 
 #### `enum ArkPartnerGaugeKind`
 
@@ -162,7 +219,23 @@ typedef enum ArkPartnerGaugeKind {
 } ArkPartnerGaugeKind;
 ```
 
-### `ark_partner_api.h` 结构体定义（7 项）
+#### `enum ArkPartnerSkillEventKind`
+
+```c
+typedef enum ArkPartnerSkillEventKind {
+    ARK_PARTNER_EVENT_SELECTED = 0,
+    ARK_PARTNER_EVENT_INTERACT = 1,
+    ARK_PARTNER_EVENT_GAMEPLAY_ENTER = 2,
+    ARK_PARTNER_EVENT_JUDGE = 3,
+    ARK_PARTNER_EVENT_COMBO_MILESTONE = 4,
+    ARK_PARTNER_EVENT_HP_THRESHOLD = 5,
+    ARK_PARTNER_EVENT_TICK = 6,
+    ARK_PARTNER_EVENT_GAMEPLAY_EXIT = 7,
+    ARK_PARTNER_EVENT_SETTLE = 8,
+} ArkPartnerSkillEventKind;
+```
+
+### `ark_partner_api.h` 结构体定义（11 项）
 
 #### `struct ArkPartnerVisualOverride`
 
@@ -286,6 +359,71 @@ typedef struct ArkPartnerDisplayInfo {
 } ArkPartnerDisplayInfo;
 ```
 
+#### `struct ArkPartnerTransformSpec`
+
+```c
+typedef struct ArkPartnerTransformSpec {
+    uint32_t struct_size;
+    float offset_x;
+    float offset_y;
+    float scale;
+    float rotation;
+} ArkPartnerTransformSpec;
+```
+
+#### `struct ArkPartnerGlobalToggles`
+
+```c
+typedef struct ArkPartnerGlobalToggles {
+    uint32_t struct_size;
+    uint8_t spine_enabled;
+    uint8_t interaction_enabled;
+    uint8_t voice_enabled;
+    uint8_t lip_sync_enabled;
+    uint8_t native_catalog_enabled;
+    uint8_t reserved[3];
+} ArkPartnerGlobalToggles;
+```
+
+#### `struct ArkPartnerSkillEventContext`
+
+```c
+typedef struct ArkPartnerSkillEventContext {
+    uint32_t struct_size;
+    uint32_t event_kind;
+    float dt;
+    int32_t native_partner_id;
+    ArkSkillTickState tick_state;
+    uint8_t cleared;
+    uint8_t track_lost;
+    uint8_t full_recall;
+    uint8_t pure_memory;
+    uint32_t reserved0;
+    const char* partner_id;
+    const char* scene_name;
+    const char* zone_id;
+    const char* config_json;
+} ArkPartnerSkillEventContext;
+```
+
+#### `struct ArkPartnerSkillV2Spec`
+
+```c
+typedef struct ArkPartnerSkillV2Spec {
+    uint32_t struct_size;
+    uint32_t event_mask;
+    uint8_t requires_offline;
+    uint8_t reserved0[3];
+    int32_t combo_milestone_step;
+    float hp_threshold;
+    uint32_t reserved1;
+    const ArkCustomSkillSpec* base;
+    const char* config_schema_json;
+    ArkPartnerSkillEventFn on_event;
+    void* user_data;
+} ArkPartnerSkillV2Spec;
+```
+
 ### `ark_partner_api.h` 回调与类型定义
 
 ```c
@@ -297,7 +435,7 @@ typedef struct ArkPartnerDisplayInfo {
 | :--- | :--- |
 | `ARK_PARTNER_API_MOD_ID` | `"ark"` |
 | `ARK_PARTNER_API_NAME` | `"partners"` |
-| `ARK_PARTNER_API_VERSION` | `0x00010001u` |
+| `ARK_PARTNER_API_VERSION` | `0x00010002u` |
 
 ---
 

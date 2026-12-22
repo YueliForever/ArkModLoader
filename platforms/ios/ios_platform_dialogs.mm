@@ -3,16 +3,19 @@
 #include "ios_platform_internal.hpp"
 
 #import <objc/runtime.h>
+#include <sys/stat.h>
 
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "ark/core/json.hpp"
+#include "data/atomic_document_store.hpp"
 #include "host/runtime_host.hpp"
 
 namespace ark::ios {
@@ -439,13 +442,80 @@ void present_ios_escape_hatch_export_flow(const std::string& zip_copy) {
         });
 }
 
-void stage_ios_incoming_url(NSURL* url, bool remove_source_after_copy) {
+void remove_inbox_copy(const std::filesystem::path& file, core::ILogger* logger) {
+    std::error_code ec;
+    const bool removed = std::filesystem::remove(file, ec);
+    if (!logger) return;
+    if (ec) logger->log(ARK_LOG_WARN, "FileHandoff",
+        "Cannot remove Inbox copy '" + file.filename().string() + "': " + ec.message() +
+        " (" + std::to_string(ec.value()) + ")");
+    else if (removed) logger->log(ARK_LOG_INFO, "FileHandoff", "Removed Inbox copy: " + file.filename().string());
+}
+
+// Old builds copied the same Inbox ZIP into groups such as Bundle_1, Bundle_2.
+// Only retire an older copy matching the last successful grouped ZIP install.
+// Never use this maintenance pass to submit a package.
+void clean_previous_handoffs(const std::filesystem::path& base, NSURL* launching, core::ILogger* logger) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const auto staging = base / "import";
+    if (fs::is_directory(fs::symlink_status(staging, ec))) {
+        for (fs::directory_iterator it(staging, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+            const auto& dir = it->path();
+            if (!dir.filename().string().starts_with(".ark_handoff_") ||
+                !fs::is_directory(it->symlink_status(ec))) continue;
+            // After process termination these private temporary directories
+            // may still hold a partial copy. Leave any unrelated files alone.
+            std::error_code inner;
+            for (fs::directory_iterator f(dir, inner); !inner && f != fs::directory_iterator(); f.increment(inner)) {
+                if (fs::is_regular_file(f->symlink_status(inner)) &&
+                    is_supported_mod_archive_name(f->path().filename().string()))
+                    remove_inbox_copy(f->path(), logger);
+            }
+            fs::remove(dir, inner);
+        }
+    }
+    const auto inbox = base.parent_path() / "Inbox";
+    if (!fs::is_directory(fs::symlink_status(inbox, ec))) return;
+    const auto receipt = base / "mods" / ".ark_last_install.dat";
+    struct stat installed{};
+    if (::lstat(receipt.c_str(), &installed) || !S_ISREG(installed.st_mode)) return;
+    const auto doc = runtime::data::load_versioned_document(receipt, "mod_install_tx", 3);
+    const auto field = [&](const char* name) {
+        const auto* value = doc.payload.find(name);
+        return value ? value->as_str() : std::string{};
+    };
+    if (!doc.ok() || field("operation") != "install" || field("source") != "zip" ||
+        field("state") != "applied") return;
+    const auto* entries = doc.payload.find("entries");
+    if (!entries || !entries->as_arr() || entries->as_arr()->empty()) return;
+    const auto* dst = entries->as_arr()->front().find("dst_dir");
+    if (!dst) return;
+    const auto group = fs::path(dst->as_str()).parent_path();
+    if (!fs::equivalent(group.parent_path(), base / "mods", ec)) return;
+    const auto name = group.filename().string();
+    for (fs::directory_iterator it(inbox, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+        const auto& src = it->path();
+        const auto stem = src.stem().string();
+        if (src.extension() != ".zip" || stem.empty() || stem == from_ns(launching.lastPathComponent.stringByDeletingPathExtension))
+            continue;
+        if (name != stem && !(name.starts_with(stem + "_") && name.size() > stem.size() + 1 &&
+            name.find_first_not_of("0123456789", stem.size() + 1) == std::string::npos)) continue;
+        struct stat source{};
+        if (::lstat(src.c_str(), &source) == 0 && S_ISREG(source.st_mode) &&
+            source.st_ctime < installed.st_mtime) remove_inbox_copy(src, logger);
+    }
+}
+
+void stage_ios_incoming_url(NSURL* url) {
     if (!url || !url.isFileURL) return;
     auto st = shared_bridge_state();
     std::string base_dir;
+    core::ILogger* logger = nullptr;
     {
         std::lock_guard lock(st->mutex);
         base_dir = st->base_dir;
+        logger = st->logger;
     }
     if (base_dir.empty()) return;
 
@@ -459,22 +529,24 @@ void stage_ios_incoming_url(NSURL* url, bool remove_source_after_copy) {
             std::error_code ec;
             const std::filesystem::path import_dir = std::filesystem::path(base_dir) / "import";
             std::filesystem::create_directories(import_dir, ec);
-            if (!ec) {
-                std::filesystem::path dst = import_dir / fname;
-                if (std::filesystem::exists(dst, ec)) {
-                    const std::string stem = src.stem().string();
-                    const std::string ext = src.extension().string();
-                    dst = import_dir / (stem + "_" + std::to_string(static_cast<long long>(time(nullptr))) + ext);
-                }
-                std::filesystem::copy_file(src, dst, std::filesystem::copy_options::overwrite_existing, ec);
+            const auto dir = import_dir / (".ark_handoff_" + from_ns(NSUUID.UUID.UUIDString));
+            if (!ec && std::filesystem::create_directory(dir, ec)) {
+                const auto dst = dir / fname;
+                std::filesystem::copy_file(src, dst, ec);
                 if (!ec) {
                     staged_path = dst.generic_string();
-                    if (remove_source_after_copy) {
-                        std::error_code rm_ec;
-                        std::filesystem::remove(src, rm_ec);
-                    }
+                    const auto inbox = std::filesystem::path(base_dir).parent_path() / "Inbox";
+                    if (std::filesystem::is_directory(std::filesystem::symlink_status(inbox, ec)) &&
+                        std::filesystem::equivalent(src.parent_path(), inbox, ec))
+                        remove_inbox_copy(src, logger);
+                } else {
+                    std::error_code cleanup_ec;
+                    std::filesystem::remove(dst, cleanup_ec);
+                    std::filesystem::remove(dir, cleanup_ec);
                 }
             }
+            if (staged_path.empty() && ec && logger)
+                logger->log(ARK_LOG_ERROR, "FileHandoff", "Cannot stage '" + fname + "': " + ec.message());
         }
     }
     if (accessed) {
@@ -487,22 +559,19 @@ void stage_ios_incoming_url(NSURL* url, bool remove_source_after_copy) {
     }
 }
 
-void scan_ios_documents_inbox() {
-    @autoreleasepool {
-        NSArray<NSString*>* docPaths =
-            NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
-        if (!docPaths.firstObject || !docPaths.firstObject.UTF8String) return;
-        const std::filesystem::path inbox = std::filesystem::path(docPaths.firstObject.UTF8String) / "Inbox";
-        std::error_code ec;
-        if (!std::filesystem::is_directory(inbox, ec)) return;
-        for (const auto& entry : std::filesystem::directory_iterator(inbox, ec)) {
-            if (ec) break;
-            std::error_code f_ec;
-            if (!entry.is_regular_file(f_ec)) continue;
-            NSURL* fileUrl = [NSURL fileURLWithPath:to_ns(entry.path().string())];
-            stage_ios_incoming_url(fileUrl, /*remove_source_after_copy=*/true);
-        }
-    }
+// UIKit can report one cold Open-In via both launch options and openURL.
+// Keep the URL only until openURL or the first activation consumes it. Never
+// infer an Open-In from files left in Documents/Inbox by an earlier session.
+NSURL* pending_launch_archive = nil; // Main thread only.
+
+bool is_archive_url(NSURL* url) {
+    return url.isFileURL && is_supported_mod_archive_name(from_ns(url.lastPathComponent));
+}
+
+void receive_archive(NSURL* url) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        stage_ios_incoming_url(url);
+    });
 }
 
 void refresh_ios_safe_area_cache() {
@@ -526,14 +595,11 @@ typedef BOOL (*ArkIosOpenUrlImp)(id, SEL, UIApplication*, NSURL*, NSDictionary*)
 ArkIosOpenUrlImp g_orig_open_url_imp = nullptr;
 
 BOOL ark_swizzled_app_open_url(id self, SEL _cmd, UIApplication* app, NSURL* url, NSDictionary* options) {
-    if (url && url.isFileURL) {
-        const std::string fname = std::filesystem::path(from_ns(url.path)).filename().string();
-        if (is_supported_mod_archive_name(fname)) {
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                stage_ios_incoming_url(url, /*remove_source_after_copy=*/false);
-            });
-            return YES;
-        }
+    if (is_archive_url(url)) {
+        if ([pending_launch_archive.URLByStandardizingPath isEqual:url.URLByStandardizingPath])
+            pending_launch_archive = nil;
+        receive_archive(url);
+        return YES;
     }
     if (g_orig_open_url_imp) {
         return g_orig_open_url_imp(self, _cmd, app, url, options);
@@ -598,9 +664,6 @@ void install_ios_open_url_swizzle() {
 
     ark::ios::refresh_ios_safe_area_cache();
     ark::ios::install_ios_open_url_swizzle();
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        ark::ios::scan_ios_documents_inbox();
-    });
 
     if (self.attachedWindow == win && self.armed) return;
     self.attachedWindow = win;
@@ -795,22 +858,38 @@ void install_ios_startup_escape_hatch_and_handoff(const std::string& base_dir) {
         st->escape_hatch_installed = true;
     }
     static ArkIosEscapeHatchCoordinator* s_coordinator = nil;
+    // Register before the first main-queue turn, even if no window exists yet.
+    [[NSNotificationCenter defaultCenter]
+        addObserverForName:UIApplicationDidFinishLaunchingNotification
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:^(NSNotification* note) {
+                    NSURL* url = note.userInfo[UIApplicationLaunchOptionsURLKey];
+                    core::ILogger* logger = nullptr;
+                    {
+                        std::lock_guard lock(st->mutex);
+                        logger = st->logger;
+                    }
+                    clean_previous_handoffs(st->base_dir, url, logger);
+                    install_ios_open_url_swizzle();
+                    if (is_archive_url(url)) pending_launch_archive = url;
+                }];
+    [[NSNotificationCenter defaultCenter]
+        addObserverForName:UIApplicationDidBecomeActiveNotification
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:^(NSNotification*) {
+                    refresh_ios_safe_area_cache();
+                    install_ios_open_url_swizzle();
+                    NSURL* url = pending_launch_archive;
+                    pending_launch_archive = nil;
+                    if (url) receive_archive(url);
+                }];
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!s_coordinator) {
             s_coordinator = [[ArkIosEscapeHatchCoordinator alloc] init];
         }
         [s_coordinator armOnKeyWindowWithRetry:40];
-        [[NSNotificationCenter defaultCenter]
-            addObserverForName:UIApplicationDidBecomeActiveNotification
-                        object:nil
-                         queue:[NSOperationQueue mainQueue]
-                    usingBlock:^(NSNotification*) {
-                        refresh_ios_safe_area_cache();
-                        install_ios_open_url_swizzle();
-                        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                            scan_ios_documents_inbox();
-                        });
-                    }];
         [[NSNotificationCenter defaultCenter]
             addObserverForName:UIDeviceOrientationDidChangeNotification
                         object:nil

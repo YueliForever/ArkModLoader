@@ -36,6 +36,7 @@ enum class LiveArtBackendKind : uint8_t {
     Sprite3D = 2,
     AlphaVideo = 3,
     ExternalPlugin = 4,
+    Spine = 5,
 };
 
 struct LiveArtPartSpec {
@@ -107,11 +108,21 @@ struct LiveArtSpec {
     float spin_y_deg_per_sec = 0.0f;
     float gyro_rot_x_deg = 10.0f;
     float gyro_rot_y_deg = 14.0f;
+
+    /* Spine 4.2.43 parameters (Arcaea 7.3.1 built-in SkeletonAnimation) */
+    std::string spine_atlas_path;
+    std::string spine_initial_animation = "idle";
+    std::string spine_idle_animation = "idle";
+    std::string spine_skin;
+    float spine_scale = 0.25f;
+    bool spine_two_color_tint = false;
+    bool spine_loop_initial = true;
 };
 
 struct LiveArtStatus {
     bool bound = false;
     bool sprite3d_ready = false;
+    bool spine_ready = false;
     bool gyro_hook_installed = false;
     bool alpha_video_ready = false;
     size_t active_instances = 0;
@@ -127,6 +138,9 @@ public:
 
     [[nodiscard]] bool is_ready() const noexcept { return bound_; }
     [[nodiscard]] bool is_sprite3d_ready() const noexcept { return sprite3d_create_file_addr_ != 0; }
+    [[nodiscard]] bool is_spine_ready() const noexcept {
+        return spine_create_json_addr_ != 0 && spine_set_anim_addr_ != 0;
+    }
     [[nodiscard]] bool is_gyro_hook_installed() const noexcept { return gyro_hook_installed_; }
     [[nodiscard]] LiveArtStatus status() const;
 
@@ -135,11 +149,22 @@ public:
     [[nodiscard]] ArkLiveArtTilt current_tilt() const;
 
     [[nodiscard]] void* create_sprite_3d_raw(std::string_view model_vfs_path) const;
+    [[nodiscard]] void* create_spine_raw(std::string_view skeleton_json_vfs_path,
+                                         std::string_view atlas_vfs_path,
+                                         float spine_scale) const;
 
     uint64_t spawn(std::string_view mod_id, uint64_t parent, const LiveArtSpec& spec);
     uint64_t spawn_simple_layered(std::string_view mod_id, uint64_t parent, const ArkLiveArtSimpleSpawnSpec& simple);
+    uint64_t spawn_spine(std::string_view mod_id, uint64_t parent, const ArkLiveArtSpineSpec& spec);
+    bool spine_set_animation(uint64_t art_handle, int32_t track_index, std::string_view anim_name, bool loop);
+    bool spine_add_animation(uint64_t art_handle, int32_t track_index, std::string_view anim_name, bool loop, float delay_sec = 0.0f);
+    bool spine_set_skin(uint64_t art_handle, std::string_view skin_name);
+    bool spine_set_two_color_tint(uint64_t art_handle, bool enabled);
+    uint64_t bind_partner_spine(std::string_view mod_id, int32_t partner_id, bool hide_static_art, const ArkLiveArtSpineSpec& spec);
+    [[nodiscard]] uint64_t get_partner_instance_handle(int32_t partner_id, std::string_view scene_name = {}) const;
     bool destroy(std::string_view mod_id, uint64_t art_handle);
     [[nodiscard]] uint64_t root_node_of(uint64_t art_handle) const;
+    [[nodiscard]] uint64_t art_node_of(uint64_t art_handle) const;
     bool set_expression(uint64_t art_handle, std::string_view expression_name);
     bool trigger_motion(uint64_t art_handle, std::string_view motion_name, float intensity = 1.0f);
     bool set_paused(uint64_t art_handle, bool paused);
@@ -201,9 +226,13 @@ private:
         size_t flipbook_frame = 0;
         float flipbook_accum = 0.0f;
         uint64_t sprite3d_handle = kInvalidNodeHandle;
+        uint64_t spine_handle = kInvalidNodeHandle;
+        void* spine_raw = nullptr;
         void* external_instance = nullptr;
         ArkLiveArtBackendDriver external_driver{};
         uint64_t partner_binding_id = 0;
+        int32_t bound_partner_id = -1;
+        std::string attached_scene_name;
         void* bound_bg_char = nullptr;
         uint64_t mirror_container_handle = kInvalidNodeHandle;
         std::vector<uint64_t> hidden_static_children;
@@ -289,6 +318,11 @@ private:
 
     uintptr_t sprite3d_create_addr_ = 0;
     uintptr_t sprite3d_create_file_addr_ = 0;
+    uintptr_t spine_create_json_addr_ = 0;
+    uintptr_t spine_set_anim_addr_ = 0;
+    uintptr_t spine_add_anim_addr_ = 0;
+    uintptr_t spine_set_skin_addr_ = 0;
+    uintptr_t spine_set_two_color_addr_ = 0;
 
     mutable std::mutex mutex_;
     ArkLiveArtTilt raw_tilt_{0.0f, 0.0f, 0.0f};

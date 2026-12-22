@@ -111,7 +111,8 @@ public:
     [[nodiscard]] bool external_focus() const noexcept { return external_focus_.load(); }
     void set_active_scene(std::string_view scene_name) override;
     void set_active_scene_context(std::string_view scene_name, void* scene_ptr, uint64_t scene_generation) override;
-    void register_child_layer_context(void* layer_ptr, uint64_t layer_generation) override;
+    void register_child_layer_context(void* layer_ptr, uint64_t layer_generation, bool overlay = true) override;
+    [[nodiscard]] bool allows_native_click(void* owner_scene) const;
     void set_running_scene_for_test(void* running_scene) noexcept;
     void clear_running_scene_for_test() noexcept;
     void on_viewport_changed(const FrameGeometrySnapshot& snap) override;
@@ -181,6 +182,7 @@ private:
         core::OwnerToken owner = core::current_owner();
         bool persistent = false;
         uint64_t scene_generation = 0;
+        uint64_t focus_seq = 0;
     };
 
     struct InputBlockEntry {
@@ -202,19 +204,27 @@ private:
     struct ActiveChildLayer {
         void* ptr = nullptr;
         uint64_t generation = 0;
+        bool overlay = false;
+        uint64_t focus_seq = 0;
     };
 
-    [[nodiscard]] DesignRect resolve_rect(ArkNodeHandle h, const DesignRect& fallback) const;
+    [[nodiscard]] bool hit_test(ArkNodeHandle h, const DesignRect& fallback, float x, float y) const;
     [[nodiscard]] bool is_handle_interactive(ArkNodeHandle h) const;
     [[nodiscard]] void* running_scene_raw() const noexcept;
     [[nodiscard]] const ActiveChildLayer* find_child_layer_locked(void* ptr) const noexcept;
+    [[nodiscard]] const ActiveChildLayer* top_overlay_layer_locked() const noexcept;
     [[nodiscard]] bool is_owner_scene_active_locked(void* owner_scene, void* running_scene) const noexcept;
+    [[nodiscard]] bool is_target_owner_active_locked(void* owner_scene, const ModalEntry* modal,
+                                                     void* running_scene) const noexcept;
     [[nodiscard]] bool is_modal_entry_valid_locked(const ModalEntry& m, void* running_scene) const noexcept;
     bool prune_invalid_modals_locked(void* running_scene);
     void release_entry_budget(const core::OwnerToken& owner, bool reserved) noexcept;
     void notify_focus_changed();
-    [[nodiscard]] bool is_node_allowed_by_top_modal_locked(ArkNodeHandle h) const;
-    void compute_window_block_state_locked(bool& block_touch, bool& block_back, bool& block_kbd) const noexcept;
+    [[nodiscard]] const ModalEntry* active_modal_locked(void* running_scene) const noexcept;
+    [[nodiscard]] bool modal_allows_target_locked(const ModalEntry* modal, ArkNodeHandle h,
+                                                  bool modal_only, std::string_view mod_id) const;
+    void compute_window_block_state_locked(void* running_scene, bool& block_touch,
+                                           bool& block_back, bool& block_kbd) const noexcept;
     void push_window_block_state(IPlatformInputPort* target, bool block_touch, bool block_back, bool block_kbd) const;
     void cancel_native_touches();
 
@@ -259,6 +269,7 @@ private:
     std::atomic<uint64_t> geometry_revision_{0};
     std::function<void()> on_focus_changed_;
     uint64_t next_id_ = 1;
+    uint64_t focus_seq_ = 0;
 
     std::optional<int64_t> active_pointer_id_;
     uint64_t active_gesture_geometry_rev_ = 0;

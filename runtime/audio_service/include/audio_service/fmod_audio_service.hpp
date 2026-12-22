@@ -53,6 +53,7 @@ struct AudioProviderApiTable {
     void (*play_sfx)(void* self, const char* path, bool loop, bool async_flag, float vol, int a5, int a6) = nullptr;
     void (*stop_sfx)(void* self, const char* path) = nullptr;
     void (*preload_sfx)(void* self, const char* path) = nullptr;
+    void (*unload_sfx)(void* self, const char* path) = nullptr;
     void (*set_sfx_volume)(void* self, const char* path, float vol) = nullptr;
     void* (*preload_sfx_internal)(void* self, const char* path) = nullptr;
     void (*schedule_sfx)(void* self, const void* events) = nullptr;
@@ -350,6 +351,7 @@ public:
     bool play_sfx_file(std::string_view path, bool loop = false, float volume = 1.0f) override;
     bool stop_sfx_file(std::string_view path) override;
     bool preload_sfx_file(std::string_view path) override;
+    bool unload_sfx_file(std::string_view path) override;
     bool set_sfx_volume(std::string_view path, float volume);
     bool set_active_bgm_rate(float rate);
     [[nodiscard]] int32_t active_bgm_length_ms() override;

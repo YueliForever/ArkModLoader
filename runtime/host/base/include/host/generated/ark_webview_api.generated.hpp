@@ -17,7 +17,8 @@ inline ArkWebViewAPI make_ArkWebViewAPI(
     decltype(ArkWebViewAPI::is_open) is_open,
     decltype(ArkWebViewAPI::close_all_for_mod) close_all_for_mod,
     decltype(ArkWebViewAPI::mount_virtual_file) mount_virtual_file,
-    decltype(ArkWebViewAPI::unregister_mod) unregister_mod) noexcept {
+    decltype(ArkWebViewAPI::unregister_mod) unregister_mod,
+    decltype(ArkWebViewAPI::open_v2) open_v2) noexcept {
     return {
         .api_version = ARK_WEBVIEW_API_VERSION,
         .struct_size = sizeof(ArkWebViewAPI),
@@ -32,6 +33,7 @@ inline ArkWebViewAPI make_ArkWebViewAPI(
         .close_all_for_mod = close_all_for_mod,
         .mount_virtual_file = mount_virtual_file,
         .unregister_mod = unregister_mod,
+        .open_v2 = open_v2,
     };
 }
 

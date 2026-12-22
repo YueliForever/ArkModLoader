@@ -21,7 +21,7 @@ extern "C" {
 
 #define ARK_WEBVIEW_API_MOD_ID "ark"
 #define ARK_WEBVIEW_API_NAME "webview"
-#define ARK_WEBVIEW_API_VERSION 0x00010000u
+#define ARK_WEBVIEW_API_VERSION 0x00010001u
 
 typedef enum ArkWebViewMode {
     ARK_WEBVIEW_MODE_MODAL = 0,
@@ -61,6 +61,28 @@ typedef struct ArkWebViewOpenSpec {
     const char* initial_data_json;
 } ArkWebViewOpenSpec;
 
+typedef struct ArkWebViewOpenSpecV2 {
+    uint32_t struct_size;
+    uint32_t mode;
+    float width_ratio;
+    float height_ratio;
+    uint8_t transparent;
+    uint8_t backdrop_dismiss;
+    uint8_t close_on_back;
+    uint8_t close_on_gameplay;
+    uint8_t allow_vfs_assets;
+    uint8_t push_scene;
+    uint8_t persist_across_scenes;
+    uint8_t reserved0;
+    const char* owner_mod_id;
+    const char* mod_root_dir;
+    const char* mod_files_root;
+    const char* entry_path;
+    const char* inline_html;
+    const char* title;
+    const char* initial_data_json;
+} ArkWebViewOpenSpecV2;
+
 typedef void (*ArkWebViewMessageFn)(uint64_t handle, const char* event_name, const char* payload_json, void* user_data);
 typedef void (*ArkWebViewInvokeFn)(uint64_t handle, uint64_t req_id, const char* method, const char* payload_json, void* user_data);
 typedef void (*ArkWebViewCloseFn)(uint64_t handle, const char* reason, void* user_data);
@@ -91,6 +113,7 @@ typedef struct ArkWebViewAPI {
     uint32_t (*close_all_for_mod)(const char* owner_mod_id, const char* reason);
     bool (*mount_virtual_file)(uint64_t handle, const char* rel_path, const char* content_utf8, size_t content_len, const char* mime_type);
     void (*unregister_mod)(const char* owner_mod_id);
+    uint64_t (*open_v2)(const ArkWebViewOpenSpecV2* spec, const ArkWebViewCallbacks* callbacks, char* out_err, size_t out_err_cap);
 } ArkWebViewAPI;
 
 #ifdef __cplusplus

@@ -254,6 +254,7 @@ local function arm_gameplay_return_route()
         -- Deferred kernel return route: close the 1:1 Cocos crystal curtain OVER GameScene /
         -- ResultsScene first, then replaceScene into ChartStudioScene behind the sealed curtain!
         route_spec.on_intercept = function(ctx)
+            web.armed_return_route_id = 0
             local ok_c, handled = pcall(web.open_studio_curtain_cb, (ctx and ctx.params) or {
                 view = "songs",
                 auto_preview = true,
@@ -267,6 +268,42 @@ local function arm_gameplay_return_route()
         return true
     end
     return false
+end
+
+function M.set_curtain_callbacks(open_studio_fn, open_native_fn)
+    web.open_studio_curtain_cb = open_studio_fn
+    web.open_native_curtain_cb = open_native_fn
+end
+
+function M.ensure_gameplay_return_route()
+    local caps = scene_caps()
+    if not caps.return_route_redirect or not ark or not ark.scenes or not ark.scenes.set_return_route then
+        return false
+    end
+    if web.armed_return_route_id ~= 0 and type(ark.scenes.get_return_routes) == "function" then
+        local ok_r, routes = pcall(ark.scenes.get_return_routes, false)
+        if ok_r and type(routes) == "table" then
+            for _, r in ipairs(routes) do
+                if type(r) == "table" and tonumber(r.id) == web.armed_return_route_id then
+                    return true
+                end
+            end
+        end
+        web.armed_return_route_id = 0
+    end
+    return arm_gameplay_return_route()
+end
+
+function M.release_handoff_state()
+    clear_transition_subs()
+    web.handoff_in_progress = false
+    web.handoff_holding_freeze = false
+    web.handoff_hold_since = 0
+    web.pending_handoff_frames = 0
+    web.pending_handoff_fn = nil
+    web.clear_entry_sprite_frames = 0
+    clear_freeze_sprite()
+    release_tracked_snapshots()
 end
 
 -- Composable WebView -> Cocos Freeze-Frame -> Vanilla TransitionShutter handoff.
@@ -2253,6 +2290,7 @@ function M.mount(scene_root, host_mode, opts)
             end
             if ark.scenes.on_transition_end then
                 web.sub_trans_end = ark.scenes.on_transition_end(function()
+                    if is_scene_transitioning() then return end
                     web.shutter_ended = true
                     web.shutter_ended_at = utils.now_ms()
                     if web.waiting_gameplay_exit and not is_webview_in_gameplay() then

@@ -1,0 +1,60 @@
+{
+  "manifest_version": 2,
+  "id": "ark.partner_studio",
+  "name": "搭档工坊 (Partner Studio)",
+  "version": "1.0.0",
+  "author": "ArkModLoader",
+  "description": "现代化原版风格自定义搭档可视化工作台：支持角色创建编辑、立绘与菱形头像交互裁切、多场景实时拖动校准、Spine 4.2 动态立绘与触摸语音配置、外部技能 Mod 声明式配置与 Manager 授权跳转，以及纯数据 .arkpartner.zip 便携导入导出。",
+  "loader_api": "^1.2.0",
+  "type": "VIS",
+  "sandbox": false,
+  "experimental_apis": true,
+  "lua_memory_limit_mb": 16,
+  "asset_root": "assets",
+  "entry_script": "main.lua",
+  "permissions": [
+    "hud_overlay",
+    "platform_ui",
+    "file_import",
+    "vfs_overlay",
+    "audio_control"
+  ],
+  "settings": {
+    "show_main_menu_entry": {
+      "type": "bool",
+      "title": "主菜单显示工坊入口",
+      "description": "在主菜单底部操作栏挂载「搭档工坊」快捷入口按钮（自动避让 Mod 管理器与星曜曲库）",
+      "category": "general",
+      "default": true,
+      "order": 10
+    },
+    "show_partner_select_entry": {
+      "type": "bool",
+      "title": "角色选择页显示工坊入口",
+      "description": "在原生角色选择弹窗挂载快速打开「搭档工坊」按钮",
+      "category": "general",
+      "default": true,
+      "order": 20
+    },
+    "theme_mode": {
+      "type": "enum",
+      "title": "界面主题风格",
+      "description": "选择原版霜紫晶透浅色或暗夜深紫主题",
+      "category": "general",
+      "options": [
+        "原版浅紫 (Light)",
+        "暗夜深紫 (Dark)"
+      ],
+      "default": 0,
+      "order": 30
+    },
+    "auto_reload_catalog": {
+      "type": "bool",
+      "title": "保存后自动刷新原生角色表",
+      "description": "在离线/社区服模式下修改搭档后自动重新挂载原生角色选择器资产",
+      "category": "general",
+      "default": true,
+      "order": 40
+    }
+  }
+}

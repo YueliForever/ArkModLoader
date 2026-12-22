@@ -6,6 +6,36 @@
 
 ---
 
+## [4.0.0-alpha-2] — 2026-12-22
+
+> 聚焦 **自定义搭档与 Spine 动态立绘生态补强**、**搭档工坊（Partner Studio）可视化工作台**、**全场景返回路由与转场稳定性加固**，以及**叠加层与模态焦点栈触控路由重构**。
+
+### 原生自定义搭档生态与 Spine 动态立绘
+
+- **原生自定义搭档系统全面补强（`ark.partners` / `ArkPartnerSkillAPI`）**：
+  - 支持将自定义搭档动态合并写入原生 `char/characters.json` 并按槽位 `150..199` 注入原生角色管理器，新增 `CommunityMode::initCharacter`、`setOwnedCharacters`、`setCharacterSkillId`、`updateCharacterUi` 钩子与 `CommunityMode.offline_partner_ui` 补丁，自定义搭档在离线模式与社区服下均不锁定且正常显示原生角色名与自动换行技能文案。
+  - 新增原版空壳技能描述注册，支持开局技能横幅展示与横幅出现期专属语音触发，并支持通过外部技能 Mod 绑定实现自定义技能逻辑（严格遵循 Mod 管理器用户知情同意流）。
+  - 立绘变换（偏移 / 缩放 / 旋转）统一采用主菜单校准的全局默认变换，并在主菜单、选角页及全部 **8 种结算场景**（`Normal`/`World`/`Course`/`Parallel`/`Beyond`/`Breached`/`LinkPlay`/`ParallelLinkPlay`）的节点创建期（`on_scene_init`）即一次到位应用，消除二次重建闪烁并完整保留结算滑入动画。
+  - 新增头像裁剪 VFS 缓存刷新即时热生效（自动刷新 `TopBar` 内 `character_icon_container` 精灵并触发 `TextureCache` 清理），裁剪后无需重启游戏即可立即更新。
+  - 内置离线持久化存储 `PartnerStore`、`.arkpartner.zip` 导入导出归档、多热区触摸互动与完整语音池（主菜单转场完成后问候、触摸反馈、技能横幅语音等）；`OnlineSyncIsolator` 严格禁止任何自定义搭档槽位泄漏至 `*.lowiro.com`。
+- **原生 Spine 动态立绘运行时（`ark.live_art` / `ArkLiveArtAPI`）**：
+  - 新增 `spine_runtime.cpp` 与 `spine::SkeletonAnimation` 原生绑定，支持将 Spine 动态骨骼立绘与静态立绘、Flipbook、Sprite3D 统一托管并参与主菜单/热区互动。
+- **新增 2 个配套示例 Mod（`examples/` 增至 11 个）**：
+  - [`examples/ark.partner_studio/`](examples/ark.partner_studio/)（**搭档工坊 · Partner Studio**）：离线 WebView 可视化搭档工作台，内置菱形头像交互裁剪器、主菜单原生单指拖动/双指缩放校准、热区编辑、语音池与技能绑定管理，并附带完整示例搭档归档。
+  - [`examples/ark.partner_skill_demo/`](examples/ark.partner_skill_demo/)：演示外部技能 Mod 注册与自定义搭档绑定（每 50 Combo 回血并触发星辉 Cut-in 与音效）。
+
+### 转场、返回路由与触控焦点栈修复
+
+- **双端返回路由重定向与全结算场景适配（`SceneLifecycleService` + `ark.chart_studio`）**：
+  - 除 AOT 静态桥接 `cocos2d::Director::replaceScene` 内联钩子外，新增 100% VTable 的 `TransitionShutter::onEnter` `_inScene` 替换回退路径，并补齐全部 8 种 `*GameResultScene` 到 `ResultsScene` 的规范映射；开启接管原版时，从打歌中途退出或结算页返回均直接无缝回到星曜曲库，不再闪现原版选曲页。
+  - 清理星曜曲库（`ark.chart_studio`）多次转场后的状态残留以消除重复切场卡顿，并修复主菜单问候语音在转场遮罩打开前提前播放的问题。
+- **叠加层与模态焦点栈触控路由重构（`TouchRouterService`）**：
+  - 隔离原生叠加层（设置页、搭档选择弹窗、暂停层 `PauseLayer`）与底层场景输入，解决主菜单叠加层打开后搭档热区和星曜曲库入口仍被穿透触发的问题。
+  - 引入单调焦点序列 `focus_seq_` 准确区分“先于原生叠加层打开的场景局部模态”与“在原生叠加层之上新打开的 Mod 模态”，彻底修复在暂停页进入 **练习模式（`ark.practice`）** 后滑条拖动、按钮点击和系统返回键全部失效锁死的问题。
+- **AOT 静态桥接与双端 SDK / 测试同步**：
+  - 补齐 `bindings/arkbind/systems.arkbind` 与 `bindings/profiles/*.profile.json` 中 `CommunityMode::{setCharacterSkillId,updateCharacterUi}` 等 AOT 位点（Android 7.3.1c 涵盖 **86 个 inline 桩 / 14 个 gate / 3 个动态立即数**）。
+  - **Lua 5.4 SDK** 扩充至 **49 个命名空间 / 949 个函数**；**C-ABI v2.2** 保持向后兼容并扩充至 **32 份公开头文件 / 35 张接口表 / 656 个 C 函数 / 194 结构体 / 51 枚举**；宿主机注册单元测试增至 **383 项（27 个测试套件）**。
+
 ## [4.0.0-alpha-1] — 2026-12-21
 
 > 从 `3.2.1-beta` 迈向 `4.0` 系列的首个公开 Alpha 版本：重点解决 **自定义场景与 WebView 无缝转场**、**音频防叠加与音效稳定**、**Mod 管理器英文多语言支持**、**网络并发下载与硬件加密会话**，以及一整轮面向长期稳定的**内核架构治理与双端一致性补齐**。

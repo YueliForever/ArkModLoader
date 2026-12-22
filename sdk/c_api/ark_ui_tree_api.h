@@ -14,7 +14,7 @@ extern "C" {
 
 #define ARK_UI_TREE_API_MOD_ID "ark"
 #define ARK_UI_TREE_API_NAME "ui_tree"
-#define ARK_UI_TREE_API_VERSION 0x00010005u
+#define ARK_UI_TREE_API_VERSION 0x00010008u
 
 typedef bool (*ArkNodeFieldConstruct)(void* storage, void* context);
 typedef void (*ArkNodeFieldDestroy)(void* storage);
@@ -117,6 +117,17 @@ typedef struct ArkUiTextureMemoryStats {
     uint32_t reserved;
 } ArkUiTextureMemoryStats;
 
+typedef struct ArkUiDesignRect {
+    float cx;
+    float cy;
+    float width;
+    float height;
+} ArkUiDesignRect;
+
+typedef void (*ArkUiButtonPressFn)(bool pressed, void* user_data);
+typedef bool (*ArkUiTouchDragFn)(int32_t phase, float x, float y, float dx, float dy, void* user_data);
+typedef bool (*ArkUiButtonRedirectFn)(uint64_t button_handle, void* user_data);
+
 typedef struct ArkUiTreeAPI {
     uint32_t api_version;
     uint32_t struct_size;
@@ -191,6 +202,16 @@ typedef struct ArkUiTreeAPI {
     bool (*get_texture_memory_stats)(const char* mod_id_or_null, ArkUiTextureMemoryStats* out_stats);
     bool (*set_texture_memory_budget)(uint64_t budget_bytes);
     uint32_t (*purge_unused_textures)(void);
+    uint64_t (*register_touch_button)(const char* mod_id, void* owner_scene, uint64_t visual_handle, const ArkUiDesignRect* fallback_rect, bool modal_only, ArkUiButtonClickFn on_click, ArkUiButtonPressFn on_press, void* user_data);
+    bool (*unregister_touch_button)(uint64_t button_id);
+    uint64_t (*register_drag_rect)(const char* mod_id, void* owner_scene, uint64_t bounds_handle, const ArkUiDesignRect* fallback_rect, bool modal_only, ArkUiTouchDragFn on_drag, void* user_data);
+    bool (*unregister_drag_rect)(uint64_t drag_id);
+    bool (*push_modal)(const char* modal_id, void* owner_scene, const char* owner_mod_id);
+    bool (*pop_modal)(const char* modal_id);
+    bool (*set_game_input_blocked)(const char* mod_id, bool blocked, bool allow_ui_overlays);
+    uint64_t (*create_touch_region)(const char* mod_id, uint64_t anchor, const ArkUiDesignRect* normalized, ArkUiButtonClickFn on_click, void* user_data);
+    uint64_t (*register_button_redirect)(const char* mod_id, uint64_t button_handle, int32_t priority, ArkUiButtonRedirectFn on_click, void* user_data);
+    bool (*unregister_button_redirect)(const char* mod_id, uint64_t redirect_id);
 } ArkUiTreeAPI;
 
 #ifdef __cplusplus

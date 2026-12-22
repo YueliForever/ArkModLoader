@@ -178,7 +178,7 @@ void test_runtime_binding_profile_loader() {
         ARK_CHECK(ark::bindings::kAndroidArm64BaselineBuildId == kBuildId731);
         ARK_CHECK(full_res.profile->profile_id == "android-arm64-831159a0");
         ARK_CHECK(full_res.profile->source == "embedded");
-        ARK_CHECK(full_res.profile->symbols.size() == 227u);
+        ARK_CHECK(full_res.profile->symbols.size() == 232u);
         ARK_CHECK(full_res.profile->vtable_slots.size() == 169u);
         ARK_CHECK(full_res.profile->struct_offsets.size() == 367u);
         ARK_CHECK(full_res.profile->rtti_name("file_utils", "") == "N7cocos2d16FileUtilsAndroidE");
@@ -1093,8 +1093,8 @@ void test_multi_build_id_profiles_and_version_adaptation() {
         size_t expected_symbols;
     };
     constexpr TargetBinaryCheck kTargets[] = {
-        {"OtherGameLibVersion/Android/7.3.1/arm64-v8a/libcocos2dcpp.so", kBuildId731, "android-arm64-831159a0", 227},
-        {"OtherGameLibVersion/Android/7.3.1c/arm64-v8a/libcocos2dcpp.so", kBuildId731c, "android-arm64-bddf7389", 228},
+        {"OtherGameLibVersion/Android/7.3.1/arm64-v8a/libcocos2dcpp.so", kBuildId731, "android-arm64-831159a0", 232},
+        {"OtherGameLibVersion/Android/7.3.1c/arm64-v8a/libcocos2dcpp.so", kBuildId731c, "android-arm64-bddf7389", 233},
         {"OtherGameLibVersion/Android/6.15.0/arm64-v8a/libcocos2dcpp.so", kBuildId615, "android-arm64-74c3213a", 211},
     };
     const auto resolve_repo_file = [](const char* rel) -> fs::path {
@@ -2043,7 +2043,7 @@ void test_vcall_preferred_native_views_over_raw_offsets() {
     const auto& b = ResolvedBindings::baseline();
 
     // 1. CocosNodeView & CocosWidgetView prefer populated virtual getters over stale raw-offset bytes
-    alignas(16) uint8_t node_buf[0x240]{};
+    alignas(16) uint8_t node_buf[0x400]{};
     static int g_parent_sentinel = 7;
     static int g_children_sentinel = 11;
     static bindings::RawColor3B g_color{12, 34, 56};
@@ -2066,7 +2066,13 @@ void test_vcall_preferred_native_views_over_raw_offsets() {
     auto vt_is_vis = +[](void*) -> bool { return true; };
     auto vt_get_op = +[](void*) -> uint8_t { return 180u; };
     auto vt_get_col = +[](void*) -> const bindings::RawColor3B* { return &g_color; };
-    auto vt_is_touch = +[](void*) -> bool { return true; };
+    auto vt_is_flipped_x = +[](void*) -> bool { return true; };
+    static bool g_set_touch_called = false;
+    static bool g_set_flipped_y_called = false;
+    g_set_touch_called = false;
+    g_set_flipped_y_called = false;
+    auto vt_set_touch = +[](void*, bool en) { g_set_touch_called = en; };
+    auto vt_set_flipped_y = +[](void*, bool en) { g_set_flipped_y_called = en; };
 
     std::array<void*, 185> node_vt{};
     node_vt[b.cocos_node.get_parent_slot] = reinterpret_cast<void*>(vt_get_parent);
@@ -2084,7 +2090,9 @@ void test_vcall_preferred_native_views_over_raw_offsets() {
     node_vt[b.cocos_node.is_visible_slot] = reinterpret_cast<void*>(vt_is_vis);
     node_vt[b.cocos_node.get_opacity_slot] = reinterpret_cast<void*>(vt_get_op);
     node_vt[b.cocos_node.get_color_slot] = reinterpret_cast<void*>(vt_get_col);
-    node_vt[b.cocos_widget.is_touch_enabled_slot] = reinterpret_cast<void*>(vt_is_touch);
+    node_vt[b.cocos_widget.set_enabled_slot + 1] = reinterpret_cast<void*>(vt_set_touch);
+    node_vt[b.cocos_widget.is_touch_enabled_slot] = reinterpret_cast<void*>(vt_is_flipped_x);
+    node_vt[b.cocos_widget.set_swallow_touches_slot] = reinterpret_cast<void*>(vt_set_flipped_y);
 
     // Leave all raw struct offset fields zeroed (stale) while vtable getters return live values
     void* vt_ptr = node_vt.data();
@@ -2105,7 +2113,16 @@ void test_vcall_preferred_native_views_over_raw_offsets() {
     ARK_CHECK(wv.visible());
     ARK_CHECK(wv.opacity() == 180u);
     ARK_CHECK(wv.color().r == 12 && wv.color().g == 34 && wv.color().b == 56);
+    // Widget::isTouchEnabled() is non-virtual in Cocos2d-x 3.12 (slot 175 is isFlippedX, +1 is _flippedX, +2 is _touchEnabled).
+    node_buf[b.cocos_widget.enabled_offset + 1] = 1;
+    node_buf[b.cocos_widget.enabled_offset + 2] = 0;
+    ARK_CHECK(!wv.touch_enabled());
+    node_buf[b.cocos_widget.enabled_offset + 2] = 1;
     ARK_CHECK(wv.touch_enabled());
+    wv.set_touch_enabled(true);
+    ARK_CHECK(g_set_touch_called);
+    wv.set_swallow_touches(true);
+    ARK_CHECK(!g_set_flipped_y_called);
 
     // Clear vtable pointer: falls back cleanly to raw profile offsets
     std::memset(node_buf, 0, sizeof(vt_ptr));

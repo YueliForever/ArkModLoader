@@ -6,11 +6,13 @@
 
 #include "ark/core/core_facets.hpp"
 #include "host/runtime_module.hpp"
+#include "host/runtime_services_port.hpp"
 #include "host/service_locator.hpp"
 
 namespace ark::runtime {
 
 struct IsolationDeps {
+    IRuntimeServicesRegistryPort* runtime_services_registry = nullptr;
     core::IHookFacet* hook_facet = nullptr;
 };
 
@@ -22,6 +24,7 @@ public:
                            const core::CoreFacetBundle& facets) final {
         (void)services;
         (void)facets;
+        deps_.runtime_services_registry = services.get<IRuntimeServicesRegistryPort>();
         deps_.hook_facet = facets.hook;
     }
 

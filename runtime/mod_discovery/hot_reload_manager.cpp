@@ -400,6 +400,12 @@ HotReloadManager::ChangePlan HotReloadManager::prepare_change(
         st.enabled = replacing || (toggle == toggle_overrides_.end() ? m.default_enabled : toggle->second);
         const auto consent = granted_consents_.find(id);
         evaluate_manifest_gate(m, replacing || consent == granted_consents_.end() ? 0 : consent->second, false, st);
+        // A replacement loses its previous grants. Retire the old instance, but
+        // keep the new revision unavailable to the resolver until explicitly granted.
+        if (replacing && st.awaiting_consent && !state_unreadable_ && !change.safe) {
+            change.pending_consent.insert(id);
+            st.blocked_stage = "consent";
+        }
         if (!replacing && b_.crash_guard) {
             if (auto q = b_.crash_guard->quarantine_info(id)) {
                 st.quarantined = true;
@@ -469,7 +475,8 @@ HotReloadManager::ChangePlan HotReloadManager::prepare_change(
         }
         if (const auto it = next.unavailable.find(id); it != next.unavailable.end()) {
             if (it->second.starts_with("Duplicate")) plan.error = it->second;
-            if (!change.retiring && !restoring && !change.safe && running.instances.contains(id)) {
+            if (!change.retiring && !restoring && !change.safe && running.instances.contains(id) &&
+                !change.pending_consent.contains(id)) {
                 plan.error = id + ": " + it->second;
                 if (active_native_mods_.contains(id)) plan.requires_restart = true;
             }
@@ -588,6 +595,7 @@ SingleReloadResult HotReloadManager::apply_change(ChangePlan& change) {
             result.requires_restart |= st.requires_restart;
             const bool target = std::ranges::find(change.targets, id) != change.targets.end();
             if (result.error.empty() && !change.retiring && st.enabled && !st.last_error.empty() &&
+                !(change.committed && change.pending_consent.contains(id)) &&
                 !(change.committed && st.requires_restart && st.blocked_stage == "restart") &&
                 (target || outcome.failures.contains(id))) {
                 result.error = change.targets.size() == 1 && target ? st.last_error : id + ": " + st.last_error;
@@ -601,7 +609,10 @@ SingleReloadResult HotReloadManager::apply_change(ChangePlan& change) {
     publish_sandbox(after);
     result.effective_sandbox = after.mode;
     result.ok = result.error.empty() && !result.requires_restart;
-    if (result.error.empty()) result.stage = result.requires_restart ? "restart" : "applied";
+    if (result.error.empty()) {
+        result.stage = result.requires_restart ? "restart" :
+            !change.pending_consent.empty() ? "consent" : "applied";
+    }
     return result;
 }
 

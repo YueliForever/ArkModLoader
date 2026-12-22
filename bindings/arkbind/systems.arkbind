@@ -100,6 +100,8 @@ aot_inline "CommunityMode::isUnlockSatisfied";
 aot_inline "CommunityMode::isBeyondAvailable";
 aot_inline "CommunityMode::setOwnedCharacters";
 aot_inline "CommunityMode::initCharacter";
+aot_inline "CommunityMode::setCharacterSkillId";
+aot_inline "CommunityMode::updateCharacterUi";
 aot_inline "Song::getJacketPath";
 aot_inline "Song::getAudioPath";
 aot_inline "Song::getDifficulty";

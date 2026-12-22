@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 project(ArkModLoader VERSION 4.0.0 LANGUAGES C CXX)
-set(ARK_LOADER_VERSION_STRING "${PROJECT_VERSION}-alpha-1")
+set(ARK_LOADER_VERSION_STRING "${PROJECT_VERSION}-alpha-2")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -443,6 +443,7 @@ if (((ANDROID OR IOS OR ARK_MONOLITHIC_BUNDLE) AND ARK_EXT_PRESENTATION) OR ARK_
         extensions/live_art/plugin.cpp
         extensions/live_art/flipbook_runtime.cpp
         extensions/live_art/sprite3d_runtime.cpp
+        extensions/live_art/spine_runtime.cpp
         extensions/live_art/live_art_lua_bridge.cpp
     )
     ark_add_standalone_extension(ark_ext_world_plugin ark_world_ext world ${ARK_EXT_PRESENTATION}
@@ -451,6 +452,10 @@ if (((ANDROID OR IOS OR ARK_MONOLITHIC_BUNDLE) AND ARK_EXT_PRESENTATION) OR ARK_
     )
     ark_add_standalone_extension(ark_ext_partners_plugin ark_partners_ext partners ${ARK_EXT_PRESENTATION}
         extensions/partners/plugin.cpp
+        extensions/partners/partner_store.cpp
+        extensions/partners/live_partner_catalog.cpp
+        extensions/partners/partner_interaction.cpp
+        extensions/partners/partner_archive.cpp
         extensions/partners/partners_lua_bridge.cpp
     )
     ark_add_standalone_extension(ark_ext_story_plugin ark_story_ext story ${ARK_EXT_PRESENTATION}
@@ -739,6 +744,12 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
     ark_add_test_suite(ark_test_extensions
         tests/test_story.cpp
         tests/test_modes_replay.cpp
+        tests/test_partners_v2.cpp
+        tests/test_partner_scene.cpp
+    )
+    target_sources(ark_test_extensions PRIVATE
+        extensions/partners/partner_store.cpp
+        extensions/partners/partner_interaction.cpp
     )
     ark_add_test_suite(ark_test_sdk_audit
         tests/test_sdk_audit.cpp

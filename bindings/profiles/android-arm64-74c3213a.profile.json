@@ -33,6 +33,7 @@
     "audio_provider_set_sfx_volume": "_ZN24AudioProviderFMODAndroid12setSFXVolumeEPKcf",
     "audio_provider_stop_sfx": "_ZN24AudioProviderFMODAndroid7stopSFXEPKc",
     "audio_provider_unload_bgm": "_ZN24AudioProviderFMODAndroid9unloadBGMEi",
+    "audio_provider_unload_sfx": "_ZN24AudioProviderFMODAndroid9unloadSFXEPKc",
     "fmod_lib": "libfmod.so"
   },
   "vtable_slots": {

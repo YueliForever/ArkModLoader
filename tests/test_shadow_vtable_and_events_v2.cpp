@@ -398,6 +398,173 @@ void test_dispatch_native_lua_and_reentrant_unload() {
     loader.revoke_mod_context(ctx);
 }
 
+struct FakeWidget {
+    int vanilla_releases = 0;
+    virtual ~FakeWidget() = default;
+    virtual void release_up_event() { ++vanilla_releases; }
+};
+
+ARK_TEST_NOINLINE void invoke_widget_release_up(FakeWidget* widget) { widget->release_up_event(); }
+
+void test_prioritized_button_redirect_chain() {
+    using namespace core;
+    using namespace runtime;
+
+    auto ops = std::make_unique<MockNodeOps>();
+    auto* ops_raw = ops.get();
+    FakeWidget widget;
+    MockNode scene_node;
+    scene_node.tag = "MainMenuScene";
+    ops_raw->register_external_node(&scene_node);
+
+    CocosBridge bridge(std::move(ops));
+    ModBus bus;
+    DummyBinaryImage image;
+    RttiResolver rtti(image);
+    ShadowVTableManager shadow;
+    UiTreeService tree(&bridge);
+    tree.set_shadow_vtables(&shadow);
+    tree.bind_host(image, rtti, &bus);
+    bridge.set_node_invalidated_callback([&](ArkNodeHandle h, void* raw) {
+        tree.on_node_invalidated(h, raw);
+    });
+
+    TestLuaBindings bind;
+    bind.ui = &bridge;
+    bind.ui_tree = &tree;
+    bind.mod_bus = &bus;
+    TestLuaHost lua(bind);
+    lua.set_mod_capabilities("mod.high", ARK_CAP_HUD_OVERLAY);
+    lua.set_mod_capabilities("mod.mid_a", ARK_CAP_HUD_OVERLAY);
+    lua.set_mod_capabilities("mod.mid_b", ARK_CAP_HUD_OVERLAY);
+    lua.set_mod_capabilities("mod.err", ARK_CAP_HUD_OVERLAY);
+
+    const ArkNodeHandle scene_h = bridge.register_scene_root(&scene_node, "MainMenuScene");
+    const ArkNodeHandle btn_h = bridge.wrap_borrowed_node(&widget, &scene_node);
+    ARK_CHECK(scene_h != kInvalidNodeHandle && btn_h != kInvalidNodeHandle);
+
+    // Wire real polymorphic FakeWidget::release_up_event() through ShadowVTableManager -> UiTreeService
+    auto current_vtable = [](FakeWidget* w) { return *reinterpret_cast<void***>(w); };
+    void** orig_vt = current_vtable(&widget);
+    const ShadowVTableManager::Target target{orig_vt, kTagSlot + 1, true};
+    ARK_CHECK(shadow.track(&widget, target));
+    const uint64_t vt_hook = shadow.hook_instance_vslot(
+        "ark.ui_tree.button_redirect", &widget, kTagSlot, VCallSignature::Void_This, 0,
+        [&](ArkVCallFrame& frame) -> ArkEventResult {
+            return tree.dispatch_button_release_up(reinterpret_cast<void*>(static_cast<uintptr_t>(frame.gpr[0])))
+                ? ARK_EVENT_STOP_AND_CANCEL_DEFAULT
+                : ARK_EVENT_PROPAGATE;
+        });
+    ARK_CHECK(vt_hook != 0 && current_vtable(&widget) != orig_vt);
+
+    // 1. No redirects yet -> vanilla release_up_event runs
+    invoke_widget_release_up(&widget);
+    ARK_CHECK(widget.vanilla_releases == 1);
+
+    // 2. Register prioritized Lua & C-ABI redirects:
+    //    high (100), mid_a (50, first), mid_b (50, second), err (75 throws), c_low (10)
+    std::string err;
+    const std::string btn_s = std::to_string(btn_h);
+
+    ARK_CHECK(lua.execute_script("mod.high", 0,
+        "_G.high_consume = true\n"
+        "_G.high_hits = 0\n"
+        "_G.high_id = ark.ui.register_button_redirect(" + btn_s + ", function(h)\n"
+        "  assert(h == " + btn_s + ")\n"
+        "  _G.high_hits = _G.high_hits + 1\n"
+        "  return _G.high_consume\n"
+        "end, 100)\n"
+        "assert(_G.high_id > 0)\n", &err));
+    ARK_CHECK(err.empty());
+
+    ARK_CHECK(lua.execute_script("mod.err", 0,
+        "_G.err_id = ark.ui.register_button_redirect(" + btn_s + ", function()\n"
+        "  error('boom')\n"
+        "end, 75)\n"
+        "assert(_G.err_id > 0)\n", &err));
+    ARK_CHECK(err.empty());
+
+    ARK_CHECK(lua.execute_script("mod.mid_a", 0,
+        "_G.mid_a_consume = true\n"
+        "_G.mid_a_hits = 0\n"
+        "_G.mid_a_id = ark.ui.register_button_redirect(" + btn_s + ", function()\n"
+        "  _G.mid_a_hits = _G.mid_a_hits + 1\n"
+        "  return _G.mid_a_consume\n"
+        "end, 50)\n"
+        "assert(_G.mid_a_id > 0)\n", &err));
+    ARK_CHECK(err.empty());
+
+    ARK_CHECK(lua.execute_script("mod.mid_b", 0,
+        "_G.mid_b_consume = false\n"
+        "_G.mid_b_hits = 0\n"
+        "_G.mid_b_id = ark.ui.register_button_redirect(" + btn_s + ", function()\n"
+        "  _G.mid_b_hits = _G.mid_b_hits + 1\n"
+        "  return _G.mid_b_consume\n"
+        "end, 50)\n"
+        "assert(_G.mid_b_id > 0)\n", &err));
+    ARK_CHECK(err.empty());
+
+    ArkModApiExport exp{};
+    ARK_CHECK(bus.import_native_api("ark", "ui_tree", ARK_UI_TREE_API_VERSION, &exp));
+    const auto* api = static_cast<const ArkUiTreeAPI*>(exp.api_table);
+    bool c_consume = false;
+    int c_hits = 0;
+    struct Ctx { bool* consume; int* hits; ArkNodeHandle expected; } c_ctx{&c_consume, &c_hits, btn_h};
+    const uint64_t c_id = api->register_button_redirect(
+        "mod.c_low", btn_h, 10,
+        [](uint64_t h, void* ud) -> bool {
+            auto* c = static_cast<Ctx*>(ud);
+            if (h == c->expected) ++(*c->hits);
+            return *c->consume;
+        }, &c_ctx);
+    ARK_CHECK(c_id > 0);
+
+    // 3. High consumes -> err, mid_a, mid_b, c_low, vanilla ALL skipped
+    invoke_widget_release_up(&widget);
+    ARK_CHECK(widget.vanilla_releases == 1 && c_hits == 0);
+    ARK_CHECK(lua.execute_script("mod.high", 0, "assert(_G.high_hits == 1); _G.high_consume = false", &err));
+    ARK_CHECK(lua.execute_script("mod.mid_a", 0, "assert(_G.mid_a_hits == 0)", &err));
+
+    // 4. High declines -> err throws (falls through!) -> mid_a (50, first) consumes -> mid_b, c_low, vanilla skipped
+    invoke_widget_release_up(&widget);
+    ARK_CHECK(widget.vanilla_releases == 1 && c_hits == 0);
+    ARK_CHECK(lua.execute_script("mod.high", 0, "assert(_G.high_hits == 2)", &err));
+    ARK_CHECK(lua.execute_script("mod.mid_a", 0, "assert(_G.mid_a_hits == 1); _G.mid_a_consume = false", &err));
+    ARK_CHECK(lua.execute_script("mod.mid_b", 0, "assert(_G.mid_b_hits == 0)", &err));
+
+    // 5. High & mid_a & mid_b & c_low all decline -> vanilla release_up_event executes!
+    invoke_widget_release_up(&widget);
+    ARK_CHECK(widget.vanilla_releases == 2 && c_hits == 1);
+    ARK_CHECK(lua.execute_script("mod.mid_b", 0, "assert(_G.mid_b_hits == 1); _G.mid_b_consume = true", &err));
+
+    // 6. Modal / native_input_gate blocks BOTH redirects and vanilla click
+    bool allow_click = false;
+    bridge.set_native_input_gate([&](void* owner) { return owner == &scene_node && allow_click; });
+    invoke_widget_release_up(&widget);
+    ARK_CHECK(widget.vanilla_releases == 2 && c_hits == 1);
+    ARK_CHECK(lua.execute_script("mod.high", 0, "assert(_G.high_hits == 3)", &err));
+    allow_click = true;
+
+    // 7. Unregistering mod.high & unloading mod.mid_b leaves c_low active; c_low consumes when toggled
+    ARK_CHECK(lua.execute_script("mod.high", 0, "assert(ark.ui.unregister_button_redirect(_G.high_id))", &err));
+    lua.remove_callbacks_for_mod("mod.mid_b");
+    c_consume = true;
+    invoke_widget_release_up(&widget);
+    ARK_CHECK(widget.vanilla_releases == 2 && c_hits == 2);
+    ARK_CHECK(api->unregister_button_redirect("mod.c_low", c_id));
+
+    // 8. Scene exit purges all remaining redirects on scene_node; detaching restores exact orig_vt
+    tree.on_scene_will_exit(&scene_node);
+    invoke_widget_release_up(&widget);
+    ARK_CHECK(widget.vanilla_releases == 3);
+    ARK_CHECK(shadow.unhook(vt_hook, "ark.ui_tree.button_redirect"));
+    ARK_CHECK(!shadow.has_hooks_for(&widget));
+    ARK_CHECK(shadow.detach(&widget));
+    ARK_CHECK(current_vtable(&widget) == orig_vt);
+    bridge.set_native_input_gate({});
+    bridge.set_node_invalidated_callback({});
+}
+
 } // namespace
 
 ARK_REGISTER_TEST(wp210, test_shadow_chain_clone_and_destroy);
@@ -406,5 +573,6 @@ ARK_REGISTER_TEST(wp210, test_event_order_and_prefilter);
 ARK_REGISTER_TEST(wp210, test_node_fields_isolation_and_reuse);
 ARK_REGISTER_TEST(wp210, test_modbus_activation_boundaries);
 ARK_REGISTER_TEST(wp210, test_dispatch_native_lua_and_reentrant_unload);
+ARK_REGISTER_TEST(wp210, test_prioritized_button_redirect_chain);
 
 } // namespace ark::tests

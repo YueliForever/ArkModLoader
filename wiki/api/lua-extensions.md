@@ -1,6 +1,6 @@
 # Lua SDK：剧情、世界、搭档、段位与回放
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **5 个命名空间 / 144 个 Lua 函数**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **5 个命名空间 / 167 个 Lua 函数**。
 
 由 5 个独立第一方 C-ABI 扩展通过 `ark:lua_bridge` 暴露的高级内容域：自定义剧情路线与 VN 命令钩子（`ark.story`）、离线自定义 World 章节与地图（`ark.world`）、自定义搭档与多态技能（`ark.partners`）、自定义段位与可组合修饰符（`ark.modes`）、自动回放录制与 Ghost 竞速（`ark.replay`）。
 
@@ -10,7 +10,7 @@
 | :--- | :---: | :---: | :--- |
 | [`ark.story`](#arkstory) | 44 | `0.3` | Custom story routes, VN playback, and native VN asset hooks |
 | [`ark.world`](#arkworld) | 18 | `0.3` | Offline custom World Mode chapters, maps, step formulas, and rewards |
-| [`ark.partners`](#arkpartners) | 19 | `0.6` | Custom partners, stat overrides, and polymorphic CharacterAbility hooks |
+| [`ark.partners`](#arkpartners) | 42 | `0.6` | Custom partners, stat overrides, and polymorphic CharacterAbility hooks |
 | [`ark.modes`](#arkmodes) | 33 | `0.6` | Custom courses and composable gameplay modifiers |
 | [`ark.replay`](#arkreplay) | 30 | `0.6` | Replay recording, playback, rewind, and ghost pace comparison |
 
@@ -111,7 +111,7 @@ Offline custom World Mode chapters, maps, step formulas, and rewards *（引入�
 
 ## `ark.partners`
 
-Custom partners, stat overrides, and polymorphic CharacterAbility hooks *（引入版本：`0.6`，所属契约域：`partners`，共 19 个函数）*
+Custom partners, stat overrides, and polymorphic CharacterAbility hooks *（引入版本：`0.6`，所属契约域：`partners`，共 42 个函数）*
 
 | 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
@@ -134,6 +134,29 @@ Custom partners, stat overrides, and polymorphic CharacterAbility hooks *（引�
 | `ark.partners.get_active_display` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Query compliant active partner display metadata (display_name, flavor_quote, skill_description, and offline-only custom 3D stats). |
 | `ark.partners.apply_native_display` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Apply compliant partner display metadata to a native PartnerSelect or SongSelect UI root handle, snapshotting original labels for 100% restoration. |
 | `ark.partners.restore_native_display` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Restore all native UI labels patched by the partner display bridge back to their original text. |
+| `ark.partners.create_partner_json` | `(partner_json: string) -> string?, integer\|string` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPartnerSkillAPI.create_partner_json` | Create and persist a new custom partner from a Schema v1 JSON string. Returns (partner_id, native_id) or (nil, err). |
+| `ark.partners.update_partner_json` | `(partner_id: string, patch_json: string) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPartnerSkillAPI.update_partner_json` | Update a persisted custom partner using a Schema v1 JSON patch string. Returns (ok, err). |
+| `ark.partners.delete_partner` | `(partner_id: string) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPartnerSkillAPI.delete_partner` | Delete a persisted custom partner and its local asset directory. Returns (ok, err). |
+| `ark.partners.duplicate_partner` | `(source_partner_id: string, new_name?: string) -> string?, integer\|string` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPartnerSkillAPI.duplicate_partner` | Duplicate an existing persisted partner and its assets. Returns (new_id, native_id) or (nil, err). |
+| `ark.partners.get_partner_json` | `(partner_id: string) -> string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPartnerSkillAPI.get_partner_json` | Get a persisted custom partner record serialized as Schema v1 JSON. |
+| `ark.partners.list_partners_json` | `() -> string` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPartnerSkillAPI.list_partners_json` | List all persisted custom partner records serialized as a Schema v1 JSON array. |
+| `ark.partners.set_partner_asset` | `(partner_id: string, asset_slot: string, src_file_path: string) -> string?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPartnerSkillAPI.set_partner_asset` | Import an image, Spine JSON/atlas/texture, or voice clip into a partner slot. Returns (rel_path) or (nil, err). |
+| `ark.partners.set_partner_transform` | `(partner_id: string, scene_key?: string, spec: ArkPartnerTransform) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPartnerSkillAPI.set_partner_transform` | Persist position/scale/rotation transform for a partner globally ('default') or per scene key. |
+| `ark.partners.get_partner_transform` | `(partner_id: string, scene_key?: string) -> ArkPartnerTransform` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPartnerSkillAPI.get_partner_transform` | Get effective transform table &#123;offset_x, offset_y, scale, rotation&#125; for a partner and scene key. |
+| `ark.partners.set_global_toggles` | `(toggles: ArkPartnerGlobalToggles) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPartnerSkillAPI.set_global_toggles` | Update persisted global switches &#123;spine_enabled, interaction_enabled, voice_enabled, lip_sync_enabled, native_catalog_enabled&#125;. |
+| `ark.partners.get_global_toggles` | `() -> ArkPartnerGlobalToggles` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPartnerSkillAPI.get_global_toggles` | Read persisted global switches for custom partner features. |
+| `ark.partners.reload_native_catalog` | `() -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPartnerSkillAPI.reload_native_catalog` | Re-synthesize char/characters.json and remount partner VFS assets and Spine bindings. |
+| `ark.partners.trigger_interaction` | `(partner_id?: string, zone_id?: string, scene_name?: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPartnerSkillAPI.trigger_interaction` | Trigger a hit-zone interaction (Spine motion, voice pool, and bound skill on_interact). |
+| `ark.partners.play_voice` | `(partner_id?: string, voice_group: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPartnerSkillAPI.play_partner_voice` | Play a clip from a partner's voice group via the exclusive voice channel. |
+| `ark.partners.stop_voice` | `() -> nil` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPartnerSkillAPI.stop_partner_voice` | Stop and unload any active partner voice clip. |
+| `ark.partners.begin_drag_calibration` | `(partner_id: string, scene_key?: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPartnerSkillAPI.begin_drag_calibration` | Begin real-time scene drag-calibration mode for a partner. |
+| `ark.partners.end_drag_calibration` | `(commit?: boolean) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPartnerSkillAPI.end_drag_calibration` | End drag-calibration mode, committing (true) or reverting (false). |
+| `ark.partners.preview_partner_transform` | `(partner_id: string, scene_key?: string, spec: ArkPartnerTransform) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPartnerSkillAPI.preview_partner_transform` | Preview a non-persisted transform on the live mounted partner art. |
+| `ark.partners.set_partner_skill_binding` | `(partner_id: string, mod_id?: string, skill_id: string, enabled?: boolean, config_json?: string) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPartnerSkillAPI.set_partner_skill_binding` | Bind/enable/disable a skill mod on a custom partner and optionally set its config JSON. |
+| `ark.partners.get_skill_mod_status` | `(mod_id: string) -> string` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPartnerSkillAPI.get_skill_mod_status_json` | Read-only query of an external skill mod's consent and activation status as JSON. |
+| `ark.partners.request_manager_consent` | `(mod_id: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPartnerSkillAPI.request_manager_consent` | Ask ark.mod_manager to open the mod's detail/consent panel via ModBus (never grants permissions itself). |
+| `ark.partners.export_partner_archive` | `(partner_id: string, dst_zip_path: string) -> string?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPartnerSkillAPI.export_partner_archive` | Export a partner to a data-only .arkpartner.zip archive. Returns (report_json) or (nil, err). |
+| `ark.partners.import_partner_archive` | `(src_zip_path: string, conflict_policy?: string) -> string?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPartnerSkillAPI.import_partner_archive` | Securely import a .arkpartner.zip archive with conflict policy ('reject'\|'rename'\|'overwrite'). Returns (report_json) or (nil, err). |
 
 ---
 

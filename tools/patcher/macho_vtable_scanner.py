@@ -47,6 +47,7 @@ _SCENE_LIFECYCLE_CLASSES: Tuple[str, ...] = (
     "SettingsLayerV2",
     "PauseLayer",
     "PartnerSelectDialog",
+    "PartnerSelectExpandedViewLayer",
     "KonzetsuChallengeHubLayer",
     "KonzetsuSongIntroLayer",
     "KonzetsuChallengeDialog",

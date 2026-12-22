@@ -14,7 +14,7 @@ extern "C" {
 
 #define ARK_LIVE_ART_API_MOD_ID "ark"
 #define ARK_LIVE_ART_API_NAME "live_art"
-#define ARK_LIVE_ART_API_VERSION 0x00010001u
+#define ARK_LIVE_ART_API_VERSION 0x00010003u
 
 typedef struct ArkLiveArtTilt {
     float x;
@@ -64,6 +64,24 @@ typedef struct ArkLiveArtSimpleSpawnSpec {
     size_t expression_count;
 } ArkLiveArtSimpleSpawnSpec;
 
+typedef struct ArkLiveArtSpineSpec {
+    uint32_t struct_size;
+    float x;
+    float y;
+    float scale_x;
+    float scale_y;
+    float rotation;
+    int32_t z_order;
+    float spine_scale;
+    uint8_t two_color_tint;
+    uint8_t loop_initial;
+    uint8_t reserved[6];
+    const char* skeleton_json_path;
+    const char* atlas_path;
+    const char* initial_animation;
+    const char* initial_skin;
+} ArkLiveArtSpineSpec;
+
 typedef struct ArkLiveArtAPI {
     uint32_t api_version;
     uint32_t struct_size;
@@ -79,6 +97,17 @@ typedef struct ArkLiveArtAPI {
     bool (*destroy_instance)(const char* owner_mod_id, uint64_t art_handle);
     bool (*set_expression)(uint64_t art_handle, const char* expression_name);
     bool (*trigger_motion)(uint64_t art_handle, const char* motion_name, float intensity);
+    bool (*is_spine_ready)(void);
+    uint64_t (*spawn_spine)(const char* owner_mod_id, uint64_t parent_handle, const ArkLiveArtSpineSpec* spec);
+    bool (*spine_set_animation)(uint64_t art_handle, int32_t track_index, const char* anim_name, bool loop);
+    bool (*spine_add_animation)(uint64_t art_handle, int32_t track_index, const char* anim_name, bool loop, float delay_sec);
+    bool (*spine_set_skin)(uint64_t art_handle, const char* skin_name);
+    bool (*spine_set_two_color_tint)(uint64_t art_handle, bool enabled);
+    bool (*set_instance_transform)(uint64_t art_handle, float x, float y, float scale_x, float scale_y, float rotation);
+    uint64_t (*bind_partner_spine)(const char* owner_mod_id, int32_t partner_id, bool hide_static_art, const ArkLiveArtSpineSpec* spec);
+    bool (*unbind_partner_binding)(const char* owner_mod_id, uint64_t binding_id);
+    uint64_t (*get_partner_instance_handle)(int32_t partner_id, const char* scene_name_or_null);
+    uint64_t (*get_instance_art_node)(uint64_t art_handle);
 } ArkLiveArtAPI;
 
 #ifdef __cplusplus

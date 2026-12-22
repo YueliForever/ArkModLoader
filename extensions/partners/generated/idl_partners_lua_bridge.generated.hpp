@@ -381,6 +381,23 @@ inline std::string owner_or_unknown(const char* caller_mod_id) {
 
 } // namespace idl_bridge
 
+static bool lua_partners_create_partner_json(ArkLuaCallContext* call, const char* caller_mod_id, const ArkValue* args, size_t argc, void* user_data);
+static bool lua_partners_update_partner_json(ArkLuaCallContext* call, const char* caller_mod_id, const ArkValue* args, size_t argc, void* user_data);
+static bool lua_partners_delete_partner(ArkLuaCallContext* call, const char* caller_mod_id, const ArkValue* args, size_t argc, void* user_data);
+static bool lua_partners_duplicate_partner(ArkLuaCallContext* call, const char* caller_mod_id, const ArkValue* args, size_t argc, void* user_data);
+static bool lua_partners_get_partner_json(ArkLuaCallContext* call, const char* caller_mod_id, const ArkValue* args, size_t argc, void* user_data);
+static bool lua_partners_list_partners_json(ArkLuaCallContext* call, const char* caller_mod_id, const ArkValue* args, size_t argc, void* user_data);
+static bool lua_partners_set_partner_asset(ArkLuaCallContext* call, const char* caller_mod_id, const ArkValue* args, size_t argc, void* user_data);
+static bool lua_partners_set_partner_transform(ArkLuaCallContext* call, const char* caller_mod_id, const ArkValue* args, size_t argc, void* user_data);
+static bool lua_partners_get_partner_transform(ArkLuaCallContext* call, const char* caller_mod_id, const ArkValue* args, size_t argc, void* user_data);
+static bool lua_partners_set_global_toggles(ArkLuaCallContext* call, const char* caller_mod_id, const ArkValue* args, size_t argc, void* user_data);
+static bool lua_partners_get_global_toggles(ArkLuaCallContext* call, const char* caller_mod_id, const ArkValue* args, size_t argc, void* user_data);
+static bool lua_partners_preview_partner_transform(ArkLuaCallContext* call, const char* caller_mod_id, const ArkValue* args, size_t argc, void* user_data);
+static bool lua_partners_set_partner_skill_binding(ArkLuaCallContext* call, const char* caller_mod_id, const ArkValue* args, size_t argc, void* user_data);
+static bool lua_partners_get_skill_mod_status(ArkLuaCallContext* call, const char* caller_mod_id, const ArkValue* args, size_t argc, void* user_data);
+static bool lua_partners_export_partner_archive(ArkLuaCallContext* call, const char* caller_mod_id, const ArkValue* args, size_t argc, void* user_data);
+static bool lua_partners_import_partner_archive(ArkLuaCallContext* call, const char* caller_mod_id, const ArkValue* args, size_t argc, void* user_data);
+
 [[maybe_unused]] inline ArkLuaTableHandle encode_custom_partner(const ArkHostLuaBridgeAPI* lua, ArkLuaCallContext* call, const CustomPartnerSpec& value) {
     const ArkLuaTableHandle tbl = lua->lua_create_table(call, 0, 15);
     if (tbl != ARK_INVALID_LUA_TABLE_HANDLE) {
@@ -615,6 +632,10 @@ static bool lua_partners_register_skill(ArkLuaCallContext* call, const char* cal
     arg1.lost_hp_delta = idl_bridge::field_float(lua, call, arg1_tbl, "lost_hp_delta", static_cast<float>(0.0));
     arg1.drain_hp_per_sec = idl_bridge::field_float(lua, call, arg1_tbl, "drain_hp_per_sec", static_cast<float>(0.0));
     arg1.world_step_multiplier = idl_bridge::field_float(lua, call, arg1_tbl, "world_step_multiplier", static_cast<float>(1.0));
+    arg1.requires_offline = idl_bridge::field_bool(lua, call, arg1_tbl, "requires_offline", true);
+    arg1.combo_milestone_step = idl_bridge::field_int(lua, call, arg1_tbl, "combo_milestone_step", 0);
+    arg1.hp_threshold = idl_bridge::field_float(lua, call, arg1_tbl, "hp_threshold", static_cast<float>(0.0));
+    arg1.config_schema_json = idl_bridge::field_string(lua, call, arg1_tbl, "config_schema_json", "");
     if (lua->lua_retain_callback) {
         ArkValue cbv{};
         if (lua->lua_table_get_field(call, arg1_tbl, "on_judge", &cbv) && cbv.type == ARK_VAL_CALLBACK) {
@@ -625,6 +646,48 @@ static bool lua_partners_register_skill(ArkLuaCallContext* call, const char* cal
         ArkValue cbv{};
         if (lua->lua_table_get_field(call, arg1_tbl, "on_tick", &cbv) && cbv.type == ARK_VAL_CALLBACK) {
             arg1.lua_on_tick = lua->lua_retain_callback(ext->ctx(), call, cbv.callback_ref);
+        }
+    }
+    if (lua->lua_retain_callback) {
+        ArkValue cbv{};
+        if (lua->lua_table_get_field(call, arg1_tbl, "on_partner_selected", &cbv) && cbv.type == ARK_VAL_CALLBACK) {
+            arg1.lua_on_partner_selected = lua->lua_retain_callback(ext->ctx(), call, cbv.callback_ref);
+        }
+    }
+    if (lua->lua_retain_callback) {
+        ArkValue cbv{};
+        if (lua->lua_table_get_field(call, arg1_tbl, "on_interact", &cbv) && cbv.type == ARK_VAL_CALLBACK) {
+            arg1.lua_on_interact = lua->lua_retain_callback(ext->ctx(), call, cbv.callback_ref);
+        }
+    }
+    if (lua->lua_retain_callback) {
+        ArkValue cbv{};
+        if (lua->lua_table_get_field(call, arg1_tbl, "on_gameplay_enter", &cbv) && cbv.type == ARK_VAL_CALLBACK) {
+            arg1.lua_on_gameplay_enter = lua->lua_retain_callback(ext->ctx(), call, cbv.callback_ref);
+        }
+    }
+    if (lua->lua_retain_callback) {
+        ArkValue cbv{};
+        if (lua->lua_table_get_field(call, arg1_tbl, "on_combo_milestone", &cbv) && cbv.type == ARK_VAL_CALLBACK) {
+            arg1.lua_on_combo_milestone = lua->lua_retain_callback(ext->ctx(), call, cbv.callback_ref);
+        }
+    }
+    if (lua->lua_retain_callback) {
+        ArkValue cbv{};
+        if (lua->lua_table_get_field(call, arg1_tbl, "on_hp_threshold", &cbv) && cbv.type == ARK_VAL_CALLBACK) {
+            arg1.lua_on_hp_threshold = lua->lua_retain_callback(ext->ctx(), call, cbv.callback_ref);
+        }
+    }
+    if (lua->lua_retain_callback) {
+        ArkValue cbv{};
+        if (lua->lua_table_get_field(call, arg1_tbl, "on_gameplay_exit", &cbv) && cbv.type == ARK_VAL_CALLBACK) {
+            arg1.lua_on_gameplay_exit = lua->lua_retain_callback(ext->ctx(), call, cbv.callback_ref);
+        }
+    }
+    if (lua->lua_retain_callback) {
+        ArkValue cbv{};
+        if (lua->lua_table_get_field(call, arg1_tbl, "on_settle", &cbv) && cbv.type == ARK_VAL_CALLBACK) {
+            arg1.lua_on_settle = lua->lua_retain_callback(ext->ctx(), call, cbv.callback_ref);
         }
     }
     idl_bridge::push_bool(lua, call, static_cast<bool>(ext->register_skill(std::move(arg1))));
@@ -653,14 +716,19 @@ static bool lua_partners_list_skills(ArkLuaCallContext* call, const char* caller
     const auto value = ext->list_skills();
     const ArkLuaTableHandle arr = lua->lua_create_table(call, value.size(), 0);
     for (size_t i = 0; i < value.size(); ++i) {
-        const ArkLuaTableHandle etbl = lua->lua_create_table(call, 0, 6);
+        const ArkLuaTableHandle etbl = lua->lua_create_table(call, 0, 11);
         if (etbl != ARK_INVALID_LUA_TABLE_HANDLE) {
             idl_bridge::set_field_str(lua, call, etbl, "id", value[i].id);
+            idl_bridge::set_field_str(lua, call, etbl, "owner_mod_id", value[i].owner_mod_id);
             idl_bridge::set_field_str(lua, call, etbl, "name", value[i].name);
             idl_bridge::set_field_str(lua, call, etbl, "description", value[i].description);
             idl_bridge::set_field_num(lua, call, etbl, "initial_hp", static_cast<double>(value[i].initial_hp));
             idl_bridge::set_field_num(lua, call, etbl, "max_hp", static_cast<double>(value[i].max_hp));
             idl_bridge::set_field_bool(lua, call, etbl, "fail_on_zero", static_cast<bool>(value[i].fail_on_zero));
+            idl_bridge::set_field_bool(lua, call, etbl, "requires_offline", static_cast<bool>(value[i].requires_offline));
+            idl_bridge::set_field_int(lua, call, etbl, "combo_milestone_step", static_cast<int64_t>(value[i].combo_milestone_step));
+            idl_bridge::set_field_num(lua, call, etbl, "hp_threshold", static_cast<double>(value[i].hp_threshold));
+            idl_bridge::set_field_str(lua, call, etbl, "config_schema_json", value[i].config_schema_json);
         }
         const ArkValue elem_v = idl_bridge::make_table(etbl);
         (void)lua->lua_table_set_index(call, arr, static_cast<int64_t>(i + 1), &elem_v);
@@ -782,6 +850,94 @@ static bool lua_partners_restore_native_display(ArkLuaCallContext* call, const c
     return true;
 }
 
+static bool lua_partners_reload_native_catalog(ArkLuaCallContext* call, const char* caller_mod,
+                       const ArkValue* args, size_t argc, void* ud) {
+    (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
+    auto* ext = active_extension();
+    if (!ext || !ext->lua_bridge()) return false;
+    const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
+    idl_bridge::push_bool(lua, call, static_cast<bool>(ext->reload_native_catalog()));
+    return true;
+}
+
+static bool lua_partners_trigger_interaction(ArkLuaCallContext* call, const char* caller_mod,
+                       const ArkValue* args, size_t argc, void* ud) {
+    (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
+    auto* ext = active_extension();
+    if (!ext || !ext->lua_bridge()) return false;
+    const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
+    std::string_view arg1;
+    if (!idl_bridge::nil_or_string_arg(lua, call, args, argc, 0, arg1)) return false;
+    std::string_view arg2;
+    if (!idl_bridge::nil_or_string_arg(lua, call, args, argc, 1, arg2)) return false;
+    std::string_view arg3;
+    if (!idl_bridge::nil_or_string_arg(lua, call, args, argc, 2, arg3)) return false;
+    idl_bridge::push_bool(lua, call, static_cast<bool>(ext->trigger_interaction(arg1, arg2, arg3)));
+    return true;
+}
+
+static bool lua_partners_play_voice(ArkLuaCallContext* call, const char* caller_mod,
+                       const ArkValue* args, size_t argc, void* ud) {
+    (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
+    auto* ext = active_extension();
+    if (!ext || !ext->lua_bridge()) return false;
+    const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
+    std::string_view arg1;
+    if (!idl_bridge::nil_or_string_arg(lua, call, args, argc, 0, arg1)) return false;
+    std::string_view arg2;
+    if (!idl_bridge::check_string_arg(lua, call, args, argc, 1, arg2)) return false;
+    idl_bridge::push_bool(lua, call, static_cast<bool>(ext->play_partner_voice(arg1, arg2)));
+    return true;
+}
+
+static bool lua_partners_stop_voice(ArkLuaCallContext* call, const char* caller_mod,
+                       const ArkValue* args, size_t argc, void* ud) {
+    (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
+    auto* ext = active_extension();
+    if (!ext) return true;
+    const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
+    (void)lua;
+    ext->stop_partner_voice();
+    return true;
+}
+
+static bool lua_partners_begin_drag_calibration(ArkLuaCallContext* call, const char* caller_mod,
+                       const ArkValue* args, size_t argc, void* ud) {
+    (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
+    auto* ext = active_extension();
+    if (!ext || !ext->lua_bridge()) return false;
+    const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
+    std::string_view arg1;
+    if (!idl_bridge::check_string_arg(lua, call, args, argc, 0, arg1)) return false;
+    std::string_view arg2;
+    if (!idl_bridge::nil_or_string_arg(lua, call, args, argc, 1, arg2)) return false;
+    idl_bridge::push_bool(lua, call, static_cast<bool>(ext->begin_drag_calibration(arg1, arg2)));
+    return true;
+}
+
+static bool lua_partners_end_drag_calibration(ArkLuaCallContext* call, const char* caller_mod,
+                       const ArkValue* args, size_t argc, void* ud) {
+    (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
+    auto* ext = active_extension();
+    if (!ext || !ext->lua_bridge()) return false;
+    const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
+    const bool arg1 = idl_bridge::arg_to_bool(args, argc, 0, true);
+    idl_bridge::push_bool(lua, call, static_cast<bool>(ext->end_drag_calibration(arg1)));
+    return true;
+}
+
+static bool lua_partners_request_manager_consent(ArkLuaCallContext* call, const char* caller_mod,
+                       const ArkValue* args, size_t argc, void* ud) {
+    (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
+    auto* ext = active_extension();
+    if (!ext || !ext->lua_bridge()) return false;
+    const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
+    std::string_view arg1;
+    if (!idl_bridge::check_string_arg(lua, call, args, argc, 0, arg1)) return false;
+    idl_bridge::push_bool(lua, call, static_cast<bool>(ext->request_manager_consent(arg1)));
+    return true;
+}
+
 static bool idl_register_partners(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua) {
     if (!ctx || !lua || !lua->register_lua_namespace) return false;
     static constexpr ArkNativeLuaFunctionSpec k_partners_functions[] = {
@@ -804,6 +960,29 @@ static bool idl_register_partners(const ArkModContext* ctx, const ArkHostLuaBrid
         {"get_active_display", lua_partners_get_active_display, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "2.3", "Query compliant active partner display metadata (display_name, flavor_quote, skill_description, and offline-only custom 3D stats).", false, {0, 0, 0, 0, 0, 0, 0}},
         {"apply_native_display", lua_partners_apply_native_display, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "2.3", "Apply compliant partner display metadata to a native PartnerSelect or SongSelect UI root handle, snapshotting original labels for 100% restoration.", false, {0, 0, 0, 0, 0, 0, 0}},
         {"restore_native_display", lua_partners_restore_native_display, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "2.3", "Restore all native UI labels patched by the partner display bridge back to their original text.", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"create_partner_json", lua_partners_create_partner_json, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(partner_json: string) -> string?, integer|string", "2.4", "Create and persist a new custom partner from a Schema v1 JSON string. Returns (partner_id, native_id) or (nil, err).", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"update_partner_json", lua_partners_update_partner_json, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(partner_id: string, patch_json: string) -> boolean, string?", "2.4", "Update a persisted custom partner using a Schema v1 JSON patch string. Returns (ok, err).", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"delete_partner", lua_partners_delete_partner, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(partner_id: string) -> boolean, string?", "2.4", "Delete a persisted custom partner and its local asset directory. Returns (ok, err).", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"duplicate_partner", lua_partners_duplicate_partner, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(source_partner_id: string, new_name?: string) -> string?, integer|string", "2.4", "Duplicate an existing persisted partner and its assets. Returns (new_id, native_id) or (nil, err).", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"get_partner_json", lua_partners_get_partner_json, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(partner_id: string) -> string?", "2.4", "Get a persisted custom partner record serialized as Schema v1 JSON.", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"list_partners_json", lua_partners_list_partners_json, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "() -> string", "2.4", "List all persisted custom partner records serialized as a Schema v1 JSON array.", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"set_partner_asset", lua_partners_set_partner_asset, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(partner_id: string, asset_slot: string, src_file_path: string) -> string?, string?", "2.4", "Import an image, Spine JSON/atlas/texture, or voice clip into a partner slot. Returns (rel_path) or (nil, err).", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"set_partner_transform", lua_partners_set_partner_transform, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(partner_id: string, scene_key?: string, spec: ArkPartnerTransform) -> boolean", "2.4", "Persist position/scale/rotation transform for a partner globally ('default') or per scene key.", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"get_partner_transform", lua_partners_get_partner_transform, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(partner_id: string, scene_key?: string) -> ArkPartnerTransform", "2.4", "Get effective transform table {offset_x, offset_y, scale, rotation} for a partner and scene key.", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"set_global_toggles", lua_partners_set_global_toggles, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(toggles: ArkPartnerGlobalToggles) -> boolean", "2.4", "Update persisted global switches {spine_enabled, interaction_enabled, voice_enabled, lip_sync_enabled, native_catalog_enabled}.", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"get_global_toggles", lua_partners_get_global_toggles, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "() -> ArkPartnerGlobalToggles", "2.4", "Read persisted global switches for custom partner features.", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"reload_native_catalog", lua_partners_reload_native_catalog, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "() -> boolean", "2.4", "Re-synthesize char/characters.json and remount partner VFS assets and Spine bindings.", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"trigger_interaction", lua_partners_trigger_interaction, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(partner_id?: string, zone_id?: string, scene_name?: string) -> boolean", "2.4", "Trigger a hit-zone interaction (Spine motion, voice pool, and bound skill on_interact).", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"play_voice", lua_partners_play_voice, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(partner_id?: string, voice_group: string) -> boolean", "2.4", "Play a clip from a partner's voice group via the exclusive voice channel.", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"stop_voice", lua_partners_stop_voice, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "() -> nil", "2.4", "Stop and unload any active partner voice clip.", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"begin_drag_calibration", lua_partners_begin_drag_calibration, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(partner_id: string, scene_key?: string) -> boolean", "2.4", "Begin real-time scene drag-calibration mode for a partner.", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"end_drag_calibration", lua_partners_end_drag_calibration, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(commit?: boolean) -> boolean", "2.4", "End drag-calibration mode, committing (true) or reverting (false).", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"preview_partner_transform", lua_partners_preview_partner_transform, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(partner_id: string, scene_key?: string, spec: ArkPartnerTransform) -> boolean", "2.4", "Preview a non-persisted transform on the live mounted partner art.", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"set_partner_skill_binding", lua_partners_set_partner_skill_binding, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(partner_id: string, mod_id?: string, skill_id: string, enabled?: boolean, config_json?: string) -> boolean, string?", "2.4", "Bind/enable/disable a skill mod on a custom partner and optionally set its config JSON.", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"get_skill_mod_status", lua_partners_get_skill_mod_status, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(mod_id: string) -> string", "2.4", "Read-only query of an external skill mod's consent and activation status as JSON.", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"request_manager_consent", lua_partners_request_manager_consent, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(mod_id: string) -> boolean", "2.4", "Ask ark.mod_manager to open the mod's detail/consent panel via ModBus (never grants permissions itself).", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"export_partner_archive", lua_partners_export_partner_archive, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(partner_id: string, dst_zip_path: string) -> string?, string?", "2.4", "Export a partner to a data-only .arkpartner.zip archive. Returns (report_json) or (nil, err).", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"import_partner_archive", lua_partners_import_partner_archive, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, "(src_zip_path: string, conflict_policy?: string) -> string?, string?", "2.4", "Securely import a .arkpartner.zip archive with conflict policy ('reject'|'rename'|'overwrite'). Returns (report_json) or (nil, err).", false, {0, 0, 0, 0, 0, 0, 0}},
     };
     const ArkNativeLuaNamespaceSpec ns{
         "partners",

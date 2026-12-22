@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "ark/core/shadow_vtable_manager.hpp"
 #include "cocos312/node_abi.hpp"
 
 namespace ark::runtime {
@@ -369,6 +370,7 @@ void UiTreeService::on_scene_will_exit(void* scene_ptr) {
         return !ui_->is_persistent_node(node) && ui_->owner_scene_of(node) == scene_ptr;
     });
     std::vector<ArkNodeHandle> expired_highlights;
+    std::vector<PendingRedirectCleanup> expired_redirects;
     {
         std::lock_guard lock(mutex_);
         inspector_highlights_.erase(
@@ -381,6 +383,17 @@ void UiTreeService::on_scene_will_exit(void* scene_ptr) {
                                return false;
                            }),
             inspector_highlights_.end());
+        for (auto it = button_redirects_.begin(); it != button_redirects_.end();) {
+            if (it->second.owner_scene == scene_ptr) {
+                for (const auto& entry : it->second.entries) {
+                    redirect_id_to_raw_.erase(entry.id);
+                }
+                expired_redirects.push_back({it->first, it->second.shadow_hook_id, it->second.owned_tracking});
+                it = button_redirects_.erase(it);
+            } else {
+                ++it;
+            }
+        }
         if (auto sit = scene_node_ids_.find(scene_ptr); sit != scene_node_ids_.end()) {
             for (const auto& [nid, raw] : sit->second) {
                 raw_to_node_id_.erase(raw);
@@ -388,6 +401,7 @@ void UiTreeService::on_scene_will_exit(void* scene_ptr) {
             scene_node_ids_.erase(sit);
         }
     }
+    finish_redirect_cleanups(expired_redirects);
     if (ui_) {
         for (ArkNodeHandle h : expired_highlights) {
             if (ui_->is_valid(h)) (void)ui_->remove_node(h);
@@ -416,15 +430,30 @@ void* UiTreeService::get_or_create_field(ArkNodeHandle handle, std::string_view 
 }
 
 void UiTreeService::on_node_invalidated(ArkNodeHandle handle, void* raw_node) {
-    if (shadow_) shadow_->detach(raw_node);
-    fields_.invalidate({raw_node, handle});
+    std::vector<uint64_t> expired_hook_ids;
     {
         std::lock_guard lock(mutex_);
         inspector_highlights_.erase(
             std::remove_if(inspector_highlights_.begin(), inspector_highlights_.end(),
                            [handle](const InspectorHighlightEntry& e) { return e.handle == handle; }),
             inspector_highlights_.end());
+        if (raw_node) {
+            if (auto it = button_redirects_.find(raw_node); it != button_redirects_.end()) {
+                for (const auto& entry : it->second.entries) {
+                    redirect_id_to_raw_.erase(entry.id);
+                }
+                if (it->second.shadow_hook_id != 0) expired_hook_ids.push_back(it->second.shadow_hook_id);
+                button_redirects_.erase(it);
+            }
+        }
     }
+    if (shadow_) {
+        for (uint64_t hid : expired_hook_ids) {
+            (void)shadow_->unhook(hid, "ark.ui_tree.button_redirect");
+        }
+        shadow_->detach(raw_node);
+    }
+    fields_.invalidate({raw_node, handle});
     on_raw_node_invalidated(raw_node);
 }
 
@@ -661,11 +690,12 @@ void UiTreeService::inject_scene_node_ids(std::string_view scene_name, ArkNodeHa
     if (icontains(scene_name, "PartnerSelect")) {
         (void)set_node_id(root_handle, "ark:partner/root");
         (void)tag_if_found(root_handle, {"partner_name", "partnerName", "chara_name", "character_name", "name", "label_name", "txt_name"}, "ark:partner/name");
-        (void)tag_if_found(root_handle, {"flavor_quote", "flavorQuote", "partner_quote", "quote", "title", "subtitle"}, "ark:partner/quote");
-        (void)tag_if_found(root_handle, {"skill_description", "skillDesc", "skill_desc", "skill", "ability_desc", "ability"}, "ark:partner/skill");
-        (void)tag_if_found(root_handle, {"frag_stat", "fragStat", "stat_frag", "frag", "txt_frag"}, "ark:partner/frag");
-        (void)tag_if_found(root_handle, {"step_stat", "stepStat", "stat_step", "step", "txt_step"}, "ark:partner/step");
-        (void)tag_if_found(root_handle, {"over_stat", "overStat", "stat_over", "over", "txt_over"}, "ark:partner/over");
+        (void)tag_if_found(root_handle, {"partner_title", "character_title", "title"}, "ark:partner/title");
+        (void)tag_if_found(root_handle, {"flavor_quote", "flavorQuote", "partner_quote", "quote", "subtitle"}, "ark:partner/quote");
+        (void)tag_if_found(root_handle, {"skill_text", "skill_description", "skillDesc", "skill_desc", "skill", "ability_desc", "ability"}, "ark:partner/skill");
+        (void)tag_if_found(root_handle, {"frag_value", "frag_stat", "fragStat", "stat_frag", "frag", "txt_frag"}, "ark:partner/frag");
+        (void)tag_if_found(root_handle, {"step_value", "step_stat", "stepStat", "stat_step", "step", "txt_step"}, "ark:partner/step");
+        (void)tag_if_found(root_handle, {"overdrive_value", "over_stat", "overStat", "stat_over", "over", "txt_over"}, "ark:partner/over");
         return;
     }
 

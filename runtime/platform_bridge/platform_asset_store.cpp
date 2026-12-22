@@ -228,6 +228,59 @@ ZipExtractResult PlatformBridgeService::extract_zip_secure(const std::string& zi
     return ZipExtractResult{r.ok, r.file_count, r.total_bytes, r.error};
 }
 
+ZipExtractResult PlatformBridgeService::create_zip_secure(const std::string& src_dir,
+                                                          const std::string& zip_path) {
+    if (src_dir.empty() || zip_path.empty() ||
+        src_dir.find('\0') != std::string::npos || zip_path.find('\0') != std::string::npos) {
+        return ZipExtractResult{false, 0, 0, "Invalid source directory or destination ZIP path"};
+    }
+    std::error_code ec;
+    const fs::path root = fs::weakly_canonical(core::path_from_utf8(src_dir), ec);
+    if (ec || !fs::is_directory(root, ec)) {
+        return ZipExtractResult{false, 0, 0, "Source directory does not exist"};
+    }
+    std::vector<ZipWriteEntry> entries;
+    std::string rejected_reason;
+    const auto collect = SecureZipWriter::collect_directory_entries_checked(
+        root, "", entries,
+        [&](std::string_view rel_posix) -> bool {
+            if (!is_safe_relative_entry_path(rel_posix)) {
+                if (rejected_reason.empty()) rejected_reason = "Unsafe relative path: " + std::string(rel_posix);
+                return false;
+            }
+            if (is_blocked_executable_filename(rel_posix)) {
+                if (rejected_reason.empty()) rejected_reason = "Blocked executable file in archive: " + std::string(rel_posix);
+                return false;
+            }
+            return true;
+        });
+    if (!rejected_reason.empty()) {
+        return ZipExtractResult{false, 0, 0, rejected_reason};
+    }
+    if (!collect.ok) {
+        const std::string msg = collect.errors.empty() ? "Failed to enumerate archive directory" : collect.errors.front();
+        return ZipExtractResult{false, 0, 0, msg};
+    }
+    if (entries.empty()) {
+        return ZipExtractResult{false, 0, 0, "Source directory contains no regular files to archive"};
+    }
+    for (const auto& entry : entries) {
+        if (entry.is_inline) continue;
+        std::ifstream probe(entry.source_file, std::ios::binary);
+        if (!probe) {
+            return ZipExtractResult{false, 0, 0, "Cannot read file for archiving: " + entry.archive_path};
+        }
+        uint8_t head[16]{};
+        probe.read(reinterpret_cast<char*>(head), sizeof(head));
+        const size_t n = static_cast<size_t>(probe.gcount());
+        if (n > 0 && has_blocked_binary_magic(head, n)) {
+            return ZipExtractResult{false, 0, 0, "Blocked executable binary payload: " + entry.archive_path};
+        }
+    }
+    const auto wr = SecureZipWriter::create_from_entries(zip_path, entries);
+    return ZipExtractResult{wr.ok, wr.file_count, wr.total_bytes, wr.error};
+}
+
 bool PlatformBridgeService::copy_import_file(const std::string& src_path,
                                              const std::string& dst_path,
                                              std::string* out_error, const AsyncRequest& request) const {
