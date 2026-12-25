@@ -26,3 +26,10 @@ uint32_t ark_c11_layered_host_abi_smoke_check(const ArkHostVfsAPI* vfs_api,
     if (cap_api && !ARK_API_HAS_FIELD(cap_api, ArkCapabilitiesAPI, is_offline_sandbox_capability_id)) return 0u;
     return ARK_CAPABILITIES_API_VERSION;
 }
+
+uint32_t ark_c11_phase2_visuals_abi_smoke_check(const ArkGameplayVisualsAPI* visuals_api,
+                                                const ArkNoteGroupRenderAPI* notegroup_api) {
+    if (visuals_api && !ARK_API_HAS_FIELD(visuals_api, ArkGameplayVisualsAPI, unregister_mod)) return 0u;
+    if (notegroup_api && !ARK_API_HAS_FIELD(notegroup_api, ArkNoteGroupRenderAPI, unregister_mod)) return 0u;
+    return ARK_GAMEPLAY_VISUALS_API_VERSION | ARK_NOTE_GROUP_RENDER_API_VERSION;
+}

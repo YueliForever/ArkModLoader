@@ -85,6 +85,8 @@ HOST_C_ABI_BACKING: dict[str, tuple[str, ...]] = {
     "ark:scene": ("scene_lifecycle", "ui_bridge"),
     "ark:song_select": ("song_select", "catalog", "live_catalog", "scene_lifecycle", "gameplay", "isolation", "history"),
     "ark:gameplay": ("gameplay", "telemetry", "timing", "note_pipeline", "anomaly"),
+    "ark:gameplay_visuals": ("gameplay", "timing", "audio", "isolation"),
+    "ark:note_group_render": ("note_pipeline", "chart_pipeline", "isolation"),
     "ark:geometry": ("gameplay", "chart_pipeline"),
     "ark:chart_pipeline": ("chart_pipeline", "catalog"),
     "ark:live_catalog": ("live_catalog", "catalog"),
@@ -1066,10 +1068,21 @@ def render_markdown(graph: dict[str, Any]) -> str:
 def run_self_test() -> int:
     graph = build_cost_graph()
     assert len(graph["lua_namespaces"]) == 50, f"Expected 50 Lua namespaces, got {len(graph['lua_namespaces'])}"
-    assert len(graph["c_abi_tables"]) == 33, f"Expected 33 C-ABI tables, got {len(graph['c_abi_tables'])}"
+    assert len(graph["c_abi_tables"]) == 35, f"Expected 35 C-ABI tables, got {len(graph['c_abi_tables'])}"
     c_abi_headers = {t["header"] for t in graph["c_abi_tables"]}
-    assert {"ark_audio_api.h", "ark_timing_api.h", "ark_scenecontrol_api.h"} <= c_abi_headers, f"Missing C-ABI headers in {sorted(c_abi_headers)}"
-    for header, provider in (("ark_scene_api.h", "scene_lifecycle"), ("ark_song_select_api.h", "song_select")):
+    assert {
+        "ark_audio_api.h",
+        "ark_timing_api.h",
+        "ark_scenecontrol_api.h",
+        "ark_gameplay_visuals_api.h",
+        "ark_note_group_render_api.h",
+    } <= c_abi_headers, f"Missing C-ABI headers in {sorted(c_abi_headers)}"
+    for header, provider in (
+        ("ark_scene_api.h", "scene_lifecycle"),
+        ("ark_song_select_api.h", "song_select"),
+        ("ark_gameplay_visuals_api.h", "gameplay"),
+        ("ark_note_group_render_api.h", "note_pipeline"),
+    ):
         assert any(t["header"] == header and provider in t["backing"] for t in graph["c_abi_tables"]), header
     total_fns = sum(n["function_count"] for n in graph["lua_namespaces"])
     assert total_fns >= 650, f"Unexpectedly low Lua function count: {total_fns}"

@@ -11,13 +11,18 @@ includes:
   - runtime/note_pipeline/include
 sources:
   - runtime/note_pipeline/note_pipeline_service.cpp
+  - runtime/note_pipeline/note_group_render_service.cpp
   - runtime/note_pipeline/note_pipeline_module.cpp
+depends:
+  - isolation
 order_depends:
   - registry
 public_links:
   - ark_arcaea_bindings
 provides_ports:
   - INotePipelinePort
+requires_ports:
+  - ISandboxIsolationPort
 required_binding_keys:
   - symbol:ChartCompile::logic_factory
   - symbol:ChartCompile::render_factory
@@ -28,8 +33,22 @@ required_binding_keys:
   - symbol:TrackLayer::prepare_render
 provided_capabilities:
   - note_render_transforms
+  - note_group_render
+capability_binding_keys:
+  note_group_render:
+    - vtable_slot:GameplaySeams.TrackLayerVisitSlot
+    - struct_offset:GameplaySeams.ArcSegmentLeftFaceOffset
+    - struct_offset:GameplaySeams.ArcSegmentRightFaceOffset
+    - struct_offset:GameplaySeams.ArcSegmentShadowOffset
+    - struct_offset:GameplaySeams.ArcSegmentLogicNoteOffset
+    - struct_offset:GameplaySeams.ArcSegmentHeightIndicatorOffset
+    - struct_offset:GameplaySeams.ArcSegmentLeftHeadOffset
+    - struct_offset:GameplaySeams.ArcSegmentRightHeadOffset
+    - struct_offset:GameplaySeams.ArcColorStateIdOffset
+    - struct_offset:CocosNodeOffsets.TransformDirty
 core_facets:
   - hook
   - rtti
+  - mod_bus
 lua_registrars:
   - notes

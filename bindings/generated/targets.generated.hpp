@@ -18,6 +18,7 @@ struct GameplaySeams {
     static constexpr core::VerifiedEntry kPlayHitSfx{"AudioManager::playEffect"};
     static constexpr core::VerifiedEntry kRenderArcClip{"RenderArcNote::clipMesh"};
     static constexpr core::VerifiedEntry kArcSegmentSetStart{"ArcMeshSegment::setStart"};
+    static constexpr core::VerifiedEntry kCameraControllerUpdate{"CameraController::update"};
     static constexpr core::VerifiedEntry kModelDelegateNoteMissedThunk{"GameModelDelegate::onNoteMissed thunk"};
     static constexpr core::VerifiedEntry kModelDelegateNoteJudgedThunk{"GameModelDelegate::onNoteJudged thunk"};
 #ifndef ARK_RUNTIME_FORBID_RAW_BINDING_OFFSETS
@@ -78,7 +79,10 @@ struct GameplaySeams {
     static constexpr size_t kReplayQueueEntryStride = 0x0c;
     static constexpr size_t kBackgroundHpBarOffset = 0x2c8;
     static constexpr size_t kTrackLayerSizeBytes = 0x3f0;
+    static constexpr size_t kTrackLayerVisitSlot = 103;
     static constexpr size_t kTrackLayerCameraOffset = 0x2f8;
+    static constexpr size_t kTrackLayerTracksVecBeginOffset = 0x300;
+    static constexpr size_t kTrackLayerArcCapsContainerOffset = 0x348;
     static constexpr size_t kTrackLayerFlag3C0Offset = 0x3d8;
     static constexpr size_t kTrackLayerTail3C4Offset = 0x3dc;
     static constexpr size_t kGameCameraControllerOffset = 0x20;
@@ -140,12 +144,15 @@ struct GameplaySeams {
     static constexpr size_t kLogicNoteEndTimeMsOffset = 0x1c;
     static constexpr size_t kLogicNoteStartPosOffset = 0x20;
     static constexpr size_t kLogicNoteEndPosOffset = 0x28;
+    static constexpr size_t kLogicNoteEndProgressZOffset = 0x34;
     static constexpr size_t kLogicNoteRenderNoteOffset = 0x40;
     static constexpr size_t kLogicNoteTimingEventOffset = 0x48;
     static constexpr size_t kLogicNoteTimingGroupIdxOffset = 0x50;
     static constexpr size_t kLogicNoteActiveFlagOffset = 0x54;
     static constexpr size_t kLogicNoteGroupHiddenOffset = 0x55;
     static constexpr size_t kLogicNoteIdOffset = 0x60;
+    static constexpr size_t kLogicTapConnectionsBeginOffset = 0x68;
+    static constexpr size_t kLogicTapConnectionsEndOffset = 0x70;
     static constexpr size_t kLogicLongNoteHeldFlag0Offset = 0x64;
     static constexpr size_t kLogicLongNoteHeldFlag1Offset = 0x65;
     static constexpr size_t kLogicLongNoteTickedFlagOffset = 0x66;
@@ -177,10 +184,12 @@ struct GameplaySeams {
     static constexpr size_t kLogicArcArcTapsEndOffset = 0x128;
     static constexpr size_t kLogicArcColorOffset = 0x15c;
     static constexpr size_t kLogicArcTapWorldPosOffset = 0x80;
+    static constexpr size_t kLogicArcTapParentArcOffset = 0x90;
     static constexpr size_t kLogicArcStartYFactorOffset = 0xa8;
     static constexpr size_t kLogicArcEndYFactorOffset = 0xac;
     static constexpr size_t kLogicArcTouchPointOffset = 0xd4;
     static constexpr size_t kLogicArcGroupPtrOffset = 0xe0;
+    static constexpr size_t kArcColorStateIdOffset = 0x18;
     static constexpr size_t kArcColorStateRedTimerOffset = 0x34;
     static constexpr size_t kArcColorStateRedStartOffset = 0x38;
     static constexpr size_t kArcColorTouchOwnerOffset = 0x28;
@@ -189,11 +198,22 @@ struct GameplaySeams {
     static constexpr size_t kRenderNoteJudgeXOffset = 0x2a0;
     static constexpr size_t kRenderNoteJudgeYOffset = 0x2a4;
     static constexpr size_t kRenderNoteLogicNoteOffset = 0x2a8;
+    static constexpr size_t kRenderTapBodySpriteOffset = 0x2b8;
+    static constexpr size_t kRenderHoldBodySpriteOffset = 0x2b8;
     static constexpr size_t kRenderArcBodyNodeOffset = 0x2b8;
     static constexpr size_t kRenderArcHeadNodeOffset = 0x2c0;
     static constexpr size_t kRenderArcTapModelOffset = 0x2c8;
     static constexpr size_t kRenderArcCapSpriteOffset = 0x2d0;
     static constexpr size_t kRenderArcTapGroundShadowOffset = 0x2d0;
+    static constexpr size_t kArcSegmentLeftFaceOffset = 0x2a0;
+    static constexpr size_t kArcSegmentRightFaceOffset = 0x2a8;
+    static constexpr size_t kArcSegmentShadowOffset = 0x2b0;
+    static constexpr size_t kArcSegmentLogicNoteOffset = 0x2c8;
+    static constexpr size_t kArcSegmentHeightIndicatorOffset = 0x2d0;
+    static constexpr size_t kArcSegmentLeftHeadOffset = 0x2d8;
+    static constexpr size_t kArcSegmentRightHeadOffset = 0x2e0;
+    static constexpr size_t kArcSegmentEndPositionOffset = 0x300;
+    static constexpr size_t kArcSegmentMeshVerticesOffset = 0x30c;
     static constexpr size_t kRenderNoteExpectedSlots = 168;
     static constexpr size_t kRenderNoteGetLogicNoteSlot = 161;
     static constexpr size_t kRenderNoteUpdatePosSlot = 162;
@@ -454,6 +474,8 @@ struct GraphicsMediaSignatures {
     static constexpr core::VerifiedEntry kGameplayEffectRoot{"Gfx::gameplay_effect_root"};
 #ifndef ARK_RUNTIME_FORBID_RAW_BINDING_OFFSETS
     static constexpr size_t kNodeSetGLProgramSlot = 93;
+    static constexpr size_t kSpriteBlendFuncOffset = 0x304;
+    static constexpr size_t kSpriteTextureOffset = 0x310;
     static constexpr size_t kSpriteQuadOffset = 0x3DC;
     static constexpr size_t kGameSceneScreenFxHostOffset = 0x3D8;
 #endif
@@ -546,6 +568,9 @@ struct CoreTargetNames {
     static constexpr std::string_view kCocosGLViewImpl = "N7cocos2d10GLViewImplE";
     static constexpr std::string_view kCocosFileUtils = "N7cocos2d9FileUtilsE";
     static constexpr std::string_view kFileUtilsAndroid = "N7cocos2d16FileUtilsAndroidE";
+    static constexpr std::string_view kCocosCamera = "N7cocos2d6CameraE";
+    static constexpr std::string_view kCocosSprite = "N7cocos2d6SpriteE";
+    static constexpr std::string_view kCocosSprite3D = "N7cocos2d8Sprite3DE";
     static constexpr std::string_view kMoFileReader = "N9moFileLib21moFileReaderSingletonE";
     static constexpr std::string_view kBinLocalizationManager = "N10cocostudio22BinLocalizationManagerE";
     static constexpr std::string_view kStartScene = "StartScene";
@@ -601,6 +626,12 @@ struct CoreTargetNames {
     static constexpr std::string_view kLogicChart = "LogicChart";
     static constexpr std::string_view kTrackLayer = "TrackLayer";
     static constexpr std::string_view kTrackBase = "TrackBase";
+    static constexpr std::string_view kCameraController = "CameraController";
+    static constexpr std::string_view kRenderTapNote = "RenderTapNote";
+    static constexpr std::string_view kRenderHoldNote = "RenderHoldNote";
+    static constexpr std::string_view kRenderArcNote = "RenderArcNote";
+    static constexpr std::string_view kRenderArcTapNote = "RenderArcTapNote";
+    static constexpr std::string_view kArcSegment = "ArcSegment";
     static constexpr std::string_view kUILayer = "UILayer";
     static constexpr std::string_view kPauseLayer = "PauseLayer";
     static constexpr std::string_view kBackgroundLayer = "BackgroundLayer";

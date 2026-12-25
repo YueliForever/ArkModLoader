@@ -38,6 +38,7 @@ struct ResolvedBindings {
     struct CocosNodeLayout {
         size_t ref_count_offset = 0;
         size_t rotation_3d_offset = 0;
+        size_t rotation_quat_offset = 0;
         size_t scale_x_offset = 0;
         size_t scale_y_offset = 0;
         size_t scale_z_offset = 0;
@@ -48,10 +49,12 @@ struct ResolvedBindings {
         size_t anchor_in_points_offset = 0;
         size_t anchor_point_offset = 0;
         size_t content_size_offset = 0;
+        size_t transform_dirty_offset = 0;
         size_t children_ptr_offset = 0;
         size_t parent_offset = 0;
         size_t tag_offset = 0;
         size_t name_offset = 0;
+        size_t user_object_offset = 0;
         size_t gl_program_state_offset = 0;
         size_t visible_offset = 0;
         size_t ignore_anchor_point_offset = 0;
@@ -92,6 +95,8 @@ struct ResolvedBindings {
         size_t get_rotation_slot = 0;
         size_t set_rotation_3d_slot = 0;
         size_t get_rotation_3d_slot = 0;
+        size_t set_rotation_quat_slot = 0;
+        size_t get_rotation_quat_slot = 0;
         size_t set_ignore_anchor_slot = 0;
         size_t is_ignore_anchor_slot = 0;
         size_t add_child_slot = 0;
@@ -110,6 +115,7 @@ struct ResolvedBindings {
         size_t set_tag_slot = 0;
         size_t get_name_slot = 0;
         size_t set_name_slot = 0;
+        size_t set_user_object_slot = 0;
         size_t set_gl_program_slot = 0;
         size_t on_enter_slot = 0;
         size_t on_enter_trans_finish_slot = 0;
@@ -123,11 +129,13 @@ struct ResolvedBindings {
         size_t get_opacity_slot = 0;
         size_t get_displayed_opacity_slot = 0;
         size_t set_opacity_slot = 0;
+        size_t update_displayed_opacity_slot = 0;
         size_t is_cascade_opacity_slot = 0;
         size_t set_cascade_opacity_slot = 0;
         size_t get_color_slot = 0;
         size_t get_displayed_color_slot = 0;
         size_t set_color_slot = 0;
+        size_t update_displayed_color_slot = 0;
         size_t is_cascade_color_slot = 0;
         size_t set_cascade_color_slot = 0;
         size_t set_camera_mask_slot = 0;
@@ -208,12 +216,19 @@ struct ResolvedBindings {
     };
 
     struct CameraLayout {
+        size_t camera_controller_auto_aim_offset = 0;
         size_t camera_controller_camera_ptr_offset = 0;
+        size_t camera_controller_sky_camera_ptr_offset = 0;
         size_t projection_mat4_offset = 0;
         size_t view_mat4_offset = 0;
         size_t view_projection_mat4_offset = 0;
+        size_t field_of_view_offset = 0;
+        size_t aspect_ratio_offset = 0;
+        size_t near_plane_offset = 0;
+        size_t far_plane_offset = 0;
         size_t view_projection_dirty_offset = 0;
         size_t camera_flag_offset = 0;
+        size_t frustum_dirty_offset = 0;
     };
 
     struct AudioLayout {
@@ -288,6 +303,8 @@ struct ResolvedBindings {
         size_t track_base_sprite_offset = 0;
         size_t background_image_sprite_offset = 0;
         size_t sprite_quad_offset = 0;
+        size_t sprite_blend_func_offset = 0;
+        size_t sprite_texture_offset = 0;
         size_t visual_handler_game_model_offset = 0;
         size_t visual_handler_camera_ctrl_offset = 0;
         size_t visual_handler_track_layer_offset = 0;
@@ -298,7 +315,10 @@ struct ResolvedBindings {
         size_t replay_queue_cursor_offset = 0;
         size_t replay_queue_entry_stride = 0;
         size_t track_layer_size_bytes = 0;
+        size_t track_layer_visit_slot = 0;
         size_t track_layer_camera_offset = 0;
+        size_t track_layer_tracks_vec_begin_offset = 0;
+        size_t track_layer_arc_caps_container_offset = 0;
         size_t track_layer_flag_3c0_offset = 0;
         size_t track_layer_tail_3c4_offset = 0;
         size_t game_camera_controller_offset = 0;
@@ -372,12 +392,15 @@ struct ResolvedBindings {
         size_t logic_note_start_pos_offset = 0;
         size_t logic_note_end_pos_offset = 0;
         size_t logic_note_progress_z_offset = 0;
+        size_t logic_note_end_progress_z_offset = 0;
         size_t logic_note_render_note_offset = 0;
         size_t logic_note_timing_event_offset = 0;
         size_t logic_note_timing_group_idx_offset = 0;
         size_t logic_note_active_flag_offset = 0;
         size_t logic_note_group_hidden_offset = 0;
         size_t logic_note_id_offset = 0;
+        size_t logic_tap_connections_begin_offset = 0;
+        size_t logic_tap_connections_end_offset = 0;
         size_t logic_long_note_held_flag0_offset = 0;
         size_t logic_long_note_held_flag1_offset = 0;
         size_t logic_long_note_ticked_flag_offset = 0;
@@ -409,6 +432,8 @@ struct ResolvedBindings {
         size_t logic_arc_arctaps_end_offset = 0;
         size_t logic_arc_color_offset = 0;
         size_t logic_arctap_world_pos_offset = 0;
+        size_t logic_arctap_parent_arc_offset = 0;
+        size_t arc_color_state_id_offset = 0;
         size_t arc_color_state_red_timer_offset = 0;
         size_t arc_color_state_red_start_offset = 0;
         size_t arc_color_touch_owner_offset = 0;
@@ -428,6 +453,8 @@ struct ResolvedBindings {
         size_t render_note_judge_x_offset = 0;
         size_t render_note_judge_y_offset = 0;
         size_t render_note_logic_note_offset = 0;
+        size_t render_tap_body_sprite_offset = 0;
+        size_t render_hold_body_sprite_offset = 0;
         size_t render_arc_body_node_offset = 0;
         size_t render_arc_mesh_child_offset = 0;
         size_t render_arc_head_node_offset = 0;
@@ -435,6 +462,15 @@ struct ResolvedBindings {
         size_t render_arc_cap_sprite_offset = 0;
         size_t render_arctap_ground_shadow_offset = 0;
         size_t render_arctap_maya_hidden_offset = 0;
+        size_t arc_segment_left_face_offset = 0;
+        size_t arc_segment_right_face_offset = 0;
+        size_t arc_segment_shadow_offset = 0;
+        size_t arc_segment_logic_note_offset = 0;
+        size_t arc_segment_height_indicator_offset = 0;
+        size_t arc_segment_left_head_offset = 0;
+        size_t arc_segment_right_head_offset = 0;
+        size_t arc_segment_end_position_offset = 0;
+        size_t arc_segment_mesh_vertices_offset = 0;
         size_t timeline_start_mono_ms_offset = 0;
         size_t timeline_override_ms_offset = 0;
         size_t timeline_paused_time_base_offset = 0;

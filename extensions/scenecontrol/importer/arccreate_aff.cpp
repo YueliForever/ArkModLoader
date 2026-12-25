@@ -927,9 +927,34 @@ AcAffCompileResult ArcCreateAffCompiler::compile(std::string_view aff_text,
     std::vector<AcEvent> lowered_events;
     lowered_events.reserve(doc.events.size());
 
+    int32_t camera_order = 0;
     for (const auto& ev : doc.events) {
         res.max_event_ms = std::max(res.max_event_ms, std::max(ev.time_ms, ev.end_time_ms));
         for (int32_t at : ev.arctaps) res.max_event_ms = std::max(res.max_event_ms, at);
+
+        if (ev.kind == AcEventKind::Camera) {
+            AcCameraEvent ce{};
+            ce.time_ms = ev.time_ms;
+            ce.duration_ms = ev.duration_ms;
+            ce.tx = ev.cam_tx;
+            ce.ty = ev.cam_ty;
+            ce.tz = ev.cam_tz;
+            ce.rx = ev.cam_rx;
+            ce.ry = ev.cam_ry;
+            ce.rz = ev.cam_rz;
+            const std::string el = to_lower_ascii(ev.cam_easing);
+            if (el == "qi" || el == "cubic_in") ce.ease = 1;
+            else if (el == "qo" || el == "cubic_out") ce.ease = 2;
+            else if (el == "reset") ce.ease = 3;
+            else if (el == "s" || el == "si" || el == "so") ce.ease = 4;
+            else ce.ease = 0;
+            ce.timing_group = ev.timing_group;
+            ce.order = camera_order++;
+            if (auto git = props_by_group.find(ev.timing_group); git != props_by_group.end()) {
+                ce.ignore_mirror = git->second.ignore_mirror;
+            }
+            res.camera_events.push_back(ce);
+        }
 
         if (ev.kind == AcEventKind::SceneControl) {
             res.scenecontrol_events.push_back(AcScenecontrolEvent{

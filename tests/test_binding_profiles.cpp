@@ -178,9 +178,9 @@ void test_runtime_binding_profile_loader() {
         ARK_CHECK(ark::bindings::kAndroidArm64BaselineBuildId == kBuildId731);
         ARK_CHECK(full_res.profile->profile_id == "android-arm64-831159a0");
         ARK_CHECK(full_res.profile->source == "embedded");
-        ARK_CHECK(full_res.profile->symbols.size() == 232u);
-        ARK_CHECK(full_res.profile->vtable_slots.size() == 169u);
-        ARK_CHECK(full_res.profile->struct_offsets.size() == 367u);
+        ARK_CHECK(full_res.profile->symbols.size() == 234u);
+        ARK_CHECK(full_res.profile->vtable_slots.size() == 175u);
+        ARK_CHECK(full_res.profile->struct_offsets.size() == 397u);
         ARK_CHECK(full_res.profile->rtti_name("file_utils", "") == "N7cocos2d16FileUtilsAndroidE");
         ARK_CHECK(full_res.profile->platform_symbol("audio_provider_lib", "") == "libfmodProvider.so");
         ARK_CHECK(full_res.profile->find_symbol(ark::bindings::HttpClientSignatures::kSend.name) != nullptr);
@@ -597,8 +597,15 @@ void test_typed_native_views_and_profile_driven_layout() {
     //    and survives JSON serialization round-trip cleanly.
     const BindingProfile* baseline = BindingProfileLoader::baseline_profile();
     ARK_CHECK(baseline != nullptr);
-    ARK_CHECK(baseline->vtable_slots.size() == 169u);
-    ARK_CHECK(baseline->struct_offsets.size() == 367u);
+    ARK_CHECK(baseline->vtable_slots.size() == 175u);
+    ARK_CHECK(baseline->struct_offsets.size() == 397u);
+    ARK_CHECK(baseline->struct_offset("CocosCameraOffsets.FieldOfView", 0) == 0x3f8u);
+    ARK_CHECK(baseline->struct_offset("CocosCameraOffsets.CameraControllerSkyCameraPtr", 0) == 0x2b0u);
+    ARK_CHECK(baseline->vtable_slot("CocosNodeSlots.SetRotationQuat", 0) == 48u);
+    ARK_CHECK(baseline->vtable_slot("GameplaySeams.TrackLayerVisitSlot", 0) == 103u);
+    ARK_CHECK(baseline->struct_offset("GameplaySeams.ArcSegmentLeftFaceOffset", 0) == 0x2a0u);
+    ARK_CHECK(baseline->struct_offset("GameplaySeams.LogicTapConnectionsBeginOffset", 0) == 0x68u);
+    ARK_CHECK(baseline->struct_offset("GameplaySeams.LogicArcTapParentArcOffset", 0) == 0x90u);
     ARK_CHECK(baseline->struct_offset("GameplaySeams.ArcColorTouchOwnerOffset", 0) == 0x28u);
     ARK_CHECK(baseline->struct_offset("GameplaySeams.ArcColorReleaseTimeOffset", 0) == 0x2cu);
     ARK_CHECK(baseline->vtable_slot("GameplaySeams.RenderArcEnableClipSlot", 0) == 166u);
@@ -962,8 +969,8 @@ void test_multi_build_id_profiles_and_version_adaptation() {
 
     ARK_CHECK(res_615.exact_build_match && res_615.profile && res_615.profile->profile_id == "android-arm64-74c3213a");
     ARK_CHECK(res_615.profile->source == "embedded");
-    ARK_CHECK(res_615.profile->symbols.size() == 211u);
-    ARK_CHECK(res_615.profile->struct_offsets.size() == 358u);
+    ARK_CHECK(res_615.profile->symbols.size() == 213u);
+    ARK_CHECK(res_615.profile->struct_offsets.size() == 388u);
     ARK_CHECK(res_615.profile->code_patches.size() == 4u);
     ARK_CHECK(res_615.profile->network_environment.has_value());
     ARK_CHECK(res_615.profile->network_environment->official_api_origin == "https://arcapi-v3.lowiro.com");
@@ -1008,6 +1015,10 @@ void test_multi_build_id_profiles_and_version_adaptation() {
     ARK_CHECK(rb_615->audio.hold_sfx_history_offset == 0x2e8u);
     ARK_CHECK(rb_615->audio.game_manager_global_rva == 0x19eb9a8u);
     ARK_CHECK(rb_615->online_isolation.result_data_not_saved_offset == 172u);
+    ARK_CHECK(rb_615->gameplay.logic_tap_connections_begin_offset == 0x60u);
+    ARK_CHECK(rb_615->gameplay.logic_arctap_parent_arc_offset == 0x88u);
+    ARK_CHECK(rb_731->gameplay.logic_tap_connections_begin_offset == 0x68u);
+    ARK_CHECK(rb_731->gameplay.logic_arctap_parent_arc_offset == 0x90u);
     ARK_CHECK(rb_615->online_isolation.game_manager_singleton_rva == 0x19eb9a8u);
     ARK_CHECK(rb_615->online_isolation.result_upload_check_return_rvas[0] == 0x1337eb0u);
     for (const auto& rb : {rb_731, rb_731c}) {
@@ -1095,9 +1106,9 @@ void test_multi_build_id_profiles_and_version_adaptation() {
         size_t expected_symbols;
     };
     constexpr TargetBinaryCheck kTargets[] = {
-        {"OtherGameLibVersion/Android/7.3.1/arm64-v8a/libcocos2dcpp.so", kBuildId731, "android-arm64-831159a0", 232},
-        {"OtherGameLibVersion/Android/7.3.1c/arm64-v8a/libcocos2dcpp.so", kBuildId731c, "android-arm64-bddf7389", 233},
-        {"OtherGameLibVersion/Android/6.15.0/arm64-v8a/libcocos2dcpp.so", kBuildId615, "android-arm64-74c3213a", 211},
+        {"OtherGameLibVersion/Android/7.3.1/arm64-v8a/libcocos2dcpp.so", kBuildId731, "android-arm64-831159a0", 234},
+        {"OtherGameLibVersion/Android/7.3.1c/arm64-v8a/libcocos2dcpp.so", kBuildId731c, "android-arm64-bddf7389", 235},
+        {"OtherGameLibVersion/Android/6.15.0/arm64-v8a/libcocos2dcpp.so", kBuildId615, "android-arm64-74c3213a", 213},
     };
     const auto resolve_repo_file = [](const char* rel) -> fs::path {
         std::error_code ec;
@@ -1167,6 +1178,7 @@ void test_multi_build_id_profiles_and_version_adaptation() {
         };
         check_trampoline(GameplayTimelineSignatures::kClockUpdate);
         check_trampoline(OnlineIsolationSignatures::kOnlineEligible);
+        check_trampoline(GameplaySeams::kCameraControllerUpdate);
         check_trampoline(ChartCompilationSignatures::kArcTapPosition);
         check_trampoline(LiveCatalogSignatures::kCellUpdate);
 

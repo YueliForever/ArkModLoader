@@ -1,7 +1,9 @@
 // Independent C++20 SDK consumer.
 // Architectural invariant: ONLY public headers from `sdk/c_api/` and `sdk/cpp/` may be included here.
 #include "ark_audio_api.h"
+#include "ark_gameplay_visuals_api.h"
 #include "ark_live_catalog_api.h"
+#include "ark_note_group_render_api.h"
 #include "ark_sdk.hpp"
 #include "ark_timing_api.h"
 
@@ -406,5 +408,25 @@ extern "C" int ark_test_cpp_a15_diagnostics_snapshot(const ArkHostAPI* host,
     } else if (out_len) {
         *out_len = snap->size();
     }
+    return 0;
+}
+
+extern "C" int ark_test_cpp_p2_visuals_and_notegroup(const ArkHostAPI* host,
+                                                     const ArkModContext* ctx) {
+    ark::sdk::HostClient client;
+    if (!client.bind(ctx, host)) return 1;
+    const auto* visuals = client.import_api<ArkGameplayVisualsAPI>(
+        ARK_GAMEPLAY_VISUALS_API_MOD_ID, ARK_GAMEPLAY_VISUALS_API_NAME, ARK_GAMEPLAY_VISUALS_API_VERSION);
+    const auto* ngr = client.import_api<ArkNoteGroupRenderAPI>(
+        ARK_NOTE_GROUP_RENDER_API_MOD_ID, ARK_NOTE_GROUP_RENDER_API_NAME, ARK_NOTE_GROUP_RENDER_API_VERSION);
+    if (!visuals || !ngr) return 2;
+    if (!ARK_API_HAS_FIELD(visuals, ArkGameplayVisualsAPI, unregister_mod)) return 3;
+    if (!ARK_API_HAS_FIELD(ngr, ArkNoteGroupRenderAPI, unregister_mod)) return 4;
+    if (visuals->get_capabilities() == 0u || ngr->get_capabilities() == 0u) return 5;
+    // In non-offline mode, write APIs must explicitly return OFFLINE_REQUIRED
+    uint64_t lease = 0;
+    if (visuals->acquire_camera_control(ctx, &lease) != ARK_GAMEPLAY_VISUALS_OFFLINE_REQUIRED) return 6;
+    uint64_t sess = 0;
+    if (ngr->begin_group_session(ctx, 2u, &sess) != ARK_NOTE_GROUP_OFFLINE_REQUIRED) return 7;
     return 0;
 }

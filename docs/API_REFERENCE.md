@@ -4,7 +4,7 @@
 > Runtime reflection is also available directly inside Lua via `ark.registry.api_metadata([namespace], [stability])`.
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
-- **C-ABI Version**: `v2.2` (frozen) — `36` versioned tables, `667` C functions
+- **C-ABI Version**: `v2.2` (frozen) — `38` versioned tables, `685` C functions
 - **Lua SDK**: `50` namespaces (including root `ark`), `959` functions (`826` stable / `133` experimental / `0` deprecated), `17` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
@@ -26,6 +26,8 @@
 | `ArkAudioAPI` | [`ark_audio_api.h`](../sdk/c_api/ark_audio_api.h) | `ark:audio` | `1.0` | 16 |
 | `ArkTimingAPI` | [`ark_timing_api.h`](../sdk/c_api/ark_timing_api.h) | `ark:timing` | `1.0` | 12 |
 | `ArkGameplayAPI` | [`ark_gameplay_api.h`](../sdk/c_api/ark_gameplay_api.h) | `ark:gameplay` | `1.6` | 32 |
+| `ArkGameplayVisualsAPI` | [`ark_gameplay_visuals_api.h`](../sdk/c_api/ark_gameplay_visuals_api.h) | `ark:gameplay_visuals` | `1.0` | 10 |
+| `ArkNoteGroupRenderAPI` | [`ark_note_group_render_api.h`](../sdk/c_api/ark_note_group_render_api.h) | `ark:note_group_render` | `1.0` | 8 |
 | `ArkSceneAPI` | [`ark_scene_api.h`](../sdk/c_api/ark_scene_api.h) | `ark:scene` | `1.0` | 12 |
 | `ArkSongSelectAPI` | [`ark_song_select_api.h`](../sdk/c_api/ark_song_select_api.h) | `ark:song_select` | `1.0` | 18 |
 | `ArkGeometryAPI` | [`ark_geometry_api.h`](../sdk/c_api/ark_geometry_api.h) | `ark:geometry` | `1.1` | 21 |

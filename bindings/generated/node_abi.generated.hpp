@@ -14,6 +14,7 @@ namespace ark::bindings {
 struct CocosNodeOffsets {
     static constexpr size_t kRefCount = 0x08;
     static constexpr size_t kRotation3D = 0x0C;
+    static constexpr size_t kRotationQuat = 0x1C;
     static constexpr size_t kScaleX = 0x2C;
     static constexpr size_t kScaleY = 0x30;
     static constexpr size_t kScaleZ = 0x34;
@@ -24,10 +25,12 @@ struct CocosNodeOffsets {
     static constexpr size_t kAnchorInPoints = 0x4C;
     static constexpr size_t kAnchorPoint = 0x54;
     static constexpr size_t kContentSize = 0x5C;
+    static constexpr size_t kTransformDirty = 0x130;
     static constexpr size_t kChildrenPtr = 0x140;
     static constexpr size_t kParent = 0x148;
     static constexpr size_t kTag = 0x158;
     static constexpr size_t kName = 0x160;
+    static constexpr size_t kUserObject = 0x188;
     static constexpr size_t kGLProgramState = 0x190;
     static constexpr size_t kVisible = 0x1C1;
     static constexpr size_t kIgnoreAnchorPoint = 0x1C2;
@@ -73,6 +76,8 @@ struct CocosNodeSlots {
     static constexpr size_t kGetRotation = 45;
     static constexpr size_t kSetRotation3D = 46;
     static constexpr size_t kGetRotation3D = 47;
+    static constexpr size_t kSetRotationQuat = 48;
+    static constexpr size_t kGetRotationQuat = 49;
     static constexpr size_t kSetIgnoreAnchor = 58;
     static constexpr size_t kIsIgnoreAnchor = 60;
     static constexpr size_t kAddChild = 61;
@@ -91,6 +96,7 @@ struct CocosNodeSlots {
     static constexpr size_t kSetTag = 84;
     static constexpr size_t kGetName = 85;
     static constexpr size_t kSetName = 86;
+    static constexpr size_t kSetUserObject = 92;
     static constexpr size_t kOnEnter = 96;
     static constexpr size_t kOnEnterTransFinish = 97;
     static constexpr size_t kOnExit = 98;
@@ -103,11 +109,13 @@ struct CocosNodeSlots {
     static constexpr size_t kGetOpacity = 140;
     static constexpr size_t kGetDisplayedOpacity = 141;
     static constexpr size_t kSetOpacity = 142;
+    static constexpr size_t kUpdateDisplayedOpacity = 143;
     static constexpr size_t kIsCascadeOpacity = 144;
     static constexpr size_t kSetCascadeOpacity = 145;
     static constexpr size_t kGetColor = 146;
     static constexpr size_t kGetDisplayedColor = 147;
     static constexpr size_t kSetColor = 148;
+    static constexpr size_t kUpdateDisplayedColor = 149;
     static constexpr size_t kIsCascadeColor = 150;
     static constexpr size_t kSetCascadeColor = 151;
     static constexpr size_t kSetCameraMask = 154;
@@ -208,12 +216,19 @@ struct CocosDrawNodeOffsets {
 
 #ifndef ARK_RUNTIME_FORBID_RAW_BINDING_OFFSETS
 struct CocosCameraOffsets {
+    static constexpr size_t kCameraControllerAutoAim = 0x2A0;
     static constexpr size_t kCameraControllerCameraPtr = 0x2A8;
+    static constexpr size_t kCameraControllerSkyCameraPtr = 0x2B0;
     static constexpr size_t kProjectionMat4 = 0x2A8;
     static constexpr size_t kViewMat4 = 0x2E8;
     static constexpr size_t kViewProjectionMat4 = 0x368;
+    static constexpr size_t kFieldOfView = 0x3F8;
+    static constexpr size_t kAspectRatio = 0x404;
+    static constexpr size_t kNearPlane = 0x408;
+    static constexpr size_t kFarPlane = 0x40C;
     static constexpr size_t kViewProjectionDirty = 0x410;
     static constexpr size_t kCameraFlag = 0x412;
+    static constexpr size_t kFrustumDirty = 0x478;
 };
 #endif
 
@@ -270,6 +285,7 @@ struct CocosFactorySignatures {
     static constexpr core::VerifiedEntry kAudioPlaySfx{"AudioManager::playSfx"};
     static constexpr core::VerifiedEntry kDrawNodeCreate{"DrawNode::create"};
     static constexpr core::VerifiedEntry kMat4Invert{"Mat4::invert"};
+    static constexpr core::VerifiedEntry kMat4CreatePerspective{"Mat4::createPerspective"};
     static constexpr core::VerifiedEntry kNodeCreate{"Node::create"};
     static constexpr core::VerifiedEntry kCSLoaderGetInstance{"CSLoader::getInstance"};
     static constexpr core::VerifiedEntry kClippingNodeCreate{"ClippingNode::create"};

@@ -18,6 +18,7 @@
 #include "gameplay_service/gameplay_c_abi_bridge.hpp"
 #include "gameplay_service/gameplay_context.hpp"
 #include "gameplay_service/gameplay_events.hpp"
+#include "gameplay_service/gameplay_visuals_service.hpp"
 #include "generated/gameplay_deps.generated.hpp"
 #include "host/generated/ark_gameplay_events.generated.hpp"
 
@@ -113,6 +114,7 @@ class GameplayModule final : public GameplayModuleBase, private ITimingScenePort
 
     void timeline_changed() override {
         if (gameplay_ctx_) gameplay_ctx_->invalidate_frame_sample();
+        if (visuals_service_) visuals_service_->mark_discontinuity();
     }
 
     void interrupt_launch() override {
@@ -181,6 +183,7 @@ public:
         module_bindings_ready_ = ctx.is_module_binding_ready("gameplay");
         no_fail_bindings_ready_ = ctx.is_capability_binding_ready("gameplay", "gameplay_no_fail");
         camera_bindings_ready_ = ctx.is_capability_binding_ready("gameplay", "gameplay_camera");
+        visuals_bindings_ready_ = ctx.is_capability_binding_ready("gameplay", "gameplay_visuals");
         track_mesh_3d_bindings_ready_ = ctx.is_capability_binding_ready("gameplay", "track_mesh_3d");
         track_lanes_bindings_ready_ = ctx.is_capability_binding_ready("gameplay", "track_lanes");
         track_touches_bindings_ready_ = ctx.is_capability_binding_ready("gameplay", "track_touches");
@@ -245,6 +248,20 @@ public:
         ctx.publish->provide_port<ILiveChartPort>(gameplay_ctx_.get());
         ctx.publish->provide_port<IGameplaySandboxPort>(gameplay_ctx_.get());
 
+        GameplayVisualsServiceConfig vcfg{};
+        vcfg.gameplay = gameplay_ctx_.get();
+        vcfg.timing = deps().gameplay_timing;
+        vcfg.audio = deps().audio;
+        vcfg.isolator = deps().sandbox_isolation;
+        vcfg.note_pipeline = note_pipeline_ ? note_pipeline_ : deps().note_pipeline;
+        vcfg.cocos_bridge = deps().ui_bridge;
+        vcfg.mod_bus_facet = deps().mod_bus_facet;
+        vcfg.logger = ctx.logger;
+        visuals_service_ = std::make_unique<GameplayVisualsService>(vcfg);
+        visuals_service_->set_bindings(ctx.bindings);
+        if (ctx.image) visuals_service_->bind_game_image(*ctx.image);
+        ctx.publish->provide_service(visuals_service_.get());
+
         scene_delegate_token_ = deps().scene_delegate_registry->register_scene_delegate(
             "GameScene",
             [this](void* scene_ptr) -> bool {
@@ -270,8 +287,10 @@ public:
                     gameplay_ctx_->bind_scene_root(ev.scene.scene, ev.scene.root, ev.scene.generation);
                     if (ev.scene.initialized) gameplay_ctx_->mark_game_scene_initialized(ev.scene.scene);
                     gameplay_ctx_->mark_gameplay_entered(ev.scene.scene);
+                    const auto run = gameplay_ctx_->run_snapshot();
                     if (auto* timing = deps().gameplay_timing)
-                        timing->bind_run(ev.scene.scene, gameplay_ctx_->run_snapshot().run_id);
+                        timing->bind_run(ev.scene.scene, run.run_id);
+                    if (note_pipeline_) note_pipeline_->set_active_run_context(ev.scene.scene, run.run_id);
                 }
             });
             subs_.subscribe<PostSceneEnterEvent>(*ctx.events, [this](const PostSceneEnterEvent& ev) {
@@ -305,6 +324,7 @@ public:
                 event_priority::kFrameModule);
             subs_.subscribe<SandboxChangedEvent>(*ctx.events, [this](const SandboxChangedEvent& ev) {
                 if (gameplay_ctx_) gameplay_ctx_->set_sandbox_mode(ev.mode);
+                if (visuals_service_) visuals_service_->on_sandbox_mode_changed(ev.mode);
             }, event_priority::kSandboxModule);
             // Invalidate the per-frame cached ScoreState snapshot immediately when a note is judged
             // so all downstream NoteJudgedBusEvent listeners read updated post-judge score/combo/hp.
@@ -400,6 +420,14 @@ public:
             auto* telemetry = summary_ && summary_->health("telemetry") ? deps().telemetry : nullptr;
             gameplay_ctx_->bind_auxiliary_services(deps().audio, telemetry);
         }
+        if (verified_layout_ && !safe_mode_ && visuals_bindings_ready_ && visuals_service_ &&
+            deps().rtti_facet && deps().hook_facet) {
+            (void)visuals_service_->install_hooks(
+                deps().rtti_facet->rtti_resolver(),
+                deps().hook_facet->hook_registry(),
+                ctx.inline_hooks_available,
+                ctx.logger);
+        }
         // Deferred hooks may complete after the C service has registered.
         expose_geometry();
         return true;
@@ -421,6 +449,7 @@ public:
         bcfg.dispatcher = ctx.main_thread;
         c_abi_bridge_ = std::make_unique<GameplayCAbiBridge>(std::move(bcfg));
         (void)c_abi_bridge_->export_to_mod_bus(*bus_);
+        if (visuals_service_) (void)visuals_service_->export_to_mod_bus(*bus_);
         if (!ctx.defer_phase1_hooks_to_gl_ready) expose_geometry();
         ctx.publish->provide_service(c_abi_bridge_.get());
 
@@ -489,6 +518,11 @@ public:
         if (gameplay_ctx_) gameplay_ctx_->clear_gauge_override();
         gameplay_frame_ch_ = {};
         c_abi_subs_.clear();
+        if (visuals_service_) {
+            visuals_service_->on_scene_exit(nullptr);
+            visuals_service_->uninstall_hooks();
+            visuals_service_->unexport();
+        }
         if (c_abi_bridge_) c_abi_bridge_->unexport();
         bus_ = nullptr;
         events_ = nullptr;
@@ -635,6 +669,10 @@ private:
         return {
             eval_custom_note_judgement(),
             eval_gameplay_camera(),
+            CapabilityRuntimeEvaluation{"gameplay_visuals",
+                                        !safe_mode_ && verified_layout_ && module_bindings_ready_ &&
+                                            visuals_bindings_ready_,
+                                        {}, {}},
             CapabilityRuntimeEvaluation{"gameplay_no_fail",
                                         !safe_mode_ && verified_layout_ && has_scene_hooks() && no_fail_bindings_ready_,
                                         {}, {}},
@@ -744,6 +782,8 @@ private:
         if ((ev.generation && run.scene_generation != ev.generation) ||
             (ev.root && run.root && ev.root != run.root)) return;
         awaiting_chart_ = false;
+        if (visuals_service_) visuals_service_->on_scene_exit(ev.scene);
+        if (note_pipeline_) note_pipeline_->on_scene_exit_visuals(ev.scene);
         if (ev.destroyed) {
             if (auto* timing = deps().gameplay_timing) timing->detach_scene(ev.scene);
             gameplay_ctx_->detach_game_scene(ev.scene);
@@ -912,6 +952,7 @@ private:
     bool module_bindings_ready_ = false;
     bool no_fail_bindings_ready_ = false;
     bool camera_bindings_ready_ = false;
+    bool visuals_bindings_ready_ = false;
     bool track_mesh_3d_bindings_ready_ = false;
     bool track_lanes_bindings_ready_ = false;
     bool track_touches_bindings_ready_ = false;
@@ -926,6 +967,7 @@ private:
     uint64_t announced_run_ = 0;
     bool awaiting_chart_ = false;
     std::unique_ptr<GameplayContext> gameplay_ctx_;
+    std::unique_ptr<GameplayVisualsService> visuals_service_;
     std::unique_ptr<GameplayCAbiBridge> c_abi_bridge_;
 };
 

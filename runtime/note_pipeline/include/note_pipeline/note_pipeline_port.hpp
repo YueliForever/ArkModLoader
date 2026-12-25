@@ -222,6 +222,43 @@ public:
     virtual uint64_t add_render_transform(std::string mod_id, int32_t priority, RenderTransformHandler handler) = 0;
     virtual bool remove_render_transform(std::string_view mod_id, uint64_t transform_id) = 0;
     virtual void remove_types_for_mod(std::string_view mod_id) = 0;
+
+    /* Phase 2: Lock-free TrackLayer render pass, held-arc tilt & ArcPalette integration */
+    virtual void set_active_run_context(void* scene, uint64_t run_id) noexcept {
+        (void)scene;
+        (void)run_id;
+    }
+    virtual void on_scene_exit_visuals(void* scene) noexcept { (void)scene; }
+    virtual void on_track_layer_visit_begin(void* track_layer, uint32_t camera_mask) noexcept {
+        (void)track_layer;
+        (void)camera_mask;
+    }
+    virtual void on_track_layer_visit_end(void* track_layer) noexcept { (void)track_layer; }
+    [[nodiscard]] virtual std::optional<float> held_arc_x_snapshot() const noexcept {
+        return std::nullopt;
+    }
+    [[nodiscard]] virtual bool map_authored_arc_color(int32_t authored_id,
+                                                      int32_t& out_safe_id) const noexcept {
+        (void)authored_id;
+        (void)out_safe_id;
+        return false;
+    }
+    virtual void record_arc_color_state(void* color_state, int32_t authored_id) noexcept {
+        (void)color_state;
+        (void)authored_id;
+    }
+    [[nodiscard]] virtual bool resolve_arc_palette_rgb(const void* logic_arc,
+                                                       uint32_t& out_high_rgb,
+                                                       uint32_t& out_low_rgb,
+                                                       bool& out_has_high,
+                                                       bool& out_has_low) const noexcept {
+        (void)logic_arc;
+        (void)out_high_rgb;
+        (void)out_low_rgb;
+        (void)out_has_high;
+        (void)out_has_low;
+        return false;
+    }
 };
 
 } // namespace ark::runtime

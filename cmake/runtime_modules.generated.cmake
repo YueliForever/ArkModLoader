@@ -174,7 +174,9 @@ function(ark_define_kernel_modules)
         INCLUDES runtime/note_pipeline/include
         SOURCES
             runtime/note_pipeline/note_pipeline_service.cpp
+            runtime/note_pipeline/note_group_render_service.cpp
             runtime/note_pipeline/note_pipeline_module.cpp
+        DEPENDS isolation
         PUBLIC_LINKS ark_arcaea_bindings
     )
 
@@ -394,6 +396,7 @@ function(ark_define_kernel_modules)
             runtime/gameplay_service/gameplay_notes.cpp
             runtime/gameplay_service/gameplay_seek.cpp
             runtime/gameplay_service/gameplay_track.cpp
+            runtime/gameplay_service/gameplay_visuals_service.cpp
             runtime/gameplay_service/gameplay_c_abi_bridge.cpp
             runtime/gameplay_service/gameplay_module.cpp
         PUBLIC_DEPENDS catalog note_pipeline telemetry ui_bridge

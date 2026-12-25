@@ -128,6 +128,11 @@ thread_local GroupCaptureScope* GroupCaptureScope::current = nullptr;
 thread_local const ArkTimingGroupProps* t_active_trace_color = nullptr;
 thread_local bool t_has_active_trace_color = false;
 thread_local ArkTimingGroupProps t_active_trace_color_storage{};
+thread_local bool t_has_active_arc_palette = false;
+thread_local uint32_t t_arc_palette_high_rgb = 0;
+thread_local uint32_t t_arc_palette_low_rgb = 0;
+thread_local bool t_arc_palette_has_high = false;
+thread_local bool t_arc_palette_has_low = false;
 thread_local bool t_in_synthetic_aff_parse = false;
 
 // Reads the current lookahead token identifier text safely.
@@ -511,6 +516,22 @@ void* hooked_get_or_create_arc_group(void* logic_chart, int32_t color, uint8_t m
     auto next = load_next<GetOrCreateArcGroupFn>(pipeline_hook_state().next_get_or_create_arc_group);
     if (!next) return nullptr;
     auto* svc = pipeline_hook_state().instance.load(std::memory_order_acquire);
+    INotePipelinePort* notes = svc ? svc->note_pipeline() : nullptr;
+
+    // Remap authored arc color IDs registered in ArcPalette to safe native color IDs [0, 1]
+    // to prevent out-of-bounds indexing into fixed-size native color lookup tables.
+    if (svc && logic_chart && notes && svc->sandbox_mode() == ARK_SANDBOX_OFFLINE) {
+        int32_t safe_id = color;
+        if (notes->map_authored_arc_color(color, safe_id)) {
+            if (color >= 2) svc->latch_not_saved("note_group_arc_palette");
+            void* color_state = next(logic_chart, safe_id, mirror);
+            if (color_state) {
+                notes->record_arc_color_state(color_state, color);
+            }
+            return color_state;
+        }
+    }
+
     if (svc && logic_chart && svc->sandbox_mode() == ARK_SANDBOX_OFFLINE &&
         svc->active_extended_chart_rules().extended_arc_colors) {
         const bindings::LogicChartView chart_view(logic_chart, svc->resolved_bindings());
@@ -560,8 +581,14 @@ uintptr_t hooked_arc_mesh_init(void* mesh, void* first, void* last, void* arc, v
     auto* svc = pipeline_hook_state().instance.load(std::memory_order_acquire);
     const bool prev_has = t_has_active_trace_color;
     const ArkTimingGroupProps prev_props = t_active_trace_color_storage;
+    const bool prev_pal = t_has_active_arc_palette;
+    const uint32_t prev_pal_hi = t_arc_palette_high_rgb;
+    const uint32_t prev_pal_lo = t_arc_palette_low_rgb;
+    const bool prev_pal_has_hi = t_arc_palette_has_high;
+    const bool prev_pal_has_lo = t_arc_palette_has_low;
 
     bool apply = false;
+    bool apply_pal = false;
     if (svc && arc) {
         if (auto props = svc->note_props_for(arc); props && props->has_trace_color) {
             const int32_t void_type = bindings::LogicArcNoteView(arc, svc->resolved_bindings()).void_type();
@@ -572,6 +599,18 @@ uintptr_t hooked_arc_mesh_init(void* mesh, void* first, void* last, void* arc, v
                 apply = true;
             }
         }
+        if (auto* notes = svc->note_pipeline()) {
+            uint32_t hi = 0, lo = 0;
+            bool has_hi = false, has_lo = false;
+            if (notes->resolve_arc_palette_rgb(arc, hi, lo, has_hi, has_lo)) {
+                t_arc_palette_high_rgb = hi;
+                t_arc_palette_low_rgb = lo;
+                t_arc_palette_has_high = has_hi;
+                t_arc_palette_has_low = has_lo;
+                t_has_active_arc_palette = true;
+                apply_pal = true;
+            }
+        }
     }
 
     const uintptr_t res = next(mesh, first, last, arc, chart, head, tail, mode);
@@ -580,11 +619,26 @@ uintptr_t hooked_arc_mesh_init(void* mesh, void* first, void* last, void* arc, v
         t_active_trace_color_storage = prev_props;
         t_active_trace_color = prev_has ? &t_active_trace_color_storage : nullptr;
     }
+    if (apply_pal) {
+        t_has_active_arc_palette = prev_pal;
+        t_arc_palette_high_rgb = prev_pal_hi;
+        t_arc_palette_low_rgb = prev_pal_lo;
+        t_arc_palette_has_high = prev_pal_has_hi;
+        t_arc_palette_has_low = prev_pal_has_lo;
+    }
     return res;
 }
 
 uintptr_t hooked_arc_material(char style, int32_t type, int32_t height, char head, char solid,
                               uint64_t top, uint32_t bottom) {
+    if (t_has_active_arc_palette) {
+        if (t_arc_palette_has_high) {
+            top = (top & ~uint64_t{0xFFFFFFu}) | (t_arc_palette_high_rgb & 0xFFFFFFu);
+        }
+        if (t_arc_palette_has_low) {
+            bottom = (bottom & 0xFF000000u) | (t_arc_palette_low_rgb & 0xFFFFFFu);
+        }
+    }
     if (t_has_active_trace_color && t_active_trace_color) {
         const uint32_t rgb = static_cast<uint32_t>(t_active_trace_color->trace_r) |
                              (static_cast<uint32_t>(t_active_trace_color->trace_g) << 8) |

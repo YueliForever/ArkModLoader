@@ -107,6 +107,14 @@ public:
         }
         return read<void*>(gl().render_note_logic_note_offset);
     }
+    [[nodiscard]] CocosSpriteView tap_body_sprite() const noexcept {
+        const auto off = gl().render_tap_body_sprite_offset;
+        return CocosSpriteView(off ? read<void*>(off) : nullptr, bindings());
+    }
+    [[nodiscard]] CocosSpriteView hold_body_sprite() const noexcept {
+        const auto off = gl().render_hold_body_sprite_offset;
+        return CocosSpriteView(off ? read<void*>(off) : nullptr, bindings());
+    }
     [[nodiscard]] CocosNodeView arc_body_node() const noexcept {
         return CocosNodeView(read<void*>(gl().render_arc_body_node_offset), bindings());
     }
@@ -164,11 +172,51 @@ class ArcMeshSegmentView : public CocosNodeView {
 public:
     using CocosNodeView::CocosNodeView;
 
+    [[nodiscard]] CocosSpriteView left_face() const noexcept {
+        const auto off = gl().arc_segment_left_face_offset;
+        return CocosSpriteView(off ? read<void*>(off) : nullptr, bindings());
+    }
+    [[nodiscard]] CocosSpriteView right_face() const noexcept {
+        const auto off = gl().arc_segment_right_face_offset;
+        return CocosSpriteView(off ? read<void*>(off) : nullptr, bindings());
+    }
+    [[nodiscard]] CocosSpriteView shadow_sprite() const noexcept {
+        const auto off = gl().arc_segment_shadow_offset;
+        return CocosSpriteView(off ? read<void*>(off) : nullptr, bindings());
+    }
+    [[nodiscard]] void* logic_arc_note() const noexcept {
+        const auto off = gl().arc_segment_logic_note_offset;
+        return off ? read<void*>(off) : nullptr;
+    }
+    [[nodiscard]] CocosSpriteView height_indicator() const noexcept {
+        const auto off = gl().arc_segment_height_indicator_offset;
+        return CocosSpriteView(off ? read<void*>(off) : nullptr, bindings());
+    }
+    [[nodiscard]] CocosSpriteView left_head() const noexcept {
+        const auto off = gl().arc_segment_left_head_offset;
+        return CocosSpriteView(off ? read<void*>(off) : nullptr, bindings());
+    }
+    [[nodiscard]] CocosSpriteView right_head() const noexcept {
+        const auto off = gl().arc_segment_right_head_offset;
+        return CocosSpriteView(off ? read<void*>(off) : nullptr, bindings());
+    }
     [[nodiscard]] std::optional<RawVec3> start_position() const noexcept {
-        const auto off = bindings().gameplay.arc_segment_start_position_offset;
+        const auto off = gl().arc_segment_start_position_offset;
         if (!*this || !off) return std::nullopt;
         return read<RawVec3>(off);
     }
+    [[nodiscard]] std::optional<RawVec3> end_position() const noexcept {
+        const auto off = gl().arc_segment_end_position_offset;
+        if (!*this || !off) return std::nullopt;
+        return read<RawVec3>(off);
+    }
+    [[nodiscard]] const float* mesh_vertices_xyz() const noexcept {
+        const auto off = gl().arc_segment_mesh_vertices_offset;
+        return (*this && off) ? at<float>(off) : nullptr;
+    }
+
+private:
+    [[nodiscard]] const ResolvedBindings::GameplayLayout& gl() const noexcept { return bindings().gameplay; }
 };
 
 class LogicNoteView : public NativeViewBase {
@@ -195,6 +243,13 @@ public:
     }
     [[nodiscard]] int32_t progress_z() const noexcept { return read<int32_t>(gl().logic_note_progress_z_offset); }
     void set_progress_z(int32_t v) const noexcept { write<int32_t>(gl().logic_note_progress_z_offset, v); }
+    [[nodiscard]] int32_t end_progress_z() const noexcept {
+        const auto off = gl().logic_note_end_progress_z_offset;
+        return off ? read<int32_t>(off) : progress_z();
+    }
+    void set_end_progress_z(int32_t v) const noexcept {
+        if (const auto off = gl().logic_note_end_progress_z_offset) write<int32_t>(off, v);
+    }
     [[nodiscard]] RenderNoteView render_note() const noexcept {
         return RenderNoteView(read<void*>(gl().logic_note_render_note_offset), bindings());
     }
@@ -212,6 +267,15 @@ public:
     void set_group_hidden(uint8_t v) const noexcept { write<uint8_t>(gl().logic_note_group_hidden_offset, v); }
     [[nodiscard]] int32_t note_id() const noexcept { return read<int32_t>(gl().logic_note_id_offset); }
     void set_note_id(int32_t v) const noexcept { write<int32_t>(gl().logic_note_id_offset, v); }
+
+    [[nodiscard]] void* const* tap_connections_begin() const noexcept {
+        const auto off = gl().logic_tap_connections_begin_offset;
+        return off ? read<void* const*>(off) : nullptr;
+    }
+    [[nodiscard]] void* const* tap_connections_end() const noexcept {
+        const auto off = gl().logic_tap_connections_end_offset;
+        return off ? read<void* const*>(off) : nullptr;
+    }
 
     void update_vcall(int32_t time_ms, float floor_pos) const {
         if (auto fn = vslot<void (*)(void*, int32_t, float)>(gl().logic_note_update_slot)) fn(ptr_, time_ms, floor_pos);
@@ -306,6 +370,14 @@ class LogicColorView : public NativeViewBase {
 public:
     using NativeViewBase::NativeViewBase;
 
+    [[nodiscard]] int32_t color_id() const noexcept {
+        const auto off = bindings().gameplay.arc_color_state_id_offset;
+        return ptr_ && off ? read<int32_t>(off) : 0;
+    }
+    void set_color_id(int32_t id) const noexcept {
+        const auto off = bindings().gameplay.arc_color_state_id_offset;
+        if (ptr_ && off) write<int32_t>(off, id);
+    }
     [[nodiscard]] int32_t touch_owner() const noexcept {
         const auto offset = bindings().gameplay.arc_color_touch_owner_offset;
         return ptr_ && offset ? read<int32_t>(offset) : -1;
@@ -364,6 +436,10 @@ public:
 
     [[nodiscard]] RawVec3 world_pos() const noexcept { return read<RawVec3>(gl().logic_arctap_world_pos_offset); }
     void set_world_pos(RawVec3 v) const noexcept { write<RawVec3>(gl().logic_arctap_world_pos_offset, v); }
+    [[nodiscard]] void* parent_arc() const noexcept {
+        const auto off = gl().logic_arctap_parent_arc_offset;
+        return off ? read<void*>(off) : nullptr;
+    }
 };
 
 class LogicCameraControlView : public LogicNoteView {
@@ -769,6 +845,18 @@ public:
 
     [[nodiscard]] CameraControllerView camera_controller() const noexcept {
         return CameraControllerView(read<void*>(gl().track_layer_camera_offset), bindings());
+    }
+    [[nodiscard]] void* const* tracks_begin() const noexcept {
+        const auto off = gl().track_layer_tracks_vec_begin_offset;
+        return off ? read<void* const*>(off) : nullptr;
+    }
+    [[nodiscard]] void* const* tracks_end() const noexcept {
+        const auto off = gl().track_layer_tracks_vec_begin_offset;
+        return off ? read<void* const*>(off + sizeof(void*)) : nullptr;
+    }
+    [[nodiscard]] CocosNodeView arc_caps_container() const noexcept {
+        const auto off = gl().track_layer_arc_caps_container_offset;
+        return CocosNodeView(off ? read<void*>(off) : nullptr, bindings());
     }
     [[nodiscard]] uint8_t flag_3c0() const noexcept { return read<uint8_t>(gl().track_layer_flag_3c0_offset); }
     void set_flag_3c0(uint8_t v) const noexcept { write<uint8_t>(gl().track_layer_flag_3c0_offset, v); }

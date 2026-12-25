@@ -1994,10 +1994,13 @@ bool ScGraph::finalize(std::string* out_error) {
     for (uint32_t uid : topo_order_) {
         Node& node = nodes_[uid];
         if (!node.varies) {
-            if (node.is_numeric && node.op != ScNodeOp::Const && node.op != ScNodeOp::Key) {
-                evaluate_node(uid, dummy_ctx, nullptr, 0, true);
-                node.folded_constant = true;
-                ++folded_constant_count_;
+            if (node.is_numeric) {
+                if (node.op != ScNodeOp::Const && node.op != ScNodeOp::Key) {
+                    evaluate_node(uid, dummy_ctx, nullptr, 0, true);
+                    node.folded_constant = true;
+                    ++folded_constant_count_;
+                }
+                node.revision = 1u;
             } else if (node.is_string || node.is_text) {
                 evaluate_node(uid, dummy_ctx, nullptr, 0, true);
                 if (node.op == ScNodeOp::TextConcat || node.op == ScNodeOp::TextValue) {
@@ -2971,8 +2974,15 @@ bool ScGraph::sample_with_history(const ScContext& ctx) noexcept {
         const ScContext& final_ctx = (batch_cnt > 0) ? frame : ctx;
         bool all_valid = true;
         for (uint32_t uid : active_eval_order_) {
+            const double prev_val = nodes_[uid].value;
+            const bool prev_valid = nodes_[uid].number_valid;
             evaluate_node(uid, final_ctx, batch_ptr, batch_cnt, true);
-            if (nodes_[uid].is_numeric && !nodes_[uid].number_valid) all_valid = false;
+            if (nodes_[uid].is_numeric) {
+                if (!nodes_[uid].number_valid) all_valid = false;
+                if (!prev_valid || nodes_[uid].revision == 0 || nodes_[uid].value != prev_val) {
+                    ++nodes_[uid].revision;
+                }
+            }
         }
         history_sampled_ = true;
         last_history_timing_ = target_timing;
@@ -2994,8 +3004,15 @@ bool ScGraph::sample(const ScContext& ctx) noexcept {
     history_sampled_ = false;
     bool all_valid = true;
     for (uint32_t uid : active_eval_order_) {
+        const double prev_val = nodes_[uid].value;
+        const bool prev_valid = nodes_[uid].number_valid;
         evaluate_node(uid, ctx, ctx.judgements, ctx.judgement_count, true);
-        if (nodes_[uid].is_numeric && !nodes_[uid].number_valid) all_valid = false;
+        if (nodes_[uid].is_numeric) {
+            if (!nodes_[uid].number_valid) all_valid = false;
+            if (!prev_valid || nodes_[uid].revision == 0 || nodes_[uid].value != prev_val) {
+                ++nodes_[uid].revision;
+            }
+        }
     }
     return all_valid;
 }
@@ -3263,6 +3280,10 @@ size_t ScGraph::text_capacity(uint32_t node_id) const noexcept {
 }
 
 uint64_t ScGraph::text_revision(uint32_t node_id) const noexcept {
+    return node_id < nodes_.size() ? nodes_[node_id].revision : 0u;
+}
+
+uint64_t ScGraph::node_revision(uint32_t node_id) const noexcept {
     return node_id < nodes_.size() ? nodes_[node_id].revision : 0u;
 }
 

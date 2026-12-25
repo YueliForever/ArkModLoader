@@ -1,6 +1,7 @@
 layout CocosNodeLayout cocos_node {
     size_t ref_count_offset offset CocosNodeOffsets.RefCount;
     size_t rotation_3d_offset offset CocosNodeOffsets.Rotation3D;
+    size_t rotation_quat_offset offset CocosNodeOffsets.RotationQuat;
     size_t scale_x_offset offset CocosNodeOffsets.ScaleX;
     size_t scale_y_offset offset CocosNodeOffsets.ScaleY;
     size_t scale_z_offset offset CocosNodeOffsets.ScaleZ;
@@ -11,10 +12,12 @@ layout CocosNodeLayout cocos_node {
     size_t anchor_in_points_offset offset CocosNodeOffsets.AnchorInPoints;
     size_t anchor_point_offset offset CocosNodeOffsets.AnchorPoint;
     size_t content_size_offset offset CocosNodeOffsets.ContentSize;
+    size_t transform_dirty_offset offset CocosNodeOffsets.TransformDirty;
     size_t children_ptr_offset offset CocosNodeOffsets.ChildrenPtr;
     size_t parent_offset offset CocosNodeOffsets.Parent;
     size_t tag_offset offset CocosNodeOffsets.Tag;
     size_t name_offset offset CocosNodeOffsets.Name;
+    size_t user_object_offset offset CocosNodeOffsets.UserObject;
     size_t gl_program_state_offset offset CocosNodeOffsets.GLProgramState;
     size_t visible_offset offset CocosNodeOffsets.Visible;
     size_t ignore_anchor_point_offset offset CocosNodeOffsets.IgnoreAnchorPoint;
@@ -55,6 +58,8 @@ layout CocosNodeLayout cocos_node {
     size_t get_rotation_slot slot CocosNodeSlots.GetRotation;
     size_t set_rotation_3d_slot slot CocosNodeSlots.SetRotation3D;
     size_t get_rotation_3d_slot slot CocosNodeSlots.GetRotation3D;
+    size_t set_rotation_quat_slot slot CocosNodeSlots.SetRotationQuat;
+    size_t get_rotation_quat_slot slot CocosNodeSlots.GetRotationQuat;
     size_t set_ignore_anchor_slot slot CocosNodeSlots.SetIgnoreAnchor;
     size_t is_ignore_anchor_slot slot CocosNodeSlots.IsIgnoreAnchor;
     size_t add_child_slot slot CocosNodeSlots.AddChild;
@@ -73,6 +78,7 @@ layout CocosNodeLayout cocos_node {
     size_t set_tag_slot slot CocosNodeSlots.SetTag;
     size_t get_name_slot slot CocosNodeSlots.GetName;
     size_t set_name_slot slot CocosNodeSlots.SetName;
+    size_t set_user_object_slot slot CocosNodeSlots.SetUserObject;
     size_t set_gl_program_slot slot GraphicsMediaSignatures.NodeSetGLProgramSlot;
     size_t on_enter_slot slot CocosNodeSlots.OnEnter;
     size_t on_enter_trans_finish_slot slot CocosNodeSlots.OnEnterTransFinish;
@@ -86,11 +92,13 @@ layout CocosNodeLayout cocos_node {
     size_t get_opacity_slot slot CocosNodeSlots.GetOpacity;
     size_t get_displayed_opacity_slot slot CocosNodeSlots.GetDisplayedOpacity;
     size_t set_opacity_slot slot CocosNodeSlots.SetOpacity;
+    size_t update_displayed_opacity_slot slot CocosNodeSlots.UpdateDisplayedOpacity;
     size_t is_cascade_opacity_slot slot CocosNodeSlots.IsCascadeOpacity;
     size_t set_cascade_opacity_slot slot CocosNodeSlots.SetCascadeOpacity;
     size_t get_color_slot slot CocosNodeSlots.GetColor;
     size_t get_displayed_color_slot slot CocosNodeSlots.GetDisplayedColor;
     size_t set_color_slot slot CocosNodeSlots.SetColor;
+    size_t update_displayed_color_slot slot CocosNodeSlots.UpdateDisplayedColor;
     size_t is_cascade_color_slot slot CocosNodeSlots.IsCascadeColor;
     size_t set_cascade_color_slot slot CocosNodeSlots.SetCascadeColor;
     size_t set_camera_mask_slot slot CocosNodeSlots.SetCameraMask;
@@ -171,12 +179,19 @@ layout DrawNodeLayout draw_node {
 }
 
 layout CameraLayout camera {
+    size_t camera_controller_auto_aim_offset offset CocosCameraOffsets.CameraControllerAutoAim;
     size_t camera_controller_camera_ptr_offset offset CocosCameraOffsets.CameraControllerCameraPtr;
+    size_t camera_controller_sky_camera_ptr_offset offset CocosCameraOffsets.CameraControllerSkyCameraPtr;
     size_t projection_mat4_offset offset CocosCameraOffsets.ProjectionMat4;
     size_t view_mat4_offset offset CocosCameraOffsets.ViewMat4;
     size_t view_projection_mat4_offset offset CocosCameraOffsets.ViewProjectionMat4;
+    size_t field_of_view_offset offset CocosCameraOffsets.FieldOfView;
+    size_t aspect_ratio_offset offset CocosCameraOffsets.AspectRatio;
+    size_t near_plane_offset offset CocosCameraOffsets.NearPlane;
+    size_t far_plane_offset offset CocosCameraOffsets.FarPlane;
     size_t view_projection_dirty_offset offset CocosCameraOffsets.ViewProjectionDirty;
     size_t camera_flag_offset offset CocosCameraOffsets.CameraFlag;
+    size_t frustum_dirty_offset offset CocosCameraOffsets.FrustumDirty;
 }
 
 class cocos2d::Ref [rtti("N7cocos2d3RefE"), reflect(ro)] {
@@ -229,6 +244,7 @@ class cocos2d::Node [rtti("N7cocos2d4NodeE"), reflect(rw_offline), vtable_len("C
 constants node_abi CocosNodeOffsets guarded {
     size_t kRefCount = 0x08;
     size_t kRotation3D = 0x0C;
+    size_t kRotationQuat = 0x1C;
     size_t kScaleX = 0x2C;
     size_t kScaleY = 0x30;
     size_t kScaleZ = 0x34;
@@ -239,10 +255,12 @@ constants node_abi CocosNodeOffsets guarded {
     size_t kAnchorInPoints = 0x4C;
     size_t kAnchorPoint = 0x54;
     size_t kContentSize = 0x5C;
+    size_t kTransformDirty = 0x130;
     size_t kChildrenPtr = 0x140;
     size_t kParent = 0x148;
     size_t kTag = 0x158;
     size_t kName = 0x160;
+    size_t kUserObject = 0x188;
     size_t kGLProgramState = 0x190;
     size_t kVisible = 0x1C1;
     size_t kIgnoreAnchorPoint = 0x1C2;
@@ -286,6 +304,8 @@ constants node_abi CocosNodeSlots guarded {
     size_t kGetRotation = 45;
     size_t kSetRotation3D = 46;
     size_t kGetRotation3D = 47;
+    size_t kSetRotationQuat = 48;
+    size_t kGetRotationQuat = 49;
     size_t kSetIgnoreAnchor = 58;
     size_t kIsIgnoreAnchor = 60;
     size_t kAddChild = 61;
@@ -304,6 +324,7 @@ constants node_abi CocosNodeSlots guarded {
     size_t kSetTag = 84;
     size_t kGetName = 85;
     size_t kSetName = 86;
+    size_t kSetUserObject = 92;
     size_t kOnEnter = 96;
     size_t kOnEnterTransFinish = 97;
     size_t kOnExit = 98;
@@ -316,11 +337,13 @@ constants node_abi CocosNodeSlots guarded {
     size_t kGetOpacity = 140;
     size_t kGetDisplayedOpacity = 141;
     size_t kSetOpacity = 142;
+    size_t kUpdateDisplayedOpacity = 143;
     size_t kIsCascadeOpacity = 144;
     size_t kSetCascadeOpacity = 145;
     size_t kGetColor = 146;
     size_t kGetDisplayedColor = 147;
     size_t kSetColor = 148;
+    size_t kUpdateDisplayedColor = 149;
     size_t kIsCascadeColor = 150;
     size_t kSetCascadeColor = 151;
     size_t kSetCameraMask = 154;
@@ -405,12 +428,19 @@ constants node_abi CocosDrawNodeOffsets guarded {
 }
 
 constants node_abi CocosCameraOffsets guarded {
+    size_t kCameraControllerAutoAim = 0x2A0;
     size_t kCameraControllerCameraPtr = 0x2A8;
+    size_t kCameraControllerSkyCameraPtr = 0x2B0;
     size_t kProjectionMat4 = 0x2A8;
     size_t kViewMat4 = 0x2E8;
     size_t kViewProjectionMat4 = 0x368;
+    size_t kFieldOfView = 0x3F8;
+    size_t kAspectRatio = 0x404;
+    size_t kNearPlane = 0x408;
+    size_t kFarPlane = 0x40C;
     size_t kViewProjectionDirty = 0x410;
     size_t kCameraFlag = 0x412;
+    size_t kFrustumDirty = 0x478;
 }
 
 constants node_abi AudioManagerOffsets guarded {
@@ -462,6 +492,7 @@ constants node_abi CocosFactorySignatures {
     symbol kAudioPlaySfx "AudioManager::playSfx";
     symbol kDrawNodeCreate "DrawNode::create";
     symbol kMat4Invert "Mat4::invert";
+    symbol kMat4CreatePerspective "Mat4::createPerspective";
     symbol kNodeCreate "Node::create";
     symbol kCSLoaderGetInstance "CSLoader::getInstance";
     symbol kClippingNodeCreate "ClippingNode::create";
@@ -477,6 +508,7 @@ constants node_abi CocosFactorySignatures {
 view CocosNodeView {
     uint32_t ref_count = layout().ref_count_offset;
     RawVec3 rotation_3d = layout().rotation_3d_offset;
+    RawQuat rotation_quat = layout().rotation_quat_offset;
     float scale_x_field = layout().scale_x_offset;
     float scale_y_field = layout().scale_y_offset;
     float scale_z_field = layout().scale_z_offset;
@@ -487,9 +519,11 @@ view CocosNodeView {
     RawVec2 anchor_in_points_field = layout().anchor_in_points_offset;
     RawVec2 anchor_point_field = layout().anchor_point_offset;
     RawVec2 content_size_field = layout().content_size_offset;
+    uint32_t transform_dirty_field = layout().transform_dirty_offset;
     void* children_ptr_field = layout().children_ptr_offset;
     void* parent_field = layout().parent_offset;
     int32_t tag_field = layout().tag_offset;
+    void* user_object_field = layout().user_object_offset;
     void* gl_program_state = layout().gl_program_state_offset;
     uint8_t displayed_opacity_field = layout().displayed_opacity_offset;
     uint8_t real_opacity_field = layout().real_opacity_offset;

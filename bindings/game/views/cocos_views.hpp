@@ -21,6 +21,18 @@ struct RawVec3 {
     float z = 0.0f;
 };
 
+struct RawQuat {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float w = 1.0f;
+};
+
+struct RawBlendFunc {
+    uint32_t src = 0;
+    uint32_t dst = 0;
+};
+
 struct RawColor3B {
     uint8_t r = 255;
     uint8_t g = 255;
@@ -33,6 +45,8 @@ struct alignas(16) RawMat4 {
 
 static_assert(sizeof(RawVec2) == 8);
 static_assert(sizeof(RawVec3) == 12);
+static_assert(sizeof(RawQuat) == 16);
+static_assert(sizeof(RawBlendFunc) == 8);
 static_assert(sizeof(RawColor3B) == 3);
 static_assert(sizeof(RawMat4) == 64);
 
@@ -47,6 +61,34 @@ public:
         return detail::read_game_string_view(ptr_, layout().name_offset, 256);
     }
     void set_gl_program_state(void* state) const noexcept { write<void*>(layout().gl_program_state_offset, state); }
+    void set_transform_dirty_bits(uint32_t bits) const noexcept {
+        const auto off = layout().transform_dirty_offset;
+        if (ptr_ && off) write<uint32_t>(off, read<uint32_t>(off) | bits);
+    }
+    void set_real_opacity_field(uint8_t op) const noexcept { write<uint8_t>(layout().real_opacity_offset, op); }
+    void set_real_color_field(const RawColor3B& c) const noexcept { write<RawColor3B>(layout().real_color_offset, c); }
+    void set_displayed_opacity_field(uint8_t op) const noexcept { write<uint8_t>(layout().displayed_opacity_offset, op); }
+    void set_displayed_color_field(const RawColor3B& c) const noexcept { write<RawColor3B>(layout().displayed_color_offset, c); }
+    void set_user_object_field(void* obj) const noexcept {
+        if (const auto off = layout().user_object_offset) write<void*>(off, obj);
+    }
+    void set_position_3d_or_field(const RawVec3& p) const {
+        if (auto fn = vslot<void (*)(void*, const RawVec3&)>(layout().set_position_3d_slot)) {
+            fn(ptr_, p);
+        } else if (ptr_) {
+            write<RawVec2>(layout().position_offset, RawVec2{p.x, p.y});
+            write<float>(layout().position_z_offset, p.z);
+            set_transform_dirty_bits(0x31u);
+        }
+    }
+    void set_rotation_3d_or_field(const RawVec3& r) const {
+        if (auto fn = vslot<void (*)(void*, const RawVec3&)>(layout().set_rotation_3d_slot)) {
+            fn(ptr_, r);
+        } else if (ptr_) {
+            write<RawVec3>(layout().rotation_3d_offset, r);
+            set_transform_dirty_bits(0x31u);
+        }
+    }
     [[nodiscard]] bool visible_field() const noexcept { return read<uint8_t>(layout().visible_offset) != 0; }
     void set_visible_field(bool v) const noexcept { write<uint8_t>(layout().visible_offset, v ? 1u : 0u); }
     [[nodiscard]] bool ignore_anchor_point_field() const noexcept {
@@ -158,6 +200,45 @@ public:
     [[nodiscard]] RawVec3 get_rotation_3d() const {
         auto fn = vslot<RawVec3 (*)(void*)>(layout().get_rotation_3d_slot);
         return fn ? fn(ptr_) : RawVec3{};
+    }
+    void set_rotation_quat(const RawQuat& q) const {
+        if (auto fn = vslot<void (*)(void*, const RawQuat&)>(layout().set_rotation_quat_slot)) {
+            fn(ptr_, q);
+        } else if (layout().rotation_quat_offset) {
+            write<RawQuat>(layout().rotation_quat_offset, q);
+            set_transform_dirty_bits(0x31u);
+        }
+    }
+    [[nodiscard]] RawQuat get_rotation_quat() const {
+        if (auto fn = vslot<RawQuat (*)(void*)>(layout().get_rotation_quat_slot)) {
+            return fn(ptr_);
+        }
+        return rotation_quat();
+    }
+    void set_user_object(void* obj) const {
+        if (auto fn = vslot<void (*)(void*, void*)>(layout().set_user_object_slot)) fn(ptr_, obj);
+    }
+    void update_displayed_opacity(uint8_t parent_opacity) const {
+        if (auto fn = vslot<void (*)(void*, uint8_t)>(layout().update_displayed_opacity_slot)) {
+            fn(ptr_, parent_opacity);
+        } else if (ptr_) {
+            const uint8_t real = real_opacity_field();
+            write<uint8_t>(layout().displayed_opacity_offset,
+                           static_cast<uint8_t>((static_cast<uint32_t>(real) * parent_opacity) / 255u));
+        }
+    }
+    void update_displayed_color(const RawColor3B& parent_color) const {
+        if (auto fn = vslot<void (*)(void*, const RawColor3B&)>(layout().update_displayed_color_slot)) {
+            fn(ptr_, parent_color);
+        } else if (ptr_) {
+            const RawColor3B real = real_color_field();
+            RawColor3B disp{
+                static_cast<uint8_t>((static_cast<uint32_t>(real.r) * parent_color.r) / 255u),
+                static_cast<uint8_t>((static_cast<uint32_t>(real.g) * parent_color.g) / 255u),
+                static_cast<uint8_t>((static_cast<uint32_t>(real.b) * parent_color.b) / 255u),
+            };
+            write<RawColor3B>(layout().displayed_color_offset, disp);
+        }
     }
     void set_ignore_anchor(bool ignore) const {
         if (auto fn = vslot<void (*)(void*, bool)>(layout().set_ignore_anchor_slot)) fn(ptr_, ignore);
@@ -571,14 +652,30 @@ public:
     using CocosNodeView::CocosNodeView;
 
     [[nodiscard]] RawMat4 projection_mat4() const noexcept { return read<RawMat4>(clayout().projection_mat4_offset); }
+    void set_projection_mat4(const RawMat4& m) const noexcept { write<RawMat4>(clayout().projection_mat4_offset, m); }
     [[nodiscard]] RawMat4 view_mat4() const noexcept { return read<RawMat4>(clayout().view_mat4_offset); }
     [[nodiscard]] RawMat4 view_projection_mat4() const noexcept {
         return read<RawMat4>(clayout().view_projection_mat4_offset);
     }
+    [[nodiscard]] float field_of_view() const noexcept { return read<float>(clayout().field_of_view_offset); }
+    void set_field_of_view(float fov) const noexcept { write<float>(clayout().field_of_view_offset, fov); }
+    [[nodiscard]] float aspect_ratio() const noexcept { return read<float>(clayout().aspect_ratio_offset); }
+    void set_aspect_ratio(float aspect) const noexcept { write<float>(clayout().aspect_ratio_offset, aspect); }
+    [[nodiscard]] float near_plane() const noexcept { return read<float>(clayout().near_plane_offset); }
+    void set_near_plane(float near_p) const noexcept { write<float>(clayout().near_plane_offset, near_p); }
+    [[nodiscard]] float far_plane() const noexcept { return read<float>(clayout().far_plane_offset); }
+    void set_far_plane(float far_p) const noexcept { write<float>(clayout().far_plane_offset, far_p); }
     [[nodiscard]] uint8_t view_projection_dirty() const noexcept {
         return read<uint8_t>(clayout().view_projection_dirty_offset);
     }
+    void set_view_projection_dirty(uint8_t v) const noexcept {
+        write<uint8_t>(clayout().view_projection_dirty_offset, v);
+    }
     [[nodiscard]] uint16_t camera_flag() const noexcept { return read<uint16_t>(clayout().camera_flag_offset); }
+    [[nodiscard]] uint8_t frustum_dirty() const noexcept { return read<uint8_t>(clayout().frustum_dirty_offset); }
+    void set_frustum_dirty(uint8_t v) const noexcept {
+        if (clayout().frustum_dirty_offset) write<uint8_t>(clayout().frustum_dirty_offset, v);
+    }
 
 private:
     [[nodiscard]] const ResolvedBindings::CameraLayout& clayout() const noexcept {
@@ -590,8 +687,21 @@ class CameraControllerView : public NativeViewBase {
 public:
     using NativeViewBase::NativeViewBase;
 
+    [[nodiscard]] uint8_t automatic_aim() const noexcept {
+        const auto off = bindings().camera.camera_controller_auto_aim_offset;
+        return off ? read<uint8_t>(off) : 0u;
+    }
+    void set_automatic_aim(uint8_t v) const noexcept {
+        const auto off = bindings().camera.camera_controller_auto_aim_offset;
+        if (off) write<uint8_t>(off, v);
+    }
     [[nodiscard]] CocosCameraView camera() const noexcept {
         return CocosCameraView(read<void*>(bindings().camera.camera_controller_camera_ptr_offset), bindings());
+    }
+    [[nodiscard]] CocosCameraView ground_camera() const noexcept { return camera(); }
+    [[nodiscard]] CocosCameraView sky_camera() const noexcept {
+        const auto off = bindings().camera.camera_controller_sky_camera_ptr_offset;
+        return CocosCameraView(off ? read<void*>(off) : nullptr, bindings());
     }
 };
 
@@ -607,6 +717,22 @@ public:
     using CocosNodeView::CocosNodeView;
 
     [[nodiscard]] void* quad_ptr() const noexcept { return at<uint8_t>(bindings().gameplay.sprite_quad_offset); }
+    [[nodiscard]] RawBlendFunc blend_func() const noexcept {
+        const auto off = bindings().gameplay.sprite_blend_func_offset;
+        return off ? read<RawBlendFunc>(off) : RawBlendFunc{};
+    }
+    void set_blend_func(const RawBlendFunc& bf) const noexcept {
+        const auto off = bindings().gameplay.sprite_blend_func_offset;
+        if (off) write<RawBlendFunc>(off, bf);
+    }
+    [[nodiscard]] void* texture() const noexcept {
+        const auto off = bindings().gameplay.sprite_texture_offset;
+        return off ? read<void*>(off) : nullptr;
+    }
+    void set_texture(void* tex) const noexcept {
+        const auto off = bindings().gameplay.sprite_texture_offset;
+        if (off) write<void*>(off, tex);
+    }
 };
 
 class CocosFileUtilsView : public NativeViewBase {

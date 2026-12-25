@@ -108,6 +108,8 @@ constants targets GraphicsMediaSignatures {
     symbol kGameplayEffectRoot "Gfx::gameplay_effect_root";
     guard
     size_t kNodeSetGLProgramSlot = 93;
+    size_t kSpriteBlendFuncOffset = 0x304;
+    size_t kSpriteTextureOffset = 0x310;
     size_t kSpriteQuadOffset = 0x3DC;
     size_t kGameSceneScreenFxHostOffset = 0x3D8;
     endguard

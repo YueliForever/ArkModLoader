@@ -15,6 +15,7 @@ sources:
   - runtime/gameplay_service/gameplay_notes.cpp
   - runtime/gameplay_service/gameplay_seek.cpp
   - runtime/gameplay_service/gameplay_track.cpp
+  - runtime/gameplay_service/gameplay_visuals_service.cpp
   - runtime/gameplay_service/gameplay_c_abi_bridge.cpp
   - runtime/gameplay_service/gameplay_module.cpp
 public_depends:
@@ -53,6 +54,7 @@ provided_capabilities:
   - gameplay_hit_sfx_suppression
   - gameplay_arc_mesh_rewind
   - gameplay_camera
+  - gameplay_visuals
   - gameplay_preview
   - track_lanes
   - track_mesh_3d
@@ -86,6 +88,17 @@ capability_binding_keys:
     - struct_offset:DirectorOffsets.OpenGLView
     - struct_offset:GLViewOffsets.DesignWidth
     - struct_offset:GLViewOffsets.DesignHeight
+  gameplay_visuals:
+    - struct_offset:CocosCameraOffsets.CameraControllerAutoAim
+    - struct_offset:CocosCameraOffsets.CameraControllerSkyCameraPtr
+    - struct_offset:CocosCameraOffsets.FieldOfView
+    - struct_offset:CocosCameraOffsets.AspectRatio
+    - struct_offset:CocosCameraOffsets.NearPlane
+    - struct_offset:CocosCameraOffsets.FarPlane
+    - struct_offset:CocosCameraOffsets.FrustumDirty
+    - vtable_slot:CocosNodeSlots.SetRotationQuat
+    - vtable_slot:GameplaySeams.TrackLayerVisitSlot
+    - symbol:CameraController::update
   track_mesh_3d:
     - struct_offset:GameplaySeams.TrackLayerCameraOffset
     - struct_offset:GameplaySeams.GameCameraControllerOffset

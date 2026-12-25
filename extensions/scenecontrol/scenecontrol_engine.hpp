@@ -17,7 +17,9 @@
 #include "ark_api.h"
 #include "ark_extension_lifetime.hpp"
 #include "ark_gameplay_api.h"
+#include "ark_gameplay_visuals_api.h"
 #include "ark_host_lua_bridge_api.h"
+#include "ark_note_group_render_api.h"
 #include "ark_platform_bridge_api.h"
 #include "ark_scenecontrol_api.h"
 #include "ark_sdk.hpp"
@@ -26,6 +28,8 @@
 #include "core/sc_graph.hpp"
 #include "importer/arccreate_aff.hpp"
 #include "importer/arccreate_package.hpp"
+#include "runtime/sc_camera_adapter.hpp"
+#include "runtime/sc_notegroup_adapter.hpp"
 
 namespace ark_scenecontrol_ext {
 
@@ -71,25 +75,36 @@ public:
     void reset_active(bool reset_random) noexcept;
     void clear_active() noexcept;
     void unregister_mod(std::string_view mod_id) noexcept;
+    void bind_compiled_aff_session(const AcAffCompileResult& aff, bool player_forced_theme);
+    void on_gameplay_frame_tick() noexcept;
+    void on_gameplay_teardown() noexcept;
 
     [[nodiscard]] const ArkHostLuaBridgeAPI* lua_bridge() const noexcept { return sdk_.lua(); }
     [[nodiscard]] const ArkModContext* mod_context() const noexcept { return sdk_.ctx(); }
 
 private:
     ArcCreateZipOps make_zip_ops() const noexcept;
+    void ensure_visual_apis_imported() noexcept;
 
     ark::sdk::HostClient sdk_;
     ark::sdk::SubscriptionBag subs_;
     ark::sdk::ScopedModApiExport api_export_;
     const ArkPlatformBridgeAPI* platform_ = nullptr;
+    const ArkGameplayVisualsAPI* visuals_api_ = nullptr;
+    const ArkNoteGroupRenderAPI* notegroup_api_ = nullptr;
     bool lua_registered_ = false;
     std::string cache_dir_;
 
     mutable std::mutex mutex_;
     bool has_active_graph_ = false;
+    bool has_compiled_aff_ = false;
+    bool pending_discontinuity_ = true;
     std::string active_source_id_;
     ark_scenecontrol::ScGraph active_graph_;
     ark_scenecontrol::ScCapabilityReport active_caps_;
+    AcAffCompileResult active_aff_;
+    ScCameraAdapter camera_adapter_;
+    ScNoteGroupAdapter notegroup_adapter_;
 };
 
 ark::sdk::ExtensionCallGate<StandaloneScenecontrolExtension>::Lease active_extension() noexcept;

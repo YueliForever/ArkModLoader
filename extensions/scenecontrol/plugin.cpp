@@ -217,16 +217,37 @@ bool StandaloneScenecontrolExtension::init(const ArkModContext* ctx, const ArkHo
         platform_ = sdk_.import_api<ArkPlatformBridgeAPI>(
             ARK_PLATFORM_BRIDGE_API_MOD_ID, ARK_PLATFORM_BRIDGE_API_NAME, 0x00010000u);
     }
+    ensure_visual_apis_imported();
 
     auto sub_exit = sdk_.on_binary_event(
         ARK_GAMEPLAY_TOPIC_EXIT,
         [](const ArkModBinaryEvent* ev, void* ud) {
             if (ark::sdk::decode_binary_event<ArkGameplayExitEvent, ARK_GAMEPLAY_TAG_EXIT>(ev)) {
-                if (auto self = g_ext.acquire_callback(ud)) self->clear_active();
+                if (auto self = g_ext.acquire_callback(ud)) self->on_gameplay_teardown();
             }
         },
         g_ext.callback_token());
     if (sub_exit) subs_.add(std::move(sub_exit));
+
+    auto sub_active_exit = sdk_.on_binary_event(
+        ARK_GAMEPLAY_TOPIC_ACTIVE_EXIT,
+        [](const ArkModBinaryEvent* ev, void* ud) {
+            if (ark::sdk::decode_binary_event<ArkGameplayActiveSceneEvent, ARK_GAMEPLAY_TAG_ACTIVE_EXIT>(ev)) {
+                if (auto self = g_ext.acquire_callback(ud)) self->on_gameplay_teardown();
+            }
+        },
+        g_ext.callback_token());
+    if (sub_active_exit) subs_.add(std::move(sub_active_exit));
+
+    auto sub_frame = sdk_.on_binary_event(
+        ARK_GAMEPLAY_TOPIC_FRAME,
+        [](const ArkModBinaryEvent* ev, void* ud) {
+            if (ark::sdk::decode_binary_event<ArkGameplayFrameEvent, ARK_GAMEPLAY_TAG_FRAME>(ev)) {
+                if (auto self = g_ext.acquire_callback(ud)) self->on_gameplay_frame_tick();
+            }
+        },
+        g_ext.callback_token());
+    if (sub_frame) subs_.add(std::move(sub_frame));
 
     auto sub_unload = sdk_.on_binary_event(
         ARK_EVENT_TOPIC_MOD_UNLOADED,
@@ -258,14 +279,31 @@ bool StandaloneScenecontrolExtension::init(const ArkModContext* ctx, const ArkHo
     return true;
 }
 
+void StandaloneScenecontrolExtension::ensure_visual_apis_imported() noexcept {
+    if (!visuals_api_) {
+        visuals_api_ = sdk_.import_api<ArkGameplayVisualsAPI>(
+            ARK_GAMEPLAY_VISUALS_API_MOD_ID, ARK_GAMEPLAY_VISUALS_API_NAME, ARK_GAMEPLAY_VISUALS_API_VERSION);
+        if (visuals_api_) camera_adapter_.bind_host_api(sdk_.ctx(), visuals_api_);
+    }
+    if (!notegroup_api_) {
+        notegroup_api_ = sdk_.import_api<ArkNoteGroupRenderAPI>(
+            ARK_NOTE_GROUP_RENDER_API_MOD_ID, ARK_NOTE_GROUP_RENDER_API_NAME, ARK_NOTE_GROUP_RENDER_API_VERSION);
+        if (notegroup_api_) notegroup_adapter_.bind_host_api(sdk_.ctx(), notegroup_api_);
+    }
+}
+
 void StandaloneScenecontrolExtension::shutdown() {
-    clear_active();
+    on_gameplay_teardown();
     subs_.clear();
     if (lua_registered_ && sdk_.lua()) {
         unregister_scenecontrol_lua_namespace(sdk_.ctx(), sdk_.lua());
         lua_registered_ = false;
     }
     api_export_.reset();
+    camera_adapter_.bind_host_api(nullptr, nullptr);
+    notegroup_adapter_.bind_host_api(nullptr, nullptr);
+    visuals_api_ = nullptr;
+    notegroup_api_ = nullptr;
     platform_ = nullptr;
     sdk_.reset();
 }
@@ -420,10 +458,19 @@ bool StandaloneScenecontrolExtension::load_sc_json(
     const auto caps = graph.apply_available_context(mask);
 
     std::lock_guard lock(mutex_);
+    ensure_visual_apis_imported();
+    camera_adapter_.release();
+    notegroup_adapter_.end_session();
     active_graph_ = std::move(graph);
     active_caps_ = caps;
     active_source_id_ = std::string(source_id);
     has_active_graph_ = true;
+    pending_discontinuity_ = true;
+    camera_adapter_.bind_graph(&active_graph_);
+    notegroup_adapter_.prepare(has_compiled_aff_ ? &active_aff_ : nullptr,
+                               &active_graph_,
+                               1u,
+                               /*player_forced_theme=*/false);
     return true;
 }
 
@@ -449,10 +496,13 @@ bool StandaloneScenecontrolExtension::compile_lua_dir(
         opts.cache_dir = cache_dir_;
         opts.enable_cache = true;
     }
+    AcAffCompileResult compiled_aff{};
+    bool compiled_aff_ok = false;
     if (!aff_text.empty()) {
-        const auto aff_res = ArcCreateAffCompiler::compile(aff_text);
-        if (aff_res.ok) {
-            opts.aff_events = aff_res.scenecontrol_events;
+        compiled_aff = ArcCreateAffCompiler::compile(aff_text);
+        if (compiled_aff.ok) {
+            opts.aff_events = compiled_aff.scenecontrol_events;
+            compiled_aff_ok = true;
         }
     }
 
@@ -469,10 +519,24 @@ bool StandaloneScenecontrolExtension::compile_lua_dir(
     }
 
     std::lock_guard lock(mutex_);
+    ensure_visual_apis_imported();
+    camera_adapter_.release();
+    notegroup_adapter_.end_session();
     active_graph_ = std::move(compiled.graph);
     active_caps_ = caps;
     active_source_id_ = std::string(source_id);
     has_active_graph_ = true;
+    if (compiled_aff_ok) {
+        active_aff_ = std::move(compiled_aff);
+        has_compiled_aff_ = true;
+        camera_adapter_.bind_aff_cameras(active_aff_.camera_events);
+    }
+    camera_adapter_.bind_graph(&active_graph_);
+    notegroup_adapter_.prepare(has_compiled_aff_ ? &active_aff_ : nullptr,
+                               &active_graph_,
+                               1u,
+                               /*player_forced_theme=*/false);
+    pending_discontinuity_ = true;
     return true;
 }
 
@@ -486,6 +550,113 @@ bool StandaloneScenecontrolExtension::compile_lua_dir_lua(
     return compile_lua_dir(source_id, scenecontrol_dir, chart_stem, aff_text, mask, false, nullptr, out_err);
 }
 
+void StandaloneScenecontrolExtension::bind_compiled_aff_session(const AcAffCompileResult& aff,
+                                                                bool player_forced_theme) {
+    std::lock_guard lock(mutex_);
+    ensure_visual_apis_imported();
+    camera_adapter_.release();
+    notegroup_adapter_.end_session();
+    active_aff_ = aff;
+    has_compiled_aff_ = true;
+    camera_adapter_.bind_aff_cameras(active_aff_.camera_events);
+    camera_adapter_.bind_graph(has_active_graph_ ? &active_graph_ : nullptr);
+    notegroup_adapter_.prepare(&active_aff_,
+                               has_active_graph_ ? &active_graph_ : nullptr,
+                               1u,
+                               player_forced_theme);
+    pending_discontinuity_ = true;
+}
+
+void StandaloneScenecontrolExtension::on_gameplay_frame_tick() noexcept {
+    std::lock_guard lock(mutex_);
+    if (!has_active_graph_ && !has_compiled_aff_) return;
+    ensure_visual_apis_imported();
+    if (!visuals_api_ || !visuals_api_->get_source_time_snapshot || !sdk_.ctx()) return;
+
+    ArkSourceTimeSnapshot snap{};
+    snap.struct_size = static_cast<uint32_t>(sizeof(snap));
+    if (visuals_api_->get_source_time_snapshot(sdk_.ctx(), &snap) != ARK_GAMEPLAY_VISUALS_OK) {
+        return;
+    }
+
+    const bool mirror = (snap.flags & ARK_SOURCE_TIME_FLAG_MIRROR) != 0;
+    const bool discontinuity = pending_discontinuity_ || ((snap.flags & ARK_SOURCE_TIME_FLAG_DISCONTINUITY) != 0);
+    pending_discontinuity_ = false;
+    if (snap.screen_width > 1.0f && snap.screen_height > 1.0f) {
+        camera_adapter_.configure_aspect(snap.screen_width / snap.screen_height);
+    }
+
+    if (has_active_graph_) {
+        ark_scenecontrol::ScContext ctx{};
+        ctx.timing = snap.source_ms;
+        ctx.score = static_cast<double>(snap.score);
+        ctx.combo = static_cast<double>(snap.combo);
+        ctx.drop_rate = static_cast<double>(snap.drop_rate);
+        ctx.bpm = static_cast<double>(snap.current_bpm);
+        ctx.divisor = static_cast<double>(snap.current_divisor);
+        ctx.global_offset = static_cast<double>(snap.global_offset_ms);
+        ctx.screen_width = static_cast<double>(snap.screen_width);
+        ctx.screen_height = static_cast<double>(snap.screen_height);
+        ctx.is_16_by_9 = (snap.screen_height > 0.0f && (snap.screen_width / snap.screen_height) >= 1.75f) ? 1.0 : 0.0;
+        ctx.is_mirror_on = mirror ? 1.0 : 0.0;
+        struct TimingBridge {
+            const ArkModContext* mod_ctx;
+            const ArkGameplayVisualsAPI* api;
+        } tb{sdk_.ctx(), visuals_api_};
+        ctx.userdata = &tb;
+        ctx.bpm_at = [](void* ud, int32_t tg, double t) -> double {
+            const auto* b = static_cast<const TimingBridge*>(ud);
+            ArkTimingQueryResult r{};
+            r.struct_size = static_cast<uint32_t>(sizeof(r));
+            if (b->api->query_timing && tg >= 0 &&
+                b->api->query_timing(b->mod_ctx, static_cast<uint32_t>(tg), t, &r) == ARK_GAMEPLAY_VISUALS_OK) {
+                return static_cast<double>(r.bpm);
+            }
+            return 120.0;
+        };
+        ctx.divisor_at = [](void* ud, int32_t tg, double t) -> double {
+            const auto* b = static_cast<const TimingBridge*>(ud);
+            ArkTimingQueryResult r{};
+            r.struct_size = static_cast<uint32_t>(sizeof(r));
+            if (b->api->query_timing && tg >= 0 &&
+                b->api->query_timing(b->mod_ctx, static_cast<uint32_t>(tg), t, &r) == ARK_GAMEPLAY_VISUALS_OK) {
+                return static_cast<double>(r.divisor);
+            }
+            return 4.0;
+        };
+        ctx.floor_at = [](void* ud, int32_t tg, double t) -> double {
+            const auto* b = static_cast<const TimingBridge*>(ud);
+            ArkTimingQueryResult r{};
+            r.struct_size = static_cast<uint32_t>(sizeof(r));
+            if (b->api->query_timing && tg >= 0 &&
+                b->api->query_timing(b->mod_ctx, static_cast<uint32_t>(tg), t, &r) == ARK_GAMEPLAY_VISUALS_OK) {
+                return r.floor_position;
+            }
+            return 0.0;
+        };
+        (void)active_graph_.sample(ctx);
+    }
+
+    if (camera_adapter_.has_work()) {
+        (void)camera_adapter_.update_and_push(
+            has_active_graph_ ? &active_graph_ : nullptr,
+            static_cast<int32_t>(snap.source_ms),
+            mirror,
+            discontinuity,
+            snap.has_held_arc != 0,
+            snap.held_arc_x);
+    }
+    if (notegroup_adapter_.has_work()) {
+        (void)notegroup_adapter_.sample_and_push(
+            has_active_graph_ ? &active_graph_ : nullptr,
+            discontinuity);
+    }
+}
+
+void StandaloneScenecontrolExtension::on_gameplay_teardown() noexcept {
+    clear_active();
+}
+
 bool StandaloneScenecontrolExtension::sample_active(
     double timing_ms, double score, double combo,
     double bpm, bool is_mirror_on) noexcept {
@@ -497,11 +668,24 @@ bool StandaloneScenecontrolExtension::sample_active(
     ctx.combo = combo;
     ctx.bpm = bpm;
     ctx.is_mirror_on = is_mirror_on ? 1.0 : 0.0;
-    return active_graph_.sample(ctx);
+    const bool ok = active_graph_.sample(ctx);
+    const bool disc = pending_discontinuity_;
+    pending_discontinuity_ = false;
+    if (ok) {
+        if (visuals_api_ && camera_adapter_.has_work()) {
+            (void)camera_adapter_.update_and_push(
+                &active_graph_, static_cast<int32_t>(timing_ms), is_mirror_on, disc, false, 0.0f);
+        }
+        if (notegroup_api_ && notegroup_adapter_.has_work()) {
+            (void)notegroup_adapter_.sample_and_push(&active_graph_, disc);
+        }
+    }
+    return ok;
 }
 
 void StandaloneScenecontrolExtension::reset_active(bool reset_random) noexcept {
     std::lock_guard lock(mutex_);
+    pending_discontinuity_ = true;
     if (!has_active_graph_) return;
     active_graph_.reset_triggers();
     if (reset_random) active_graph_.reset_random();
@@ -509,19 +693,29 @@ void StandaloneScenecontrolExtension::reset_active(bool reset_random) noexcept {
 
 void StandaloneScenecontrolExtension::clear_active() noexcept {
     std::lock_guard lock(mutex_);
+    camera_adapter_.reset_state();
+    notegroup_adapter_.reset_all();
     has_active_graph_ = false;
+    has_compiled_aff_ = false;
+    pending_discontinuity_ = true;
     active_source_id_.clear();
     active_graph_ = ark_scenecontrol::ScGraph{};
     active_caps_ = ark_scenecontrol::ScCapabilityReport{};
+    active_aff_ = AcAffCompileResult{};
 }
 
 void StandaloneScenecontrolExtension::unregister_mod(std::string_view mod_id) noexcept {
     std::lock_guard lock(mutex_);
-    if (has_active_graph_ && !mod_id.empty() && active_source_id_ == mod_id) {
+    if ((has_active_graph_ || has_compiled_aff_) && !mod_id.empty() && active_source_id_ == mod_id) {
+        camera_adapter_.reset_state();
+        notegroup_adapter_.reset_all();
         has_active_graph_ = false;
+        has_compiled_aff_ = false;
+        pending_discontinuity_ = true;
         active_source_id_.clear();
         active_graph_ = ark_scenecontrol::ScGraph{};
         active_caps_ = ark_scenecontrol::ScCapabilityReport{};
+        active_aff_ = AcAffCompileResult{};
     }
 }
 

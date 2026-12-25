@@ -6,7 +6,7 @@
 ## Summary
 
 - **C-ABI Contract Version**: `v2.2` (FROZEN)
-- **Total C-ABI Table Methods**: `667` (`344` mapped to Lua = **51.6%**; `323` native-only ABI/hook/binary-event primitives)
+- **Total C-ABI Table Methods**: `685` (`344` mapped to Lua = **50.2%**; `341` native-only ABI/hook/binary-event primitives)
 - **Total Lua SDK Functions**: `959` (`267` mapped directly to C-ABI = **27.8%**; `692` Lua-only ergonomics & kernel services)
 
 ## Per-Domain Parity Matrix
@@ -25,6 +25,8 @@
 | [`audio`](../sdk/idl/audio.yaml) | `ArkAudioAPI` | 16 | 15 | 0 | 0 |
 | [`timing`](../sdk/idl/timing.yaml) | `ArkTimingAPI` | 12 | 10 | 0 | 0 |
 | [`gameplay`](../sdk/idl/gameplay.yaml) | `ArkGameplayAPI` | 32 | 23 | 98 | 30 |
+| [`gameplay_visuals`](../sdk/idl/gameplay_visuals.yaml) | `ArkGameplayVisualsAPI` | 10 | 0 | 0 | 0 |
+| [`note_group_render`](../sdk/idl/note_group_render.yaml) | `ArkNoteGroupRenderAPI` | 8 | 0 | 0 | 0 |
 | [`scene`](../sdk/idl/scene.yaml) | `ArkSceneAPI` | 12 | 12 | 0 | 0 |
 | [`song_select`](../sdk/idl/song_select.yaml) | `ArkSongSelectAPI` | 18 | 16 | 0 | 0 |
 | [`geometry`](../sdk/idl/geometry.yaml) | `ArkGeometryAPI` | 21 | 13 | 0 | 0 |
@@ -112,6 +114,16 @@
 - **C-ABI Table**: `ArkGameplayAPI` (23/32 methods mapped to Lua)
   - Native/C-only (9): `unsubscribe_note_judged`, `latch_chart_not_saved`, `get_telemetry_elapsed_ms`, `is_isolation_inline_hooks_installed`, `launch_song_ex`, `get_selected_partner`, `get_gauge_context`, `set_next_launch_gauge_override`, `clear_gauge_override`
 - **Lua Functions**: 30/98 mapped directly to C-ABI methods
+
+### Domain: `gameplay_visuals` — Dual Perspective Camera Composition, Source-Time Snapshot & Native Visual Targets
+
+- **C-ABI Table**: `ArkGameplayVisualsAPI` (0/10 methods mapped to Lua)
+  - Native/C-only (10): `get_capabilities`, `get_source_time_snapshot`, `query_timing`, `set_chart_end_time_ms`, `acquire_camera_control`, `release_camera_control`, `set_camera_pose`, `get_camera_plane`, `resolve_native_visual_target`, `unregister_mod`
+
+### Domain: `note_group_render` — Lock-Free 120Hz TimingGroup Note Rendering, ArcPalette & Depth Clip C-ABI
+
+- **C-ABI Table**: `ArkNoteGroupRenderAPI` (0/8 methods mapped to Lua)
+  - Native/C-only (8): `get_capabilities`, `begin_group_session`, `end_group_session`, `set_group_render_state`, `set_arc_palette`, `set_note_depth_clip`, `reproject_groups`, `unregister_mod`
 
 ### Domain: `scene` — ArkSceneAPI v1.0
 

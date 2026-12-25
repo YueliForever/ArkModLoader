@@ -1,0 +1,322 @@
+# ArkModLoader SDK Contract IDL — Domain: gameplay_visuals
+# Authoritative source for C-ABI header & runtime ModBus table generation.
+
+domain: gameplay_visuals
+summary: "Dual Perspective Camera Composition, Source-Time Snapshot & Native Visual Targets"
+stability: stable
+c_api:
+  header: ark_gameplay_visuals_api.h
+  guard: ARK_GAMEPLAY_VISUALS_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  local_includes:
+    - ark_api.h
+  mod_id: ark
+  api_name: gameplay_visuals
+  version: "1.0"
+  doc: |-
+    Import using `host->import_mod_api("ark", "gameplay_visuals", ARK_GAMEPLAY_VISUALS_API_VERSION, &exp)`.
+    Every write entry point requires an active `const ArkModContext* ctx` and enforces
+    `OnlineSyncIsolator::protect_write()` (explicitly returning `ARK_GAMEPLAY_VISUALS_OFFLINE_REQUIRED`
+    when the session is not in offline isolation).
+  declarations:
+    - kind: macro
+      name: ARK_GAMEPLAY_VISUALS_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_GAMEPLAY_VISUALS_API_NAME
+      value: "\"gameplay_visuals\""
+    - kind: macro
+      name: ARK_GAMEPLAY_VISUALS_API_VERSION
+      value: "0x00010000u"
+    - kind: macro
+      name: ARK_SOURCE_TIME_FLAG_ACTIVE
+      value: "0x0001u"
+    - kind: macro
+      name: ARK_SOURCE_TIME_FLAG_DISCONTINUITY
+      value: "0x0002u"
+    - kind: macro
+      name: ARK_SOURCE_TIME_FLAG_MIRROR
+      value: "0x0004u"
+    - kind: macro
+      name: ARK_SOURCE_TIME_FLAG_PAUSED
+      value: "0x0008u"
+    - kind: macro
+      name: ARK_SOURCE_TIME_FLAG_FINISHED
+      value: "0x0010u"
+    - kind: macro
+      name: ARK_SOURCE_TIME_FLAG_PRACTICE
+      value: "0x0020u"
+    - kind: macro
+      name: ARK_SOURCE_TIME_FLAG_REPLAY
+      value: "0x0040u"
+    - kind: macro
+      name: ARK_SOURCE_TIME_FLAG_FORCED_THEME
+      value: "0x0080u"
+    - kind: macro
+      name: ARK_CAMERA_POSE_FLAG_POSITION
+      value: "0x0001u"
+    - kind: macro
+      name: ARK_CAMERA_POSE_FLAG_QUATERNION
+      value: "0x0002u"
+    - kind: macro
+      name: ARK_CAMERA_POSE_FLAG_FOV
+      value: "0x0004u"
+    - kind: macro
+      name: ARK_CAMERA_POSE_FLAG_FAR_PLANE
+      value: "0x0008u"
+    - kind: macro
+      name: ARK_CAMERA_POSE_FLAG_REPROJECT
+      value: "0x0010u"
+    - kind: macro
+      name: ARK_CAMERA_POSE_FLAG_DISABLE_AUTO_AIM
+      value: "0x0020u"
+    - kind: macro
+      name: ARK_CAMERA_POSE_FLAG_ABSOLUTE_FOV
+      value: "0x0040u"
+    - kind: macro
+      name: ARK_CAMERA_POSE_FLAG_SKY_ONLY_FOV
+      value: "0x0080u"
+    - kind: macro
+      name: ARK_CAMERA_POSE_FLAG_GROUND_CAMERA
+      value: "0x0100u"
+    - kind: macro
+      name: ARK_CAMERA_POSE_FLAG_SKY_CAMERA
+      value: "0x0200u"
+    - kind: macro
+      name: ARK_GAMEPLAY_VISUALS_CAP_SOURCE_TIME
+      value: "0x0001u"
+    - kind: macro
+      name: ARK_GAMEPLAY_VISUALS_CAP_TIMING_QUERY
+      value: "0x0002u"
+    - kind: macro
+      name: ARK_GAMEPLAY_VISUALS_CAP_CHART_END_EXTEND
+      value: "0x0004u"
+    - kind: macro
+      name: ARK_GAMEPLAY_VISUALS_CAP_DUAL_CAMERA
+      value: "0x0008u"
+    - kind: macro
+      name: ARK_GAMEPLAY_VISUALS_CAP_CAMERA_PLANE
+      value: "0x0010u"
+    - kind: macro
+      name: ARK_GAMEPLAY_VISUALS_CAP_NATIVE_TARGETS
+      value: "0x0020u"
+    - kind: enum
+      name: ArkGameplayVisualsStatus
+      values:
+        - name: ARK_GAMEPLAY_VISUALS_OK
+          value: "0"
+        - name: ARK_GAMEPLAY_VISUALS_INVALID_ARG
+          value: "1"
+        - name: ARK_GAMEPLAY_VISUALS_UNAVAILABLE
+          value: "2"
+        - name: ARK_GAMEPLAY_VISUALS_OFFLINE_REQUIRED
+          value: "3"
+        - name: ARK_GAMEPLAY_VISUALS_NO_ACTIVE_SCENE
+          value: "4"
+        - name: ARK_GAMEPLAY_VISUALS_LEASE_CONFLICT
+          value: "5"
+        - name: ARK_GAMEPLAY_VISUALS_INVALID_LEASE
+          value: "6"
+        - name: ARK_GAMEPLAY_VISUALS_NOT_FOUND
+          value: "7"
+    - kind: enum
+      name: ArkNativeVisualTargetId
+      values:
+        - name: ARK_VISUAL_TARGET_NONE
+          value: "0"
+        - name: ARK_VISUAL_TARGET_SCENE
+          value: "1"
+        - name: ARK_VISUAL_TARGET_TRACK
+          value: "2"
+        - name: ARK_VISUAL_TARGET_BACKGROUND
+          value: "3"
+        - name: ARK_VISUAL_TARGET_HUD
+          value: "4"
+        - name: ARK_VISUAL_TARGET_HP_BAR
+          value: "5"
+        - name: ARK_VISUAL_TARGET_PAUSE_BUTTON
+          value: "6"
+        - name: ARK_VISUAL_TARGET_SINGLE_LINE_L
+          value: "7"
+        - name: ARK_VISUAL_TARGET_SINGLE_LINE_R
+          value: "8"
+        - name: ARK_VISUAL_TARGET_SKY_INPUT_LINE
+          value: "9"
+        - name: ARK_VISUAL_TARGET_SKY_INPUT_LABEL
+          value: "10"
+        - name: ARK_VISUAL_TARGET_SCORE_LABEL
+          value: "11"
+        - name: ARK_VISUAL_TARGET_COMBO_LABEL
+          value: "12"
+        - name: ARK_VISUAL_TARGET_JACKET
+          value: "13"
+        - name: ARK_VISUAL_TARGET_SONG_TITLE
+          value: "14"
+        - name: ARK_VISUAL_TARGET_SONG_COMPOSER
+          value: "15"
+        - name: ARK_VISUAL_TARGET_DIFFICULTY
+          value: "16"
+        - name: ARK_VISUAL_TARGET_TOP_BAR
+          value: "17"
+        - name: ARK_VISUAL_TARGET_INFO_PANEL
+          value: "18"
+        - name: ARK_VISUAL_TARGET_RESERVED_MAX
+          value: "64"
+    - kind: struct
+      name: ArkSourceTimeSnapshot
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: flags
+          type: uint32_t
+        - name: scene_generation
+          type: uint64_t
+        - name: source_ms
+          type: double
+        - name: raw_chart_ms
+          type: double
+        - name: chart_end_ms
+          type: double
+        - name: drop_rate
+          type: float
+        - name: global_offset_ms
+          type: int32_t
+        - name: screen_width
+          type: float
+        - name: screen_height
+          type: float
+        - name: design_width
+          type: float
+        - name: design_height
+          type: float
+        - name: score
+          type: int32_t
+        - name: combo
+          type: int32_t
+        - name: max_combo
+          type: int32_t
+        - name: timing_group_count
+          type: uint32_t
+        - name: held_arc_x
+          type: float
+        - name: has_held_arc
+          type: uint8_t
+        - name: reserved0
+          type: uint8_t
+          array: "3"
+        - name: current_bpm
+          type: float
+        - name: current_divisor
+          type: float
+    - kind: struct
+      name: ArkTimingQueryResult
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: timing_group_id
+          type: uint32_t
+        - name: floor_position
+          type: double
+        - name: bpm
+          type: float
+        - name: divisor
+          type: float
+    - kind: struct
+      name: ArkCameraPose
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: flags
+          type: uint32_t
+        - name: pos_x
+          type: float
+        - name: pos_y
+          type: float
+        - name: pos_z
+          type: float
+        - name: quat_x
+          type: float
+        - name: quat_y
+          type: float
+        - name: quat_z
+          type: float
+        - name: quat_w
+          type: float
+        - name: fov_deg
+          type: float
+        - name: far_plane
+          type: float
+        - name: near_plane
+          type: float
+    - kind: struct
+      name: ArkCameraPlane
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: flags
+          type: uint32_t
+        - name: world_matrix
+          type: float
+          array: "16"
+        - name: units_per_point
+          type: float
+        - name: depth
+          type: float
+        - name: half_width
+          type: float
+        - name: half_height
+          type: float
+    - kind: struct
+      name: ArkNativeVisualTargetHandle
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: target_id
+          type: uint32_t
+        - name: node_handle
+          type: uint64_t
+        - name: scene_generation
+          type: uint64_t
+        - name: flags
+          type: uint32_t
+        - name: reserved0
+          type: uint32_t
+    - kind: api_table
+      name: ArkGameplayVisualsAPI
+      runtime_export: ARK_GAMEPLAY_VISUALS_API
+      methods:
+        - name: get_capabilities
+          return_type: uint32_t
+          params: void
+        - name: get_source_time_snapshot
+          return_type: ArkGameplayVisualsStatus
+          params: "const ArkModContext* ctx, ArkSourceTimeSnapshot* out_snapshot"
+        - name: query_timing
+          return_type: ArkGameplayVisualsStatus
+          params: "const ArkModContext* ctx, uint32_t timing_group_id, double time_ms, ArkTimingQueryResult* out_result"
+        - name: set_chart_end_time_ms
+          return_type: ArkGameplayVisualsStatus
+          params: "const ArkModContext* ctx, double end_ms"
+        - name: acquire_camera_control
+          return_type: ArkGameplayVisualsStatus
+          params: "const ArkModContext* ctx, uint64_t* out_lease_id"
+        - name: release_camera_control
+          return_type: ArkGameplayVisualsStatus
+          params: "const ArkModContext* ctx, uint64_t lease_id"
+        - name: set_camera_pose
+          return_type: ArkGameplayVisualsStatus
+          params: "const ArkModContext* ctx, uint64_t lease_id, const ArkCameraPose* pose"
+        - name: get_camera_plane
+          return_type: ArkGameplayVisualsStatus
+          params: "const ArkModContext* ctx, float half_w, float half_h, ArkCameraPlane* out_plane"
+        - name: resolve_native_visual_target
+          return_type: ArkGameplayVisualsStatus
+          params: "const ArkModContext* ctx, ArkNativeVisualTargetId target_id, const char* target_name, ArkNativeVisualTargetHandle* out_handle"
+        - name: unregister_mod
+          return_type: void
+          params: "const char* mod_id"
+lua:
+  namespaces: []

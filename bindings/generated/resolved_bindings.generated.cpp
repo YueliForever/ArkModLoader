@@ -50,6 +50,7 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
 
     b.cocos_node.ref_count_offset = off("CocosNodeOffsets.RefCount", CocosNodeOffsets::kRefCount);
     b.cocos_node.rotation_3d_offset = off("CocosNodeOffsets.Rotation3D", CocosNodeOffsets::kRotation3D);
+    b.cocos_node.rotation_quat_offset = off("CocosNodeOffsets.RotationQuat", CocosNodeOffsets::kRotationQuat);
     b.cocos_node.scale_x_offset = off("CocosNodeOffsets.ScaleX", CocosNodeOffsets::kScaleX);
     b.cocos_node.scale_y_offset = off("CocosNodeOffsets.ScaleY", CocosNodeOffsets::kScaleY);
     b.cocos_node.scale_z_offset = off("CocosNodeOffsets.ScaleZ", CocosNodeOffsets::kScaleZ);
@@ -60,10 +61,12 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.cocos_node.anchor_in_points_offset = off("CocosNodeOffsets.AnchorInPoints", CocosNodeOffsets::kAnchorInPoints);
     b.cocos_node.anchor_point_offset = off("CocosNodeOffsets.AnchorPoint", CocosNodeOffsets::kAnchorPoint);
     b.cocos_node.content_size_offset = off("CocosNodeOffsets.ContentSize", CocosNodeOffsets::kContentSize);
+    b.cocos_node.transform_dirty_offset = off("CocosNodeOffsets.TransformDirty", CocosNodeOffsets::kTransformDirty);
     b.cocos_node.children_ptr_offset = off("CocosNodeOffsets.ChildrenPtr", CocosNodeOffsets::kChildrenPtr);
     b.cocos_node.parent_offset = off("CocosNodeOffsets.Parent", CocosNodeOffsets::kParent);
     b.cocos_node.tag_offset = off("CocosNodeOffsets.Tag", CocosNodeOffsets::kTag);
     b.cocos_node.name_offset = off("CocosNodeOffsets.Name", CocosNodeOffsets::kName);
+    b.cocos_node.user_object_offset = off("CocosNodeOffsets.UserObject", CocosNodeOffsets::kUserObject);
     b.cocos_node.gl_program_state_offset = off("CocosNodeOffsets.GLProgramState", CocosNodeOffsets::kGLProgramState);
     b.cocos_node.visible_offset = off("CocosNodeOffsets.Visible", CocosNodeOffsets::kVisible);
     b.cocos_node.ignore_anchor_point_offset = off("CocosNodeOffsets.IgnoreAnchorPoint", CocosNodeOffsets::kIgnoreAnchorPoint);
@@ -104,6 +107,8 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.cocos_node.get_rotation_slot = slot("CocosNodeSlots.GetRotation", CocosNodeSlots::kGetRotation);
     b.cocos_node.set_rotation_3d_slot = slot("CocosNodeSlots.SetRotation3D", CocosNodeSlots::kSetRotation3D);
     b.cocos_node.get_rotation_3d_slot = slot("CocosNodeSlots.GetRotation3D", CocosNodeSlots::kGetRotation3D);
+    b.cocos_node.set_rotation_quat_slot = slot("CocosNodeSlots.SetRotationQuat", CocosNodeSlots::kSetRotationQuat);
+    b.cocos_node.get_rotation_quat_slot = slot("CocosNodeSlots.GetRotationQuat", CocosNodeSlots::kGetRotationQuat);
     b.cocos_node.set_ignore_anchor_slot = slot("CocosNodeSlots.SetIgnoreAnchor", CocosNodeSlots::kSetIgnoreAnchor);
     b.cocos_node.is_ignore_anchor_slot = slot("CocosNodeSlots.IsIgnoreAnchor", CocosNodeSlots::kIsIgnoreAnchor);
     b.cocos_node.add_child_slot = slot("CocosNodeSlots.AddChild", CocosNodeSlots::kAddChild);
@@ -122,6 +127,7 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.cocos_node.set_tag_slot = slot("CocosNodeSlots.SetTag", CocosNodeSlots::kSetTag);
     b.cocos_node.get_name_slot = slot("CocosNodeSlots.GetName", CocosNodeSlots::kGetName);
     b.cocos_node.set_name_slot = slot("CocosNodeSlots.SetName", CocosNodeSlots::kSetName);
+    b.cocos_node.set_user_object_slot = slot("CocosNodeSlots.SetUserObject", CocosNodeSlots::kSetUserObject);
     b.cocos_node.set_gl_program_slot = slot("GraphicsMediaSignatures.NodeSetGLProgramSlot", GraphicsMediaSignatures::kNodeSetGLProgramSlot);
     b.cocos_node.on_enter_slot = slot("CocosNodeSlots.OnEnter", CocosNodeSlots::kOnEnter);
     b.cocos_node.on_enter_trans_finish_slot = slot("CocosNodeSlots.OnEnterTransFinish", CocosNodeSlots::kOnEnterTransFinish);
@@ -135,11 +141,13 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.cocos_node.get_opacity_slot = slot("CocosNodeSlots.GetOpacity", CocosNodeSlots::kGetOpacity);
     b.cocos_node.get_displayed_opacity_slot = slot("CocosNodeSlots.GetDisplayedOpacity", CocosNodeSlots::kGetDisplayedOpacity);
     b.cocos_node.set_opacity_slot = slot("CocosNodeSlots.SetOpacity", CocosNodeSlots::kSetOpacity);
+    b.cocos_node.update_displayed_opacity_slot = slot("CocosNodeSlots.UpdateDisplayedOpacity", CocosNodeSlots::kUpdateDisplayedOpacity);
     b.cocos_node.is_cascade_opacity_slot = slot("CocosNodeSlots.IsCascadeOpacity", CocosNodeSlots::kIsCascadeOpacity);
     b.cocos_node.set_cascade_opacity_slot = slot("CocosNodeSlots.SetCascadeOpacity", CocosNodeSlots::kSetCascadeOpacity);
     b.cocos_node.get_color_slot = slot("CocosNodeSlots.GetColor", CocosNodeSlots::kGetColor);
     b.cocos_node.get_displayed_color_slot = slot("CocosNodeSlots.GetDisplayedColor", CocosNodeSlots::kGetDisplayedColor);
     b.cocos_node.set_color_slot = slot("CocosNodeSlots.SetColor", CocosNodeSlots::kSetColor);
+    b.cocos_node.update_displayed_color_slot = slot("CocosNodeSlots.UpdateDisplayedColor", CocosNodeSlots::kUpdateDisplayedColor);
     b.cocos_node.is_cascade_color_slot = slot("CocosNodeSlots.IsCascadeColor", CocosNodeSlots::kIsCascadeColor);
     b.cocos_node.set_cascade_color_slot = slot("CocosNodeSlots.SetCascadeColor", CocosNodeSlots::kSetCascadeColor);
     b.cocos_node.set_camera_mask_slot = slot("CocosNodeSlots.SetCameraMask", CocosNodeSlots::kSetCameraMask);
@@ -210,12 +218,19 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.draw_node.buffer_ptr_offset = off("CocosDrawNodeOffsets.BufferPtr", CocosDrawNodeOffsets::kBufferPtr);
     b.draw_node.dirty_offset = off("CocosDrawNodeOffsets.Dirty", CocosDrawNodeOffsets::kDirty);
 
+    b.camera.camera_controller_auto_aim_offset = off("CocosCameraOffsets.CameraControllerAutoAim", CocosCameraOffsets::kCameraControllerAutoAim);
     b.camera.camera_controller_camera_ptr_offset = off("CocosCameraOffsets.CameraControllerCameraPtr", CocosCameraOffsets::kCameraControllerCameraPtr);
+    b.camera.camera_controller_sky_camera_ptr_offset = off("CocosCameraOffsets.CameraControllerSkyCameraPtr", CocosCameraOffsets::kCameraControllerSkyCameraPtr);
     b.camera.projection_mat4_offset = off("CocosCameraOffsets.ProjectionMat4", CocosCameraOffsets::kProjectionMat4);
     b.camera.view_mat4_offset = off("CocosCameraOffsets.ViewMat4", CocosCameraOffsets::kViewMat4);
     b.camera.view_projection_mat4_offset = off("CocosCameraOffsets.ViewProjectionMat4", CocosCameraOffsets::kViewProjectionMat4);
+    b.camera.field_of_view_offset = off("CocosCameraOffsets.FieldOfView", CocosCameraOffsets::kFieldOfView);
+    b.camera.aspect_ratio_offset = off("CocosCameraOffsets.AspectRatio", CocosCameraOffsets::kAspectRatio);
+    b.camera.near_plane_offset = off("CocosCameraOffsets.NearPlane", CocosCameraOffsets::kNearPlane);
+    b.camera.far_plane_offset = off("CocosCameraOffsets.FarPlane", CocosCameraOffsets::kFarPlane);
     b.camera.view_projection_dirty_offset = off("CocosCameraOffsets.ViewProjectionDirty", CocosCameraOffsets::kViewProjectionDirty);
     b.camera.camera_flag_offset = off("CocosCameraOffsets.CameraFlag", CocosCameraOffsets::kCameraFlag);
+    b.camera.frustum_dirty_offset = off("CocosCameraOffsets.FrustumDirty", CocosCameraOffsets::kFrustumDirty);
 
     b.audio.game_manager_global_rva = rva("AudioManagerOffsets.GameManagerGlobalRva", AudioManagerOffsets::kGameManagerGlobalRva);
     b.audio.audio_manager_field_offset = off("AudioManagerOffsets.AudioManagerFieldOffset", AudioManagerOffsets::kAudioManagerFieldOffset);
@@ -286,6 +301,8 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.gameplay.track_base_sprite_offset = off("GameplaySeams.TrackBaseSpriteOffset", GameplaySeams::kTrackBaseSpriteOffset);
     b.gameplay.background_image_sprite_offset = off("GameplaySeams.BackgroundImageSpriteOffset", GameplaySeams::kBackgroundImageSpriteOffset);
     b.gameplay.sprite_quad_offset = off("GraphicsMediaSignatures.SpriteQuadOffset", GraphicsMediaSignatures::kSpriteQuadOffset);
+    b.gameplay.sprite_blend_func_offset = off("GraphicsMediaSignatures.SpriteBlendFuncOffset", GraphicsMediaSignatures::kSpriteBlendFuncOffset);
+    b.gameplay.sprite_texture_offset = off("GraphicsMediaSignatures.SpriteTextureOffset", GraphicsMediaSignatures::kSpriteTextureOffset);
     b.gameplay.visual_handler_game_model_offset = off("GameplaySeams.VisualHandlerGameModelOffset", GameplaySeams::kVisualHandlerGameModelOffset);
     b.gameplay.visual_handler_camera_ctrl_offset = off("GameplaySeams.VisualHandlerCameraCtrlOffset", GameplaySeams::kVisualHandlerCameraCtrlOffset);
     b.gameplay.visual_handler_track_layer_offset = off("GameplaySeams.VisualHandlerTrackLayerOffset", GameplaySeams::kVisualHandlerTrackLayerOffset);
@@ -296,7 +313,10 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.gameplay.replay_queue_cursor_offset = off("GameplaySeams.ReplayQueueCursorOffset", GameplaySeams::kReplayQueueCursorOffset);
     b.gameplay.replay_queue_entry_stride = off("GameplaySeams.ReplayQueueEntryStride", GameplaySeams::kReplayQueueEntryStride);
     b.gameplay.track_layer_size_bytes = off("GameplaySeams.TrackLayerSizeBytes", GameplaySeams::kTrackLayerSizeBytes);
+    b.gameplay.track_layer_visit_slot = slot("GameplaySeams.TrackLayerVisitSlot", GameplaySeams::kTrackLayerVisitSlot);
     b.gameplay.track_layer_camera_offset = off("GameplaySeams.TrackLayerCameraOffset", GameplaySeams::kTrackLayerCameraOffset);
+    b.gameplay.track_layer_tracks_vec_begin_offset = off("GameplaySeams.TrackLayerTracksVecBeginOffset", GameplaySeams::kTrackLayerTracksVecBeginOffset);
+    b.gameplay.track_layer_arc_caps_container_offset = off("GameplaySeams.TrackLayerArcCapsContainerOffset", GameplaySeams::kTrackLayerArcCapsContainerOffset);
     b.gameplay.track_layer_flag_3c0_offset = off("GameplaySeams.TrackLayerFlag3C0Offset", GameplaySeams::kTrackLayerFlag3C0Offset);
     b.gameplay.track_layer_tail_3c4_offset = off("GameplaySeams.TrackLayerTail3C4Offset", GameplaySeams::kTrackLayerTail3C4Offset);
     b.gameplay.game_camera_controller_offset = off("GameplaySeams.GameCameraControllerOffset", GameplaySeams::kGameCameraControllerOffset);
@@ -370,12 +390,15 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.gameplay.logic_note_start_pos_offset = off("GameplaySeams.LogicNoteStartPosOffset", GameplaySeams::kLogicNoteStartPosOffset);
     b.gameplay.logic_note_end_pos_offset = off("GameplaySeams.LogicNoteEndPosOffset", GameplaySeams::kLogicNoteEndPosOffset);
     b.gameplay.logic_note_progress_z_offset = off("ChartCompilationSignatures.LogicNoteProgressZOffset", ChartCompilationSignatures::kLogicNoteProgressZOffset);
+    b.gameplay.logic_note_end_progress_z_offset = off("GameplaySeams.LogicNoteEndProgressZOffset", GameplaySeams::kLogicNoteEndProgressZOffset);
     b.gameplay.logic_note_render_note_offset = off("GameplaySeams.LogicNoteRenderNoteOffset", GameplaySeams::kLogicNoteRenderNoteOffset);
     b.gameplay.logic_note_timing_event_offset = off("GameplaySeams.LogicNoteTimingEventOffset", GameplaySeams::kLogicNoteTimingEventOffset);
     b.gameplay.logic_note_timing_group_idx_offset = off("GameplaySeams.LogicNoteTimingGroupIdxOffset", GameplaySeams::kLogicNoteTimingGroupIdxOffset);
     b.gameplay.logic_note_active_flag_offset = off("GameplaySeams.LogicNoteActiveFlagOffset", GameplaySeams::kLogicNoteActiveFlagOffset);
     b.gameplay.logic_note_group_hidden_offset = off("GameplaySeams.LogicNoteGroupHiddenOffset", GameplaySeams::kLogicNoteGroupHiddenOffset);
     b.gameplay.logic_note_id_offset = off("GameplaySeams.LogicNoteIdOffset", GameplaySeams::kLogicNoteIdOffset);
+    b.gameplay.logic_tap_connections_begin_offset = off("GameplaySeams.LogicTapConnectionsBeginOffset", GameplaySeams::kLogicTapConnectionsBeginOffset);
+    b.gameplay.logic_tap_connections_end_offset = off("GameplaySeams.LogicTapConnectionsEndOffset", GameplaySeams::kLogicTapConnectionsEndOffset);
     b.gameplay.logic_long_note_held_flag0_offset = off("GameplaySeams.LogicLongNoteHeldFlag0Offset", GameplaySeams::kLogicLongNoteHeldFlag0Offset);
     b.gameplay.logic_long_note_held_flag1_offset = off("GameplaySeams.LogicLongNoteHeldFlag1Offset", GameplaySeams::kLogicLongNoteHeldFlag1Offset);
     b.gameplay.logic_long_note_ticked_flag_offset = off("GameplaySeams.LogicLongNoteTickedFlagOffset", GameplaySeams::kLogicLongNoteTickedFlagOffset);
@@ -407,6 +430,8 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.gameplay.logic_arc_arctaps_end_offset = off("GameplaySeams.LogicArcArcTapsEndOffset", GameplaySeams::kLogicArcArcTapsEndOffset);
     b.gameplay.logic_arc_color_offset = off("GameplaySeams.LogicArcColorOffset", GameplaySeams::kLogicArcColorOffset);
     b.gameplay.logic_arctap_world_pos_offset = off("GameplaySeams.LogicArcTapWorldPosOffset", GameplaySeams::kLogicArcTapWorldPosOffset);
+    b.gameplay.logic_arctap_parent_arc_offset = off("GameplaySeams.LogicArcTapParentArcOffset", GameplaySeams::kLogicArcTapParentArcOffset);
+    b.gameplay.arc_color_state_id_offset = off("GameplaySeams.ArcColorStateIdOffset", GameplaySeams::kArcColorStateIdOffset);
     b.gameplay.arc_color_state_red_timer_offset = off("GameplaySeams.ArcColorStateRedTimerOffset", GameplaySeams::kArcColorStateRedTimerOffset);
     b.gameplay.arc_color_state_red_start_offset = off("GameplaySeams.ArcColorStateRedStartOffset", GameplaySeams::kArcColorStateRedStartOffset);
     if (b.verified_layout && profile) b.gameplay.arc_color_touch_owner_offset = off("GameplaySeams.ArcColorTouchOwnerOffset", 0);
@@ -426,6 +451,8 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.gameplay.render_note_judge_x_offset = off("GameplaySeams.RenderNoteJudgeXOffset", GameplaySeams::kRenderNoteJudgeXOffset);
     b.gameplay.render_note_judge_y_offset = off("GameplaySeams.RenderNoteJudgeYOffset", GameplaySeams::kRenderNoteJudgeYOffset);
     b.gameplay.render_note_logic_note_offset = off("GameplaySeams.RenderNoteLogicNoteOffset", GameplaySeams::kRenderNoteLogicNoteOffset);
+    b.gameplay.render_tap_body_sprite_offset = off("GameplaySeams.RenderTapBodySpriteOffset", GameplaySeams::kRenderTapBodySpriteOffset);
+    b.gameplay.render_hold_body_sprite_offset = off("GameplaySeams.RenderHoldBodySpriteOffset", GameplaySeams::kRenderHoldBodySpriteOffset);
     b.gameplay.render_arc_body_node_offset = off("GameplaySeams.RenderArcBodyNodeOffset", GameplaySeams::kRenderArcBodyNodeOffset);
     b.gameplay.render_arc_mesh_child_offset = off("ChartCompilationSignatures.RenderArcMeshChildOffset", ChartCompilationSignatures::kRenderArcMeshChildOffset);
     b.gameplay.render_arc_head_node_offset = off("GameplaySeams.RenderArcHeadNodeOffset", GameplaySeams::kRenderArcHeadNodeOffset);
@@ -433,6 +460,15 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.gameplay.render_arc_cap_sprite_offset = off("GameplaySeams.RenderArcCapSpriteOffset", GameplaySeams::kRenderArcCapSpriteOffset);
     b.gameplay.render_arctap_ground_shadow_offset = off("GameplaySeams.RenderArcTapGroundShadowOffset", GameplaySeams::kRenderArcTapGroundShadowOffset);
     b.gameplay.render_arctap_maya_hidden_offset = off("ChartCompilationSignatures.RenderArcTapMayaHiddenOffset", ChartCompilationSignatures::kRenderArcTapMayaHiddenOffset);
+    b.gameplay.arc_segment_left_face_offset = off("GameplaySeams.ArcSegmentLeftFaceOffset", GameplaySeams::kArcSegmentLeftFaceOffset);
+    b.gameplay.arc_segment_right_face_offset = off("GameplaySeams.ArcSegmentRightFaceOffset", GameplaySeams::kArcSegmentRightFaceOffset);
+    b.gameplay.arc_segment_shadow_offset = off("GameplaySeams.ArcSegmentShadowOffset", GameplaySeams::kArcSegmentShadowOffset);
+    b.gameplay.arc_segment_logic_note_offset = off("GameplaySeams.ArcSegmentLogicNoteOffset", GameplaySeams::kArcSegmentLogicNoteOffset);
+    b.gameplay.arc_segment_height_indicator_offset = off("GameplaySeams.ArcSegmentHeightIndicatorOffset", GameplaySeams::kArcSegmentHeightIndicatorOffset);
+    b.gameplay.arc_segment_left_head_offset = off("GameplaySeams.ArcSegmentLeftHeadOffset", GameplaySeams::kArcSegmentLeftHeadOffset);
+    b.gameplay.arc_segment_right_head_offset = off("GameplaySeams.ArcSegmentRightHeadOffset", GameplaySeams::kArcSegmentRightHeadOffset);
+    b.gameplay.arc_segment_end_position_offset = off("GameplaySeams.ArcSegmentEndPositionOffset", GameplaySeams::kArcSegmentEndPositionOffset);
+    b.gameplay.arc_segment_mesh_vertices_offset = off("GameplaySeams.ArcSegmentMeshVerticesOffset", GameplaySeams::kArcSegmentMeshVerticesOffset);
     b.gameplay.timeline_start_mono_ms_offset = off("GameplaySeams.TimelineStartMonoMsOffset", GameplaySeams::kTimelineStartMonoMsOffset);
     b.gameplay.timeline_override_ms_offset = off("GameplaySeams.TimelineOverrideMsOffset", GameplaySeams::kTimelineOverrideMsOffset);
     b.gameplay.timeline_paused_time_base_offset = off("GameplaySeams.TimelinePausedTimeBaseOffset", GameplaySeams::kTimelinePausedTimeBaseOffset);

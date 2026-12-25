@@ -6,18 +6,18 @@
   "arch": "arm64",
   "build_id": "e0598f23b9ad36739b2f86feeeea682a",
   "baseline_elf_sha256": "81d1383f8ee4147c9cb18772153adbbf8596f5931bcf96beb67bde9360b16de7",
-  "layout_digest_sha256": "e0a16bc8242cf7b891f95970a129e0c94252e65517ecbc7c75382da6dd097093",
+  "layout_digest_sha256": "f7b20fb08a5918a6d716b246105b70b38676bb3fbd0084a171b4e223031cbdbb",
   "counts": {
     "total_rtti_classes": 1008,
     "special_scene_count": 30,
-    "core_target_names": 68,
+    "core_target_names": 77,
     "vn_script_classes": 17,
-    "profile_symbols": 271,
+    "profile_symbols": 273,
     "code_patches": 5,
-    "vtable_slots": 169,
-    "struct_offsets": 367,
+    "vtable_slots": 175,
+    "struct_offsets": 397,
     "data_rvas": 23,
-    "inline_hooked_entries": 11,
+    "inline_hooked_entries": 12,
     "relocation_seeds": 0
   },
   "rtti_classes": {
@@ -25,6 +25,11 @@
       "category": "core",
       "present": true,
       "vfunc_count": 13
+    },
+    "ArcSegment": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 161
     },
     "AudioManager": {
       "category": "core",
@@ -45,6 +50,11 @@
       "category": "core",
       "present": true,
       "vfunc_count": 198
+    },
+    "CameraController": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 161
     },
     "ChapterSelectScene": {
       "category": "core",
@@ -176,6 +186,21 @@
       "present": true,
       "vfunc_count": 9
     },
+    "N7cocos2d6CameraE": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 162
+    },
+    "N7cocos2d6SpriteE": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 192
+    },
+    "N7cocos2d8Sprite3DE": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 163
+    },
     "N7cocos2d9FileUtilsE": {
       "category": "core",
       "present": true,
@@ -235,6 +260,26 @@
       "category": "core",
       "present": true,
       "vfunc_count": 198
+    },
+    "RenderArcNote": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 168
+    },
+    "RenderArcTapNote": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 168
+    },
+    "RenderHoldNote": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 168
+    },
+    "RenderTapNote": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 168
     },
     "ScoreState": {
       "category": "core",
@@ -551,6 +596,11 @@
     "CameraController::reset": {
       "rva": "0x9eb08c",
       "prologue_sha256": "9c9a8740cec34b328767e6c3cce9df99b9bc70dced66bcb8c72cad7696f737ea",
+      "inline_safe": true
+    },
+    "CameraController::update": {
+      "rva": "0x9eb3dc",
+      "prologue_sha256": "9e968da9731422ad7e35d3e8bb58bcdf09e2fca37aad53c49f939ca2268def33",
       "inline_safe": true
     },
     "ChartCompile::aff_parse": {
@@ -1186,6 +1236,11 @@
     "MainMenuScene::MainMenuScene": {
       "rva": "0x55154",
       "prologue_sha256": "9793e5bb7f221e3b08e9c1072036fee6d8b6757bd0b6574757a5b2ed2397f93e",
+      "inline_safe": true
+    },
+    "Mat4::createPerspective": {
+      "rva": "0xee4000",
+      "prologue_sha256": "5714197d0b906d2dee2427ebdf094c10ab10580c9e4c455876e7a1e133776963",
       "inline_safe": true
     },
     "Mat4::invert": {

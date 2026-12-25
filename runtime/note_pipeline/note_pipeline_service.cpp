@@ -1,5 +1,6 @@
 #include "ark/core/owned_callback.hpp"
 #include "note_pipeline/note_pipeline_service.hpp"
+#include "note_pipeline/note_group_render_service.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -1201,6 +1202,44 @@ void NotePipelineService::dispatch_render_updated(RenderTransformContext& ctx) c
         fn(ctx);
     }
     ctx.custom_meta = nullptr;
+}
+
+void NotePipelineService::set_active_run_context(void* scene, uint64_t run_id) noexcept {
+    if (group_render_) group_render_->set_active_run_context(scene, run_id);
+}
+
+void NotePipelineService::on_scene_exit_visuals(void* scene) noexcept {
+    if (group_render_) group_render_->on_scene_exit(scene);
+}
+
+void NotePipelineService::on_track_layer_visit_begin(void* track_layer, uint32_t camera_mask) noexcept {
+    if (group_render_) group_render_->on_track_layer_visit_begin(track_layer, camera_mask);
+}
+
+void NotePipelineService::on_track_layer_visit_end(void* track_layer) noexcept {
+    if (group_render_) group_render_->on_track_layer_visit_end(track_layer);
+}
+
+std::optional<float> NotePipelineService::held_arc_x_snapshot() const noexcept {
+    return group_render_ ? group_render_->held_arc_x_snapshot() : std::nullopt;
+}
+
+bool NotePipelineService::map_authored_arc_color(int32_t authored_id,
+                                                 int32_t& out_safe_id) const noexcept {
+    return group_render_ && group_render_->map_authored_arc_color(authored_id, out_safe_id);
+}
+
+void NotePipelineService::record_arc_color_state(void* color_state, int32_t authored_id) noexcept {
+    if (group_render_) group_render_->record_arc_color_state(color_state, authored_id);
+}
+
+bool NotePipelineService::resolve_arc_palette_rgb(const void* logic_arc,
+                                                  uint32_t& out_high_rgb,
+                                                  uint32_t& out_low_rgb,
+                                                  bool& out_has_high,
+                                                  bool& out_has_low) const noexcept {
+    return group_render_ && group_render_->resolve_arc_palette_rgb(
+        logic_arc, out_high_rgb, out_low_rgb, out_has_high, out_has_low);
 }
 
 } // namespace ark::runtime

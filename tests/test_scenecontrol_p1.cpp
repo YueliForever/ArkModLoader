@@ -78,6 +78,16 @@ void operator delete[](void* p, const std::nothrow_t&) noexcept { std::free(p); 
 
 namespace ark::tests {
 
+void sc_test_begin_alloc_counting() noexcept {
+    t_sc_alloc_count = 0;
+    t_sc_count_allocs = true;
+}
+
+uint64_t sc_test_end_alloc_counting() noexcept {
+    t_sc_count_allocs = false;
+    return t_sc_alloc_count;
+}
+
 // -----------------------------------------------------------------------------
 // P1-1a: Kernel AffDocument bug fixes & pure AFF round-trip fidelity
 // -----------------------------------------------------------------------------

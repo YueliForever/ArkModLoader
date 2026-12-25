@@ -22,6 +22,8 @@
 
 namespace ark::runtime {
 
+class NoteGroupRenderService;
+
 struct NotePipelineSignatureStatus {
     bool parse_note_dispatch_ok = false;
     bool logic_factory_ok = false;
@@ -58,6 +60,9 @@ public:
 
     void set_bindings(std::shared_ptr<const bindings::ResolvedBindings> bindings) {
         bindings_.set(std::move(bindings));
+    }
+    void bind_group_render_service(NoteGroupRenderService* group_render) noexcept {
+        group_render_ = group_render;
     }
     bool bind_vtables(const core::RttiResolver& resolver);
     [[nodiscard]] const NotePipelineVTables& vtables() const noexcept override { return vtables_; }
@@ -131,6 +136,20 @@ public:
     void remove_types_for_mod(std::string_view mod_id) override;
     [[nodiscard]] bool has_render_work(const void* logic_note) const;
     void dispatch_render_updated(RenderTransformContext& ctx) const;
+
+    void set_active_run_context(void* scene, uint64_t run_id) noexcept override;
+    void on_scene_exit_visuals(void* scene) noexcept override;
+    void on_track_layer_visit_begin(void* track_layer, uint32_t camera_mask) noexcept override;
+    void on_track_layer_visit_end(void* track_layer) noexcept override;
+    [[nodiscard]] std::optional<float> held_arc_x_snapshot() const noexcept override;
+    [[nodiscard]] bool map_authored_arc_color(int32_t authored_id,
+                                              int32_t& out_safe_id) const noexcept override;
+    void record_arc_color_state(void* color_state, int32_t authored_id) noexcept override;
+    [[nodiscard]] bool resolve_arc_palette_rgb(const void* logic_arc,
+                                               uint32_t& out_high_rgb,
+                                               uint32_t& out_low_rgb,
+                                               bool& out_has_high,
+                                               bool& out_has_low) const noexcept override;
 
 private:
     struct TransformEntry {
@@ -240,6 +259,7 @@ private:
     std::vector<TransformEntry> transforms_;
     uint64_t next_transform_id_ = 1;
     FrameRenderSnapshot frame_snap_{};
+    NoteGroupRenderService* group_render_ = nullptr;
 };
 
 } // namespace ark::runtime

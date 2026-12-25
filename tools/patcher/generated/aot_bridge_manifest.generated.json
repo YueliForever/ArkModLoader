@@ -55,6 +55,7 @@
     "AudioProvider::preloadSFXInternal",
     "AudioProvider::scheduleSFX",
     "RenderArcNote::clipMesh",
+    "CameraController::update",
     "GameTimeline::updateClock",
     "GameScene::relaunch",
     "LogicChart::create",

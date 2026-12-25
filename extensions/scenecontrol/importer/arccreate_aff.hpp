@@ -102,6 +102,17 @@ struct AcTimingPoint {
     float beats = 4.0f;
 };
 
+struct AcCameraEvent {
+    int32_t time_ms = 0;
+    int32_t duration_ms = 0;
+    float tx = 0.0f, ty = 0.0f, tz = 0.0f;
+    float rx = 0.0f, ry = 0.0f, rz = 0.0f;
+    int32_t ease = 0; // 0=l, 1=qi, 2=qo, 3=reset, 4=s
+    int32_t timing_group = 0;
+    int32_t order = 0;
+    bool ignore_mirror = false;
+};
+
 enum class AcEventKind : uint8_t {
     Timing = 0,
     Tap,
@@ -157,6 +168,7 @@ struct AcAffCompileResult {
     std::vector<AcTimingGroup> timing_groups;
     std::unordered_map<std::string, int32_t> group_name_to_id;
     std::vector<AcScenecontrolEvent> scenecontrol_events;
+    std::vector<AcCameraEvent> camera_events;
     std::vector<AcTimingPoint> timing_points;
     std::vector<AcWideArcTap> wide_arctaps;
     std::vector<std::string> warnings;

@@ -477,6 +477,8 @@ if (((ANDROID OR IOS OR ARK_MONOLITHIC_BUNDLE) AND ARK_EXT_PRESENTATION) OR ARK_
         extensions/scenecontrol/importer/safe_yaml.cpp
         extensions/scenecontrol/importer/arccreate_aff.cpp
         extensions/scenecontrol/importer/arccreate_package.cpp
+        extensions/scenecontrol/runtime/sc_camera_adapter.cpp
+        extensions/scenecontrol/runtime/sc_notegroup_adapter.cpp
     )
     if (TARGET ark_ext_scenecontrol_plugin)
         target_link_libraries(ark_ext_scenecontrol_plugin PRIVATE lua54)
@@ -775,6 +777,7 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
     )
     ark_add_test_suite(ark_test_scenecontrol
         tests/test_scenecontrol_p1.cpp
+        tests/test_scenecontrol_p2.cpp
     )
     target_sources(ark_test_scenecontrol PRIVATE
         extensions/scenecontrol/importer/safe_yaml.cpp
@@ -782,6 +785,8 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
         extensions/scenecontrol/importer/arccreate_package.cpp
         extensions/scenecontrol/core/sc_graph.cpp
         extensions/scenecontrol/compiler/sc_lua_compiler.cpp
+        extensions/scenecontrol/runtime/sc_camera_adapter.cpp
+        extensions/scenecontrol/runtime/sc_notegroup_adapter.cpp
     )
     target_link_libraries(ark_test_scenecontrol PRIVATE lua54)
     ark_add_test_suite(ark_test_sdk_audit
@@ -824,6 +829,7 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
     ark_apply_sanitizers(ark_test_sdk_cpp_consumer)
     target_sources(ark_test_sdk_audit PRIVATE tests/support/sdk_c_consumer.c)
     target_link_libraries(ark_test_sdk_audit PRIVATE ark_miniz ark_test_sdk_cpp_consumer)
+    target_link_libraries(ark_test_scenecontrol PRIVATE ark_test_sdk_cpp_consumer)
 
     if (ARK_EXT_OPS)
         ark_add_test_suite(ark_test_a15_closure

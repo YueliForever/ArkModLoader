@@ -453,6 +453,7 @@ public:
     [[nodiscard]] std::string_view text_value(uint32_t node_id) const noexcept;
     [[nodiscard]] size_t text_capacity(uint32_t node_id) const noexcept;
     [[nodiscard]] uint64_t text_revision(uint32_t node_id) const noexcept;
+    [[nodiscard]] uint64_t node_revision(uint32_t node_id) const noexcept;
 
     // Diagnostics for tests/telemetry.
     [[nodiscard]] size_t dynamic_eval_count() const noexcept { return active_eval_order_.size(); }

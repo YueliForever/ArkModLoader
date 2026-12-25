@@ -7,12 +7,15 @@
 #include "ark/core/core_facets.hpp"
 #include "host/runtime_module.hpp"
 #include "host/service_locator.hpp"
+#include "sandbox_service/isolation_port.hpp"
 
 namespace ark::runtime {
 
 struct NotePipelineDeps {
+    ISandboxIsolationPort* sandbox_isolation = nullptr;
     core::IHookFacet* hook_facet = nullptr;
     const core::IRttiFacet* rtti_facet = nullptr;
+    core::IModBusFacet* mod_bus_facet = nullptr;
 };
 
 class NotePipelineModuleBase : public ManifestRuntimeModule {
@@ -23,8 +26,10 @@ public:
                            const core::CoreFacetBundle& facets) final {
         (void)services;
         (void)facets;
+        deps_.sandbox_isolation = &services.require<ISandboxIsolationPort>();
         deps_.hook_facet = facets.hook;
         deps_.rtti_facet = facets.rtti;
+        deps_.mod_bus_facet = facets.mod_bus;
     }
 
 protected:
