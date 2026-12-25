@@ -19,6 +19,7 @@ core::CallbackRoute<SceneLifecycleState>& active_route() noexcept {
 }
 
 void reconcile_replaced_custom_scenes(SceneLifecycleState& st) {
+    if (!st.has_custom_scenes.load(std::memory_order_acquire)) return;
     struct DeadCustom {
         void* scene_ptr = nullptr;
         ArkNodeHandle root = kInvalidNodeHandle;
@@ -78,6 +79,7 @@ void reconcile_replaced_custom_scenes(SceneLifecycleState& st) {
                 ++it;
             }
         }
+        st.has_custom_scenes.store(!st.custom_scenes.empty(), std::memory_order_release);
         if (dead.empty()) return;
         exit_cbs.reserve(st.exit_subs.size());
         for (const auto& s : st.exit_subs) {
@@ -426,6 +428,7 @@ void SceneLifecycleService::retire_observers() {
         state_->transition_fsm.state.custom_owner_mod.clear();
         if (!state_->transition_fsm.active_shutter) {
             state_->transition_fsm.state.active = false;
+            state_->transition_active.store(false, std::memory_order_release);
             state_->transition_fsm.state.phase = NativeTransitionPhase::Idle;
         }
     }
@@ -501,8 +504,7 @@ SceneMount SceneLifecycleService::resolve_mount(std::string_view slot) {
     if (!pause && !(slot == "home" && (name == "MainMenuScene" || name == "StartScene")) &&
         !(slot == "song_select" && name == "SongSelectScene") &&
         !(slot == "hud" && name == "GameScene") &&
-        !(slot == "results" && (name == "NormalGameResultScene" || name == "CourseGameResultScene" ||
-                               name == "WorldGameResultScene" || name == "ParallelGameResultScene"))) return {};
+        !(slot == "results" && is_result_scene_name(name))) return {};
     const auto root = pause ? view.top : view.main;
     if (!bridge_.is_valid(root)) return {};
     std::lock_guard lock(state_->mutex);
@@ -535,6 +537,7 @@ uint64_t SceneLifecycleService::init_root(ArkNodeHandle root) {
     if (!p.view.initialized) {
         p.view.initialized = true;
         p.changed();
+        state_->sync_fast_flags_locked();
     }
     return p.view.scene_generation;
 }
@@ -585,6 +588,7 @@ uint64_t SceneLifecycleService::enter_root(std::string_view name, ArkNodeHandle 
     v.phase = ScenePhase::Entered;
     p.changed();
     p.signal(SceneSignal::Begin, v);
+    state_->sync_fast_flags_locked();
     return v.scene_generation;
 }
 
@@ -594,6 +598,7 @@ void SceneLifecycleService::post_enter(uint64_t generation) {
     if (p.view.scene_generation != generation || p.view.phase != ScenePhase::Entered) return;
     p.view.phase = ScenePhase::Posted;
     p.changed();
+    state_->sync_fast_flags_locked();
 }
 
 uint64_t SceneLifecycleService::leave_root(ArkNodeHandle root) {
@@ -614,6 +619,7 @@ uint64_t SceneLifecycleService::leave_root(ArkNodeHandle root) {
         v.visible = v.mounted = false;
         p.layers.clear();
         p.changed();
+        state_->sync_fast_flags_locked();
         return v.scene_generation;
     }
     for (auto it = p.layers.begin(); it != p.layers.end(); ++it) {
@@ -646,6 +652,15 @@ void SceneLifecycleService::set_web_focus(uint32_t count, std::string exclusive_
 }
 
 bool SceneLifecycleService::observe_running(ArkNodeHandle root, bool visible, bool layout_valid) {
+    // Lock-free steady-state check: when main root and phase have not changed, avoid acquiring mutex.
+    const ArkNodeHandle fast_main = state_->fast_main_root.load(std::memory_order_acquire);
+    const auto fast_phase = static_cast<ScenePhase>(state_->fast_phase.load(std::memory_order_acquire));
+    if (!fast_main || fast_phase == ScenePhase::Entered) return false;
+    const bool fast_shown = (fast_main == root && visible);
+    const bool fast_mounted = fast_shown && layout_valid && state_->fast_initialized.load(std::memory_order_acquire);
+    const auto fast_next = fast_mounted ? ScenePhase::Ready : fast_shown ? ScenePhase::Visible : ScenePhase::Posted;
+    if (fast_phase == fast_next) return false;
+
     std::lock_guard lock(state_->mutex);
     auto& p = state_->presentation;
     auto& v = p.view;
@@ -653,7 +668,10 @@ bool SceneLifecycleService::observe_running(ArkNodeHandle root, bool visible, bo
     const bool shown = v.main == root && visible;
     const bool mounted = shown && layout_valid && v.initialized;
     const auto phase = mounted ? ScenePhase::Ready : shown ? ScenePhase::Visible : ScenePhase::Posted;
-    if (v.phase == phase) return false;
+    if (v.phase == phase) {
+        state_->sync_fast_flags_locked();
+        return false;
+    }
     v.visible = shown;
     v.mounted = mounted;
     v.phase = phase;
@@ -664,11 +682,14 @@ bool SceneLifecycleService::observe_running(ArkNodeHandle root, bool visible, bo
     const bool newly_ready = mounted && !std::exchange(p.ready_sent, true);
     if (newly_ready) p.signal(SceneSignal::Ready, v);
     if (interactivity_changed) p.signal(SceneSignal::Interactivity, v);
+    state_->sync_fast_flags_locked();
     return newly_ready;
 }
 
 bool SceneLifecycleService::sample_running() {
-    reconcile_replaced_custom_scenes(*state_);
+    if (state_->has_custom_scenes.load(std::memory_order_acquire)) {
+        reconcile_replaced_custom_scenes(*state_);
+    }
     void* director = native_director_get_instance_ ? native_director_get_instance_() : nullptr;
     void* running = nullptr;
     void* next = nullptr;
@@ -678,9 +699,8 @@ bool SceneLifecycleService::sample_running() {
         next = dir.next_scene();
     }
 
-    // Reconcile TransitionShutter & custom transition watchdog so a cancelled or
-    // skipped exit can never deadlock the single-flight transition guard.
-    {
+    // Reconcile TransitionShutter & custom transition watchdog only while a transition is active.
+    if (state_->transition_active.load(std::memory_order_acquire)) {
         std::lock_guard lock(state_->mutex);
         auto& fsm = state_->transition_fsm;
         if (fsm.state.active) {
@@ -709,22 +729,25 @@ bool SceneLifecycleService::sample_running() {
                 fsm.state.phase = NativeTransitionPhase::Idle;
                 fsm.state.redirected = false;
             }
+            state_->transition_active.store(fsm.state.active, std::memory_order_release);
         }
     }
 
-    const auto root = scene_snapshot().main;
+    const ArkNodeHandle root = state_->fast_main_root.load(std::memory_order_acquire);
     if (!root || !director) return false;
     const auto* owner = bridge_.owner_scene_of(root);
     if (!owner || !bridge_.is_valid(root) || running != owner) {
         return observe_running(0, false, false);
     }
-    bool is_custom = false;
-    {
-        std::lock_guard lock(state_->mutex);
-        is_custom = state_->custom_scenes.contains(const_cast<void*>(owner));
-    }
-    if (is_custom) {
-        return observe_running(root, true, true);
+    if (state_->has_custom_scenes.load(std::memory_order_acquire)) {
+        bool is_custom = false;
+        {
+            std::lock_guard lock(state_->mutex);
+            is_custom = state_->custom_scenes.contains(const_cast<void*>(owner));
+        }
+        if (is_custom) {
+            return observe_running(root, true, true);
+        }
     }
     const auto size = bridge_.get_content_size(root);
     return observe_running(root, bridge_.is_visible(root).value_or(false),
@@ -738,6 +761,7 @@ std::string SceneLifecycleService::forget_root(void* identity, ArkNodeHandle han
     auto name = std::move(it->second.name);
     state_->active_roots.erase(it);
     state_->custom_scenes.erase(identity);
+    state_->has_custom_scenes.store(!state_->custom_scenes.empty(), std::memory_order_release);
     return name;
 }
 
@@ -935,6 +959,7 @@ void SceneLifecycleService::uninstall() {
     st.active_roots.clear();
     std::swap(retired, st.presentation);
     st.custom_scenes.clear();
+    st.sync_fast_flags_locked();
     st.return_routes.clear();
     st.return_route_resolver = {};
     st.transition_fsm = {};

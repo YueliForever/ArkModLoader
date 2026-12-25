@@ -10,10 +10,8 @@
 #include <sstream>
 #include <utility>
 
-extern "C" {
 #include "lauxlib.h"
 #include "lua.h"
-}
 
 namespace ark::runtime {
 namespace {
@@ -124,7 +122,7 @@ LuaScriptHost::Activation* LuaScriptHost::configure_locked(std::string_view mod_
 }
 
 const LuaScriptHost::Activation* LuaScriptHost::grant_locked(std::string_view mod_id) const {
-    const auto it = activations_.find(std::string(mod_id));
+    const auto it = activations_.find(mod_id);
     if (it == activations_.end() || !it->second.owner->active()) return nullptr;
     if (core::current_owner() && !core::same_owner(it->second.owner)) return nullptr;
     return &it->second;
@@ -140,14 +138,13 @@ std::shared_ptr<LuaVmCore> LuaScriptHost::find_vm_locked(std::string_view mod_id
         }
         return system_vm_;
     }
-    const std::string key(mod_id);
-    if (const auto it = user_vms_.find(key); it != user_vms_.end()) return it->second;
+    if (const auto it = user_vms_.find(mod_id); it != user_vms_.end()) return it->second;
     if (!activation) return {};
     auto vm = std::make_shared<LuaVmCore>(activation->memory_mib * kMib, user_budget_);
     if (!init_vm_locked(*vm)) return {};
     vm->token()->owner = activation->owner;
     vm->bind_budget_ledger(activation->owner->budget_shared());
-    user_vms_.emplace(key, vm);
+    user_vms_.emplace(std::string(mod_id), vm);
     return vm;
 }
 
@@ -578,7 +575,7 @@ void LuaScriptHost::set_mod_memory_limit(std::string_view mod_id, uint32_t mib) 
     if (mod_id == kManagerId) return;
     auto* activation = configure_locked(mod_id);
     if (!activation) return;
-    const uint32_t requested = mib == 32 ? 32 : 16;
+    const uint32_t requested = std::clamp<uint32_t>(mib == 0 ? 16u : mib, 1u, 32u);
     activation->memory_mib = core::current_owner()
         ? std::min(requested, activation->owner->memory_limit_mib) : requested;
     if (auto vm = find_vm_locked(mod_id, false)) vm->set_memory_limit_bytes(activation->memory_mib * kMib);
@@ -665,7 +662,7 @@ std::vector<ModResourceMetrics> LuaScriptHost::list_mod_metrics() const {
 std::optional<ModResourceMetrics> LuaScriptHost::mod_metrics(std::string_view mod_id) const {
     std::lock_guard lock(vm_mutex());
     if (mod_id == kManagerId) return system_vm_->mod_metrics(mod_id);
-    const auto it = user_vms_.find(std::string(mod_id));
+    const auto it = user_vms_.find(mod_id);
     return it == user_vms_.end() ? std::nullopt : it->second->mod_metrics(mod_id);
 }
 
@@ -876,6 +873,8 @@ void LuaScriptHost::dispatch_frame(float dt) {
     core::ScopedTraceSection frame_trace("ark.lua.frame");
     (void)events_.dispatch_payload(*this, idl::LuaEventSlot::FrameTick, &dt);
 
+    if (!scenes_.has_active_custom_scenes()) return;
+
     std::vector<std::pair<core::OwnerToken, std::string>> errors;
     ModErrorCallback err_cb;
     {
@@ -937,8 +936,21 @@ bool LuaScriptHost::dispatch_anomaly_event(std::string_view class_name, size_t s
 
 void LuaScriptHost::collect_garbage() {
     std::lock_guard lock(vm_mutex());
-    system_vm_->collect_garbage();
-    for (const auto& [_, vm] : user_vms_) vm->collect_garbage();
+    auto collect_one = [this](const std::shared_ptr<LuaVmCore>& vm) {
+        if (!vm || !vm->state()) return;
+        if (vm->token() && vm->token()->owner && vm->token()->owner->active()) {
+            ScopedVm selected(*this, vm->token());
+            if (selected.state()) {
+                reset_watchdog();
+                vm->collect_garbage();
+            }
+        } else {
+            vm->arm_watchdog_locked(debug_.has_active_hooks_locked(), LuaVmCore::kFrameWatchdogBudget);
+            vm->collect_garbage();
+        }
+    };
+    collect_one(system_vm_);
+    for (const auto& [_, vm] : user_vms_) collect_one(vm);
 }
 
 size_t LuaScriptHost::vm_memory_bytes() const {
@@ -955,8 +967,13 @@ size_t LuaScriptHost::mod_env_count() const {
 }
 
 void LuaScriptHost::set_memory_limit_bytes(size_t max_bytes) {
-    user_budget_->limit.store(max_bytes > kSystemMemory ? max_bytes - kSystemMemory : max_bytes,
-                              std::memory_order_relaxed);
+    // Monotonic user-VM pool budget:
+    // - Values <= 2 * kSystemMemory cap user_budget_ directly up to kSystemMemory.
+    // - Values > 2 * kSystemMemory reserve kSystemMemory for system_vm_ and allocate the remainder.
+    const size_t user_limit = (max_bytes > 2 * kSystemMemory)
+                                  ? (max_bytes - kSystemMemory)
+                                  : std::min(max_bytes, kSystemMemory);
+    user_budget_->limit.store(user_limit, std::memory_order_relaxed);
 }
 
 } // namespace ark::runtime

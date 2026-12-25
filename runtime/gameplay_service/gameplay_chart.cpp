@@ -498,7 +498,10 @@ bool GameplayContext::perform_chart_hot_swap(const ChartEdit& edit,
 
     if (!protect()) return false;
     bindings::GameStdString aff_gs{};
-    bindings::GameStdStringBridge::init_from_view(&aff_gs, aff_text);
+    if (!bindings::GameStdStringBridge::init_from_view(&aff_gs, aff_text)) {
+        if (out_error) *out_error = "Failed to marshal AFF text into game string";
+        return false;
+    }
     void* tokens = tokenize(&aff_gs, is_beyond);
     bindings::GameStdStringBridge::destroy(&aff_gs);
     if (!tokens) {
@@ -514,7 +517,10 @@ bool GameplayContext::perform_chart_hot_swap(const ChartEdit& edit,
     const int32_t chart_flag = song_get_flag(song);
     const std::string hash_str = "ark_live_rev_" + std::to_string(edit.revision + 1);
     bindings::GameStdString hash_gs{};
-    bindings::GameStdStringBridge::init_from_view(&hash_gs, hash_str);
+    if (!bindings::GameStdStringBridge::init_from_view(&hash_gs, hash_str)) {
+        if (out_error) *out_error = "Failed to marshal chart hash into game string";
+        return false;
+    }
     void* new_chart = chart_create(song, song_diff, tokens, 0, chart_flag, &hash_gs,
                                    is_mirror, static_cast<int32_t>(is_beyond),
                                    effective_scroll_speed);
@@ -563,6 +569,7 @@ bool GameplayContext::perform_chart_hot_swap(const ChartEdit& edit,
     new_tl.set_tail_3c4(0xffffffff00000000ull);
     const int32_t flag5 = sv.flag_348();
     if (!track_init(new_track, new_model, 10000, song, partner_skill, flag5, 0)) {
+        ref_release(new_track);
         if (out_error) *out_error = "TrackLayer::init returned false";
         return false;
     }
@@ -615,6 +622,9 @@ ChartEditResult GameplayContext::apply_chart_batch(std::span<const ChartMutation
                                                    std::optional<int32_t> preserve_time_ms,
                                                    uint64_t expected_revision,
                                                    void* expected_root) {
+    if (!on_scene_thread()) {
+        return {false, chart_revision(), "Live chart edits must run on the gameplay thread"};
+    }
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
         return {false, chart_revision(), "Live chart edits require ARK_SANDBOX_OFFLINE"};
     }
@@ -746,6 +756,9 @@ ChartEditResult GameplayContext::apply_chart_batch(std::span<const ChartMutation
 ChartEditResult GameplayContext::set_scroll_speed(float scroll_speed,
                                                   uint64_t expected_revision,
                                                   void* expected_root) {
+    if (!on_scene_thread()) {
+        return {false, chart_revision(), "Scroll speed override must run on the gameplay thread"};
+    }
     if (isolator_ && isolator_->is_playfield_controlled()) return {false, chart_revision(), "A scene controller owns the active chart"};
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
         return {false, chart_revision(), "Scroll speed override requires ARK_SANDBOX_OFFLINE"};
@@ -806,6 +819,9 @@ ChartEditResult GameplayContext::set_scroll_speed(float scroll_speed,
 ChartEditResult GameplayContext::set_bpm_base_override(std::optional<float> bpm_base,
                                                        uint64_t expected_revision,
                                                        void* expected_root) {
+    if (!on_scene_thread()) {
+        return {false, chart_revision(), "bpm_base override must run on the gameplay thread"};
+    }
     if (isolator_ && isolator_->is_playfield_controlled()) return {false, chart_revision(), "A scene controller owns the active chart"};
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
         return {false, chart_revision(), "bpm_base override requires ARK_SANDBOX_OFFLINE"};

@@ -109,6 +109,9 @@ private:
         bool copied_clip = false;
     };
     std::unordered_map<uint64_t, PendingInteractiveExport> pending_exports_;
+    PendingInteractiveExport pending_sync_export_{};
+    bool has_pending_sync_export_ = false;
+    bool sync_export_consumed_ = false;
     std::string server_url_;
     std::string upload_token_;
     std::string upload_state_ = "Idle";

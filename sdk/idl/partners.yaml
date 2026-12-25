@@ -601,6 +601,7 @@ lua:
           source: extensions/partners/partners_lua_bridge.cpp
           bridge:
             ext_expr: "active_extension()"
+            ext_returns_lease: true
             lua_expr: "ext->lua_bridge()"
             ctx_expr: "ext->ctx()"
       functions:

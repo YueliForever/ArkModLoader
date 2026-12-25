@@ -4,10 +4,8 @@
 
 #include <algorithm>
 
-extern "C" {
 #include "lauxlib.h"
 #include "lua.h"
-}
 
 namespace ark::runtime {
 
@@ -30,6 +28,7 @@ void LuaEventDispatcher::subscribe_locked(idl::LuaEventSlot slot, int ref, std::
                                      [](int32_t p, const auto& e) { return p > e->priority; });
     next->insert(pos, std::move(entry));
     ch.snapshot = std::move(next);
+    ch.has_subscribers.store(true, std::memory_order_release);
 }
 
 size_t LuaEventDispatcher::subscriber_count_locked(idl::LuaEventSlot slot) const noexcept {
@@ -50,6 +49,7 @@ bool LuaEventDispatcher::dispatch_slot(LuaScriptHost& host,
                                        void* push_ctx, const core::EventKeys& keys) {
     const size_t idx = static_cast<size_t>(slot);
     if (idx >= event_channels_.size()) return true;
+    if (!event_channels_[idx].has_subscribers.load(std::memory_order_acquire)) return true;
     const auto& desc = idl::lua_event_descriptor(slot);
 
     std::vector<std::pair<core::OwnerToken, std::string>> errors;
@@ -147,9 +147,16 @@ bool LuaEventDispatcher::dispatch_payload(LuaScriptHost& host,
             // Safe domain-free fallbacks when domain Lua bindings were not registered
             const auto& desc = idl::lua_event_descriptor(c->slot);
             if (c->slot == idl::LuaEventSlot::FrameTick) {
+                static int kFallbackFrameStateTableKey = 0;
                 const float dt = c->payload ? *static_cast<const float*>(c->payload) : 0.0f;
                 lua_pushnumber(L, static_cast<lua_Number>(dt));
-                lua_createtable(L, 0, 2);
+                lua_rawgetp(L, LUA_REGISTRYINDEX, &kFallbackFrameStateTableKey);
+                if (!lua_istable(L, -1)) {
+                    lua_pop(L, 1);
+                    lua_createtable(L, 0, 2);
+                    lua_pushvalue(L, -1);
+                    lua_rawsetp(L, LUA_REGISTRYINDEX, &kFallbackFrameStateTableKey);
+                }
                 lua_pushboolean(L, 0);
                 lua_setfield(L, -2, "paused");
                 lua_pushboolean(L, 0);
@@ -187,13 +194,16 @@ void LuaEventDispatcher::prune_vm_locked(lua_State* L, const std::shared_ptr<Lua
             }
         }
         if (removed) {
-            ch.snapshot = kept.empty() ? nullptr : std::make_shared<LuaEventList>(std::move(kept));
+            const bool empty = kept.empty();
+            ch.snapshot = empty ? nullptr : std::make_shared<LuaEventList>(std::move(kept));
+            ch.has_subscribers.store(!empty, std::memory_order_release);
         }
     }
 }
 
 void LuaEventDispatcher::clear_all_locked() {
     for (auto& ch : event_channels_) {
+        ch.has_subscribers.store(false, std::memory_order_release);
         if (ch.snapshot) {
             for (const auto& entry : *ch.snapshot) {
                 entry->alive.store(false, std::memory_order_release);

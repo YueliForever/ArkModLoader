@@ -688,7 +688,7 @@
         var stTxt = m.incompatible_api ? L.incompat
           : (m.quarantined ? L.quarantineShort
           : (m.awaiting_consent ? L.awaitingConsent
-          : (m.requires_restart ? L.restartShort : (m.enabled ? L.enable : L.disable))));
+          : (m.requires_restart ? L.restartShort : (m.enabled ? L.enabled : L.disabled))));
         bSt.className = 'badge ' + stCls;
         bSt.textContent = stTxt;
         badges.appendChild(bSt);
@@ -768,7 +768,7 @@
   var booted = false;
   function focusModById(modId){
     if(!modId) return;
-    currentView = 'mods';
+    switchView('mods');
     detailModId = String(modId);
     render();
   }

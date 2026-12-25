@@ -1460,13 +1460,202 @@ void test_native_failed_shutdown_retains_providers() {
             [] { ++attempts; throw 1; }, error));
         ARK_CHECK(!consumer->active() && attempts == 0 && loader.has_native_instance(consumer));
     }
+    // P0-A5 (P1-11): A throwing/retained mod must not block healthy earlier mods from shutting down,
+    // and ArkLoader::shutdown() must still clean up core non-module resources.
+    ARK_CHECK(loader.vfs().mount_file("host", 10, "dummy/file.txt", "/tmp/file.txt"));
     ARK_CHECK(!loader.shutdown_native_mods() && loader.native_restart_required());
-    ARK_CHECK(!loader.shutdown_native_mods() && attempts == 1 && stopped == 0);
-    ARK_CHECK(loader.has_native_instance(consumer) && loader.is_native_mod_active("demo.provider"));
+    ARK_CHECK(attempts == 1 && stopped == 1);
+    ARK_CHECK(loader.has_native_instance(consumer) && !loader.is_native_mod_active("demo.provider"));
+    // Second shutdown attempt must not re-invoke the failed shutdown handler.
+    ARK_CHECK(!loader.shutdown_native_mods() && attempts == 1 && stopped == 1);
+    loader.shutdown();
+    ARK_CHECK(loader.vfs().mount_count() == 0);
+}
+
+void test_p0_a_trampoline_pool_bindings_holder_hook_chain_and_activation() {
+    using namespace ark::core;
+    using namespace ark::bindings;
+
+    // 1. TrampolineSlotPool: in-flight call blocks slot recycling and retired next-slot stays callable
+    struct InFlightSvc {
+        std::atomic<bool> entered{false};
+        std::atomic<bool> allow_exit{false};
+        std::atomic<int> calls{0};
+    };
+    struct InFlightTag {
+        using Service = InFlightSvc;
+        static int invoke(InFlightSvc* svc, int (*next)(int), int v) {
+            if (svc) {
+                svc->calls.fetch_add(1, std::memory_order_relaxed);
+                svc->entered.store(true, std::memory_order_release);
+                while (!svc->allow_exit.load(std::memory_order_acquire)) {
+                    std::this_thread::yield();
+                }
+            }
+            return next ? next(v) : -1;
+        }
+    };
+    using Pool2 = TrampolineSlotPool<InFlightTag, int(int), 2>;
+    static auto orig_plus_ten = +[](int x) { return x + 10; };
+    void* local_next_slot = reinterpret_cast<void*>(orig_plus_ten);
+    InFlightSvc svc1{};
+    InFlightSvc svc2{};
+    auto lease1 = Pool2::acquire(&svc1, &local_next_slot);
+    ARK_CHECK(lease1.valid());
+    auto fn1 = lease1.fn();
+
+    int thread_result = 0;
+    std::thread worker([&] { thread_result = fn1(5); });
+    while (!svc1.entered.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+    }
+    ARK_CHECK(Pool2::in_flight_count() == 1);
+    // Release lease1 while worker is still inside entry<0>, then overwrite stack slot!
+    lease1.release();
+    local_next_slot = nullptr;
+    // Acquiring a new lease must NOT recycle in-flight slot 0; it must allocate slot 1.
+    auto lease2 = Pool2::acquire(&svc2, nullptr);
+    ARK_CHECK(lease2.valid() && lease2.fn_ptr() != reinterpret_cast<void*>(fn1));
+    // A second acquire must fail because slot 0 is still in-flight and slot 1 is in_use.
+    auto lease3 = Pool2::acquire(&svc2, nullptr);
+    ARK_CHECK(!lease3.valid());
+
+    svc1.allow_exit.store(true, std::memory_order_release);
+    worker.join();
+    ARK_CHECK(thread_result == 15);
+    ARK_CHECK(Pool2::in_flight_count() == 0);
+    // Calling the released fn1 after release must still forward via retired_next safely!
+    ARK_CHECK(fn1(7) == 17);
+    lease2.release();
+
+    // 2. BindingsHolder concurrent lock-free get() vs set()
+    {
+        BindingsHolder holder;
+        std::atomic<bool> stop{false};
+        std::thread reader([&] {
+            while (!stop.load(std::memory_order_acquire)) {
+                const auto& b = holder.get();
+                ARK_CHECK(b.gameplay.game_scene_update_slot > 0);
+                auto sp = holder.shared();
+                ARK_CHECK(sp != nullptr);
+            }
+        });
+        for (int i = 0; i < 64; ++i) {
+            auto next = std::make_shared<ResolvedBindings>(ResolvedBindings::baseline());
+            holder.set(std::move(next));
+        }
+        stop.store(true, std::memory_order_release);
+        reader.join();
+    }
+
+    // 3. NativeHookRegistry: unhook preserves successor, 16B overlap rejected, shutdown_all retires head_slot
+    {
+        class IndirectTrackingBackend final : public IHookBackend {
+        public:
+            bool supports_strategy(HookStrategy s) const noexcept override {
+                return s == HookStrategy::InlineCode || s == HookStrategy::VTableSlot;
+            }
+            HookHandle hook_inline(void* target, void*) override {
+                return {next_id_++, HookStrategy::InlineCode, target};
+            }
+            HookHandle hook_inline_indirect(void* target, std::atomic<void*>* head_slot) override {
+                last_head_slot = head_slot;
+                return {next_id_++, HookStrategy::InlineCode, target};
+            }
+            HookHandle hook_vtable_slot(void** slot, void* repl) override {
+                void* orig = *slot;
+                *slot = repl;
+                return {next_id_++, HookStrategy::VTableSlot, orig};
+            }
+            bool patch_vtable_slot_value(void** slot, void* repl) override {
+                *slot = repl;
+                return true;
+            }
+            bool unhook(const HookHandle&) override { return true; }
+            std::atomic<void*>* last_head_slot = nullptr;
+            uint64_t next_id_ = 1;
+        } backend;
+
+        alignas(16) std::array<uint8_t, 64> fake_code{};
+        NativeHookRegistry reg(nullptr, &backend);
+        static auto detour_a = +[]() {};
+        static auto detour_b = +[]() {};
+        ArkHookResult res_a{}, res_b{}, res_overlap{};
+        const uintptr_t base_addr = reinterpret_cast<uintptr_t>(fake_code.data());
+        ARK_CHECK(reg.hook_inline_verified("mod.a", base_addr, false, nullptr,
+                                           reinterpret_cast<void*>(detour_a), 20, &res_a));
+        ARK_CHECK(reg.hook_inline_verified("mod.b", base_addr, false, nullptr,
+                                           reinterpret_cast<void*>(detour_b), 10, &res_b));
+        // Partial 16-byte overlap at +4/+8/+12 must be rejected.
+        ARK_CHECK(!reg.hook_inline_verified("mod.c", base_addr + 4, false, nullptr,
+                                            reinterpret_cast<void*>(detour_b), 0, &res_overlap));
+        ARK_CHECK(!reg.hook_inline_verified("mod.c", base_addr + 12, false, nullptr,
+                                            reinterpret_cast<void*>(detour_b), 0, &res_overlap));
+        // Unhooking A must keep A's retired next_fn_slot pointing to B (not skipping downstream B!).
+        ARK_CHECK(reg.unhook(res_a.handle, "mod.a"));
+        ARK_CHECK(load_chained_next_slot<void*>(res_a.next_fn_slot) == reinterpret_cast<void*>(detour_b));
+        // shutdown_all must retire head_slot (still safely readable and pointing to true_original).
+        std::atomic<void*>* head_slot = backend.last_head_slot;
+        ARK_CHECK(head_slot != nullptr);
+        reg.shutdown_all();
+        ARK_CHECK(head_slot->load(std::memory_order_acquire) == reinterpret_cast<void*>(base_addr));
+    }
+
+    // 4. Arm64TrampolineBuilder::encode_indirect_dispatch uses LDAR X16, [X16] (0xC8DFFE10)
+    {
+        uint8_t stub[Arm64TrampolineBuilder::kIndirectDispatchBytes]{};
+        Arm64TrampolineBuilder::encode_indirect_dispatch(0x123456789ABCDEF0ULL, stub);
+        uint32_t w1 = 0;
+        std::memcpy(&w1, stub + 4, sizeof(w1));
+        ARK_CHECK(w1 == 0xC8DFFE10u);
+    }
+
+    // 5. ActivationOwner::cleanup upgrades drained reentrant revoke() and serializes cross-thread revoke()
+    {
+        ModManifest m;
+        m.id = "mod.cleanup.race";
+        m.version = {1, 0, 0};
+        auto owner = issue_owner(m, Backend::Native);
+        int low_order_ran = 0;
+        int high_order_ran = 0;
+        int domain_a = 1;
+        int domain_b = 2;
+        ARK_CHECK(owner->track(&domain_a, 500, ResourceThread::MainGl, [&] { ++low_order_ran; }));
+        ARK_CHECK(owner->track(&domain_b, 1000, ResourceThread::MainGl, [&] {
+            ++high_order_ran;
+            owner->revoke(); // Drained reentrant revoke during disconnect() must NOT be dropped!
+        }));
+        owner->disconnect();
+        ARK_CHECK(high_order_ran == 1 && low_order_ran == 1 && owner->resource_count() == 0);
+
+        // Cross-thread revoke() arriving during disconnect() must wait and run order < 1000 on revoking thread.
+        auto owner2 = issue_owner(m, Backend::Native);
+        std::atomic<bool> in_disconnect{false};
+        std::atomic<bool> release_disconnect{false};
+        std::thread::id low_thread{};
+        int low2 = 0;
+        ARK_CHECK(owner2->track(&domain_a, 500, ResourceThread::MainGl, [&] {
+            ++low2;
+            low_thread = std::this_thread::get_id();
+        }));
+        ARK_CHECK(owner2->track(&domain_b, 1000, ResourceThread::Any, [&] {
+            in_disconnect.store(true, std::memory_order_release);
+            while (!release_disconnect.load(std::memory_order_acquire)) std::this_thread::yield();
+        }));
+        std::thread bg([&] { owner2->disconnect(); });
+        while (!in_disconnect.load(std::memory_order_acquire)) std::this_thread::yield();
+        std::thread revoker([&] { owner2->revoke(); });
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        release_disconnect.store(true, std::memory_order_release);
+        bg.join();
+        revoker.join();
+        ARK_CHECK(low2 == 1 && owner2->resource_count() == 0 && low_thread != bg.get_id());
+    }
 }
 
 ARK_REGISTER_TEST(core_hooks, test_native_stop_drains_calls_and_rejects_stale_contexts);
 ARK_REGISTER_TEST(core_hooks, test_native_failed_shutdown_retains_providers);
+ARK_REGISTER_TEST(core_hooks, test_p0_a_trampoline_pool_bindings_holder_hook_chain_and_activation);
 ARK_REGISTER_TEST(core_hooks, test_vfs_normalization_and_layering);
 ARK_REGISTER_TEST(core_hooks, test_manifest_resolution_and_sandbox);
 ARK_REGISTER_TEST(core_hooks, test_rtti_resolver_against_clean_baseline_so);

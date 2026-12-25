@@ -306,6 +306,7 @@ public final class ArkWebViewBridge {
                     public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                         final boolean crashed = Build.VERSION.SDK_INT >= 26 && detail != null && detail.didCrash();
                         Log.w(TAG, "WebView render process gone for mod=" + slot.ownerModId + " crashed=" + crashed);
+                        slot.closed = true;
                         detachSlotUi(slot);
                         sViews.remove(handle);
                         sOrder.remove(handle);

@@ -113,9 +113,14 @@ BindingRelocation relocate_arm64_binding(const IBinaryImage& image, const Bindin
     if (!hint.rodata_anchor.empty() && (!rodata || !rodata->valid())) return {};
     const uintptr_t base = image.base_address();
     const auto matches_at = [&](uintptr_t addr) {
-        const auto* bytes = section_bytes(text, addr, pattern.size());
-        return bytes && addr >= base && addr != 0 && addr % 4 == 0 &&
-               std::memcmp(bytes, prologue.data(), prologue.size()) == 0 &&
+        const auto* live = section_bytes(text, addr, pattern.size());
+        if (!live || addr < base || addr == 0 || addr % 4 != 0) return false;
+        std::array<uint8_t, 96> pristine_buf{};
+        const uint8_t* bytes = live;
+        if (image.read_pristine_code(addr, pristine_buf.data(), pattern.size())) {
+            bytes = pristine_buf.data();
+        }
+        return std::memcmp(bytes, prologue.data(), prologue.size()) == 0 &&
                matches_pattern(bytes + prologue.size(), tail) &&
                (hint.rodata_anchor.empty() || references_string(bytes, pattern.size(), addr, rodata, hint.rodata_anchor));
     };
@@ -133,7 +138,13 @@ BindingRelocation relocate_arm64_binding(const IBinaryImage& image, const Bindin
     const size_t alignment_pad = (4 - text->vaddr % 4) % 4;
     for (size_t i = alignment_pad; i <= text->size - pattern.size(); i += 4) {
         const uintptr_t addr = text->vaddr + i;
-        if (text->data[i] != prologue.front() || !matches_at(addr)) continue;
+        if (text->data[i] != prologue.front()) {
+            // Live prologue may have been replaced by an AOT static-bridge unconditional branch (`B #imm26`).
+            uint32_t insn = 0;
+            std::memcpy(&insn, text->data + i, sizeof(insn));
+            if ((insn & 0xFC000000u) != 0x14000000u) continue;
+        }
+        if (!matches_at(addr)) continue;
         if (match) return {std::nullopt, BindingEvidence::Ambiguous};
         match = addr - base;
     }
@@ -204,11 +215,26 @@ std::vector<uintptr_t> SignatureResolver::scan_pattern(std::string_view ida_patt
     const size_t step = (!pat[0].wildcard && pat.size() >= 4) ? 4u : 1u;
     const size_t limit = text->size - pat.size();
 
+    std::vector<uint8_t> pristine_buf;
     for (size_t off = 0; off <= limit; off += step) {
-        if (!pat[0].wildcard && text->data[off] != pat[0].value) continue;
-        if (matches_pattern(text->data + off, pat)) {
+        const bool first_match = pat[0].wildcard || text->data[off] == pat[0].value;
+        if (first_match && matches_pattern(text->data + off, pat)) {
             hits.push_back(text->vaddr + off);
             if (hits.size() >= max_matches) break;
+            continue;
+        }
+        // If live bytes start with an AOT static-bridge branch (`B #imm26`), also check pristine code.
+        if (step == 4u && off + 4u <= text->size) {
+            uint32_t insn = 0;
+            std::memcpy(&insn, text->data + off, sizeof(insn));
+            if ((insn & 0xFC000000u) == 0x14000000u) {
+                pristine_buf.resize(pat.size());
+                if (image_.read_pristine_code(text->vaddr + off, pristine_buf.data(), pat.size()) &&
+                    matches_pattern(pristine_buf.data(), pat)) {
+                    hits.push_back(text->vaddr + off);
+                    if (hits.size() >= max_matches) break;
+                }
+            }
         }
     }
     return hits;

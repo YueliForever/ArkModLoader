@@ -101,6 +101,16 @@ ResourceBudgetLedger::ResourceBudgetLedger(bool is_manager) noexcept {
     }
 }
 
+ResourceBudgetLedger::~ResourceBudgetLedger() noexcept {
+    auto& global = GlobalResourceBudget::instance();
+    for (size_t i = 0; i < kBudgetBucketCount; ++i) {
+        const uint64_t remaining = buckets_[i].current.exchange(0, std::memory_order_acq_rel);
+        if (remaining > 0) {
+            global.counter(static_cast<BudgetBucket>(i)).release(remaining);
+        }
+    }
+}
+
 void ResourceBudgetLedger::set_limit(BudgetBucket bucket, uint64_t limit) noexcept {
     const size_t idx = static_cast<size_t>(bucket);
     if (idx < kBudgetBucketCount) {
@@ -173,8 +183,8 @@ void ResourceBudgetLedger::sync_external_usage(BudgetBucket bucket, uint64_t cur
 
 ExecutionPosture ResourceBudgetLedger::record_violation(BudgetRejectCode code, uint32_t weight) noexcept {
     last_reject_.store(static_cast<int32_t>(code), std::memory_order_relaxed);
-    const uint32_t count = strikes_.fetch_add(std::max<uint32_t>(1u, weight), std::memory_order_acq_rel) +
-                           std::max<uint32_t>(1u, weight);
+    const uint32_t delta = std::max<uint32_t>(1u, weight);
+    const uint32_t count = strikes_.fetch_add(delta, std::memory_order_acq_rel) + delta;
     const uint32_t pause_at = pause_threshold_.load(std::memory_order_relaxed);
     const uint32_t throttle_at = throttle_threshold_.load(std::memory_order_relaxed);
     ExecutionPosture target = ExecutionPosture::Active;
@@ -183,16 +193,21 @@ ExecutionPosture ResourceBudgetLedger::record_violation(BudgetRejectCode code, u
     } else if (count >= throttle_at) {
         target = ExecutionPosture::Throttled;
     }
-    const auto prev = static_cast<ExecutionPosture>(posture_.load(std::memory_order_acquire));
-    if (static_cast<uint8_t>(target) > static_cast<uint8_t>(prev)) {
-        posture_.store(static_cast<uint8_t>(target), std::memory_order_release);
-        if (target == ExecutionPosture::Throttled) {
-            GlobalResourceBudget::instance().record_throttle_escalation();
-        } else if (target == ExecutionPosture::Paused) {
-            GlobalResourceBudget::instance().record_pause_escalation();
+    const uint8_t target_u8 = static_cast<uint8_t>(target);
+    uint8_t prev_u8 = posture_.load(std::memory_order_acquire);
+    while (target_u8 > prev_u8) {
+        if (posture_.compare_exchange_weak(prev_u8, target_u8,
+                                           std::memory_order_acq_rel,
+                                           std::memory_order_acquire)) {
+            if (target == ExecutionPosture::Throttled) {
+                GlobalResourceBudget::instance().record_throttle_escalation();
+            } else if (target == ExecutionPosture::Paused) {
+                GlobalResourceBudget::instance().record_pause_escalation();
+            }
+            return target;
         }
     }
-    return static_cast<ExecutionPosture>(posture_.load(std::memory_order_acquire));
+    return static_cast<ExecutionPosture>(prev_u8);
 }
 
 bool ResourceBudgetLedger::should_run_frame_callback() noexcept {

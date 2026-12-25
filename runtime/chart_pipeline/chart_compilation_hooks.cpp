@@ -795,7 +795,8 @@ void ChartCompilationService::uninstall() {
     {
         std::lock_guard lock(mutex_);
         ast_pending_carriers_.clear();
-        saved_opacity_baselines_.clear();
+        opacity_baseline_epoch_.fetch_add(1, std::memory_order_release);
+        has_saved_opacity_baselines_.store(false, std::memory_order_release);
     }
 
     auto& st = pipeline_hook_state();

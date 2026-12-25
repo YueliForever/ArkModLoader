@@ -30,6 +30,12 @@ struct RowVector {
 
 static_assert(sizeof(ListRow) == 16, "Native SongListLayer row must be 16 bytes");
 
+int64_t steady_now_ms() noexcept {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
 bool is_fallback_reserved_pack_id(std::string_view pack_id) noexcept {
     return pack_id.empty() || pack_id == "base" || pack_id == "single" || pack_id == "favorite";
 }
@@ -188,18 +194,24 @@ void LiveCatalogService::on_gl_frame_tick() {
         if (!mt->is_main_thread()) return;
     }
 
-    const uint64_t frame = frame_counter_.fetch_add(1, std::memory_order_relaxed) + 1;
-    // Expired rows must also retire if the native database never becomes ready.
-    if (frame % 60 == 0) discard_pending({}, "Expired catalogue request");
+    frame_counter_.fetch_add(1, std::memory_order_relaxed);
+    const int64_t now_ms = steady_now_ms();
+    // Expired rows must also retire if the native database never becomes ready (~1s interval).
+    if (last_pending_discard_ms_ == 0 || (now_ms - last_pending_discard_ms_) >= 1000) {
+        last_pending_discard_ms_ = now_ms;
+        discard_pending({}, "Expired catalogue request");
+    }
 
-    /* 1. Periodically flush durable custom score purges (every 120 frames) */
-    if (online_isolator_ && (frame % 120) == 0) {
+    /* 1. Periodically flush durable custom score purges (every 2000 ms, framerate-independent) */
+    if (online_isolator_ && (last_purge_flush_ms_ == 0 || (now_ms - last_purge_flush_ms_) >= 2000)) {
+        last_purge_flush_ms_ = now_ms;
         online_isolator_->flush_pending_score_purges();
     }
 
-    /* 2. Monitor live native SongDatabase for catalogue rebuilds & stable-frame startup restoration */
+    /* 2. Monitor live native SongDatabase for catalogue rebuilds & stable-time startup restoration */
+    if (!hooks_installed_) return;
     void* list = current_native_catalogue();
-    if (!hooks_installed_ || !list) return;
+    if (!list) return;
 
     const auto& b = bindings_.get();
     size_t song_count = 0;
@@ -209,8 +221,18 @@ void LiveCatalogService::on_gl_frame_tick() {
         !CatalogTreeAdapter::safe_vector_size(CatalogTreeAdapter::packs_order(list, b),
                                               4096, &pack_count) || pack_count == 0) {
         stable_catalogue_frames_.store(0, std::memory_order_release);
+        stable_catalogue_since_ms_ = 0;
+        catalogue_stabilized_.store(false, std::memory_order_release);
         return;
     }
+
+    // Throttle steady-state idle checks to ~4Hz once stabilized unless active custom work is pending.
+    const bool already_stable = catalogue_stabilized_.load(std::memory_order_acquire);
+    if (already_stable && song_count == stable_catalogue_count_ &&
+        last_rebuild_check_ms_ != 0 && (now_ms - last_rebuild_check_ms_) < 250) {
+        return;
+    }
+    last_rebuild_check_ms_ = now_ms;
 
     bool rebuilt = false;
     std::vector<std::string> invalidated;
@@ -249,6 +271,8 @@ void LiveCatalogService::on_gl_frame_tick() {
             }
             startup_collision_checked_ = false;
             stable_catalogue_frames_.store(0, std::memory_order_release);
+            stable_catalogue_since_ms_ = 0;
+            catalogue_stabilized_.store(false, std::memory_order_release);
         }
         last_native_catalogue_ = list;
     }
@@ -257,16 +281,24 @@ void LiveCatalogService::on_gl_frame_tick() {
         if (parser_ext_) for (const auto& id : invalidated) parser_ext_->invalidate_objects("song", id);
     }
 
-    /* Wait for native catalogue count to stabilize (90 frames ~1.5s) before collision check / restore */
+    /* Wait for native catalogue count to stabilize (1500 ms monotonic, independent of 60/120Hz) */
     if (song_count != stable_catalogue_count_) {
         stable_catalogue_count_ = song_count;
         stable_catalogue_frames_.store(0, std::memory_order_release);
+        stable_catalogue_since_ms_ = now_ms;
+        catalogue_stabilized_.store(false, std::memory_order_release);
         return;
     }
-    const size_t cur_stable = stable_catalogue_frames_.load(std::memory_order_relaxed);
-    if (cur_stable < 90) {
+    if (stable_catalogue_since_ms_ == 0) {
+        stable_catalogue_since_ms_ = now_ms;
+    }
+    if (!catalogue_stabilized_.load(std::memory_order_relaxed)) {
+        const size_t cur_stable = stable_catalogue_frames_.load(std::memory_order_relaxed);
         stable_catalogue_frames_.store(cur_stable + 1, std::memory_order_release);
-        return;
+        if ((now_ms - stable_catalogue_since_ms_) < 1500) {
+            return;
+        }
+        catalogue_stabilized_.store(true, std::memory_order_release);
     }
 
     if (!startup_collision_checked_) {
@@ -351,7 +383,8 @@ void LiveCatalogService::on_gl_frame_tick() {
         // the startup stability timer before every subsequent 128-song batch.
         stable_catalogue_count_ += res.succeeded_ids.size();
     }
-    if ((frame % 120) == 0) {
+    if (last_reclaim_ms_ == 0 || (now_ms - last_reclaim_ms_) >= 2000) {
+        last_reclaim_ms_ = now_ms;
         (void)reclaim_retired_resources();
     }
 
@@ -390,8 +423,8 @@ bool LiveCatalogService::refresh_song_list_gl() {
         view_epoch = song_select_view_epoch_;
     }
     if (!view.self || view_epoch == 0) return false;
-    const uint64_t now = frame_counter_.load(std::memory_order_relaxed);
-    if (now > view.frame && (now - view.frame) > 3600) return false;
+    const uint64_t now = static_cast<uint64_t>(std::max<int64_t>(0, steady_now_ms()));
+    if (view.frame != 0 && now > view.frame && (now - view.frame) > 60000u) return false;
 
     void* list = current_native_catalogue();
     if (!list) return false;
@@ -814,7 +847,7 @@ LiveCatalogStatus LiveCatalogService::status() const {
             st.live_pack_count = static_cast<uint32_t>(pc);
         }
         st.catalogue_ready = songs_ok && packs_ok && sc > 0 && pc > 0 &&
-                             (!hooks_installed_ || stable_catalogue_frames_.load(std::memory_order_acquire) >= 90);
+                             (!hooks_installed_ || catalogue_stabilized_.load(std::memory_order_acquire));
     }
     return st;
 }
@@ -1027,7 +1060,8 @@ bool LiveCatalogService::handle_favorite_click(void* closure) const {
         std::lock_guard lock(view_mutex_);
         sel_pack = selected_pack_;
         if (last_view_.self) {
-            const_cast<LastListView&>(last_view_).frame = frame_counter_.load(std::memory_order_relaxed);
+            const_cast<LastListView&>(last_view_).frame =
+                static_cast<uint64_t>(std::max<int64_t>(0, steady_now_ms()));
         }
     }
     const auto& b = bindings_.get();
@@ -1196,7 +1230,7 @@ void LiveCatalogService::handle_list_update_post(void* self, void* songs, uint32
         last_view_.flag = flag;
         last_view_.order = order;
         last_view_.pack = sel_pack;
-        last_view_.frame = frame_counter_.load(std::memory_order_relaxed);
+        last_view_.frame = static_cast<uint64_t>(std::max<int64_t>(0, steady_now_ms()));
         last_view_.rating_class_by_song.clear();
 
         if (songs) {

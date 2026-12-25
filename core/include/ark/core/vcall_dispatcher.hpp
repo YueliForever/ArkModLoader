@@ -19,6 +19,7 @@ enum class VCallSignature : uint8_t {
     Int_This,
     Float_This,
     Void_This_Bool,
+    Void_This_Bool_Bool,
     Void_This_Int,
     Uint8_This,
     Void_This_Uint8,

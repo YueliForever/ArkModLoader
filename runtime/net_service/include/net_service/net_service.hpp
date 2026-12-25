@@ -165,6 +165,8 @@ public:
     void set_default_official_origins(std::string api_origin, std::string auth_origin);
     void set_official_api_path_prefix(std::string path_prefix);
     void set_allowed_download_roots(std::vector<std::string> roots);
+    void set_user_mod_data_root(std::string mod_data_root);
+    void set_writes_paused_checker(std::function<bool()> checker);
 
     void set_network_mode_changed_callback(NetworkModeChangedCallback cb);
     void set_server_environment_changed_callback(ServerEnvironmentChangedCallback cb);
@@ -282,13 +284,19 @@ private:
         std::string credential_key;
         Clock::time_point ready_at{};
         uint32_t attempt = 1;
+        bool allow_private_origin = false;
+        std::string owner_mod_id;
     };
 
     void worker_loop();
     bool ensure_workers_started_locked(bool credential);
     bool take_job_locked(std::unique_lock<std::mutex>& lock, Job& job);
     void sync_community_routes_locked();
-    bool validate_download_path_locked(std::string_view path, std::string& error) const;
+    bool matches_configured_community_origin_locked(std::string_view url) const;
+    bool validate_download_path_locked(std::string_view owner,
+                                       std::string_view path,
+                                       std::string& error,
+                                       const core::OwnerToken* explicit_owner = nullptr) const;
     void complete_locked(const AsyncRequest& ticket, const NetRequest& request, NetResponse response,
                          double elapsed_ms, bool mocked);
     static void retire(PendingMap& retired);
@@ -324,6 +332,8 @@ private:
     bool community_mode_locked_ = false;
     std::string community_mode_lock_owner_;
     std::vector<std::string> allowed_download_roots_;
+    std::string user_mod_data_root_;
+    std::function<bool()> writes_paused_checker_;
     NetworkModeChangedCallback network_mode_cb_;
     ServerEnvironmentChangedCallback server_env_cb_;
     std::unique_ptr<MainThreadDispatcher> polling_dispatcher_;

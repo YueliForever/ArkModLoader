@@ -28,7 +28,7 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
-#include <sys/select.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -248,6 +248,8 @@ struct IpcBridgeService::ClientState {
     enum class Mode : uint8_t { Detecting, RawLine, WebSocket } mode = Mode::Detecting;
     std::string rx_buf;
     std::string tx_buf;
+    std::string ws_frag_buf;
+    uint8_t ws_frag_opcode = 0;
     bool close_after_flush = false;
 };
 
@@ -406,11 +408,12 @@ bool IpcBridgeService::persist_pairing_token_file(std::string_view token) const 
     if (target.has_parent_path()) {
         std::filesystem::create_directories(target.parent_path(), ec);
     }
-    const std::filesystem::path tmp_path = core::path_from_utf8(path + ".tmp");
+    const uint64_t tmp_seq = next_ipc_instance_seq();
+    const std::filesystem::path tmp_path = core::path_from_utf8(path + ".tmp." + std::to_string(tmp_seq));
     const std::string content = std::string(token) + "\n";
 
 #ifndef _WIN32
-    const int fd = ::open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    const int fd = ::open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
     if (fd < 0) return false;
     (void)::fchmod(fd, 0600);
     size_t written = 0;
@@ -448,10 +451,8 @@ bool IpcBridgeService::persist_pairing_token_file(std::string_view token) const 
         std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
         std::filesystem::perm_options::replace,
         ec);
-    std::filesystem::remove(target, ec);
-    ec.clear();
-    std::filesystem::rename(tmp_path, target, ec);
-    if (ec) {
+    if (!MoveFileExW(tmp_path.c_str(), target.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         std::filesystem::remove(tmp_path, ec);
         return false;
     }
@@ -522,6 +523,7 @@ std::string IpcBridgeService::encode_ws_frame(uint8_t opcode, std::string_view p
 bool IpcBridgeService::start_server(uint16_t port,
                                     std::string_view owner_mod_id,
                                     std::string* out_error) {
+    std::lock_guard lifecycle_lock(lifecycle_mutex_);
     if (!active_dispatcher()->accepting()) {
         if (out_error) *out_error = "Host is stopping";
         return false;
@@ -542,6 +544,17 @@ bool IpcBridgeService::start_server(uint16_t port,
                 return false;
             }
             return true;
+        }
+    }
+
+    // Reap a previously exited I/O thread before assigning a new thread handle.
+    if (io_thread_.joinable()) {
+        stop_requested_.store(true, std::memory_order_release);
+        io_thread_.join();
+        std::lock_guard lock(state_mutex_);
+        if (listen_fd_ != static_cast<intptr_t>(kInvalidNativeSocket)) {
+            close_native_socket(static_cast<NativeSocket>(listen_fd_));
+            listen_fd_ = static_cast<intptr_t>(kInvalidNativeSocket);
         }
     }
 
@@ -622,6 +635,7 @@ bool IpcBridgeService::start_server(uint16_t port,
 }
 
 bool IpcBridgeService::stop_server(std::string_view requester_mod_id) {
+    std::lock_guard lifecycle_lock(lifecycle_mutex_);
     {
         std::lock_guard lock(state_mutex_);
         if (!running_.load(std::memory_order_acquire) && !io_thread_.joinable()) {
@@ -768,9 +782,9 @@ void IpcBridgeService::unregister_mod(std::string_view mod_id) {
 }
 
 bool IpcBridgeService::is_allowed_ws_origin(std::string_view origin) noexcept {
-    if (origin.empty()) return true;
+    if (origin.empty()) return false;
     std::string lower = to_lower_ascii(trim_ascii(origin));
-    if (lower.empty() || lower == "null") return true;
+    if (lower.empty() || lower == "null") return false;
     if (lower.starts_with("vscode-webview://")) return true;
     std::string_view rest;
     if (lower.starts_with("http://")) {
@@ -886,7 +900,11 @@ void IpcBridgeService::deliver_inbound(const IpcInboundMessage& msg) {
         msubs = msg_subs_;
     }
     for (const auto& sub : msubs) {
-        if (sub.cb) sub.cb(msg);
+        if (!sub.cb) continue;
+        if (!sub.mod_id.empty() && !rpc_router_.client_authorized_for_mod(msg.client_id, sub.mod_id)) {
+            continue;
+        }
+        sub.cb(msg);
     }
 }
 
@@ -910,6 +928,14 @@ size_t IpcBridgeService::drain_on_main_thread(size_t max_per_tick) {
 }
 
 void IpcBridgeService::io_thread_main() {
+    struct RunningResetGuard {
+        IpcBridgeService* self;
+        ~RunningResetGuard() {
+            self->running_.store(false, std::memory_order_release);
+            self->bound_port_.store(0, std::memory_order_release);
+        }
+    } running_guard{this};
+
     MainThreadDispatcher::Activity activity(active_dispatcher());
     NativeSocket listen_fd = kInvalidNativeSocket;
     core::OwnerToken owner;
@@ -926,6 +952,26 @@ void IpcBridgeService::io_thread_main() {
 
     std::vector<ClientState> clients;
     std::array<char, 8192> buf{};
+#ifdef _WIN32
+    using PollFd = WSAPOLLFD;
+    auto do_poll = [](PollFd* fds, size_t count, int timeout_ms) -> int {
+        return ::WSAPoll(fds, static_cast<ULONG>(count), timeout_ms);
+    };
+#else
+    using PollFd = struct pollfd;
+    auto do_poll = [](PollFd* fds, size_t count, int timeout_ms) -> int {
+        return ::poll(fds, static_cast<nfds_t>(count), timeout_ms);
+    };
+#endif
+
+    std::vector<PollFd> poll_fds;
+    auto append_tx = [](ClientState& c, std::string_view data, bool& dead) {
+        if (data.size() > kMaxClientTxBytes || c.tx_buf.size() > kMaxClientTxBytes - data.size()) {
+            dead = true;
+            return;
+        }
+        c.tx_buf.append(data.data(), data.size());
+    };
 
     while (activity.accepting() && (!owner || owner->active()) &&
            !stop_requested_.load(std::memory_order_acquire)) {
@@ -936,50 +982,38 @@ void IpcBridgeService::io_thread_main() {
                 auto it = outbound_queues_.find(c.id);
                 if (it != outbound_queues_.end()) {
                     while (!it->second.empty()) {
-                        c.tx_buf.append(it->second.front());
+                        const auto& front = it->second.front();
+                        if (front.size() > kMaxClientTxBytes ||
+                            c.tx_buf.size() > kMaxClientTxBytes - front.size()) {
+                            c.close_after_flush = true;
+                            it->second.clear();
+                            break;
+                        }
+                        c.tx_buf.append(front);
                         it->second.pop_front();
                     }
                 }
             }
         }
 
-        fd_set readfds;
-        fd_set writefds;
-        FD_ZERO(&readfds);
-        FD_ZERO(&writefds);
-#ifndef _WIN32
-        if (listen_fd < 0 || listen_fd >= FD_SETSIZE) {
-            if (logger_) {
-                logger_->log(ARK_LOG_ERROR, "IpcBridge",
-                             "IPC listen socket fd >= FD_SETSIZE; stopping IPC loop safely");
-            }
-            break;
-        }
-#endif
-        FD_SET(listen_fd, &readfds);
-#ifdef _WIN32
-        int max_fd = 0;
-#else
-        int max_fd = listen_fd;
-#endif
+        poll_fds.clear();
+        poll_fds.reserve(clients.size() + 1u);
+        PollFd listen_pfd{};
+        listen_pfd.fd = listen_fd;
+        listen_pfd.events = POLLIN;
+        poll_fds.push_back(listen_pfd);
+
         for (const auto& c : clients) {
-#ifndef _WIN32
-            if (c.fd < 0 || c.fd >= FD_SETSIZE) continue;
-#endif
-            FD_SET(c.fd, &readfds);
+            PollFd cpfd{};
+            cpfd.fd = c.fd;
+            cpfd.events = POLLIN;
             if (!c.tx_buf.empty()) {
-                FD_SET(c.fd, &writefds);
+                cpfd.events = static_cast<short>(cpfd.events | POLLOUT);
             }
-#ifndef _WIN32
-            if (c.fd > max_fd) max_fd = c.fd;
-#endif
+            poll_fds.push_back(cpfd);
         }
 
-        timeval tv{};
-        tv.tv_sec = 0;
-        tv.tv_usec = 15000; // 15ms wakeup cadence for fast stop & low latency
-
-        const int ready = ::select(max_fd + 1, &readfds, &writefds, nullptr, &tv);
+        const int ready = do_poll(poll_fds.data(), poll_fds.size(), 15);
         if (!activity.accepting() || (owner && !owner->active())) break;
         if (ready < 0) {
             if (is_would_block()) continue;
@@ -987,39 +1021,20 @@ void IpcBridgeService::io_thread_main() {
         }
         if (ready == 0) continue;
 
-        // 1. Accept new loopback client connections
-        if (FD_ISSET(listen_fd, &readfds)) {
-            sockaddr_in peer{};
-            socklen_t peer_len = sizeof(peer);
-            NativeSocket cfd = ::accept(listen_fd, reinterpret_cast<sockaddr*>(&peer), &peer_len);
-            if (cfd != kInvalidNativeSocket) {
-                (void)set_nonblocking(cfd);
-                int nodelay = 1;
-                (void)::setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY,
-                                   reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
-                uint64_t cid = 0;
-                {
-                    std::lock_guard lock(state_mutex_);
-                    cid = next_client_id_++;
-                    active_clients_[cid] = false;
-                }
-                ClientState cs;
-                cs.id = cid;
-                cs.fd = cfd;
-                clients.push_back(std::move(cs));
-                enqueue_client_event({cid, true, false});
-            }
-        }
+        const short listen_revents = poll_fds[0].revents;
+        const size_t existing_count = clients.size();
 
-        // 2. Service existing clients (read / protocol parse / write)
-        for (size_t i = 0; i < clients.size();) {
+        // 1. Service existing clients (read / protocol parse / write) using indices matching poll_fds[1..]
+        std::vector<size_t> dead_indices;
+        for (size_t i = 0; i < existing_count; ++i) {
             auto& c = clients[i];
-            bool dead = false;
+            const short revents = poll_fds[i + 1u].revents;
+            bool dead = (revents & (POLLERR | POLLNVAL)) != 0;
 
             const bool client_authed = rpc_router_.is_client_authenticated(c.id);
             const size_t client_max_frame = client_authed ? kMaxFrameBytes : kMaxUnauthFrameBytes;
 
-            if (FD_ISSET(c.fd, &readfds)) {
+            if (!dead && (revents & (POLLIN | POLLHUP)) != 0) {
                 const int n = recv_raw(c.fd, buf.data(), buf.size());
                 if (n > 0) {
                     c.rx_buf.append(buf.data(), static_cast<size_t>(n));
@@ -1078,12 +1093,12 @@ void IpcBridgeService::io_thread_main() {
                         const bool valid_origin = !has_origin || is_allowed_ws_origin(ws_origin);
                         if (valid_ws_headers && valid_origin) {
                             const std::string accept = build_ws_accept_key(ws_key);
-                            c.tx_buf.append("HTTP/1.1 101 Switching Protocols\r\n"
-                                            "Upgrade: websocket\r\n"
-                                            "Connection: Upgrade\r\n"
-                                            "Sec-WebSocket-Accept: ");
-                            c.tx_buf.append(accept);
-                            c.tx_buf.append("\r\n\r\n");
+                            std::string resp =
+                                "HTTP/1.1 101 Switching Protocols\r\n"
+                                "Upgrade: websocket\r\n"
+                                "Connection: Upgrade\r\n"
+                                "Sec-WebSocket-Accept: " + accept + "\r\n\r\n";
+                            append_tx(c, resp, dead);
                             c.rx_buf.erase(0, hdr_end + 4u);
                             c.mode = ClientState::Mode::WebSocket;
                             {
@@ -1091,9 +1106,10 @@ void IpcBridgeService::io_thread_main() {
                                 active_clients_[c.id] = true;
                             }
                         } else {
-                            c.tx_buf.append(valid_origin
-                                                ? "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
-                                                : "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+                            append_tx(c, valid_origin
+                                             ? "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
+                                             : "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n",
+                                      dead);
                             c.close_after_flush = true;
                             c.rx_buf.clear();
                         }
@@ -1125,8 +1141,18 @@ void IpcBridgeService::io_thread_main() {
                 while (c.rx_buf.size() >= 2u) {
                     const auto b0 = static_cast<uint8_t>(c.rx_buf[0]);
                     const auto b1 = static_cast<uint8_t>(c.rx_buf[1]);
+                    const bool fin = (b0 & 0x80u) != 0;
+                    if ((b0 & 0x70u) != 0) { // RSV1..3 must be 0 when no extension negotiated
+                        dead = true;
+                        break;
+                    }
                     const uint8_t opcode = b0 & 0x0Fu;
                     const bool masked = (b1 & 0x80u) != 0;
+                    // RFC 6455 section 5.1: client-to-server frames MUST be masked.
+                    if (!masked) {
+                        dead = true;
+                        break;
+                    }
                     uint64_t plen = b1 & 0x7Fu;
                     size_t hdr_len = 2u;
                     if (plen == 126u) {
@@ -1142,45 +1168,74 @@ void IpcBridgeService::io_thread_main() {
                         }
                         hdr_len = 10u;
                     }
+                    const bool is_control = (opcode & 0x08u) != 0;
+                    if (is_control && (!fin || plen > 125u)) {
+                        dead = true;
+                        break;
+                    }
                     if (plen > client_max_frame) {
                         dead = true;
                         break;
                     }
-                    const size_t mask_len = masked ? 4u : 0u;
+                    const size_t mask_len = 4u;
                     const size_t total = hdr_len + mask_len + static_cast<size_t>(plen);
                     if (c.rx_buf.size() < total) break;
 
                     std::string payload(static_cast<size_t>(plen), '\0');
                     const size_t data_off = hdr_len + mask_len;
-                    if (masked) {
-                        const uint8_t mask[4] = {
-                            static_cast<uint8_t>(c.rx_buf[hdr_len + 0]),
-                            static_cast<uint8_t>(c.rx_buf[hdr_len + 1]),
-                            static_cast<uint8_t>(c.rx_buf[hdr_len + 2]),
-                            static_cast<uint8_t>(c.rx_buf[hdr_len + 3]),
-                        };
-                        for (size_t k = 0; k < static_cast<size_t>(plen); ++k) {
-                            payload[k] = static_cast<char>(
-                                static_cast<uint8_t>(c.rx_buf[data_off + k]) ^ mask[k & 3u]);
-                        }
-                    } else if (plen > 0) {
-                        std::memcpy(payload.data(), c.rx_buf.data() + data_off, static_cast<size_t>(plen));
+                    const uint8_t mask[4] = {
+                        static_cast<uint8_t>(c.rx_buf[hdr_len + 0]),
+                        static_cast<uint8_t>(c.rx_buf[hdr_len + 1]),
+                        static_cast<uint8_t>(c.rx_buf[hdr_len + 2]),
+                        static_cast<uint8_t>(c.rx_buf[hdr_len + 3]),
+                    };
+                    for (size_t k = 0; k < static_cast<size_t>(plen); ++k) {
+                        payload[k] = static_cast<char>(
+                            static_cast<uint8_t>(c.rx_buf[data_off + k]) ^ mask[k & 3u]);
                     }
                     c.rx_buf.erase(0, total);
 
                     if (opcode == 0x8u) { // Close
-                        c.tx_buf.append(encode_ws_frame(0x8u, {}));
+                        append_tx(c, encode_ws_frame(0x8u, {}), dead);
                         c.close_after_flush = true;
                         break;
                     } else if (opcode == 0x9u) { // Ping -> Pong
-                        c.tx_buf.append(encode_ws_frame(0xAu, payload));
+                        append_tx(c, encode_ws_frame(0xAu, payload), dead);
+                        if (dead) break;
+                    } else if (opcode == 0xAu) { // Pong
+                        continue;
                     } else if (opcode == 0x1u || opcode == 0x2u) { // Text / Binary
-                        (void)enqueue_inbound({c.id, std::move(payload), true}, client_authed);
+                        if (c.ws_frag_opcode != 0) {
+                            dead = true;
+                            break;
+                        }
+                        if (fin) {
+                            (void)enqueue_inbound({c.id, std::move(payload), true}, client_authed);
+                        } else {
+                            c.ws_frag_opcode = opcode;
+                            c.ws_frag_buf = std::move(payload);
+                        }
+                    } else if (opcode == 0x0u) { // Continuation frame
+                        if (c.ws_frag_opcode == 0 ||
+                            payload.size() > client_max_frame - c.ws_frag_buf.size()) {
+                            dead = true;
+                            break;
+                        }
+                        c.ws_frag_buf.append(payload);
+                        if (fin) {
+                            std::string full = std::move(c.ws_frag_buf);
+                            c.ws_frag_buf.clear();
+                            c.ws_frag_opcode = 0;
+                            (void)enqueue_inbound({c.id, std::move(full), true}, client_authed);
+                        }
+                    } else {
+                        dead = true;
+                        break;
                     }
                 }
             }
 
-            // Flush outbound bytes
+            // Flush outbound bytes immediately on non-blocking socket (avoids waiting an extra poll tick for 101/Pong)
             if (!dead && !c.tx_buf.empty()) {
                 const int sent = send_raw(c.fd, c.tx_buf.data(), c.tx_buf.size());
                 if (sent > 0) {
@@ -1194,18 +1249,50 @@ void IpcBridgeService::io_thread_main() {
             }
 
             if (dead) {
-                const uint64_t cid = c.id;
-                const bool was_ws = (c.mode == ClientState::Mode::WebSocket);
-                close_native_socket(c.fd);
-                {
-                    std::lock_guard lock(state_mutex_);
-                    active_clients_.erase(cid);
-                    outbound_queues_.erase(cid);
+                dead_indices.push_back(i);
+            }
+        }
+
+        // Remove dead clients from back to front so indices stay valid.
+        for (auto it = dead_indices.rbegin(); it != dead_indices.rend(); ++it) {
+            auto& c = clients[*it];
+            const uint64_t cid = c.id;
+            const bool was_ws = (c.mode == ClientState::Mode::WebSocket);
+            close_native_socket(c.fd);
+            {
+                std::lock_guard lock(state_mutex_);
+                active_clients_.erase(cid);
+                outbound_queues_.erase(cid);
+            }
+            enqueue_client_event({cid, false, was_ws});
+            clients.erase(clients.begin() + static_cast<std::ptrdiff_t>(*it));
+        }
+
+        // 2. Accept new loopback client connections (bounded to kMaxClients)
+        if ((listen_revents & POLLIN) != 0) {
+            sockaddr_in peer{};
+            socklen_t peer_len = sizeof(peer);
+            NativeSocket cfd = ::accept(listen_fd, reinterpret_cast<sockaddr*>(&peer), &peer_len);
+            if (cfd != kInvalidNativeSocket) {
+                if (clients.size() >= kMaxClients) {
+                    close_native_socket(cfd);
+                } else {
+                    (void)set_nonblocking(cfd);
+                    int nodelay = 1;
+                    (void)::setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY,
+                                       reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
+                    uint64_t cid = 0;
+                    {
+                        std::lock_guard lock(state_mutex_);
+                        cid = next_client_id_++;
+                        active_clients_[cid] = false;
+                    }
+                    ClientState cs;
+                    cs.id = cid;
+                    cs.fd = cfd;
+                    clients.push_back(std::move(cs));
+                    enqueue_client_event({cid, true, false});
                 }
-                enqueue_client_event({cid, false, was_ws});
-                clients.erase(clients.begin() + static_cast<std::ptrdiff_t>(i));
-            } else {
-                ++i;
             }
         }
     }

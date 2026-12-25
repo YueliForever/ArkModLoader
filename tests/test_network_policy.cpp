@@ -331,11 +331,25 @@ void test_network_sdk_overhaul_and_c_abi_ark_net() {
     ARK_CHECK(!NetService::is_valid_dynamic_url("https://arcapi-v4.lowiro.com/latte/28"));
     ARK_CHECK(!NetService::is_valid_dynamic_url("https://auth-v2.lowiro.com"));
     ARK_CHECK(NetService::is_valid_dynamic_url("https://cdn.r2.community.example/bundles/abc.bin?sig=1"));
-    ARK_CHECK(NetService::is_valid_dynamic_url("http://192.168.10.5:8080/bundle.zip"));
+    // Dynamic URLs reject private/loopback/CGNAT/link-local/multicast/reserved/IPv4-compat/NAT64 SSRF targets.
+    ARK_CHECK(!NetService::is_valid_dynamic_url("http://192.168.10.5:8080/bundle.zip"));
+    ARK_CHECK(!NetService::is_valid_dynamic_url("https://127.0.0.1/admin"));
+    ARK_CHECK(!NetService::is_valid_dynamic_url("https://169.254.169.254/latest/meta-data/"));
+    ARK_CHECK(!NetService::is_valid_dynamic_url("https://10.0.0.1/internal"));
+    ARK_CHECK(!NetService::is_valid_dynamic_url("https://172.16.0.1/internal"));
+    ARK_CHECK(!NetService::is_valid_dynamic_url("https://100.64.0.1/cgnat"));
+    ARK_CHECK(!NetService::is_valid_dynamic_url("https://224.0.0.1/mcast"));
+    ARK_CHECK(!NetService::is_valid_dynamic_url("https://240.0.0.1/resv"));
+    ARK_CHECK(!NetService::is_valid_dynamic_url("https://sub.localhost/api"));
+    ARK_CHECK(!NetService::is_valid_dynamic_url("https://[::127.0.0.1]/api"));
+    ARK_CHECK(!NetService::is_valid_dynamic_url("https://[64:ff9b::1]/api"));
+    ARK_CHECK(!NetService::is_valid_dynamic_url("https://[fec0::1]/api"));
+    ARK_CHECK(!NetService::is_valid_dynamic_url("https://[ff02::1]/api"));
     ARK_CHECK(NetService::is_official_url("https://AUTH.LOWIRO.COM./"));
     ARK_CHECK(OnlineSyncIsolator::is_official_server_url("https://AUTH.LOWIRO.COM./"));
     ARK_CHECK(NetService::is_allowed_redirect("https://cdn.example.org/index", "https://assets.example.org/file"));
     ARK_CHECK(!NetService::is_allowed_redirect("https://cdn.example.org/index", "http://cdn.example.org/file"));
+    ARK_CHECK(!NetService::is_allowed_redirect("https://cdn.example.org/index", "https://127.0.0.1/internal"));
     ARK_CHECK(NetService::is_allowed_redirect("http://192.168.10.5:8080/bundle.zip", "http://192.168.10.6/bundle.zip"));
     ARK_CHECK(!NetService::is_valid_dynamic_url("https://arcapi-v3.lowiro.com/bundle.zip"));
 
@@ -839,6 +853,146 @@ void test_net_lua_session_and_download_batch() {
     ARK_CHECK(false);
 }
 
+void test_net_p0b2_ssrf_download_hardening_and_server_observe() {
+    using namespace ark::runtime;
+    namespace fs = std::filesystem;
+    files::ScopedTempDir tmp("ark_net_p0b2");
+    MainThreadDispatcher main;
+    main.bind_current_thread_as_main();
+
+    std::string cred_record;
+    NetService net(
+        "",
+        [](const std::string& url, const NetRequest& r) -> NetResponse {
+            if (url.ends_with("/redirect")) {
+                NetResponse resp{};
+                resp.status = 200;
+                resp.body = "secret-metadata";
+                resp.bytes_received = resp.body.size();
+                resp.final_url = "http://169.254.169.254/latest/meta-data/";
+                return resp;
+            }
+            if (url.ends_with("/payload.bin")) {
+                NetResponse resp{};
+                resp.status = 200;
+                resp.final_url = url;
+                resp.body = std::string("\x7f" "ELF\x02\x01\x01\x00", 8);
+                resp.bytes_received = resp.body.size();
+                if (!r.download_path.empty()) {
+                    std::ofstream ofs(r.download_path, std::ios::binary);
+                    ofs.write(resp.body.data(), static_cast<std::streamsize>(resp.body.size()));
+                    resp.downloaded_path = r.download_path;
+                    resp.body.clear();
+                }
+                return resp;
+            }
+            NetResponse resp{};
+            resp.status = 200;
+            resp.body = "ok";
+            resp.bytes_received = 2;
+            resp.final_url = url;
+            return resp;
+        },
+        &main,
+        [&](const std::string&, const std::string& op, const std::string& value) -> NetResponse {
+            if (op == "load") return {cred_record.empty() ? 404 : 200, cred_record, {}};
+            cred_record = value;
+            return {204, {}, {}};
+        });
+
+    // 1. Fail-closed when allowed_download_roots is empty.
+    std::string err;
+    {
+        NetRequest req{};
+        req.url = "https://cdn.example.org/data.bin";
+        req.download_path = (tmp / "no_root.bin").generic_string();
+        ARK_CHECK(net.submit("mod.a", req, err, [](uint64_t, const NetResponse&) {}) == 0);
+        ARK_CHECK(!err.empty());
+    }
+
+    net.set_allowed_download_roots({tmp.path().generic_string()});
+
+    // 2. Executable extensions rejected before transfer.
+    {
+        NetRequest req{};
+        req.url = "https://cdn.example.org/libevil.so";
+        req.download_path = (tmp / "libevil.so").generic_string();
+        err.clear();
+        ARK_CHECK(net.submit("mod.a", req, err, [](uint64_t, const NetResponse&) {}) == 0);
+        ARK_CHECK(!err.empty());
+    }
+
+    // 3. Expanded SSRF dynamic URL targets rejected.
+    for (const char* ssrf_url : {
+             "http://127.0.0.1/admin",
+             "http://169.254.169.254/latest/meta-data/",
+             "http://10.0.0.1/internal",
+             "http://172.16.0.1/internal",
+             "http://192.168.1.1/router",
+             "http://100.64.0.1/cgnat",
+             "http://sub.localhost:8080/",
+             "http://[::127.0.0.1]/",
+             "http://[64:ff9b::1]/",
+             "http://[fec0::1]/",
+             "http://[ff02::1]/",
+         }) {
+        NetRequest req{};
+        req.url = ssrf_url;
+        err.clear();
+        ARK_CHECK(net.submit("mod.a", req, err, [](uint64_t, const NetResponse&) {}) == 0);
+    }
+
+    // 4. Redirect to private/SSRF final_url rejected post-transfer.
+    {
+        NetRequest req{};
+        req.url = "https://cdn.example.org/redirect";
+        std::optional<NetResponse> got;
+        ARK_CHECK(net.submit("mod.a", req, err, [&](uint64_t, const NetResponse& resp) { got = resp; }) != 0);
+        for (int i = 0; i < 200 && !got; ++i) {
+            main.drain();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        ARK_CHECK(got.has_value());
+        ARK_CHECK(!got->error.empty() && got->body.empty());
+    }
+
+    // 5. ELF magic bytes rejected when downloading to .bin path.
+    {
+        const fs::path dst = tmp / "payload.bin";
+        NetRequest req{};
+        req.url = "https://cdn.example.org/payload.bin";
+        req.download_path = dst.generic_string();
+        std::optional<NetResponse> got;
+        ARK_CHECK(net.submit("mod.a", req, err, [&](uint64_t, const NetResponse& resp) { got = resp; }) != 0);
+        for (int i = 0; i < 200 && !got; ++i) {
+            main.drain();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        ARK_CHECK(got.has_value() && !got->error.empty());
+        ARK_CHECK(!fs::exists(dst));
+    }
+
+    // 6. Non-API third-party URLs never passively flip OFFICIAL -> COMMUNITY.
+    net.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    net.observe_connected_server_url("https://cdn.unrelated.example/image.png");
+    ARK_CHECK(net.server_info().is_official);
+
+    // 7. Uppercase HTTPS:// origin is accepted by credential().
+    {
+        std::optional<NetResponse> got;
+        const uint64_t cid = net.credential(
+            "mod.a", {"save", "HTTPS://auth.example.org", "tok", "secret-val"}, err,
+            [&](uint64_t, const NetResponse& resp) { got = resp; });
+        ARK_CHECK(cid != 0);
+        for (int i = 0; i < 200 && !got; ++i) {
+            main.drain();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        ARK_CHECK(got.has_value() && got->status == 204);
+    }
+}
+
+ARK_REGISTER_TEST(runtime_contracts, test_net_p0b2_ssrf_download_hardening_and_server_observe);
 ARK_REGISTER_TEST(runtime_contracts, test_net_lua_session_and_download_batch);
 ARK_REGISTER_TEST(runtime_contracts, test_net_parallel_transfers_and_credentials);
 ARK_REGISTER_TEST(runtime_contracts, test_community_net_transport_and_isolator);

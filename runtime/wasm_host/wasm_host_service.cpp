@@ -13,7 +13,6 @@ namespace ark::runtime {
 namespace {
 
 constexpr uint32_t kPagesPerMiB = 16;
-std::atomic<uint32_t> reserved_memory_mib{0};
 
 // A frame snapshot or an import may keep borrowing the service bindings
 // after the corresponding instance has detached from the lookup table.
@@ -23,10 +22,14 @@ struct ServiceBorrow {
     std::atomic<size_t>& count_;
 };
 
-bool reserve_memory(uint32_t amount) {
-    uint32_t used = reserved_memory_mib.load();
+bool reserve_memory(std::atomic<uint32_t>& pool, uint32_t amount) {
+    uint32_t used = pool.load(std::memory_order_relaxed);
     while (amount <= IWasmHostPort::kMaxMemoryMiB - used) {
-        if (reserved_memory_mib.compare_exchange_weak(used, used + amount)) return true;
+        if (pool.compare_exchange_weak(used, used + amount,
+                                       std::memory_order_acq_rel,
+                                       std::memory_order_relaxed)) {
+            return true;
+        }
     }
     return false;
 }
@@ -35,8 +38,10 @@ bool reserve_memory(uint32_t amount) {
 
 struct WasmHostService::Instance {
     Instance(std::vector<uint8_t> bytes, core::OwnerToken owner,
-             const WasmImportBindings& bindings)
-        : module(std::make_unique<WasmModule>(std::move(bytes))) {
+             const WasmImportBindings& bindings,
+             std::shared_ptr<std::atomic<uint32_t>> reserved_pool)
+        : module(std::make_unique<WasmModule>(std::move(bytes))),
+          reserved_memory_pool(std::move(reserved_pool)) {
         context.mod_id = owner->mod_id;
         context.owner = std::move(owner);
         context.bindings = &bindings;
@@ -54,10 +59,13 @@ struct WasmHostService::Instance {
             }
             budget_bytes_reserved = 0;
         }
-        reserved_memory_mib.fetch_sub(memory_mib);
+        if (reserved_memory_pool && memory_mib > 0) {
+            reserved_memory_pool->fetch_sub(memory_mib, std::memory_order_relaxed);
+        }
     }
 
     std::unique_ptr<WasmModule> module;
+    std::shared_ptr<std::atomic<uint32_t>> reserved_memory_pool;
     WasmImportContext context;
     std::atomic_flag executing{};
     uint32_t memory_mib = 0;
@@ -146,21 +154,21 @@ bool WasmHostService::load_bytes(std::string_view mod_id, std::vector<uint8_t> b
         error = "WebAssembly activation stopped";
         return false;
     }
-    auto instance = std::make_shared<Instance>(std::move(bytes), owner, bindings_);
+    auto instance = std::make_shared<Instance>(std::move(bytes), owner, bindings_, reserved_memory_mib_);
     {
         std::scoped_lock lock(mutex_);
         if (instances_.contains(mod_id)) {
             error = "WebAssembly module already loaded";
             return false;
         }
-        if (!reserve_memory(memory_mib)) {
+        if (!reserve_memory(*reserved_memory_mib_, memory_mib)) {
             (void)owner->budget().record_violation(core::BudgetRejectCode::GlobalVmMemoryExceeded, 1);
             error = "Global WebAssembly linear memory budget exhausted";
             return false;
         }
         const uint64_t req_bytes = static_cast<uint64_t>(memory_mib) * 1024ull * 1024ull;
         if (owner->budget().try_reserve(core::BudgetBucket::WasmVmBytes, req_bytes) != core::BudgetRejectCode::Ok) {
-            reserved_memory_mib.fetch_sub(memory_mib);
+            reserved_memory_mib_->fetch_sub(memory_mib, std::memory_order_relaxed);
             error = "WebAssembly instance or global memory budget exhausted";
             return false;
         }

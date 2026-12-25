@@ -293,6 +293,8 @@ public:
     void destroy_synthetic_ast(void* ast_chart) const;
 
     /* Per-frame RenderNote multiplicative opacity application (invoked from Render*Note::update) */
+    void begin_frame_snapshot();
+    void on_scene_exit();
     void apply_render_note_effects(void* render_note, void* logic_note, uint8_t note_kind) override;
 
     /* Utility: parses standard `anglexN_angleyM_tracecolRRGGBB` timinggroup attribute tokens */
@@ -413,9 +415,25 @@ private:
         bool original_visible = true;
         bool last_written_visible = true;
     };
+    struct TrackedOpacitySlot {
+        SavedOpacityState state{};
+        bool active = false;
+        uint64_t last_frame = 0;
+    };
+    // GL-thread-private per-frame cache for apply_render_note_effects (zero per-note locks/allocs).
+    struct RenderEffectsFrameCache {
+        uint64_t synced_version = 0;
+        uint64_t synced_epoch = 0;
+        uint64_t frame_seq = 0;
+        std::vector<OpacityHookEntry> opacity_hooks;
+        std::unordered_map<void*, ChartLowerHiddenRule> lower_hidden_rules;
+        std::unordered_map<void*, TrackedOpacitySlot> saved_baselines;
+        size_t active_baseline_count = 0;
+    };
 
     void init_exported_api_table();
     void forget_chart_locked(void* logic_chart);
+    void sync_render_effects_cache_if_needed();
     void apply_node_opacity_tracked(void* node, float factor, bool control_visibility,
                                     const bindings::ResolvedBindings& b);
 
@@ -452,6 +470,9 @@ private:
     std::atomic<bool> has_timinggroup_hooks_{false};
     std::atomic<bool> has_render_arctap_hooks_{false};
     std::atomic<bool> has_render_note_effects_{false};
+    std::atomic<bool> has_saved_opacity_baselines_{false};
+    std::atomic<uint64_t> render_effects_version_{1};
+    std::atomic<uint64_t> opacity_baseline_epoch_{1};
     std::atomic<bool> has_note_props_{false};
     std::atomic<bool> has_maya_hidden_{false};
     std::atomic<bool> has_arctap_scale_x_{false};
@@ -499,7 +520,7 @@ private:
     std::optional<core::CodeWordChange> camera_control_gate_patch_;
     std::unordered_map<void*, int32_t> note_arctap_visual_types_;
     std::unordered_map<void*, ChartLowerHiddenRule> note_lower_hidden_rules_;
-    std::unordered_map<void*, SavedOpacityState> saved_opacity_baselines_;
+    RenderEffectsFrameCache render_effects_cache_{};
 };
 
 } // namespace ark::runtime

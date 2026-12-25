@@ -854,11 +854,22 @@ function M.is_extension_visible(ext_id)
     return M.default_extension_visible(ext_id)
 end
 
+local last_ext_sync_sig = nil
+
 function M.sync_extension_visibility_settings(ver, exclude_ids)
     local ext_entries = M.discover_first_party_extensions(ver, exclude_ids)
     if not (ark.settings and ark.settings.add_category and ark.settings.add_toggle) then
         return ext_entries
     end
+    local parts = { M.lang() }
+    for _, ext in ipairs(ext_entries) do
+        parts[#parts + 1] = ext.id .. ":" .. (M.has_mod_config(ext) and "1" or "0")
+    end
+    local sig = table.concat(parts, "|")
+    if sig == last_ext_sync_sig then
+        return ext_entries
+    end
+    last_ext_sync_sig = sig
     if ark.settings.clear_items then
         ark.settings.clear_items("extensions")
     end

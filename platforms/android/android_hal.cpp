@@ -349,6 +349,11 @@ public:
             sizeof(uintptr_t) > relro_.size - (slot_vaddr - relro_.vaddr)) {
             return std::nullopt;
         }
+        if (const auto* bridge = aot_bridge_for_address(slot_vaddr)) {
+            if (auto pristine = bridge->read_pristine_vtable_slot(slot_vaddr)) {
+                return pristine;
+            }
+        }
         uintptr_t val = 0;
         std::memcpy(&val, relro_.vaddr_to_ptr(slot_vaddr), sizeof(val));
         return val;
@@ -571,6 +576,22 @@ public:
         if (!vtable_slot_addr || !replacement_fn) return {};
         std::lock_guard lock(mutex_);
 
+        const uintptr_t slot_addr = reinterpret_cast<uintptr_t>(vtable_slot_addr);
+        if (auto* bridge = image_ ? image_->aot_bridge_for_address(slot_addr) : nullptr) {
+            if (bridge->covers_vtable_slot(slot_addr)) {
+                const auto orig = bridge->install_vtable_slot(vtable_slot_addr, replacement_fn);
+                if (!orig) return {};
+                const uint64_t id = next_id_++;
+                HookRecord rec;
+                rec.strategy = core::HookStrategy::VTableSlot;
+                rec.slot = vtable_slot_addr;
+                rec.original = *orig;
+                rec.bridge = bridge;
+                records_.emplace(id, rec);
+                return core::HookHandle{id, core::HookStrategy::VTableSlot, *orig};
+            }
+        }
+
         void* original = __atomic_load_n(vtable_slot_addr, __ATOMIC_ACQUIRE);
         if (!write_vtable_slot_locked(vtable_slot_addr, replacement_fn)) {
             return {};
@@ -588,6 +609,12 @@ public:
     bool patch_vtable_slot_value(void** vtable_slot_addr, void* new_fn) override {
         if (!vtable_slot_addr || !new_fn) return false;
         std::lock_guard lock(mutex_);
+        const uintptr_t slot_addr = reinterpret_cast<uintptr_t>(vtable_slot_addr);
+        if (auto* bridge = image_ ? image_->aot_bridge_for_address(slot_addr) : nullptr) {
+            if (bridge->covers_vtable_slot(slot_addr)) {
+                return bridge->patch_vtable_slot(vtable_slot_addr, new_fn);
+            }
+        }
         return write_vtable_slot_locked(vtable_slot_addr, new_fn);
     }
 
@@ -825,7 +852,11 @@ public:
         if (it == records_.end()) return false;
 
         if (it->second.strategy == core::HookStrategy::VTableSlot) {
-            if (!write_vtable_slot_locked(it->second.slot, it->second.original)) {
+            if (it->second.bridge) {
+                if (!it->second.bridge->clear_vtable_slot(it->second.slot)) {
+                    return false;
+                }
+            } else if (!write_vtable_slot_locked(it->second.slot, it->second.original)) {
                 return false;
             }
         } else if (it->second.strategy == core::HookStrategy::InlineCode) {

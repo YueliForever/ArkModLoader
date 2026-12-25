@@ -48,6 +48,7 @@ bool SongSelectService::set_display_override(std::string mod_id, std::string son
 }
 
 bool SongSelectService::clear_display_override(std::string_view mod_id, std::string_view song_id) {
+    if (!dispatcher_->is_main_thread() || !selection_write_allowed()) return false;
     std::lock_guard lock(state_->mutex);
     ++state_->model.revision;
     auto& vec = state_->display.display_overrides;

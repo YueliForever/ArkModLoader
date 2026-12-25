@@ -136,6 +136,7 @@ void CustomChartService::clear() {
     entries_.clear();
     ++revision_;
     vfs_.unmount_mod(kChartServiceVfsModId);
+    vfs_.unmount_mod(kMergedLists);
 }
 
 size_t CustomChartService::chart_count() const {

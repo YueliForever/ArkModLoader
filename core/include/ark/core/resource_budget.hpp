@@ -228,6 +228,7 @@ private:
 class ResourceBudgetLedger final {
 public:
     explicit ResourceBudgetLedger(bool is_manager = false) noexcept;
+    ~ResourceBudgetLedger() noexcept;
 
     void set_limit(BudgetBucket bucket, uint64_t limit) noexcept;
     [[nodiscard]] uint64_t limit(BudgetBucket bucket) const noexcept;

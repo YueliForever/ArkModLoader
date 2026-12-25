@@ -35,6 +35,8 @@ class LivePartnerCatalog {
 public:
     using SkillDescResolver = std::function<std::string(const StoredPartnerRecord&)>;
 
+    ~LivePartnerCatalog() { unbind(); }
+
     void bind(const ark::sdk::HostClient* sdk,
               const ArkRuntimeServicesAPI* services,
               const ArkUiTreeAPI* ui_tree,
@@ -75,7 +77,8 @@ public:
     [[nodiscard]] std::string last_merged_json_path() const;
 
 private:
-    bool sync_native_character_manager_locked(const std::vector<StoredPartnerRecord>& partners);
+    bool sync_native_character_manager_locked(std::unique_lock<std::mutex>& lock,
+                                              const std::vector<StoredPartnerRecord>& partners);
     void configure_character_instance_locked(void* character_self, const StoredPartnerRecord& rec);
     void configure_all_custom_characters_locked(void* char_mgr, const std::vector<StoredPartnerRecord>& partners);
     bool set_native_selection_locked(int32_t native_id);
@@ -106,6 +109,18 @@ private:
     size_t off_all_chars_ = 24;
     size_t off_selected_char_ = 0x58;
     size_t off_char_id_ = 12;
+    size_t off_char_over_ = 0xAC;
+    size_t off_char_frag_ = 0xB0;
+    size_t off_char_prog_ = 0xB4;
+    size_t off_char_level_ = 0xC0;
+    size_t off_char_ability_ = 0xD0;
+    size_t off_ability_world_only_ = 0x38;
+    size_t off_ability_no_link_play_ = 0x3A;
+    size_t off_dialog_current_char_ = 0x310;
+    size_t off_dialog_name_label_ = 0x438;
+    size_t off_dialog_second_name_label_ = 0x440;
+    size_t off_dialog_skill_desc_label_ = 0x528;
+    size_t off_dialog_illust_label_ = 0x5A0;
 
     ark::sdk::ScopedNativeHook init_char_hook_;
     ark::sdk::ScopedNativeHook set_owned_chars_hook_;

@@ -17,10 +17,7 @@ namespace {
 using LaunchInterruption = SongSelectService::LaunchInterruption;
 
 bool is_result_scene(std::string_view name) {
-    return name == "NormalGameResultScene" ||
-           name == "CourseGameResultScene" ||
-           name == "WorldGameResultScene" ||
-           name == "ParallelGameResultScene";
+    return is_result_scene_name(name);
 }
 
 class SongSelectModule final : public SongSelectModuleBase, public IGameplayLaunchSourcePort {

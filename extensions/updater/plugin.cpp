@@ -90,6 +90,18 @@ bool is_hex_of_len(std::string_view s, size_t expected_len) noexcept {
     return true;
 }
 
+bool equal_ascii_ci(std::string_view a, std::string_view b) noexcept {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        unsigned char ca = static_cast<unsigned char>(a[i]);
+        unsigned char cb = static_cast<unsigned char>(b[i]);
+        if (ca >= 'A' && ca <= 'Z') ca = static_cast<unsigned char>(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = static_cast<unsigned char>(cb - 'A' + 'a');
+        if (ca != cb) return false;
+    }
+    return true;
+}
+
 std::string trim_ws(std::string_view s) {
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
@@ -837,7 +849,7 @@ bool StandaloneUpdaterExtension::verify_manifest_blob(std::string_view manifest_
 }
 
 bool StandaloneUpdaterExtension::check_for_updates(std::string* out_err) {
-    std::lock_guard lock(mutex_);
+    std::unique_lock lock(mutex_);
     if (busy_) {
         if (out_err) *out_err = "Update operation already in progress";
         return false;
@@ -851,6 +863,14 @@ bool StandaloneUpdaterExtension::check_for_updates(std::string* out_err) {
         return false;
     }
     const std::string url = resolve_download_url_locked(manifest_url_);
+    const uint64_t epoch = ++net_req_epoch_;
+    busy_ = true;
+    active_net_req_ = 0;
+    active_net_epoch_ = epoch;
+    state_ = "checking";
+    progress_percent_ = 10;
+    last_message_ = "Fetching release manifest...";
+
     ArkNetRequestSpec spec{};
     spec.url = url.c_str();
     spec.method = "GET";
@@ -859,6 +879,7 @@ bool StandaloneUpdaterExtension::check_for_updates(std::string* out_err) {
     spec.total_timeout_ms = 20000;
     spec.max_body_bytes = 2u * 1024u * 1024u;
     char err_buf[256]{};
+    lock.unlock();
     const uint64_t req = net_->request(
         kModId, &spec,
         [](const ArkNetResponseView* resp, void* ud) {
@@ -867,22 +888,26 @@ bool StandaloneUpdaterExtension::check_for_updates(std::string* out_err) {
             }
         },
         nullptr, g_ext.callback_token(), err_buf, sizeof(err_buf));
-    if (req == 0) {
-        if (out_err) *out_err = err_buf[0] ? err_buf : "Failed submitting manifest request";
-        return false;
+    lock.lock();
+    if (active_net_epoch_ == epoch) {
+        if (req == 0) {
+            active_net_epoch_ = 0;
+            busy_ = false;
+            state_ = "error";
+            last_message_ = err_buf[0] ? err_buf : "Failed submitting manifest request";
+            if (out_err) *out_err = last_message_;
+            return false;
+        }
+        active_net_req_ = req;
     }
-    busy_ = true;
-    active_net_req_ = req;
-    state_ = "checking";
-    progress_percent_ = 10;
-    last_message_ = "Fetching release manifest...";
     return true;
 }
 
 void StandaloneUpdaterExtension::handle_manifest_fetched(const ArkNetResponseView& resp) {
-    std::lock_guard lock(mutex_);
-    if (resp.request_id != active_net_req_) return;
+    std::unique_lock lock(mutex_);
+    if (active_net_epoch_ == 0 || (active_net_req_ != 0 && resp.request_id != active_net_req_)) return;
     active_net_req_ = 0;
+    active_net_epoch_ = 0;
     if ((resp.error && resp.error[0]) || resp.status < 200 || resp.status >= 300 || !resp.body || resp.body_len == 0) {
         busy_ = false;
         state_ = "error";
@@ -892,6 +917,11 @@ void StandaloneUpdaterExtension::handle_manifest_fetched(const ArkNetResponseVie
     }
     pending_manifest_raw_.assign(resp.body, resp.body_len);
     const std::string sig_url = resolve_download_url_locked(manifest_url_ + ".sig");
+    const uint64_t epoch = ++net_req_epoch_;
+    active_net_epoch_ = epoch;
+    progress_percent_ = 50;
+    last_message_ = "Fetching Ed25519 signature...";
+
     ArkNetRequestSpec spec{};
     spec.url = sig_url.c_str();
     spec.method = "GET";
@@ -900,6 +930,7 @@ void StandaloneUpdaterExtension::handle_manifest_fetched(const ArkNetResponseVie
     spec.total_timeout_ms = 20000;
     spec.max_body_bytes = 4096;
     char err_buf[256]{};
+    lock.unlock();
     const uint64_t req = net_->request(
         kModId, &spec,
         [](const ArkNetResponseView* r, void* ud) {
@@ -908,21 +939,24 @@ void StandaloneUpdaterExtension::handle_manifest_fetched(const ArkNetResponseVie
             }
         },
         nullptr, g_ext.callback_token(), err_buf, sizeof(err_buf));
-    if (req == 0) {
-        busy_ = false;
-        state_ = "error";
-        last_message_ = err_buf[0] ? err_buf : "Failed requesting manifest signature";
-        return;
+    lock.lock();
+    if (active_net_epoch_ == epoch) {
+        if (req == 0) {
+            active_net_epoch_ = 0;
+            busy_ = false;
+            state_ = "error";
+            last_message_ = err_buf[0] ? err_buf : "Failed requesting manifest signature";
+            return;
+        }
+        active_net_req_ = req;
     }
-    active_net_req_ = req;
-    progress_percent_ = 50;
-    last_message_ = "Fetching Ed25519 signature...";
 }
 
 void StandaloneUpdaterExtension::handle_signature_fetched(const ArkNetResponseView& resp) {
     std::lock_guard lock(mutex_);
-    if (resp.request_id != active_net_req_) return;
+    if (active_net_epoch_ == 0 || (active_net_req_ != 0 && resp.request_id != active_net_req_)) return;
     active_net_req_ = 0;
+    active_net_epoch_ = 0;
     busy_ = false;
     if ((resp.error && resp.error[0]) || resp.status < 200 || resp.status >= 300 || !resp.body) {
         state_ = "error";
@@ -1007,6 +1041,17 @@ void StandaloneUpdaterExtension::start_next_artifact_download_locked(std::unique
     art.staged_file = dst.string();
 
     const std::string url = resolve_download_url_locked(art.url);
+    const std::string art_id = art.id;
+    const std::string staged_file = art.staged_file;
+    const std::string sha256 = art.sha256;
+    const size_t total = std::max<size_t>(1u, candidate_.matching_artifacts.size());
+    const uint64_t epoch = ++net_req_epoch_;
+    active_net_req_ = 0;
+    active_net_epoch_ = epoch;
+    progress_percent_ = static_cast<uint32_t>(5u + (download_cursor_ * 55u) / total);
+    last_message_ = "Downloading " + art_id + " (" + std::to_string(download_cursor_ + 1) +
+                    "/" + std::to_string(total) + ")";
+
     ArkNetRequestSpec spec{};
     spec.url = url.c_str();
     spec.method = "GET";
@@ -1015,8 +1060,8 @@ void StandaloneUpdaterExtension::start_next_artifact_download_locked(std::unique
     spec.total_timeout_ms = 180000;
     // Older hosts otherwise apply their in-memory default to disk downloads.
     spec.max_body_bytes = art.size == 0 ? kMaxArtifactDownloadBytes : static_cast<uint32_t>(art.size);
-    spec.download_path = art.staged_file.c_str();
-    spec.expected_sha256 = art.sha256.c_str();
+    spec.download_path = staged_file.c_str();
+    spec.expected_sha256 = sha256.c_str();
 
     char err_buf[256]{};
     lock.unlock();
@@ -1029,23 +1074,23 @@ void StandaloneUpdaterExtension::start_next_artifact_download_locked(std::unique
         },
         nullptr, g_ext.callback_token(), err_buf, sizeof(err_buf));
     lock.lock();
-    if (req == 0) {
-        busy_ = false;
-        state_ = "error";
-        last_message_ = "Download failed to start for " + art.id + ": " + err_buf;
-        return;
+    if (active_net_epoch_ == epoch) {
+        if (req == 0) {
+            active_net_epoch_ = 0;
+            busy_ = false;
+            state_ = "error";
+            last_message_ = "Download failed to start for " + art_id + ": " + err_buf;
+            return;
+        }
+        active_net_req_ = req;
     }
-    active_net_req_ = req;
-    const size_t total = std::max<size_t>(1u, candidate_.matching_artifacts.size());
-    progress_percent_ = static_cast<uint32_t>(5u + (download_cursor_ * 55u) / total);
-    last_message_ = "Downloading " + art.id + " (" + std::to_string(download_cursor_ + 1) +
-                    "/" + std::to_string(total) + ")";
 }
 
 void StandaloneUpdaterExtension::handle_artifact_downloaded(const ArkNetResponseView& resp) {
     std::unique_lock lock(mutex_);
-    if (!busy_ || !active_net_req_ || resp.request_id != active_net_req_) return;
+    if (!busy_ || active_net_epoch_ == 0 || (active_net_req_ != 0 && resp.request_id != active_net_req_)) return;
     active_net_req_ = 0;
+    active_net_epoch_ = 0;
     if ((resp.error && resp.error[0]) || resp.status < 200 || resp.status >= 300) {
         busy_ = false;
         state_ = "error";
@@ -1053,20 +1098,22 @@ void StandaloneUpdaterExtension::handle_artifact_downloaded(const ArkNetResponse
                         (resp.error ? std::string(resp.error) : "");
         return;
     }
-    auto& art = candidate_.matching_artifacts[download_cursor_];
+    const std::string staged_file = candidate_.matching_artifacts[download_cursor_].staged_file;
+    const std::string expected_sha = candidate_.matching_artifacts[download_cursor_].sha256;
+    const std::string art_id = candidate_.matching_artifacts[download_cursor_].id;
     if (platform_ && platform_->sha256_file) {
         char got_hex[65]{};
         char err_buf[128]{};
         lock.unlock();
-        const bool matched = platform_->sha256_file(art.staged_file.c_str(), got_hex, err_buf, sizeof(err_buf)) &&
-                             std::string_view(got_hex) == art.sha256;
+        const bool matched = platform_->sha256_file(staged_file.c_str(), got_hex, err_buf, sizeof(err_buf)) &&
+                             equal_ascii_ci(got_hex, expected_sha);
         lock.lock();
         if (!matched) {
             std::error_code ec;
-            fs::remove(art.staged_file, ec);
+            fs::remove(staged_file, ec);
             busy_ = false;
             state_ = "error";
-            last_message_ = "SHA-256 verification mismatch for " + art.id;
+            last_message_ = "SHA-256 verification mismatch for " + art_id;
             return;
         }
     }
@@ -1077,8 +1124,9 @@ void StandaloneUpdaterExtension::handle_artifact_downloaded(const ArkNetResponse
 void StandaloneUpdaterExtension::package_finished(uint64_t id, uint32_t committed, bool applied,
                                                    bool restart, const char* stage, const char* error) {
     std::unique_lock lock(mutex_);
-    if (!busy_ || !active_package_ || active_package_ != id) return;
+    if (!busy_ || active_package_epoch_ == 0 || (active_package_ != 0 && active_package_ != id)) return;
     active_package_ = 0;
+    active_package_epoch_ = 0;
     committed_packages_ += committed;
     if (!committed || (!applied && !restart) || (error && *error)) {
         state_ = stage && std::string_view(stage) == "unconfirmed" ? "unconfirmed" : "error";
@@ -1103,22 +1151,32 @@ void StandaloneUpdaterExtension::apply_next_package(std::unique_lock<std::mutex>
             ++install_cursor_;
             continue;
         }
+        const std::string staged_file = art.staged_file;
+        const std::string art_id = art.id;
+        const bool is_profile = (art.layer == "profile_amod");
+        const uint64_t epoch = ++package_epoch_;
+        active_package_ = 0;
+        active_package_epoch_ = epoch;
         state_ = "installing";
-        last_message_ = "Installing " + art.id;
+        last_message_ = "Installing " + art_id;
         lock.unlock();
-        const auto request = services_->manager_import_async(art.staged_file.c_str(), art.id.c_str(),
-            art.layer == "profile_amod",
+        const auto request = services_->manager_import_async(staged_file.c_str(), art_id.c_str(),
+            is_profile,
             [](uint64_t id, uint32_t count, bool applied, bool restart,
                const char* stage, const char* error, void* ud) {
                 if (auto self = g_ext.acquire_callback(ud))
                     self->package_finished(id, count, applied, restart, stage, error);
             }, g_ext.callback_token());
         lock.lock();
-        active_package_ = request;
-        if (!request) {
-            state_ = "error";
-            last_message_ = std::to_string(committed_packages_) + " package(s) committed. Cannot submit " + art.id;
-            busy_ = false;
+        if (active_package_epoch_ == epoch) {
+            if (!request) {
+                active_package_epoch_ = 0;
+                state_ = "error";
+                last_message_ = std::to_string(committed_packages_) + " package(s) committed. Cannot submit " + art_id;
+                busy_ = false;
+            } else {
+                active_package_ = request;
+            }
         }
         return;
     }
@@ -1212,6 +1270,9 @@ void StandaloneUpdaterExtension::trigger_native_repack_locked(const std::vector<
     last_message_ = is_ios ? "Repackaging unsigned iOS IPA..." : "Repackaging & signing Android APK...";
 
     const std::string spec_str = js.str();
+    const uint64_t epoch = ++repack_epoch_;
+    active_repack_ = 0;
+    active_repack_epoch_ = epoch;
     lock.unlock();
     const uint64_t req_id = platform_->repackage_and_install_update(
         kModId, spec_str.c_str(),
@@ -1219,7 +1280,7 @@ void StandaloneUpdaterExtension::trigger_native_repack_locked(const std::vector<
             auto self = g_ext.acquire_callback(ud);
             if (!self) return;
             std::lock_guard lk(self->mutex_);
-            if (!id || id != self->active_repack_) return;
+            if (self->active_repack_epoch_ == 0 || (self->active_repack_ != 0 && id != self->active_repack_)) return;
             self->progress_percent_ = 60u + (std::min<uint32_t>(pct, 100u) * 40u) / 100u;
             if (stage && stage[0]) self->last_message_ = stage;
         },
@@ -1227,8 +1288,9 @@ void StandaloneUpdaterExtension::trigger_native_repack_locked(const std::vector<
             auto self = g_ext.acquire_callback(ud);
             if (!self) return;
             std::lock_guard lk(self->mutex_);
-            if (!id || id != self->active_repack_) return;
+            if (self->active_repack_epoch_ == 0 || (self->active_repack_ != 0 && id != self->active_repack_)) return;
             self->active_repack_ = 0;
+            self->active_repack_epoch_ = 0;
             self->busy_ = false;
             self->last_output_path_ = out_path ? out_path : "";
             self->last_message_ = msg ? msg : (ok ? "Update ready" : "Repackage failed");
@@ -1242,11 +1304,15 @@ void StandaloneUpdaterExtension::trigger_native_repack_locked(const std::vector<
         },
         g_ext.callback_token());
     lock.lock();
-    active_repack_ = req_id;
-    if (req_id == 0) {
-        busy_ = false;
-        state_ = "error";
-        last_message_ = "Failed launching repackage job";
+    if (active_repack_epoch_ == epoch) {
+        if (req_id == 0) {
+            active_repack_epoch_ = 0;
+            busy_ = false;
+            state_ = "error";
+            last_message_ = "Failed launching repackage job";
+        } else {
+            active_repack_ = req_id;
+        }
     }
 }
 

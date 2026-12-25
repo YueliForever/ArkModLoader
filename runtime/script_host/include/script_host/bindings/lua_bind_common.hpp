@@ -6,10 +6,8 @@
 #include <type_traits>
 #include <utility>
 
-extern "C" {
 #include "lauxlib.h"
 #include "lua.h"
-}
 
 namespace ark::runtime::lua_bind {
 
@@ -219,6 +217,10 @@ inline void invoke_lua_callback_ret(LuaScriptHost* host,
         LuaScriptHost::ScopedVm selected(*host, tok);
         lua_State* L = selected.state();
         if (!L) return;
+        const std::string_view exec_mod =
+            !mod_id.empty() ? std::string_view(mod_id) : std::string_view(tok->owner->mod_id);
+        LuaScriptHost::ScopedModExecution exec(
+            host, exec_mod, error_prefix ? error_prefix : "lua.callback", false);
         if (is_interactive_callback_prefix(error_prefix)) {
             host->reset_watchdog_interactive();
         } else {
@@ -231,6 +233,7 @@ inline void invoke_lua_callback_ret(LuaScriptHost* host,
                 lua_call(vm, nargs, nresults);
                 if (tok->owner->active()) handle_results(vm);
             }, &err_msg)) {
+            exec.mark_error();
             if (notify_error_cb) {
                 host->log(ARK_LOG_ERROR, std::string(error_prefix) + " (" + mod_id + "): " + err_msg);
                 err_cb = host->error_callback();

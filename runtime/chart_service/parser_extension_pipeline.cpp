@@ -170,6 +170,7 @@ ParserRecordProcessResult ParserExtensionService::run_builtin_parse(std::string_
         JsonObject fields;
         fields.emplace_back("audio_offset", JsonVal{static_cast<double>(doc.audio_offset)});
         fields.emplace_back("timing_point_density_factor", JsonVal{static_cast<double>(doc.timing_point_density_factor)});
+        fields.emplace_back("has_density_factor", JsonVal{doc.has_density_factor});
         JsonObject headers_obj;
         for (const auto& [hk, hv] : doc.extra_headers) {
             headers_obj.emplace_back(hk, JsonVal{hv});
@@ -240,18 +241,32 @@ ParserRecordProcessResult ParserExtensionService::run_builtin_parse(std::string_
                     break;
                 case AffEventType::Camera:
                     node.emplace_back("type", JsonVal{std::string("camera")});
+                    node.emplace_back("tx", JsonVal{static_cast<double>(ev.cam_tx)});
+                    node.emplace_back("ty", JsonVal{static_cast<double>(ev.cam_ty)});
+                    node.emplace_back("tz", JsonVal{static_cast<double>(ev.cam_tz)});
+                    node.emplace_back("rx", JsonVal{static_cast<double>(ev.cam_rx)});
+                    node.emplace_back("ry", JsonVal{static_cast<double>(ev.cam_ry)});
+                    node.emplace_back("rz", JsonVal{static_cast<double>(ev.cam_rz)});
                     node.emplace_back("duration", JsonVal{static_cast<double>(ev.duration_ms)});
                     node.emplace_back("easing", JsonVal{ev.cam_easing});
                     break;
-                case AffEventType::SceneControl:
+                case AffEventType::SceneControl: {
                     node.emplace_back("type", JsonVal{std::string("scenecontrol")});
                     node.emplace_back("sc_type", JsonVal{ev.sc_type});
+                    JsonArray sc_params;
+                    for (const auto& p : ev.sc_params) sc_params.emplace_back(p);
+                    node.emplace_back("params", JsonVal{std::move(sc_params)});
                     break;
-                case AffEventType::Custom:
+                }
+                case AffEventType::Custom: {
                     node.emplace_back("type", JsonVal{std::string("custom")});
                     node.emplace_back("keyword", JsonVal{ev.custom_keyword});
+                    JsonArray cargs;
+                    for (const auto& a : ev.custom_args) cargs.emplace_back(a);
+                    node.emplace_back("args", JsonVal{std::move(cargs)});
                     node.emplace_back("raw", JsonVal{ev.raw_line});
                     break;
+                }
             }
 
             if (ev.type == AffEventType::Custom) {
@@ -480,6 +495,125 @@ std::string ParserExtensionService::derive_text_from_ir(std::string_view target,
         if (const auto* fields = parsed->find("fields"); fields && fields->is_obj()) {
             return json::serialize(*fields);
         }
+        return {};
+    }
+    if (target == "aff") {
+        AffDocument doc;
+        bool has_group0 = false;
+        if (const auto* fields = parsed->find("fields"); fields && fields->is_obj()) {
+            if (const auto* ao = fields->find("audio_offset"); ao && ao->is_num()) {
+                doc.audio_offset = static_cast<int32_t>(ao->as_num(0.0));
+            }
+            if (const auto* df = fields->find("timing_point_density_factor"); df && df->is_num()) {
+                doc.timing_point_density_factor = static_cast<float>(df->as_num(1.0));
+                if (doc.timing_point_density_factor != 1.0f) doc.has_density_factor = true;
+            }
+            if (const auto* hdf = fields->find("has_density_factor"); hdf && hdf->is_bool()) {
+                doc.has_density_factor = hdf->as_bool(doc.has_density_factor);
+            }
+            if (const auto* hdrs = fields->find("headers"); hdrs && hdrs->is_obj()) {
+                for (const auto& [hk, hv] : *hdrs->as_obj()) {
+                    doc.extra_headers.emplace_back(hk, hv.is_str() ? hv.as_str() : json::serialize(hv));
+                }
+            }
+            if (const auto* tgs = fields->find("timing_groups"); tgs && tgs->is_arr()) {
+                for (const auto& item : *tgs->as_arr()) {
+                    if (!item.is_obj()) continue;
+                    AffTimingGroup tg;
+                    if (const auto* idv = item.find("id"); idv && idv->is_num()) {
+                        tg.id = static_cast<int32_t>(idv->as_num(0.0));
+                    }
+                    if (const auto* av = item.find("attributes"); av && av->is_str()) {
+                        tg.attributes = av->as_str();
+                    }
+                    if (tg.id == 0) has_group0 = true;
+                    doc.timing_groups.push_back(std::move(tg));
+                }
+            }
+        }
+        if (!has_group0) {
+            doc.timing_groups.insert(doc.timing_groups.begin(), AffTimingGroup{0, ""});
+        }
+        if (const auto* children = parsed->find("children"); children && children->is_arr()) {
+            auto num_field = [](const JsonVal& obj, std::string_view k, double def = 0.0) {
+                const auto* v = obj.find(k);
+                return (v && v->is_num()) ? v->as_num(def) : def;
+            };
+            auto str_field = [](const JsonVal& obj, std::string_view k, std::string_view def = {}) {
+                const auto* v = obj.find(k);
+                return (v && v->is_str()) ? v->as_str() : std::string(def);
+            };
+            for (const auto& child : *children->as_arr()) {
+                if (!child.is_obj()) continue;
+                const std::string t = str_field(child, "type");
+                AffEvent ev;
+                ev.timing_group = static_cast<int32_t>(num_field(child, "group", 0.0));
+                ev.time_ms = static_cast<int32_t>(num_field(child, "time", 0.0));
+                ev.end_time_ms = ev.time_ms;
+                if (t == "timing") {
+                    ev.type = AffEventType::Timing;
+                    ev.bpm = static_cast<float>(num_field(child, "bpm", 120.0));
+                    ev.beats = static_cast<float>(num_field(child, "beats", 4.0));
+                } else if (t == "tap") {
+                    ev.type = AffEventType::Tap;
+                    ev.lane = static_cast<float>(num_field(child, "lane", 1.0));
+                } else if (t == "hold") {
+                    ev.type = AffEventType::Hold;
+                    ev.lane = static_cast<float>(num_field(child, "lane", 1.0));
+                    ev.end_time_ms = static_cast<int32_t>(num_field(child, "end_time", static_cast<double>(ev.time_ms)));
+                } else if (t == "arc") {
+                    ev.type = AffEventType::Arc;
+                    ev.end_time_ms = static_cast<int32_t>(num_field(child, "end_time", static_cast<double>(ev.time_ms)));
+                    ev.x1 = static_cast<float>(num_field(child, "x1", 0.0));
+                    ev.x2 = static_cast<float>(num_field(child, "x2", 0.0));
+                    ev.y1 = static_cast<float>(num_field(child, "y1", 0.0));
+                    ev.y2 = static_cast<float>(num_field(child, "y2", 0.0));
+                    ev.easing = str_field(child, "easing", "s");
+                    ev.color = static_cast<int32_t>(num_field(child, "color", 0.0));
+                    ev.fx = str_field(child, "fx", "none");
+                    ev.arctype = str_field(child, "arctype");
+                    if (const auto* sk = child.find("is_skyline"); sk && sk->is_bool()) {
+                        ev.is_skyline = sk->as_bool(false);
+                    }
+                    if (const auto* ats = child.find("arctaps"); ats && ats->is_arr()) {
+                        for (const auto& at : *ats->as_arr()) {
+                            if (at.is_num()) ev.arctaps.push_back(static_cast<int32_t>(at.as_num(0.0)));
+                        }
+                    }
+                } else if (t == "camera") {
+                    ev.type = AffEventType::Camera;
+                    ev.cam_tx = static_cast<float>(num_field(child, "tx", 0.0));
+                    ev.cam_ty = static_cast<float>(num_field(child, "ty", 0.0));
+                    ev.cam_tz = static_cast<float>(num_field(child, "tz", 0.0));
+                    ev.cam_rx = static_cast<float>(num_field(child, "rx", 0.0));
+                    ev.cam_ry = static_cast<float>(num_field(child, "ry", 0.0));
+                    ev.cam_rz = static_cast<float>(num_field(child, "rz", 0.0));
+                    ev.cam_easing = str_field(child, "easing", "l");
+                    ev.duration_ms = static_cast<int32_t>(num_field(child, "duration", 0.0));
+                    ev.end_time_ms = ev.time_ms + ev.duration_ms;
+                } else if (t == "scenecontrol") {
+                    ev.type = AffEventType::SceneControl;
+                    ev.sc_type = str_field(child, "sc_type");
+                    if (const auto* pv = child.find("params"); pv && pv->is_arr()) {
+                        for (const auto& p : *pv->as_arr()) {
+                            ev.sc_params.push_back(p.is_str() ? p.as_str() : json::serialize(p));
+                        }
+                    }
+                } else {
+                    ev.type = AffEventType::Custom;
+                    ev.custom_keyword = str_field(child, "keyword");
+                    ev.raw_line = str_field(child, "raw");
+                    if (const auto* av = child.find("args"); av && av->is_arr()) {
+                        for (const auto& a : *av->as_arr()) {
+                            ev.custom_args.push_back(a.is_str() ? a.as_str() : json::serialize(a));
+                        }
+                    }
+                    if (ev.raw_line.empty() && ev.custom_keyword.empty()) continue;
+                }
+                doc.events.push_back(std::move(ev));
+            }
+        }
+        return doc.serialize();
     }
     return {};
 }
@@ -539,11 +673,14 @@ ParserRecordProcessResult ParserExtensionService::call_original(
             .message = res.error, .pass_id = pass_id});
         return res;
     }
-    frame->in_original_call = true;
+    struct ScopedFlag {
+        bool& flag;
+        explicit ScopedFlag(bool& f) noexcept : flag(f) { flag = true; }
+        ~ScopedFlag() { flag = false; }
+    } orig_guard{frame->in_original_call};
     frame->invoked_original = true;
     const std::string_view input = override_input.value_or(frame->current_input);
     res = run_builtin_parse(frame->target, input, frame->ctx, /*allow_extend_stages=*/false);
-    frame->in_original_call = false;
     return res;
 }
 
@@ -735,6 +872,15 @@ ParserRecordProcessResult ParserExtensionService::process_source(std::string_vie
     }
 
     // Stage 3: Mode dispatch (Replace > Extend > Transform > Observe / Built-in)
+    struct ScopedActivePass {
+        ActivePassFrame*& slot;
+        ActivePassFrame* saved = nullptr;
+        ScopedActivePass(ActivePassFrame*& s, ActivePassFrame* next) noexcept : slot(s), saved(s) {
+            next->prev = saved;
+            slot = next;
+        }
+        ~ScopedActivePass() { slot = saved; }
+    };
     if (!produced_ir_directly) {
         if (!replace_chain.empty()) {
             ActivePassFrame frame;
@@ -745,10 +891,10 @@ ParserRecordProcessResult ParserExtensionService::process_source(std::string_vie
             frame.active_mode = ParserMode::Replace;
             frame.chain = replace_chain;
             frame.chain_index = 0;
-            frame.prev = tls_active_pass_;
-            tls_active_pass_ = &frame;
-            auto hres = replace_chain[0].fn(working, ctx);
-            tls_active_pass_ = frame.prev;
+            auto hres = [&]() {
+                ScopedActivePass guard(tls_active_pass_, &frame);
+                return replace_chain[0].fn(working, ctx);
+            }();
 
             if (!hres.ok || !hres.handled) {
                 res.ok = false;
@@ -805,8 +951,7 @@ ParserRecordProcessResult ParserExtensionService::process_source(std::string_vie
                 frame.current_input = working;
                 frame.active_mode = ParserMode::Transform;
                 frame.chain = transform_chain;
-                frame.prev = tls_active_pass_;
-                tls_active_pass_ = &frame;
+                ScopedActivePass guard(tls_active_pass_, &frame);
                 for (size_t i = 0; i < transform_chain.size(); ++i) {
                     frame.chain_index = i;
                     frame.current_input = working;
@@ -827,7 +972,6 @@ ParserRecordProcessResult ParserExtensionService::process_source(std::string_vie
                         res.modified = true;
                     }
                 }
-                tls_active_pass_ = frame.prev;
             }
 
             bool extend_produced_ir = false;
@@ -840,10 +984,10 @@ ParserRecordProcessResult ParserExtensionService::process_source(std::string_vie
                 frame.active_mode = ParserMode::Extend;
                 frame.chain = extend_chain;
                 frame.chain_index = 0;
-                frame.prev = tls_active_pass_;
-                tls_active_pass_ = &frame;
-                auto hres = extend_chain[0].fn(working, ctx);
-                tls_active_pass_ = frame.prev;
+                auto hres = [&]() {
+                    ScopedActivePass guard(tls_active_pass_, &frame);
+                    return extend_chain[0].fn(working, ctx);
+                }();
                 if (!hres.ok) {
                     res.ok = false;
                     res.error = hres.error.empty() ? "Extend handler failed" : hres.error;
@@ -947,9 +1091,14 @@ ParserRecordProcessResult ParserExtensionService::process_source(std::string_vie
     }
 
     res.ir_json = std::move(ir_json);
-    if (target == "song" || target == "pack" || target == "unlocks") {
+    if (target == "song" || target == "pack" || target == "unlocks" ||
+        (target == "aff" && (res.modified || res.replaced_native || produced_ir_directly))) {
         auto derived = derive_text_from_ir(target, res.ir_json);
-        if (!derived.empty()) res.text = std::move(derived);
+        if (!derived.empty()) {
+            res.text = std::move(derived);
+        } else if (target == "aff") {
+            res.text = std::move(working);
+        }
     } else {
         res.text = std::move(working);
     }

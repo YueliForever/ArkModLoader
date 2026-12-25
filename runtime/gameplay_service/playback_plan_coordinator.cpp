@@ -758,7 +758,7 @@ PlaybackPlanReceipt GameplayTimingService::apply_playback_plan(const PlaybackPla
             return compensate_and_fail("seek_confirm_failed", ARK_TIMING_ERR_FAILED, diag_code);
         }
         bool ok = false;
-        if (timing_scene_) {
+        if (timing_scene_ && spec.with_audio) {
             ok = timing_scene_->seek_scene(spec.target_ms, true, !spec.keep_combo);
         } else {
             ok = seek_to(spec.target_ms, spec.with_audio);

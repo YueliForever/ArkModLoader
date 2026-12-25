@@ -362,8 +362,13 @@ AudioCAbiBridge::AudioCAbiBridge(AudioCAbiBridgeConfig cfg) : cfg_(std::move(cfg
         if (!scope.entered()) return ARK_AUDIO_ERR_UNAUTHORIZED;
         auto* audio = self->cfg_.audio;
         if (cmd->op == ARK_AUDIO_SFX_UI_ID) {
-            if (!self->cfg_.play_ui_sfx) return ARK_AUDIO_ERR_UNAVAILABLE;
-            return self->cfg_.play_ui_sfx(cmd->sfx_id) ? ARK_AUDIO_OK : ARK_AUDIO_ERR_FAILED;
+            std::function<bool(int32_t)> play_ui;
+            {
+                std::lock_guard lock(self->mutex_);
+                play_ui = self->cfg_.play_ui_sfx;
+            }
+            if (!play_ui) return ARK_AUDIO_ERR_UNAVAILABLE;
+            return play_ui(cmd->sfx_id) ? ARK_AUDIO_OK : ARK_AUDIO_ERR_FAILED;
         }
         std::string_view p;
         if (!valid_utf8_arg(cmd->path, cmd->path_len, false, p)) return ARK_AUDIO_ERR_INVALID_ARG;

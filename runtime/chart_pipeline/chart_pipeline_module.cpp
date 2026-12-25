@@ -26,6 +26,12 @@ public:
             subs_.subscribe<SandboxChangedEvent>(*ctx.events, [this](const SandboxChangedEvent& ev) {
                 if (chart_pipeline_) chart_pipeline_->set_sandbox_mode(ev.mode);
             }, event_priority::kSandboxModule);
+            subs_.subscribe<PreFrameEvent>(*ctx.events, [this](const PreFrameEvent&) {
+                if (chart_pipeline_) chart_pipeline_->begin_frame_snapshot();
+            });
+            subs_.subscribe<SceneExitEvent>(*ctx.events, [this](const SceneExitEvent& ev) {
+                if (chart_pipeline_ && ev.scene.active_game) chart_pipeline_->on_scene_exit();
+            });
         }
         return true;
     }

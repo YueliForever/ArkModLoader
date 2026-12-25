@@ -464,15 +464,28 @@ public final class ArkApkUpdater {
         raf.readFully(raw);
         if (e.method == 0) return raw;
         if (e.method == 8) {
+            if (e.uncompSize > 64L * 1024L * 1024L) {
+                throw new IOException("DEX entry exceeds 64 MiB safety limit: " + e.name);
+            }
             java.util.zip.Inflater inf = new java.util.zip.Inflater(true);
             try {
                 inf.setInput(raw);
-                byte[] out = new byte[(int) e.uncompSize];
-                int got = inf.inflate(out);
-                if (got == out.length) return out;
-                byte[] trimmed = new byte[got];
-                System.arraycopy(out, 0, trimmed, 0, got);
-                return trimmed;
+                ByteArrayOutputStream baos = new ByteArrayOutputStream((int) Math.max(4096L, e.uncompSize));
+                byte[] buf = new byte[16384];
+                long total = 0L;
+                while (!inf.finished()) {
+                    int got = inf.inflate(buf);
+                    if (got > 0) {
+                        total += got;
+                        if (total > 64L * 1024L * 1024L) {
+                            throw new IOException("Inflated DEX exceeds safety limit: " + e.name);
+                        }
+                        baos.write(buf, 0, got);
+                    } else if (inf.needsInput() || inf.needsDictionary()) {
+                        break;
+                    }
+                }
+                return baos.toByteArray();
             } catch (Exception ex) {
                 throw new IOException("Failed inflating DEX entry " + e.name, ex);
             } finally {
@@ -774,10 +787,14 @@ public final class ArkApkUpdater {
             sb.write(APK_SIG_BLOCK_MAGIC);
             byte[] signingBlock = sb.toByteArray();
 
-            // Patch EOCD cdOffset += signingBlock.length
+            // Patch EOCD cdOffset += signingBlock.length (validate ZIP32 unsigned 32-bit range)
+            long patchedCdOffset = cdOffset + signingBlock.length;
+            if (patchedCdOffset > 0xFFFFFFFFL || patchedCdOffset + cdLen + eocd.length > 0xFFFFFFFFL) {
+                throw new IOException("Signed APK exceeds 32-bit ZIP offset limit");
+            }
             byte[] patchedEocd = eocd.clone();
             ByteBuffer.wrap(patchedEocd).order(ByteOrder.LITTLE_ENDIAN)
-                .putInt(16, (int) (cdOffset + signingBlock.length));
+                .putInt(16, (int) patchedCdOffset);
 
             // Stream out final signed APK
             try (BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(signedApk), 262144)) {

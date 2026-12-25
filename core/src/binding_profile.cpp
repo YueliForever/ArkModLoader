@@ -1084,15 +1084,26 @@ bool BindingProfileLoader::has_verified_profile(const BindingProfile* profile,
                                                 std::string_view build_id,
                                                 const IProfileSource* source) noexcept {
     if (build_id.empty()) return false;
+    auto eq_ci = [](std::string_view a, std::string_view b) noexcept {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+            const unsigned char ca = static_cast<unsigned char>(a[i]);
+            const unsigned char cb = static_cast<unsigned char>(b[i]);
+            const unsigned char la = (ca >= 'A' && ca <= 'Z') ? static_cast<unsigned char>(ca + 32) : ca;
+            const unsigned char lb = (cb >= 'A' && cb <= 'Z') ? static_cast<unsigned char>(cb + 32) : cb;
+            if (la != lb) return false;
+        }
+        return true;
+    };
     // A supplied profile must stand on its own, even on the baseline build.
     if (profile) {
         const bool verified_source = profile->source == "embedded" ||
             profile->source == "external" || profile->source == "bundled";
-        return verified_source && profile->build_id == build_id;
+        return verified_source && eq_ci(profile->build_id, build_id);
     }
     try {
         const auto* base = baseline_profile(source);
-        return base && base->build_id == build_id;
+        return base && eq_ci(base->build_id, build_id);
     } catch (...) {
         return false;
     }

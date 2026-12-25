@@ -397,33 +397,63 @@ void bind_ios_platform_bridge(runtime::PlatformBridgeService& bridge,
                             listen(listen_fd, 4) == 0) {
                             const uint16_t port = ntohs(addr.sin_port);
                             const std::string ipa_path = res.output_path;
+                            uint8_t tok_bytes[16]{};
+                            arc4random_buf(tok_bytes, sizeof(tok_bytes));
+                            static constexpr char kHex[] = "0123456789abcdef";
+                            std::string one_time_token;
+                            one_time_token.reserve(32);
+                            for (uint8_t b : tok_bytes) {
+                                one_time_token.push_back(kHex[(b >> 4) & 0xF]);
+                                one_time_token.push_back(kHex[b & 0xF]);
+                            }
+                            const std::string expected_path = "/" + one_time_token + "/update.ipa";
                             auto bg_task = std::make_shared<std::atomic<UIBackgroundTaskIdentifier>>(UIBackgroundTaskInvalid);
-                            const UIBackgroundTaskIdentifier tid = [[UIApplication sharedApplication]
-                                beginBackgroundTaskWithName:@"ArkIpaLoopback"
-                                          expirationHandler:^{
-                                              const UIBackgroundTaskIdentifier cur =
-                                                  bg_task->exchange(UIBackgroundTaskInvalid);
-                                              if (cur != UIBackgroundTaskInvalid) {
-                                                  [[UIApplication sharedApplication] endBackgroundTask:cur];
-                                              }
-                                          }];
-                            bg_task->store(tid);
+                            run_on_main_sync_bounded(2 * NSEC_PER_SEC, ^{
+                                const UIBackgroundTaskIdentifier tid = [[UIApplication sharedApplication]
+                                    beginBackgroundTaskWithName:@"ArkIpaLoopback"
+                                              expirationHandler:^{
+                                                  const UIBackgroundTaskIdentifier cur =
+                                                      bg_task->exchange(UIBackgroundTaskInvalid);
+                                                  if (cur != UIBackgroundTaskInvalid) {
+                                                      [[UIApplication sharedApplication] endBackgroundTask:cur];
+                                                  }
+                                              }];
+                                bg_task->store(tid);
+                            });
 
-                            std::thread([listen_fd, ipa_path, bg_task]() mutable {
-                                timeval tv{45, 0};
-                                setsockopt(listen_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+                            std::thread([listen_fd, ipa_path, expected_path, bg_task]() mutable {
+                                timeval accept_tv{45, 0};
+                                setsockopt(listen_fd, SOL_SOCKET, SO_RCVTIMEO, &accept_tv, sizeof(accept_tv));
                                 for (int reqs = 0; reqs < 3; ++reqs) {
                                     int cfd = accept(listen_fd, nullptr, nullptr);
                                     if (cfd < 0) break;
                                     int no_sigpipe = 1;
+                                    timeval io_tv{10, 0};
                                     if (setsockopt(cfd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe,
-                                                   sizeof(no_sigpipe)) != 0) {
+                                                   sizeof(no_sigpipe)) != 0 ||
+                                        setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &io_tv, sizeof(io_tv)) != 0 ||
+                                        setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &io_tv, sizeof(io_tv)) != 0) {
                                         close(cfd);
                                         continue;
                                     }
                                     char rbuf[2048]{};
                                     const ssize_t rn = recv(cfd, rbuf, sizeof(rbuf) - 1, 0);
-                                    const bool is_head = (rn >= 4 && std::strncmp(rbuf, "HEAD", 4) == 0);
+                                    if (rn <= 0) {
+                                        close(cfd);
+                                        continue;
+                                    }
+                                    const std::string_view req_line(rbuf, static_cast<size_t>(rn));
+                                    const std::string get_prefix = "GET " + expected_path + " ";
+                                    const std::string head_prefix = "HEAD " + expected_path + " ";
+                                    const bool is_head = req_line.starts_with(head_prefix);
+                                    const bool is_get = req_line.starts_with(get_prefix);
+                                    if (!is_get && !is_head) {
+                                        static constexpr char kForbidden[] =
+                                            "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                                        (void)send(cfd, kForbidden, sizeof(kForbidden) - 1, 0);
+                                        close(cfd);
+                                        continue;
+                                    }
                                     std::ifstream in(ipa_path, std::ios::binary | std::ios::ate);
                                     if (in.is_open()) {
                                         const uint64_t fsz = static_cast<uint64_t>(in.tellg());
@@ -465,7 +495,8 @@ void bind_ios_platform_bridge(runtime::PlatformBridgeService& bridge,
                                 });
                             }).detach();
 
-                            const std::string local_url = "http%3A%2F%2F127.0.0.1%3A" + std::to_string(port) + "%2Fupdate.ipa";
+                            const std::string local_url = "http%3A%2F%2F127.0.0.1%3A" + std::to_string(port) +
+                                                          "%2F" + one_time_token + "%2Fupdate.ipa";
                             NSURL* openTarget = [NSURL URLWithString:to_ns(scheme + local_url)];
                             dispatch_semaphore_t done = dispatch_semaphore_create(0);
                             __block BOOL launched = NO;

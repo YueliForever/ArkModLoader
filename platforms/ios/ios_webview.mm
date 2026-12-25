@@ -131,7 +131,7 @@ void push_ios_safe_area_to_webview(WKWebView* wv, UIView* refView);
     }
     headers[@"Cache-Control"] = @"no-store";
     headers[@"X-Content-Type-Options"] = @"nosniff";
-    headers[@"Access-Control-Allow-Origin"] = @"*";
+    headers[@"X-Frame-Options"] = @"DENY";
 
     NSHTTPURLResponse* httpResp =
         [[NSHTTPURLResponse alloc] initWithURL:url
@@ -233,6 +233,8 @@ struct IosWebViewManagerState {
     std::unordered_set<uint64_t> closed_before_open;
     WKContentRuleList* offlineRuleList = nil;
     bool ruleCompileStarted = false;
+    bool ruleCompileDone = false;
+    std::vector<std::function<void(WKContentRuleList*)>> pendingRuleWaiters;
 };
 
 void compile_offline_content_rules_once(const std::shared_ptr<IosWebViewManagerState>& st) {
@@ -241,10 +243,32 @@ void compile_offline_content_rules_once(const std::shared_ptr<IosWebViewManagerS
         if (st->ruleCompileStarted) return;
         st->ruleCompileStarted = true;
     }
+    auto finish_compile = [st](WKContentRuleList* list) {
+        std::vector<std::function<void(WKContentRuleList*)>> waiters;
+        {
+            std::lock_guard lock(st->mutex);
+            st->offlineRuleList = list;
+            st->ruleCompileDone = true;
+            waiters.swap(st->pendingRuleWaiters);
+        }
+        if (!waiters.empty()) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                for (auto& fn : waiters) {
+                    if (fn) fn(list);
+                }
+            });
+        }
+    };
     Class storeCls = NSClassFromString(@"WKContentRuleListStore");
-    if (!storeCls) return;
+    if (!storeCls) {
+        finish_compile(nil);
+        return;
+    }
     WKContentRuleListStore* store = [storeCls defaultStore];
-    if (!store) return;
+    if (!store) {
+        finish_compile(nil);
+        return;
+    }
 
     NSString* rulesJson =
         @"[{\"trigger\":{\"url-filter\":\"^(http|https|ws|wss)://\"},\"action\":{\"type\":\"block\"}}]";
@@ -252,9 +276,7 @@ void compile_offline_content_rules_once(const std::shared_ptr<IosWebViewManagerS
                         encodedContentRuleList:rulesJson
                              completionHandler:^(WKContentRuleList* list, NSError* error) {
                                  (void)error;
-                                 if (!list) return;
-                                 std::lock_guard lock(st->mutex);
-                                 st->offlineRuleList = list;
+                                 finish_compile(list);
                              }];
 }
 
@@ -555,19 +577,59 @@ void bind_ios_webview_backend(runtime::WebViewService& service, core::ILogger* l
             ensure_ios_audio_session_mixable();
 
             NSString* entryUrl = to_ns(copy.entry_url);
+            bool rules_ready = false;
+            WKContentRuleList* ready_rules = nil;
             {
                 std::lock_guard lock(st->mutex);
                 st->slots[copy.handle] = IosWebViewSlot{scrim, webView, del, entryUrl};
+                rules_ready = st->ruleCompileDone;
+                ready_rules = st->offlineRuleList;
             }
 
-            NSURL* nsUrl = [NSURL URLWithString:entryUrl];
-            if (nsUrl) {
-                [webView loadRequest:[NSURLRequest requestWithURL:nsUrl]];
+            auto start_load = [st, handle = copy.handle, entryUrl](WKContentRuleList* compiledRules) {
+                WKWebView* wv = nil;
+                ArkIosWebViewDelegate* d = nil;
+                {
+                    std::lock_guard lock(st->mutex);
+                    const auto it = st->slots.find(handle);
+                    if (it == st->slots.end()) return;
+                    wv = it->second.webView;
+                    d = it->second.delegate;
+                }
+                if (!wv) return;
+                if (compiledRules) {
+                    [wv.configuration.userContentController addContentRuleList:compiledRules];
+                }
+                NSURL* nsUrl = [NSURL URLWithString:entryUrl];
+                if (nsUrl) {
+                    [wv loadRequest:[NSURLRequest requestWithURL:nsUrl]];
+                }
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(0.50 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                                   [d revealIfNeeded];
+                               });
+            };
+
+            if (rules_ready) {
+                start_load(ready_rules);
+            } else {
+                bool run_now = false;
+                WKContentRuleList* fallback_rules = nil;
+                {
+                    std::lock_guard lock(st->mutex);
+                    if (st->ruleCompileDone) {
+                        run_now = true;
+                        fallback_rules = st->offlineRuleList;
+                    } else {
+                        st->pendingRuleWaiters.push_back(start_load);
+                    }
+                }
+                if (run_now) {
+                    start_load(fallback_rules);
+                } else {
+                    compile_offline_content_rules_once(st);
+                }
             }
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(0.50 * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{
-                               [del revealIfNeeded];
-                           });
         });
         return true;
     };

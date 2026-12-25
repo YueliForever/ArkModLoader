@@ -3,6 +3,7 @@
 #include <atomic>
 #include <mutex>
 #include <optional>
+#include <shared_mutex>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -82,6 +83,7 @@ private:
 
     std::string root_;
     core::ILogger* logger_ = nullptr;
+    mutable std::shared_mutex io_rw_mutex_;
     mutable std::mutex mutex_;
     std::atomic<bool> writes_paused_{false};
     mutable std::unordered_map<std::string, ModBucket> buckets_;

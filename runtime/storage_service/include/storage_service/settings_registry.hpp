@@ -145,6 +145,8 @@ private:
     };
 
     static float normalize_slider_value(const SettingItemSpec& spec, float raw) noexcept;
+    bool save_to_file_impl(std::string_view path, bool allow_when_paused) const;
+    bool load_from_file_impl(std::string_view path, bool reset_before_apply);
 
     core::NativeHookRegistry* registry_ = nullptr;
     uint64_t registry_hook_handle_ = 0;
@@ -152,6 +154,7 @@ private:
     mutable std::mutex mutex_;
     mutable std::mutex file_mutex_;
     std::atomic<bool> writes_paused_{false};
+    mutable std::atomic<uint64_t> save_failures_{0};
     std::string persistence_path_;
     DomainStore global_store_{false};
     DomainStore mod_store_{true};

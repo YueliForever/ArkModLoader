@@ -1262,6 +1262,168 @@ class ToolsSelfTestSuite(unittest.TestCase):
         )
         self.assertEqual(errs, [])
 
+    def test_p0c2_patcher_fixes(self) -> None:
+        sys.path.insert(0, str(REPO_ROOT / "tools" / "patcher"))
+        import aot_bridge_emitter as emitter
+        import elf_aot_bridge
+        import macho_ipa
+        import macho_vtable_scanner as mvs
+
+        # 1. aot_bridge_emitter: ADR/ADRP/LDR literal targeting XZR (reg 31) must NOT emit ADD SP
+        adr_xzr = 0x1000003F   # adr xzr, +4
+        adrp_xzr = 0x9000003F  # adrp xzr, +0x1000
+        ldr_xzr = 0x5800003F   # ldr xzr, +4
+        for insn in (adr_xzr, adrp_xzr, ldr_xzr):
+            words = emitter.relocate_arm64_insn(insn, 0x100004000, 0x100008000)
+            self.assertEqual(words[0], emitter._ARM64_NOP)
+            for w in words:
+                # Must never emit ADD SP, SP, #imm (0x910003FF mask check)
+                self.assertFalse((w & 0xFFC003FF) == 0x910003FF, f"unexpected ADD SP in 0x{w:08x}")
+
+        # 2. macho_ipa: shift LC_LINKER_OPTIMIZATION_HINT (0x2E) and LC_ATOM_INFO (0x36)
+        for lc in (macho_ipa.LC_LINKER_OPTIMIZATION_HINT, macho_ipa.LC_ATOM_INFO):
+            blob = struct.pack("<IIII", lc, 16, 0x10000, 0x200)
+            shifted = macho_ipa._shift_linkedit_load_command(lc, blob, 0x8000, 0x8000)
+            self.assertEqual(struct.unpack_from("<IIII", shifted, 0), (lc, 16, 0x18000, 0x200))
+
+        # 3. elf_aot_bridge: 4KB-aligned ELF64 AArch64 shared object is accepted & bridge-injected
+        build_id = bytes.fromhex("11223344556677889900aabbccddeeff00112233")
+        note_blob = struct.pack("<III", 4, len(build_id), elf_aot_bridge.NT_GNU_BUILD_ID) + b"GNU\0" + build_id
+        # 2 PT_LOAD (RX @ 0x0, RW @ 0x2000) with p_align = 0x1000 (4KB), plus PT_NOTE
+        phoff = 64
+        phnum = 3
+        note_off = 0x400
+        code_rva = 0x800
+        elf_buf = bytearray(0x3000)
+        struct.pack_into(
+            "<16sHHIQQQIHHHHHH",
+            elf_buf,
+            0,
+            b"\x7fELF\x02\x01\x01" + b"\x00" * 9,
+            3,   # ET_DYN
+            183, # EM_AARCH64
+            1,
+            0,
+            phoff,
+            0,
+            0,
+            64,
+            56,
+            phnum,
+            64,
+            0,
+            0,
+        )
+        # PT_LOAD RX (4KB aligned)
+        struct.pack_into("<II6Q", elf_buf, phoff + 0 * 56, elf_aot_bridge.PT_LOAD,
+                         elf_aot_bridge.PF_R | elf_aot_bridge.PF_X, 0, 0, 0, 0x2000, 0x2000, 0x1000)
+        # PT_LOAD RW (4KB aligned)
+        struct.pack_into("<II6Q", elf_buf, phoff + 1 * 56, elf_aot_bridge.PT_LOAD,
+                         elf_aot_bridge.PF_R | elf_aot_bridge.PF_W, 0x2000, 0x2000, 0x2000, 0x1000, 0x1000, 0x1000)
+        # PT_NOTE
+        struct.pack_into("<II6Q", elf_buf, phoff + 2 * 56, elf_aot_bridge.PT_NOTE,
+                         elf_aot_bridge.PF_R, note_off, note_off, note_off, len(note_blob), len(note_blob), 4)
+        elf_buf[note_off : note_off + len(note_blob)] = note_blob
+        struct.pack_into("<I", elf_buf, code_rva, 0xD503201F)  # NOP
+        img = elf_aot_bridge.inspect_elf(bytes(elf_buf))
+        self.assertEqual(img.build_id, build_id)
+        plan = emitter.StaticBridgePlan(
+            "synth-4k",
+            build_id.hex(),
+            inline_targets=[emitter.StaticInlineSpec("foo", code_rva)],
+        )
+        patched_elf = elf_aot_bridge.inject_static_bridge_into_elf(bytes(elf_buf), plan)
+        self.assertIsNotNone(elf_aot_bridge.inspect_elf(patched_elf).bridge)
+
+        # 4. macho_vtable_scanner: LC_DYLD_CHAINED_FIXUPS + slot 10 (AbilityGetDescriptionSlot)
+        # Build minimal Mach-O with __TEXT (__text, __const), __DATA_CONST (__const), __LINKEDIT + LC_DYLD_CHAINED_FIXUPS
+        base_vm = 0x100000000
+        # __TEXT: 0x0..0x8000; __text at rva 0x4000..0x4400; __const (RTTI name) at rva 0x4800..0x4900
+        # __DATA_CONST: 0x8000..0xC000; __const at rva 0x8000..0x8400
+        # __LINKEDIT: 0xC000..
+        buf = bytearray(0xC000)
+        zts = b"16CharacterAbility\x00"  # length 16 -> class name "CharacterAbility"
+        zts_rva = 0x4800
+        buf[zts_rva : zts_rva + len(zts)] = zts
+        # Typeinfo at rva 0x8000: [+0] vtable(0), [+8] -> zts_rva (chained rebase)
+        # Vtable for CharacterAbility at rva 0x8080 (offset_to_top=0 @ 0x8080, ti_ptr @ 0x8088, vfuncs @ 0x8090..):
+        # Provide 14 vfunc slots (0..13) pointing into __text (0x4000 + i*16)
+        ti_rva = 0x8000
+        vt_hdr_rva = 0x8080
+        vt_rva = vt_hdr_rva + 16  # 0x8090
+        # Encode DYLD_CHAINED_PTR_64_OFFSET (format 6, stride 4):
+        # next field is delta in 4-byte units at bits [62:51], target at bits [35:0].
+        chain_entries: list[tuple[int, int]] = [(ti_rva + 8, zts_rva), (vt_hdr_rva + 8, ti_rva)]
+        for i in range(14):
+            chain_entries.append((vt_rva + i * 8, 0x4000 + i * 16))
+        for idx, (slot_rva, tgt_rva) in enumerate(chain_entries):
+            if idx + 1 < len(chain_entries):
+                nxt = (chain_entries[idx + 1][0] - slot_rva) // 4
+            else:
+                nxt = 0
+            word = ((nxt & 0xFFF) << 51) | (tgt_rva & 0xFFFFFFFFF)
+            struct.pack_into("<Q", buf, slot_rva, word)
+
+        # Build LC_DYLD_CHAINED_FIXUPS payload at 0xC000
+        # header (28B): version=0, starts_offset=28, imports_offset=..., symbols_offset=..., imports_count=0, fmt=1, 0
+        # seg_count=3 (0=__TEXT, 1=__DATA_CONST, 2=__LINKEDIT); seg_info_offset[1] points to seg_starts
+        seg_starts_off_rel = 4 + 3 * 4  # 16
+        # dyld_chained_starts_in_segment: size=24, page_size=0x4000, ptr_fmt=6, seg_off=0x8000, max_ptr=0, page_count=1, page_start[0]=8
+        seg_info = struct.pack("<IHHQIHH", 24, 0x4000, 6, 0x8000, 0, 1, 8)
+        starts_blob = struct.pack("<IIII", 3, 0, seg_starts_off_rel, 0) + seg_info
+        fixups_hdr = struct.pack("<7I", 0, 28, 28 + len(starts_blob), 28 + len(starts_blob), 0, 1, 0)
+        fixups_blob = fixups_hdr + starts_blob
+        buf.extend(fixups_blob)
+
+        # Build Mach-O segments + LC_DYLD_CHAINED_FIXUPS + LC_UUID
+        seg_text = bytearray(72 + 160)
+        struct.pack_into("<II", seg_text, 0, macho_ipa.LC_SEGMENT_64, len(seg_text))
+        seg_text[8:14] = b"__TEXT"
+        struct.pack_into("<QQQQIIII", seg_text, 24, base_vm, 0x8000, 0, 0x8000, 5, 5, 2, 0)
+        seg_text[72:78] = b"__text"
+        seg_text[88:94] = b"__TEXT"
+        struct.pack_into("<QQI", seg_text, 104, base_vm + 0x4000, 0x400, 0x4000)
+        seg_text[152:159] = b"__const"
+        seg_text[168:174] = b"__TEXT"
+        struct.pack_into("<QQI", seg_text, 184, base_vm + 0x4800, 0x100, 0x4800)
+
+        seg_dc = bytearray(72 + 80)
+        struct.pack_into("<II", seg_dc, 0, macho_ipa.LC_SEGMENT_64, len(seg_dc))
+        seg_dc[8:20] = b"__DATA_CONST"
+        struct.pack_into("<QQQQIIII", seg_dc, 24, base_vm + 0x8000, 0x4000, 0x8000, 0x4000, 3, 1, 1, 0)
+        seg_dc[72:79] = b"__const"
+        seg_dc[88:100] = b"__DATA_CONST"
+        struct.pack_into("<QQI", seg_dc, 104, base_vm + 0x8000, 0x400, 0x8000)
+
+        seg_le = bytearray(72)
+        struct.pack_into("<II", seg_le, 0, macho_ipa.LC_SEGMENT_64, 72)
+        seg_le[8:18] = b"__LINKEDIT"
+        struct.pack_into("<QQQQIIII", seg_le, 24, base_vm + 0xC000, 0x4000, 0xC000, len(fixups_blob), 1, 1, 0, 0)
+
+        lc_uuid = struct.pack("<II", macho_ipa.LC_UUID, 24) + bytes.fromhex("aabbccddeeff00112233445566778899")
+        lc_cf = struct.pack("<IIII", macho_ipa.LC_DYLD_CHAINED_FIXUPS, 16, 0xC000, len(fixups_blob))
+        cmds = [bytes(seg_text), bytes(seg_dc), bytes(seg_le), lc_uuid, lc_cf]
+        cmd_blob = b"".join(cmds)
+        struct.pack_into("<IIIIIIII", buf, 0, macho_ipa.MH_MAGIC_64, macho_ipa.CPU_TYPE_ARM64, 0,
+                         macho_ipa.MH_EXECUTE, len(cmds), len(cmd_blob), 0, 0)
+        buf[32 : 32 + len(cmd_blob)] = cmd_blob
+
+        targets = mvs.discover_macho_vtable_targets(bytes(buf))
+        names = {t.name: (t.slot_rva, t.orig_fn_rva) for t in targets}
+        self.assertIn("CharacterAbility[10]", names)
+        self.assertEqual(names["CharacterAbility[10]"], (vt_rva + 10 * 8, 0x4000 + 10 * 16))
+        self.assertIn("CharacterAbility[11]", names)
+        self.assertIn("CharacterAbility[12]", names)
+
+        # Verify patching a chained vtable slot preserves the next-link bits [62:51]
+        slot10_rva = vt_rva + 10 * 8
+        orig_word = struct.unpack_from("<Q", buf, slot10_rva)[0]
+        patched_word = mvs.patch_chained_vtable_slot_word(
+            orig_word, 0x4000 + 10 * 16, base_vm + 0xC040, base_vm, 6
+        )
+        self.assertEqual((patched_word >> 51) & 0xFFF, (orig_word >> 51) & 0xFFF)
+        self.assertEqual(patched_word & 0xFFFFFFFFF, 0xC040)
+
 
 if __name__ == "__main__":
     unittest.main()

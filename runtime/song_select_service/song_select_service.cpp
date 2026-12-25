@@ -307,6 +307,7 @@ void SongSelectService::uninstall() {
     {
         std::lock_guard lock(st.mutex);
         st.native.active_scene = nullptr;
+        st.scene_active.store(false, std::memory_order_release);
         st.native.scene_generation = 0;
         st.results.generation = 0;
         st.native.scene_initialized = false;

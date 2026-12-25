@@ -163,19 +163,19 @@ bool StandaloneWorldExtension::init(const ArkModContext* ctx, const ArkHostAPI* 
     if (services_ && services_->hooks_set_default_fallback) {
         (void)services_->hooks_set_default_fallback(kPresentationPoint,
                                                     &StandaloneWorldExtension::on_presentation_fallback_cb,
-                                                    this);
+                                                    g_ext.callback_token());
     }
 
-    subs_.add(sdk_.on_scene_enter(&StandaloneWorldExtension::on_scene_enter_cb, this));
-    subs_.add(sdk_.on_scene_exit(&StandaloneWorldExtension::on_scene_exit_cb, this));
+    subs_.add(sdk_.on_scene_enter(&StandaloneWorldExtension::on_scene_enter_cb, g_ext.callback_token()));
+    subs_.add(sdk_.on_scene_exit(&StandaloneWorldExtension::on_scene_exit_cb, g_ext.callback_token()));
     subs_.add(sdk_.on_binary_event(ARK_EVENT_TOPIC_SANDBOX_CHANGED,
-                                   &StandaloneWorldExtension::on_sandbox_changed_cb, this));
+                                   &StandaloneWorldExtension::on_sandbox_changed_cb, g_ext.callback_token()));
     subs_.add(sdk_.on_binary_event(ARK_EVENT_TOPIC_MOD_UNLOADED,
-                                   &StandaloneWorldExtension::on_mod_unloaded_cb, this));
+                                   &StandaloneWorldExtension::on_mod_unloaded_cb, g_ext.callback_token()));
     subs_.add(sdk_.on_binary_event(ARK_GAMEPLAY_TOPIC_CHART_READY,
-                                   &StandaloneWorldExtension::on_chart_ready_cb, this));
+                                   &StandaloneWorldExtension::on_chart_ready_cb, g_ext.callback_token()));
     subs_.add(sdk_.on_binary_event(ARK_GAMEPLAY_TOPIC_SETTLE,
-                                   &StandaloneWorldExtension::on_settle_cb, this));
+                                   &StandaloneWorldExtension::on_settle_cb, g_ext.callback_token()));
 
     (void)register_world_lua_bridge(sdk_.ctx(), sdk_.lua(), this);
     return true;
@@ -197,7 +197,7 @@ void StandaloneWorldExtension::shutdown() {
 }
 
 void StandaloneWorldExtension::on_scene_enter_cb(const ArkSceneEventInfo* ev, void* ud) {
-    auto* self = static_cast<StandaloneWorldExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || !ev->scene_name || !is_world_scene(ev->scene_name)) return;
     const uint64_t handle = ev->root_node_handle;
     void* raw = (self->ui_tree_ && self->ui_tree_->raw_node_of) ? self->ui_tree_->raw_node_of(handle) : nullptr;
@@ -211,7 +211,7 @@ void StandaloneWorldExtension::on_scene_enter_cb(const ArkSceneEventInfo* ev, vo
 }
 
 void StandaloneWorldExtension::on_scene_exit_cb(const ArkSceneEventInfo* ev, void* ud) {
-    auto* self = static_cast<StandaloneWorldExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || !ev->scene_name || !is_world_scene(ev->scene_name)) return;
     const uint64_t handle = ev->root_node_handle;
     void* raw = (self->ui_tree_ && self->ui_tree_->raw_node_of) ? self->ui_tree_->raw_node_of(handle) : nullptr;
@@ -231,7 +231,7 @@ void StandaloneWorldExtension::on_scene_exit_cb(const ArkSceneEventInfo* ev, voi
 }
 
 void StandaloneWorldExtension::on_sandbox_changed_cb(const ArkModBinaryEvent* ev, void* ud) {
-    auto* self = static_cast<StandaloneWorldExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || ev->type_tag != ARK_EVENT_TAG_SANDBOX_CHANGED ||
         !ev->payload_data || ev->struct_size < sizeof(ArkSandboxChangedEvent)) return;
     const auto* payload = static_cast<const ArkSandboxChangedEvent*>(ev->payload_data);
@@ -239,7 +239,7 @@ void StandaloneWorldExtension::on_sandbox_changed_cb(const ArkModBinaryEvent* ev
 }
 
 void StandaloneWorldExtension::on_mod_unloaded_cb(const ArkModBinaryEvent* ev, void* ud) {
-    auto* self = static_cast<StandaloneWorldExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || ev->type_tag != ARK_EVENT_TAG_MOD_UNLOADED ||
         !ev->payload_data || ev->struct_size < sizeof(ArkModUnloadedEvent)) return;
     const auto* payload = static_cast<const ArkModUnloadedEvent*>(ev->payload_data);
@@ -248,7 +248,7 @@ void StandaloneWorldExtension::on_mod_unloaded_cb(const ArkModBinaryEvent* ev, v
 }
 
 void StandaloneWorldExtension::on_chart_ready_cb(const ArkModBinaryEvent* ev, void* ud) {
-    auto* self = static_cast<StandaloneWorldExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || ev->type_tag != ARK_GAMEPLAY_TAG_CHART_READY ||
         !ev->payload_data || ev->struct_size < sizeof(ArkGameplayChartReadyEvent)) return;
     const auto* payload = static_cast<const ArkGameplayChartReadyEvent*>(ev->payload_data);
@@ -257,7 +257,7 @@ void StandaloneWorldExtension::on_chart_ready_cb(const ArkModBinaryEvent* ev, vo
 }
 
 void StandaloneWorldExtension::on_settle_cb(const ArkModBinaryEvent* ev, void* ud) {
-    auto* self = static_cast<StandaloneWorldExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || ev->type_tag != ARK_GAMEPLAY_TAG_SETTLE ||
         !ev->payload_data || ev->struct_size < sizeof(ArkGameplaySettleEvent)) return;
     const auto* payload = static_cast<const ArkGameplaySettleEvent*>(ev->payload_data);
@@ -274,13 +274,13 @@ void StandaloneWorldExtension::on_settle_cb(const ArkModBinaryEvent* ev, void* u
 }
 
 void StandaloneWorldExtension::on_presentation_fallback_cb(void* ud) {
-    if (auto* self = static_cast<StandaloneWorldExtension*>(ud)) {
+    if (auto self = g_ext.acquire_callback(ud)) {
         self->clear_map_overlay();
     }
 }
 
 void StandaloneWorldExtension::on_marker_tween_complete_cb(void* ud) {
-    if (auto* self = static_cast<StandaloneWorldExtension*>(ud)) {
+    if (auto self = g_ext.acquire_callback(ud)) {
         std::lock_guard lock(self->mutex_);
         self->presentation_.animating = false;
     }
@@ -408,10 +408,26 @@ bool StandaloneWorldExtension::register_map(WorldMapSpec spec, std::string* erro
 void StandaloneWorldExtension::unregister_mod(std::string_view mod_id) {
     if (mod_id.empty()) return;
     bool clear_overlay = false;
+    std::vector<std::string> removed_chapters;
+    std::vector<std::string> removed_maps;
     {
         std::lock_guard lock(mutex_);
-        std::erase_if(chapters_, [mod_id](const auto& entry) { return entry.second.owner_mod_id == mod_id; });
-        std::erase_if(maps_, [mod_id](const auto& entry) { return entry.second.owner_mod_id == mod_id; });
+        for (auto it = chapters_.begin(); it != chapters_.end();) {
+            if (it->second.owner_mod_id == mod_id) {
+                removed_chapters.push_back(it->first);
+                it = chapters_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (auto it = maps_.begin(); it != maps_.end();) {
+            if (it->second.owner_mod_id == mod_id) {
+                removed_maps.push_back(it->first);
+                it = maps_.erase(it);
+            } else {
+                ++it;
+            }
+        }
         if (!chapters_.contains(view_.chapter_id)) view_.chapter_id.clear();
         if (!maps_.contains(view_.map_id)) {
             view_.map_id.clear();
@@ -423,6 +439,15 @@ void StandaloneWorldExtension::unregister_mod(std::string_view mod_id) {
         }
         clear_overlay = (presentation_owner_mod_ == mod_id) ||
                         (!presentation_.rendered_map_id.empty() && !maps_.contains(presentation_.rendered_map_id));
+    }
+    if (services_ && services_->registry_unregister_descriptor) {
+        const std::string owner_str(mod_id);
+        for (const auto& id : removed_chapters) {
+            (void)services_->registry_unregister_descriptor("world_chapter", id.c_str(), owner_str.c_str());
+        }
+        for (const auto& id : removed_maps) {
+            (void)services_->registry_unregister_descriptor("world_map", id.c_str(), owner_str.c_str());
+        }
     }
     if (clear_overlay) clear_map_overlay();
 }
@@ -1134,7 +1159,7 @@ bool StandaloneWorldExtension::play_step_animation(int32_t from_step,
     move_spec.repeat_count = 1;
     move_spec.has_from = 1;
     move_spec.on_complete = &StandaloneWorldExtension::on_marker_tween_complete_cb;
-    move_spec.user_data = this;
+    move_spec.user_data = g_ext.callback_token();
     const uint64_t move_tw = ui_tree_->start_tween(&move_spec);
 
     uint64_t pulse_tw = kInvalidTweenHandle;

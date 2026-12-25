@@ -158,7 +158,11 @@ bool show_toast_lua(IUiBridgePort& ui, LuaScriptHost* host, const std::string& m
     if (lua_istable(L, 2)) {
         dur = lua_bind::float_field(L, 2, "duration", 2.0f);
         bottom = (lua_bind::string_field(L, 2, "position") == "bottom");
-        parent = static_cast<ArkNodeHandle>(lua_bind::int_field(L, 2, "parent", 0));
+        lua_getfield(L, 2, "parent");
+        if (lua_isinteger(L, -1)) {
+            parent = static_cast<ArkNodeHandle>(lua_tointeger(L, -1));
+        }
+        lua_pop(L, 1);
     }
     const ArkNodeHandle root = ui.create_toast_banner(mod_id, msg, bottom, parent);
     if (root == kInvalidNodeHandle) return false;
@@ -200,8 +204,9 @@ std::optional<ArkNodeHandle> create_slider_lua(IUiBridgePort& ui, LuaScriptHost*
             auto g = retain_lua_ref(L, host, 3);
             cb = [host, g, mod_id](float val, int phase) {
                 static constexpr const char* kPhases[] = {"begin", "move", "end", "cancel"};
+                const char* pn = (phase >= 0 && phase < 4) ? kPhases[phase] : "cancel";
                 invoke_lua_callback(host, g, mod_id, "Slider on_change error", 2,
-                    [val, pn = kPhases[phase]](lua_State* vm) { lua_pushnumber(vm, val); lua_pushstring(vm, pn); });
+                    [val, pn](lua_State* vm) { lua_pushnumber(vm, val); lua_pushstring(vm, pn); });
             };
         }
         (void)tr->bind_slider(mod_id, h, {spec.x, spec.y, spec.width, spec.height}, modal_only, std::move(cb));
@@ -347,8 +352,9 @@ int lua_ui_fields(lua_State* L) {
     if (!field) { lua_pushnil(L); return 1; }
     if (field->vm_token.lock() != host->vm_token()) {
         lua_newtable(L);
-        field->ref = luaL_ref(L, LUA_REGISTRYINDEX);
-        field->vm_token = host->vm_token();
+        const int new_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+        field->~Field();
+        new (field) Field(host->vm_token(), new_ref);
     }
     lua_rawgeti(L, LUA_REGISTRYINDEX, field->ref);
     return 1;

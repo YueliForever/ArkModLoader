@@ -380,6 +380,8 @@ private:
 };
 
 ark::sdk::ExtensionCallGate<StandaloneModesExtension>::Lease active_extension() noexcept;
+ark::sdk::ExtensionCallGate<StandaloneModesExtension>::Lease acquire_callback(void* token) noexcept;
+void* callback_token() noexcept;
 
 /* Shared internal constants & helpers across modes translation units (implemented in plugin.cpp) */
 inline constexpr uint32_t kAccessTierStandard = 0u;

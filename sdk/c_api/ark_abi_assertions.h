@@ -38,6 +38,8 @@
 #include "ark_platform_bridge_api.h"
 #include "ark_replay_api.h"
 #include "ark_runtime_services_api.h"
+#include "ark_scene_api.h"
+#include "ark_song_select_api.h"
 #include "ark_story_vn_api.h"
 #include "ark_timing_api.h"
 #include "ark_ui_tree_api.h"
@@ -77,6 +79,7 @@ ARK_STATIC_ASSERT(ARK_CAP_NATIVE_HOOK == (1u << 11), "ARK_CAP_NATIVE_HOOK bit lo
 ARK_STATIC_ASSERT(ARK_CAP_PLATFORM_UI == (1u << 12), "ARK_CAP_PLATFORM_UI bit lock");
 ARK_STATIC_ASSERT(ARK_CAP_FILE_IMPORT == (1u << 13), "ARK_CAP_FILE_IMPORT bit lock");
 ARK_STATIC_ASSERT(ARK_CAP_COMMUNITY_SERVER == (1u << 14), "ARK_CAP_COMMUNITY_SERVER bit lock");
+ARK_STATIC_ASSERT(ARK_CAP_ENGINE_REFLECT == (1u << 15), "ARK_CAP_ENGINE_REFLECT bit lock");
 
 /* --- 2. Enum ABI width locks (all public C-ABI enums must be 4 bytes) --- */
 ARK_STATIC_ASSERT(sizeof(ArkLogLevel) == 4, "ArkLogLevel size lock");
@@ -108,6 +111,15 @@ ARK_STATIC_ASSERT(sizeof(ArkTimingClockStatus) == 4, "ArkTimingClockStatus size 
 ARK_STATIC_ASSERT(sizeof(ArkTimingFieldOp) == 4, "ArkTimingFieldOp size lock");
 ARK_STATIC_ASSERT(sizeof(ArkPlaybackAction) == 4, "ArkPlaybackAction size lock");
 ARK_STATIC_ASSERT(sizeof(ArkPlaybackPlanState) == 4, "ArkPlaybackPlanState size lock");
+ARK_STATIC_ASSERT(sizeof(ArkEventResult) == 4, "ArkEventResult size lock");
+ARK_STATIC_ASSERT(sizeof(ArkDispatchStatus) == 4, "ArkDispatchStatus size lock");
+ARK_STATIC_ASSERT(sizeof(ArkSceneStatusCode) == 4, "ArkSceneStatusCode size lock");
+ARK_STATIC_ASSERT(sizeof(ArkScenePhase) == 4, "ArkScenePhase size lock");
+ARK_STATIC_ASSERT(sizeof(ArkSceneTransitionState) == 4, "ArkSceneTransitionState size lock");
+ARK_STATIC_ASSERT(sizeof(ArkSceneFocusBlock) == 4, "ArkSceneFocusBlock size lock");
+ARK_STATIC_ASSERT(sizeof(ArkSongSelectStatusCode) == 4, "ArkSongSelectStatusCode size lock");
+ARK_STATIC_ASSERT(sizeof(ArkSongSelectSortKey) == 4, "ArkSongSelectSortKey size lock");
+ARK_STATIC_ASSERT(sizeof(ArkSongLaunchPhase) == 4, "ArkSongLaunchPhase size lock");
 
 /* --- 3. Fixed-width architecture-independent POD struct locks --- */
 ARK_STATIC_ASSERT(sizeof(ArkGameplaySnapshot) == 36, "ArkGameplaySnapshot size lock");
@@ -233,6 +245,11 @@ ARK_ASSERT_API_TABLE_HEADER(ArkDiagnosticsAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkUpdaterAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkAudioAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkTimingAPI);
+ARK_ASSERT_API_TABLE_HEADER(ArkSceneAPI);
+ARK_ASSERT_API_TABLE_HEADER(ArkSongSelectAPI);
+ARK_ASSERT_API_TABLE_HEADER(ArkWebViewAPI);
+ARK_ASSERT_API_TABLE_HEADER(ArkDispatchAPI);
+ARK_ASSERT_API_TABLE_HEADER(ArkEventV2API);
 
 /* --- 5. 64-bit ABI layout locks (Android arm64-v8a, iOS arm64, Win64, Linux x86_64) --- */
 #if UINTPTR_MAX == UINT64_MAX
@@ -397,7 +414,9 @@ ARK_STATIC_ASSERT(sizeof(ArkUiTextureMemoryStats) == 40, "ArkUiTextureMemoryStat
 ARK_STATIC_ASSERT(sizeof(ArkUiDesignRect) == 16, "ArkUiDesignRect size lock");
 ARK_STATIC_ASSERT(sizeof(ArkUiTreeAPI) == 648, "ArkUiTreeAPI v1.8 size lock");
 ARK_STATIC_ASSERT(sizeof(ArkDispatchAPI) == 32, "ArkDispatchAPI v1.0 size lock");
+ARK_STATIC_ASSERT(offsetof(ArkDispatchAPI, call) == 24, "ArkDispatchAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(sizeof(ArkEventV2API) == 32, "ArkEventV2API v1.0 size lock");
+ARK_STATIC_ASSERT(offsetof(ArkEventV2API, publish) == 24, "ArkEventV2API v1.0 tail offset lock");
 ARK_STATIC_ASSERT(sizeof(ArkShadowVTableAPI) == 56, "ArkShadowVTableAPI v1.2 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkShadowVTableAPI, unhook) == 24, "ArkShadowVTableAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkShadowVTableAPI, canonical_vtable_of) == 32, "ArkShadowVTableAPI v1.1 tail offset lock");
@@ -541,6 +560,23 @@ ARK_STATIC_ASSERT(offsetof(ArkAudioAPI, unsubscribe_audio_state) == 128, "ArkAud
 
 ARK_STATIC_ASSERT(sizeof(ArkTimingAPI) == 104, "ArkTimingAPI v1.0 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkTimingAPI, seek) == 96, "ArkTimingAPI v1.0 tail offset lock");
+
+ARK_STATIC_ASSERT(sizeof(ArkSceneSnapshot) == 408, "ArkSceneSnapshot 64-bit size lock");
+ARK_STATIC_ASSERT(offsetof(ArkSceneSnapshot, name) == 87, "ArkSceneSnapshot::name offset lock");
+ARK_STATIC_ASSERT(sizeof(ArkSceneMount) == 32, "ArkSceneMount 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkSceneAPI) == 104, "ArkSceneAPI v1.0 size lock");
+ARK_STATIC_ASSERT(offsetof(ArkSceneAPI, subscribe_mount_lost) == 96, "ArkSceneAPI v1.0 tail offset lock");
+
+ARK_STATIC_ASSERT(sizeof(ArkSongSelection) == 312, "ArkSongSelection 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkSongSelectFilter) == 412, "ArkSongSelectFilter 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkSongSelectSort) == 12, "ArkSongSelectSort 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkSelectionPage) == 40, "ArkSelectionPage 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkSongRow) == 1300, "ArkSongRow 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkPackRow) == 408, "ArkPackRow 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkSongLaunchSpec) == 104, "ArkSongLaunchSpec 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkSongLaunchStatus) == 592, "ArkSongLaunchStatus 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkSongSelectAPI) == 152, "ArkSongSelectAPI v1.0 size lock");
+ARK_STATIC_ASSERT(offsetof(ArkSongSelectAPI, get_last_launch_id) == 144, "ArkSongSelectAPI v1.0 tail offset lock");
 #endif /* UINTPTR_MAX == UINT64_MAX */
 
 #undef ARK_ASSERT_API_TABLE_HEADER

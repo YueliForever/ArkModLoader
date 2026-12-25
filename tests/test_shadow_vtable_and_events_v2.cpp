@@ -72,8 +72,12 @@ void test_shadow_chain_clone_and_destroy() {
     ARK_CHECK(shadow.unregister_mod("mod.middle") == 1);
     ARK_CHECK(shadow.unregister_mod("mod.class") == 1);
     ARK_CHECK(shadow.unregister_mod("mod.high") == 1);
-    ARK_CHECK(current_table(first.get()) == target.vtable && current_table(second.get()) == target.vtable);
-    ARK_CHECK(shadow.detach(second.get()));
+    // Unhooking the last hook on an instance without on_destroy auto-detaches it
+    // and restores its original vptr cleanly (C-08).
+    ARK_CHECK(current_table(first.get()) == target.vtable);
+    ARK_CHECK(current_table(second.get()) == target.vtable);
+    ARK_CHECK(!shadow.is_tracked(first.get()) && !shadow.is_tracked(second.get()));
+    ARK_CHECK(virtual_tag(first.get()) == 5 && virtual_tag(second.get()) == 5);
 
     int destroyed = 0;
     ARK_CHECK(shadow.track(first.get(), target, [&](void*) { ++destroyed; }));
@@ -559,10 +563,147 @@ void test_prioritized_button_redirect_chain() {
     ARK_CHECK(widget.vanilla_releases == 3);
     ARK_CHECK(shadow.unhook(vt_hook, "ark.ui_tree.button_redirect"));
     ARK_CHECK(!shadow.has_hooks_for(&widget));
-    ARK_CHECK(shadow.detach(&widget));
+    ARK_CHECK(!shadow.is_tracked(&widget));
     ARK_CHECK(current_vtable(&widget) == orig_vt);
     bridge.set_native_input_gate({});
     bridge.set_node_invalidated_callback({});
+}
+
+void test_shadow_vtable_c08_destroy_after_unhook_and_non_around_uaf() {
+    using namespace core;
+    ShadowVTableManager shadow;
+    auto current_table = [](PolyNode* node) { return *reinterpret_cast<void***>(node); };
+
+    // (a1) track (no on_destroy) -> class hook -> unhook auto-detaches & restores vptr;
+    //      deleting afterwards + installing new class hook must NEVER touch freed memory.
+    auto doomed = std::make_unique<PolyNode>();
+    const ShadowVTableManager::Target target{current_table(doomed.get()), kTagSlot + 1, true};
+    void* doomed_raw = doomed.get();
+    ARK_CHECK(shadow.track(doomed_raw, target));
+    const auto h1 = shadow.hook_class_vslot("mod.a", target, kTagSlot, VCallSignature::Int_This, 1,
+        [](ArkVCallFrame&) { return ARK_EVENT_PROPAGATE; });
+    ARK_CHECK(h1 != 0);
+    ARK_CHECK(shadow.unhook(h1, "mod.a"));
+    ARK_CHECK(!shadow.is_tracked(doomed_raw));
+    ARK_CHECK(current_table(doomed.get()) == target.vtable);
+    delete_through_vtable(doomed.release());
+
+    // (a2) track (no on_destroy) with no hooks -> delete must still invoke destructor thunk & detach!
+    auto unhooked_doomed = std::make_unique<PolyNode>();
+    void* unhooked_raw = unhooked_doomed.get();
+    ARK_CHECK(shadow.track(unhooked_raw, target));
+    delete_through_vtable(unhooked_doomed.release());
+    ARK_CHECK(!shadow.is_tracked(unhooked_raw));
+
+    // (a3) track WITH on_destroy -> class hook -> unhook -> delete doomed -> new class hook
+    //      must fire on_destroy, detach doomed, and refresh live survivor safely.
+    int destroyed_count = 0;
+    auto watched_doomed = std::make_unique<PolyNode>();
+    auto survivor = std::make_unique<PolyNode>();
+    void* watched_raw = watched_doomed.get();
+    ARK_CHECK(shadow.track(watched_raw, target, [&](void*) { ++destroyed_count; }));
+    ARK_CHECK(shadow.track(survivor.get(), target, [&](void*) { ++destroyed_count; }));
+    const auto h_w = shadow.hook_class_vslot("mod.w", target, kTagSlot, VCallSignature::Int_This, 1,
+        [](ArkVCallFrame&) { return ARK_EVENT_PROPAGATE; });
+    ARK_CHECK(h_w != 0 && shadow.unhook(h_w, "mod.w"));
+    delete_through_vtable(watched_doomed.release());
+    ARK_CHECK(destroyed_count == 1 && !shadow.is_tracked(watched_raw));
+    int new_hook_hits = 0;
+    const auto h2 = shadow.hook_class_vslot("mod.b", target, kTagSlot, VCallSignature::Int_This, 1,
+        [&](ArkVCallFrame&) { ++new_hook_hits; return ARK_EVENT_PROPAGATE; });
+    ARK_CHECK(h2 != 0 && virtual_tag(survivor.get()) == 5 && new_hook_hits == 1);
+    ARK_CHECK(shadow.unhook(h2, "mod.b"));
+    ARK_CHECK(shadow.detach(survivor.get()));
+
+    // (b) Non-Around hook 1 destroys object -> hook 2 and original must NOT run (no UAF)
+    auto victim = std::make_unique<PolyNode>();
+    ARK_CHECK(shadow.track(victim.get(), target));
+    int hook2_calls = 0;
+    ARK_CHECK(shadow.hook_instance_vslot("mod.first", victim.get(), kTagSlot, VCallSignature::Int_This, 10,
+        [&](ArkVCallFrame& frame) {
+            delete_through_vtable(victim.release());
+            frame.return_gpr[0] = 77;
+            return ARK_EVENT_PROPAGATE;
+        }) != 0);
+    ARK_CHECK(shadow.hook_instance_vslot("mod.second", victim.get(), kTagSlot, VCallSignature::Int_This, 5,
+        [&](ArkVCallFrame&) {
+            ++hook2_calls;
+            return ARK_EVENT_PROPAGATE;
+        }) != 0);
+    ARK_CHECK(virtual_tag(victim.get()) == 77);
+    ARK_CHECK(hook2_calls == 0);
+
+    // (c) Non-Around hook 1 performs non-destructive detach() -> original must STILL run
+    PolyNode alive;
+    ARK_CHECK(shadow.track(&alive, target));
+    int detach_hook_calls = 0;
+    ARK_CHECK(shadow.hook_instance_vslot("mod.detach", &alive, kTagSlot, VCallSignature::Int_This, 10,
+        [&](ArkVCallFrame&) -> ArkEventResult {
+            ++detach_hook_calls;
+            ARK_EXPECT(shadow.detach(&alive));
+            return ARK_EVENT_PROPAGATE;
+        }) != 0);
+    ARK_CHECK(virtual_tag(&alive) == 5);
+    ARK_CHECK(detach_hook_calls == 1);
+    ARK_CHECK(current_table(&alive) == target.vtable);
+    shadow.clear();
+}
+
+void test_p0d_shadow_ro_vtable_and_modbus_wildcard_binary() {
+    using namespace core;
+    ShadowVTableManager shadow;
+    shadow.clear_ro_vtable_ranges();
+    auto current_table = [](PolyNode* node) { return *reinterpret_cast<void***>(node); };
+
+    PolyNode ro_obj;
+    PolyNode hooked_obj;
+    void** orig_vt = current_table(&ro_obj);
+    const uintptr_t vt_addr = reinterpret_cast<uintptr_t>(orig_vt);
+    // Register a narrow RO range containing orig_vt (simulating RELRO/rodata).
+    ShadowVTableManager::register_ro_vtable_range(vt_addr, vt_addr + 64);
+
+    // Unhooked object with vptr in RO range hits lock-free fast path.
+    ARK_CHECK(ShadowVTableManager::canonical_vtable(&ro_obj) == orig_vt);
+
+    // Hooked object receives a heap-allocated shadow vtable (outside RO range), so
+    // canonical_vtable() must still resolve back to orig_vt!
+    const ShadowVTableManager::Target target{orig_vt, kTagSlot + 1, true};
+    ARK_CHECK(shadow.track(&hooked_obj, target));
+    int route_hits = 0;
+    const auto h = shadow.hook_instance_vslot("mod.p0d", &hooked_obj, kTagSlot, VCallSignature::Int_This, 1,
+        [&](ArkVCallFrame&) { ++route_hits; return ARK_EVENT_PROPAGATE; });
+    ARK_CHECK(h != 0);
+    ARK_CHECK(current_table(&hooked_obj) != orig_vt);
+    ARK_CHECK(ShadowVTableManager::canonical_vtable(&hooked_obj) == orig_vt);
+    ARK_CHECK(virtual_tag(&hooked_obj) == 5 && route_hits == 1);
+    ARK_CHECK(shadow.unhook(h, "mod.p0d"));
+    ARK_CHECK(!shadow.is_tracked(&hooked_obj) && current_table(&hooked_obj) == orig_vt);
+    ShadowVTableManager::clear_ro_vtable_ranges();
+    shadow.clear();
+
+    // P0-D2 / P0-E2: ModBus lock-free publish_binary + wildcard "*" subscription + safe unsubscribe
+    ModBus bus;
+    int exact_hits = 0;
+    int wildcard_hits = 0;
+    const auto sub_exact = bus.subscribe_binary("mod.a", "frame.tick", [&](const ArkModBinaryEvent& ev) {
+        if (ev.topic && std::string_view(ev.topic) == "frame.tick" &&
+            ev.type_tag == 0xABCDu && ev.struct_size == 4) {
+            ++exact_hits;
+        }
+    });
+    const auto sub_wild = bus.subscribe_binary("mod.b", "*", [&](const ArkModBinaryEvent& ev) {
+        if (ev.type_tag == 0xABCDu) ++wildcard_hits;
+    });
+    ARK_CHECK(sub_exact != 0 && sub_wild != 0);
+    const uint32_t payload = 42u;
+    ARK_CHECK(bus.publish_binary("host", "frame.tick", 0xABCDu, &payload, sizeof(payload)) == 2);
+    ARK_CHECK(bus.publish_binary("host", "other.topic", 0xABCDu, &payload, sizeof(payload)) == 1);
+    ARK_CHECK(exact_hits == 1 && wildcard_hits == 2);
+    ARK_CHECK(bus.unsubscribe_binary(sub_wild, "mod.b"));
+    ARK_CHECK(bus.publish_binary("host", "frame.tick", 0xABCDu, &payload, sizeof(payload)) == 1);
+    ARK_CHECK(exact_hits == 2 && wildcard_hits == 2);
+    ARK_CHECK(bus.unsubscribe_binary(sub_exact, "mod.a"));
+    ARK_CHECK(bus.publish_binary("host", "frame.tick", 0xABCDu, &payload, sizeof(payload)) == 0);
 }
 
 } // namespace
@@ -574,5 +715,7 @@ ARK_REGISTER_TEST(wp210, test_node_fields_isolation_and_reuse);
 ARK_REGISTER_TEST(wp210, test_modbus_activation_boundaries);
 ARK_REGISTER_TEST(wp210, test_dispatch_native_lua_and_reentrant_unload);
 ARK_REGISTER_TEST(wp210, test_prioritized_button_redirect_chain);
+ARK_REGISTER_TEST(wp210, test_shadow_vtable_c08_destroy_after_unhook_and_non_around_uaf);
+ARK_REGISTER_TEST(wp210, test_p0d_shadow_ro_vtable_and_modbus_wildcard_binary);
 
 } // namespace ark::tests

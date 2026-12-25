@@ -328,13 +328,19 @@ private:
     std::shared_ptr<LuaVmCore> find_vm_locked(std::string_view mod_id, bool create);
     std::shared_ptr<LuaVmCore> find_vm_locked(const std::shared_ptr<LuaVmToken>& token);
 
+    struct StringViewHash {
+        using is_transparent = void;
+        size_t operator()(std::string_view sv) const noexcept { return std::hash<std::string_view>{}(sv); }
+        size_t operator()(const std::string& s) const noexcept { return std::hash<std::string_view>{}(s); }
+    };
+
     ScriptHostConfig config_;
     ServiceLocator owned_services_;
     std::vector<std::any> projections_;
     mutable std::recursive_mutex vm_mutex_;
     std::shared_ptr<LuaVmCore::MemoryBudget> user_budget_;
     std::shared_ptr<LuaVmCore> system_vm_;
-    std::unordered_map<std::string, std::shared_ptr<LuaVmCore>> user_vms_;
+    std::unordered_map<std::string, std::shared_ptr<LuaVmCore>, StringViewHash, std::equal_to<>> user_vms_;
     // Configuration precedes VM construction. The stable ID selects the slot,
     // but a caller must match its exact owner before changing or using a grant.
     struct Activation {
@@ -347,7 +353,7 @@ private:
     Activation* configure_locked(std::string_view mod_id);
     const Activation* grant_locked(std::string_view mod_id) const;
     void revoke_all_locked();
-    std::unordered_map<std::string, Activation> activations_;
+    std::unordered_map<std::string, Activation, StringViewHash, std::equal_to<>> activations_;
     core::ResourceDomain ownership_;
     LuaVmCore* selected_vm_ = nullptr;
     LuaSandboxEnv sandbox_;

@@ -26,9 +26,9 @@ void FmodAudioService::detach_pitch_dsp_slot(void* channel, std::atomic<void*>& 
     }
     if (channel && api_.channel_remove_dsp) {
         (void)api_.channel_remove_dsp(channel, dsp);
-        if (api_.dsp_release) {
-            (void)api_.dsp_release(dsp);
-        }
+    }
+    if (api_.dsp_release) {
+        (void)api_.dsp_release(dsp);
     }
 }
 
@@ -282,9 +282,10 @@ bool FmodAudioService::apply_pitch_dsp_if_enabled(void* channel, float rate) {
         return std::isfinite(rate) && rate > 0.0f;
     }
 
-    if (pitch_dsp_channel_.load(std::memory_order_acquire) != channel) {
-        pitch_dsp_.store(nullptr, std::memory_order_release);
-        pitch_dsp_stage2_.store(nullptr, std::memory_order_release);
+    void* prev_ch = pitch_dsp_channel_.load(std::memory_order_acquire);
+    if (prev_ch != channel) {
+        detach_pitch_dsp_slot(prev_ch, pitch_dsp_stage2_);
+        detach_pitch_dsp_slot(prev_ch, pitch_dsp_);
         pitch_dsp_channel_.store(channel, std::memory_order_release);
     }
 
@@ -688,8 +689,15 @@ bool FmodAudioService::stop_bgm_slot_channels(void* provider, int slot) const no
         return false;
     }
     const bindings::AudioProviderView view(provider, bindings_.get());
+    const size_t slot_count = std::min<size_t>(view.bgm_slot_count(), 16u);
     bool stopped = false;
+    if (static_cast<size_t>(slot) < slot_count) {
+        if (void* slot_ch = view.bgm_channel_at(static_cast<size_t>(slot))) {
+            if (api_.channel_stop(slot_ch) == 0) stopped = true;
+        }
+    }
     if (slot == 0) {
+        // Stop orphaned voices inside mainBGMGroup that are NOT owned by any other BGM slot.
         if (void* grp = view.channel_group();
             grp && api_.group_get_num_channels && api_.group_get_channel) {
             int count = 0;
@@ -698,15 +706,19 @@ bool FmodAudioService::stop_bgm_slot_channels(void* provider, int slot) const no
                 for (int i = capped - 1; i >= 0; --i) {
                     void* child_ch = nullptr;
                     if (api_.group_get_channel(grp, i, &child_ch) == 0 && child_ch) {
-                        if (api_.channel_stop(child_ch) == 0) stopped = true;
+                        bool owned_by_other_slot = false;
+                        for (size_t k = 1; k < slot_count; ++k) {
+                            if (view.bgm_channel_at(k) == child_ch) {
+                                owned_by_other_slot = true;
+                                break;
+                            }
+                        }
+                        if (!owned_by_other_slot && api_.channel_stop(child_ch) == 0) {
+                            stopped = true;
+                        }
                     }
                 }
             }
-        }
-    }
-    if (static_cast<size_t>(slot) < view.bgm_slot_count()) {
-        if (void* slot_ch = view.bgm_channel_at(static_cast<size_t>(slot))) {
-            if (api_.channel_stop(slot_ch) == 0) stopped = true;
         }
     }
     return stopped;
@@ -719,11 +731,30 @@ bool FmodAudioService::stop_all_bgm_channels(void* provider, int keep_slot) cons
     const bindings::AudioProviderView view(provider, bindings_.get());
     const size_t slot_count = std::min<size_t>(view.bgm_slot_count(), 16u);
     const size_t limit = slot_count > 0 ? slot_count : 8u;
+    void* const keep_ch =
+        (keep_slot >= 0 && static_cast<size_t>(keep_slot) < slot_count)
+            ? view.bgm_channel_at(static_cast<size_t>(keep_slot))
+            : nullptr;
     bool stopped = false;
     for (size_t i = 0; i < limit; ++i) {
         if (static_cast<int>(i) == keep_slot) continue;
-        if (stop_bgm_slot_channels(provider, static_cast<int>(i))) {
-            stopped = true;
+        if (i < slot_count) {
+            if (void* slot_ch = view.bgm_channel_at(i)) {
+                if (slot_ch != keep_ch && api_.channel_stop(slot_ch) == 0) stopped = true;
+            }
+        }
+    }
+    if (void* grp = view.channel_group();
+        grp && api_.group_get_num_channels && api_.group_get_channel) {
+        int count = 0;
+        if (api_.group_get_num_channels(grp, &count) == 0 && count > 0) {
+            const int capped = std::min(count, 64);
+            for (int i = capped - 1; i >= 0; --i) {
+                void* child_ch = nullptr;
+                if (api_.group_get_channel(grp, i, &child_ch) == 0 && child_ch && child_ch != keep_ch) {
+                    if (api_.channel_stop(child_ch) == 0) stopped = true;
+                }
+            }
         }
     }
     return stopped;
@@ -827,7 +858,12 @@ bool FmodAudioService::play_bgm(bool loop, int start_ms, int channel) {
             (void)stop_all_bgm_channels(prov, /*keep_slot=*/channel);
         }
         if (static_bgm_ || baseline_provider_layout_) {
-            provider_api_.play_bgm(prov, loop, channel, std::max(0, start_ms));
+            // Native AudioProvider::playBGM(loop, channel, delay_ms) takes a DSP start delay,
+            // not a playback seek offset: start immediately (delay=0) and seek to start_ms.
+            provider_api_.play_bgm(prov, loop, channel, 0);
+            if (start_ms > 0) {
+                (void)set_bgm_position(start_ms, channel);
+            }
         } else {
             provider_api_.play_bgm(prov, loop, std::max(0, start_ms), channel);
         }
@@ -1062,9 +1098,17 @@ void FmodAudioService::retime_scheduled_sfx(void* provider, void* bgm, int32_t p
         if (api_.channel_get_current_sound(voice.channel, &live_sound) != 0 || live_sound != cue.sound ||
             rc_delay != 0) continue;
         const auto delta = static_cast<int64_t>(cue.time_ms) - position_ms;
-        if (start <= parent_clock || delta < 0) {
+        if (delta < 0) {
             if (seek) (void)api_.channel_stop(voice.channel);
             continue;
+        }
+        if (start <= parent_clock) {
+            if (!seek) continue;
+            // Seeking backwards before a timed cue that already fired: rewind the voice to 0ms
+            // so rescheduling its DSP delay replays the chart SFX cleanly.
+            if (api_.channel_set_position) {
+                (void)api_.channel_set_position(voice.channel, 0u, FmodApiTable::kTimeUnitMs);
+            }
         }
         const auto samples = static_cast<uint64_t>(std::llround(static_cast<double>(delta) * output_rate / (rate * 1000.0)));
         if (samples > UINT64_MAX - parent_clock) continue;
@@ -1259,8 +1303,12 @@ bool FmodAudioService::set_sfx_volume(std::string_view path, float volume) {
 bool FmodAudioService::set_active_bgm_rate(float rate) {
     if (!may_control_bgm()) return false;
     if (static_bgm_) {
-        const bindings::AudioProviderView provider(resolve_audio_provider(), bindings_.get());
-        return apply_channel_rate(provider.bgm_channel_at(0), rate, source_rate());
+        void* prov = resolve_audio_provider();
+        if (!prov) return false;
+        const bindings::AudioProviderView provider(prov, bindings_.get());
+        void* ch = provider.bgm_channel_at(0);
+        if (!ch) return false;
+        return apply_channel_rate(ch, rate, source_rate());
     }
     void* grp = resolve_active_channel_group();
     if (!grp) return false;
@@ -1268,7 +1316,7 @@ bool FmodAudioService::set_active_bgm_rate(float rate) {
 }
 
 int32_t FmodAudioService::active_bgm_length_ms() {
-    if (api_.sound_get_length && gameplay_bgm_layout_verified_) {
+    if (api_.sound_get_length && (gameplay_bgm_layout_verified_ || static_bgm_)) {
         if (void* prov = resolve_audio_provider()) {
             void* slot_sound = bindings::AudioProviderView(prov, bindings_.get()).bgm_sound_at(0);
             if (slot_sound) {

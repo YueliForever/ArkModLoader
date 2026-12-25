@@ -110,6 +110,7 @@ size_t RttiResolver::build_index() {
     constexpr uintptr_t kAppleNonUniqueRttiBit =
         (sizeof(uintptr_t) == 8) ? (uintptr_t{1} << 63) : uintptr_t{0};
     std::unordered_map<uintptr_t, std::string> ti_to_name;
+    std::unordered_map<uintptr_t, uintptr_t> ti_vptr;
     for (uintptr_t addr = relro_start + kPtrSize; addr + kPtrSize <= relro_end; addr += kPtrSize) {
         const auto target = image_.read_relro_pointer(addr);
         if (!target) continue;
@@ -125,15 +126,43 @@ size_t RttiResolver::build_index() {
 
         const std::string_view raw = read_cstr_bounded(*rodata, zts_addr);
         if (auto parsed = parse_itanium_zts(raw)) {
-            ti_to_name.emplace(addr - kPtrSize, std::move(*parsed));
+            const uintptr_t ti_addr = addr - kPtrSize;
+            ti_to_name.emplace(ti_addr, std::move(*parsed));
+            if (const auto vp = image_.read_relro_pointer(ti_addr); vp && *vp != 0) {
+                ti_vptr.emplace(ti_addr, *vp);
+            }
         }
     }
 
     if (ti_to_name.empty()) return 0;
 
+    // Identify 16-byte root `__class_type_info` vptr so Pass 2 does not read past a root typeinfo
+    // into adjacent RELRO words and falsely link unrelated base classes.
+    std::unordered_set<uintptr_t> distinct_vptrs;
+    std::unordered_set<uintptr_t> root_class_vptrs;
+    for (const auto& [ti_addr, vp] : ti_vptr) {
+        distinct_vptrs.insert(vp);
+        if (ti_to_name.contains(ti_addr + 2 * kPtrSize)) {
+            root_class_vptrs.insert(vp);
+        }
+    }
+    if (const void* root_ti_vtable = image_.find_exported_symbol("_ZTVN10__cxxabiv117__class_type_infoE")) {
+        root_class_vptrs.insert(reinterpret_cast<uintptr_t>(root_ti_vtable) + 2 * kPtrSize);
+    }
+    // Only filter by inferred vptr when distinct typeinfo vptrs exist (avoids false positives on mock tables).
+    if (distinct_vptrs.size() <= 1u) {
+        root_class_vptrs.clear();
+    }
+
     // Pass 2: Resolve single-inheritance (__si_class_type_info) & multiple-inheritance (__vmi_class_type_info)
     std::unordered_map<uintptr_t, std::vector<BaseClassLink>> ti_bases;
     for (const auto& [ti_addr, _] : ti_to_name) {
+        // A typeinfo immediately followed by another typeinfo at +16 is a 16-byte root __class_type_info.
+        if (ti_to_name.contains(ti_addr + 2 * kPtrSize)) continue;
+        if (const auto vpit = ti_vptr.find(ti_addr);
+            vpit != ti_vptr.end() && root_class_vptrs.contains(vpit->second)) {
+            continue;
+        }
         const auto single_base = image_.read_relro_pointer(ti_addr + 2 * kPtrSize);
         if (single_base) {
             auto it = ti_to_name.find(*single_base);
@@ -154,6 +183,10 @@ size_t RttiResolver::build_index() {
             bool valid = true;
             for (uint32_t i = 0; i < base_count; ++i) {
                 const uintptr_t entry_addr = ti_addr + 3 * kPtrSize + static_cast<uintptr_t>(i) * (2 * kPtrSize);
+                if (ti_to_name.contains(entry_addr) || ti_to_name.contains(entry_addr + kPtrSize)) {
+                    valid = false;
+                    break;
+                }
                 const auto bti = image_.read_relro_pointer(entry_addr);
                 if (!bti) {
                     valid = false;

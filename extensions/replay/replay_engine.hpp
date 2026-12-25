@@ -394,6 +394,8 @@ private:
 
 /* Global active extension pointer owned by plugin.cpp */
 ark::sdk::ExtensionCallGate<StandaloneReplayExtension>::Lease active_extension() noexcept;
+ark::sdk::ExtensionCallGate<StandaloneReplayExtension>::Lease acquire_callback(void* token) noexcept;
+void* callback_token() noexcept;
 
 /* Shared internal helpers across replay translation units (implemented in replay_codec.cpp) */
 bool fail(std::string* out_error, std::string_view msg);

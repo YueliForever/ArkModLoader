@@ -678,6 +678,12 @@ private:
     std::function<void(std::string_view, bool)> native_pack_interaction_observer_;
 
     std::atomic<uint64_t> frame_counter_{0};
+    int64_t last_pending_discard_ms_ = 0;
+    int64_t last_purge_flush_ms_ = 0;
+    int64_t last_reclaim_ms_ = 0;
+    int64_t last_rebuild_check_ms_ = 0;
+    int64_t stable_catalogue_since_ms_ = 0;
+    std::atomic<bool> catalogue_stabilized_{false};
 
     mutable std::mutex view_mutex_;
     void* active_song_select_scene_ = nullptr;

@@ -42,6 +42,10 @@ public:
     bool export_to_mod_bus(core::ModBus& bus);
     void unexport();
     [[nodiscard]] bool exported() const noexcept { return exported_; }
+    void set_play_ui_sfx(std::function<bool(int32_t)> fn) {
+        std::lock_guard lock(mutex_);
+        cfg_.play_ui_sfx = std::move(fn);
+    }
 
     static AudioCAbiBridge* active_instance() noexcept;
 

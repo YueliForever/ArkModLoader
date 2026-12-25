@@ -504,6 +504,7 @@ uint64_t ChartCompilationService::register_native_note_opacity_hook(std::string_
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
     opacity_hooks_.push_back({h, std::string(mod_id), fn, user_data});
+    render_effects_version_.fetch_add(1, std::memory_order_release);
     has_render_note_effects_.store(true, std::memory_order_release);
     return h;
 }
@@ -713,13 +714,15 @@ bool ChartCompilationService::unregister_callback(std::string_view mod_id, uint6
         erase_from(logic_pre_hooks_) || erase_from(logic_post_hooks_) || erase_from(sky_ranges_hooks_) ||
         erase_from(aff_preprocess_hooks_) || erase_from(ast_destroy_hooks_) ||
         erase_from(chart_destroy_hooks_) || erase_from(render_arctap_hooks_) || erase_from(opacity_hooks_);
+    if (erased) render_effects_version_.fetch_add(1, std::memory_order_release);
     has_note_parsers_.store(!note_parsers_.empty(), std::memory_order_release);
     has_directives_.store(!directives_.empty(), std::memory_order_release);
     has_aff_preprocessors_.store(!aff_preprocess_hooks_.empty(), std::memory_order_release);
     has_timinggroup_hooks_.store(!timinggroup_hooks_.empty(), std::memory_order_release);
     has_render_arctap_hooks_.store(!render_arctap_hooks_.empty(), std::memory_order_release);
     has_render_note_effects_.store(
-        !note_lower_hidden_rules_.empty() || !opacity_hooks_.empty() || !saved_opacity_baselines_.empty(),
+        !note_lower_hidden_rules_.empty() || !opacity_hooks_.empty() ||
+            has_saved_opacity_baselines_.load(std::memory_order_acquire),
         std::memory_order_release);
     return erased;
 }
@@ -746,14 +749,19 @@ size_t ChartCompilationService::unregister_mod(std::string_view mod_id) {
     erase_mod(ast_destroy_hooks_);
     erase_mod(chart_destroy_hooks_);
     erase_mod(render_arctap_hooks_);
+    const size_t before_op = opacity_hooks_.size();
     erase_mod(opacity_hooks_);
+    if (opacity_hooks_.size() != before_op) {
+        render_effects_version_.fetch_add(1, std::memory_order_release);
+    }
     has_note_parsers_.store(!note_parsers_.empty(), std::memory_order_release);
     has_directives_.store(!directives_.empty(), std::memory_order_release);
     has_aff_preprocessors_.store(!aff_preprocess_hooks_.empty(), std::memory_order_release);
     has_timinggroup_hooks_.store(!timinggroup_hooks_.empty(), std::memory_order_release);
     has_render_arctap_hooks_.store(!render_arctap_hooks_.empty(), std::memory_order_release);
     has_render_note_effects_.store(
-        !note_lower_hidden_rules_.empty() || !opacity_hooks_.empty() || !saved_opacity_baselines_.empty(),
+        !note_lower_hidden_rules_.empty() || !opacity_hooks_.empty() ||
+            has_saved_opacity_baselines_.load(std::memory_order_acquire),
         std::memory_order_release);
     return removed;
 }

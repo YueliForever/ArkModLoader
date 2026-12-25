@@ -2573,6 +2573,75 @@ void test_legacy_flick_carrier_hiding_and_judge_coords() {
     notes.forget_chart(&fake_arc_rn);
     ARK_CHECK(!notes.is_synthetic_carrier_arc(synth_arc.data()));
     notes.forget_logic_note(wide_ln.data());
+
+    // 4. P0-D1: opacity_changed propagates to Arc sub-nodes (mesh/head/cap) and ArcTap model,
+    //    and restores cleanly on the next frame when the render transform no longer changes opacity.
+    {
+        struct FakeChildrenVec { void** begin; void** end; void** cap; };
+        FakeSubNode mesh_body{sub_vtable.data(), {}, 255, true};
+        FakeSubNode mesh_child{sub_vtable.data(), {}, 220, true};
+        FakeSubNode op_head{sub_vtable.data(), {}, 210, true};
+        FakeSubNode op_cap{sub_vtable.data(), {}, 200, true};
+        reinterpret_cast<uint8_t*>(&mesh_child)[bindings::CocosNodeOffsets::kRealOpacity] = 220;
+        reinterpret_cast<uint8_t*>(&op_head)[bindings::CocosNodeOffsets::kRealOpacity] = 210;
+        reinterpret_cast<uint8_t*>(&op_cap)[bindings::CocosNodeOffsets::kRealOpacity] = 200;
+        static void* g_mesh_children_storage[1]{};
+        static FakeChildrenVec g_mesh_children_vec{};
+        g_mesh_children_storage[0] = &mesh_child;
+        g_mesh_children_vec = {&g_mesh_children_storage[0], &g_mesh_children_storage[1], &g_mesh_children_storage[1]};
+        auto mesh_body_vt = sub_vtable;
+        mesh_body_vt[bindings::CocosNodeSlots::kGetChildren] =
+            reinterpret_cast<void*>(+[](void*) -> void* { return &g_mesh_children_vec; });
+        mesh_body.vtable = mesh_body_vt.data();
+        void* mesh_body_p = &mesh_body;
+        void* op_head_p = &op_head;
+        void* op_cap_p = &op_cap;
+        alignas(16) std::array<uint8_t, 0x300> op_arc_rn{};
+        std::memcpy(op_arc_rn.data(), &vt_ptr, sizeof(vt_ptr));
+        std::memcpy(op_arc_rn.data() + bindings::CocosNodeOffsets::kVisible, &vis_true, 1);
+        std::memcpy(op_arc_rn.data() + bindings::CocosNodeOffsets::kScaleX, &one, 4);
+        std::memcpy(op_arc_rn.data() + bindings::CocosNodeOffsets::kScaleY, &one, 4);
+        std::memcpy(op_arc_rn.data() + bindings::CocosNodeOffsets::kScaleZ, &one, 4);
+        op_arc_rn[bindings::CocosNodeOffsets::kRealOpacity] = 255;
+        std::memcpy(op_arc_rn.data() + GameplaySeams::kRenderArcBodyNodeOffset, &mesh_body_p, sizeof(mesh_body_p));
+        std::memcpy(op_arc_rn.data() + GameplaySeams::kRenderArcHeadNodeOffset, &op_head_p, sizeof(op_head_p));
+        std::memcpy(op_arc_rn.data() + GameplaySeams::kRenderArcCapSpriteOffset, &op_cap_p, sizeof(op_cap_p));
+
+        FakeSubNode op_at_model{sub_vtable.data(), {}, 230, true};
+        reinterpret_cast<uint8_t*>(&op_at_model)[bindings::CocosNodeOffsets::kRealOpacity] = 230;
+        void* op_at_model_p = &op_at_model;
+        alignas(16) std::array<uint8_t, 0x300> op_at_rn{};
+        std::memcpy(op_at_rn.data(), &vt_ptr, sizeof(vt_ptr));
+        std::memcpy(op_at_rn.data() + bindings::CocosNodeOffsets::kVisible, &vis_true, 1);
+        std::memcpy(op_at_rn.data() + bindings::CocosNodeOffsets::kScaleX, &one, 4);
+        std::memcpy(op_at_rn.data() + bindings::CocosNodeOffsets::kScaleY, &one, 4);
+        std::memcpy(op_at_rn.data() + bindings::CocosNodeOffsets::kScaleZ, &one, 4);
+        op_at_rn[bindings::CocosNodeOffsets::kRealOpacity] = 255;
+        std::memcpy(op_at_rn.data() + GameplaySeams::kRenderArcTapModelOffset, &op_at_model_p, sizeof(op_at_model_p));
+
+        bool fade_active = true;
+        const auto mod_id = notes.add_render_transform("mod.p0d.opacity", 10,
+            [&](RenderTransformContext& ctx) {
+                if (!fade_active) return;
+                ctx.alpha = 0.5f;
+            });
+        ARK_CHECK(mod_id != 0);
+        notes.begin_frame_snapshot();
+        notes.handle_native_render_update(StockNoteKind::Arc, op_arc_rn.data(), 1000, nullptr);
+        notes.handle_native_render_update(StockNoteKind::ArcTap, op_at_rn.data(), 1000, nullptr);
+        ARK_CHECK(mesh_child.opacity > 100 && mesh_child.opacity < 120);
+        ARK_CHECK(op_head.opacity > 95 && op_head.opacity < 115);
+        ARK_CHECK(op_cap.opacity > 90 && op_cap.opacity < 110);
+        ARK_CHECK(op_at_model.opacity > 105 && op_at_model.opacity < 125);
+
+        fade_active = false;
+        notes.begin_frame_snapshot();
+        notes.handle_native_render_update(StockNoteKind::Arc, op_arc_rn.data(), 1016, nullptr);
+        notes.handle_native_render_update(StockNoteKind::ArcTap, op_at_rn.data(), 1016, nullptr);
+        ARK_CHECK(mesh_child.opacity == 220 && op_head.opacity == 210 && op_cap.opacity == 200);
+        ARK_CHECK(op_at_model.opacity == 230);
+        ARK_CHECK(notes.remove_render_transform("mod.p0d.opacity", mod_id));
+    }
 }
 
 void test_legacy_archold_quad_join_and_ribbon_rendering() {

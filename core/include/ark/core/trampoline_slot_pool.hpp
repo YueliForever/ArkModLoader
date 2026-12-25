@@ -85,8 +85,13 @@ public:
         void release() noexcept {
             if (!valid()) return;
             auto& slot = slots()[index_];
+            // Snapshot the current chained next pointer into a persistent retired cell so
+            // any racing detour still forwards safely and never dereferences a freed slot.
+            void* current_next = load_chained_next<void*>(slot.next_fn_slot);
+            slot.retired_next.store(current_next, std::memory_order_release);
+            slot.next_fn_slot.store(reinterpret_cast<void* const*>(&slot.retired_next),
+                                    std::memory_order_release);
             slot.service.store(nullptr, std::memory_order_release);
-            slot.next_fn_slot.store(nullptr, std::memory_order_release);
             slot.in_use.store(false, std::memory_order_release);
             index_ = kInvalidIndex;
         }
@@ -101,8 +106,13 @@ public:
     [[nodiscard]] static Lease acquire(Service* service, void* const* next_fn_slot = nullptr) noexcept {
         auto& pool = slots();
         for (size_t i = 0; i < Capacity; ++i) {
+            if (pool[i].in_flight.load(std::memory_order_acquire) != 0) continue;
             bool expected = false;
             if (pool[i].in_use.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+                if (pool[i].in_flight.load(std::memory_order_acquire) != 0) {
+                    pool[i].in_use.store(false, std::memory_order_release);
+                    continue;
+                }
                 pool[i].next_fn_slot.store(next_fn_slot, std::memory_order_release);
                 pool[i].service.store(service, std::memory_order_release);
                 return Lease(i);
@@ -119,13 +129,33 @@ public:
         return n;
     }
 
+    [[nodiscard]] static size_t in_flight_count() noexcept {
+        size_t n = 0;
+        for (const auto& s : slots()) {
+            n += s.in_flight.load(std::memory_order_acquire);
+        }
+        return n;
+    }
+
     static constexpr size_t capacity() noexcept { return Capacity; }
 
 private:
     struct Slot {
         std::atomic<bool> in_use{false};
+        std::atomic<uint32_t> in_flight{0};
         std::atomic<Service*> service{nullptr};
         std::atomic<void* const*> next_fn_slot{nullptr};
+        std::atomic<void*> retired_next{nullptr};
+    };
+
+    struct InFlightGuard {
+        std::atomic<uint32_t>& counter;
+        explicit InFlightGuard(std::atomic<uint32_t>& c) noexcept : counter(c) {
+            counter.fetch_add(1, std::memory_order_acq_rel);
+        }
+        ~InFlightGuard() {
+            counter.fetch_sub(1, std::memory_order_release);
+        }
     };
 
     static std::array<Slot, Capacity>& slots() noexcept {
@@ -136,6 +166,7 @@ private:
     template <size_t Index>
     static Ret entry(Args... args) {
         auto& slot = slots()[Index];
+        InFlightGuard guard(slot.in_flight);
         Service* svc = slot.service.load(std::memory_order_acquire);
         FnPtr next = load_chained_next<FnPtr>(slot.next_fn_slot);
         return Tag::invoke(svc, next, std::forward<Args>(args)...);
@@ -216,8 +247,11 @@ public:
         void release() noexcept {
             if (!valid()) return;
             auto& slot = slots()[index_];
+            void* current_next = load_chained_next<void*>(slot.next_fn_slot);
+            slot.retired_next.store(current_next, std::memory_order_release);
+            slot.next_fn_slot.store(reinterpret_cast<void* const*>(&slot.retired_next),
+                                    std::memory_order_release);
             slot.service.store(nullptr, std::memory_order_release);
-            slot.next_fn_slot.store(nullptr, std::memory_order_release);
             slot.in_use.store(false, std::memory_order_release);
             index_ = kInvalidIndex;
         }
@@ -232,8 +266,13 @@ public:
     [[nodiscard]] static Lease acquire(Service* service, void* const* next_fn_slot = nullptr) noexcept {
         auto& pool = slots();
         for (size_t i = 0; i < Capacity; ++i) {
+            if (pool[i].in_flight.load(std::memory_order_acquire) != 0) continue;
             bool expected = false;
             if (pool[i].in_use.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+                if (pool[i].in_flight.load(std::memory_order_acquire) != 0) {
+                    pool[i].in_use.store(false, std::memory_order_release);
+                    continue;
+                }
                 pool[i].next_fn_slot.store(next_fn_slot, std::memory_order_release);
                 pool[i].service.store(service, std::memory_order_release);
                 return Lease(i);
@@ -250,13 +289,33 @@ public:
         return n;
     }
 
+    [[nodiscard]] static size_t in_flight_count() noexcept {
+        size_t n = 0;
+        for (const auto& s : slots()) {
+            n += s.in_flight.load(std::memory_order_acquire);
+        }
+        return n;
+    }
+
     static constexpr size_t capacity() noexcept { return Capacity; }
 
 private:
     struct Slot {
         std::atomic<bool> in_use{false};
+        std::atomic<uint32_t> in_flight{0};
         std::atomic<Service*> service{nullptr};
         std::atomic<void* const*> next_fn_slot{nullptr};
+        std::atomic<void*> retired_next{nullptr};
+    };
+
+    struct InFlightGuard {
+        std::atomic<uint32_t>& counter;
+        explicit InFlightGuard(std::atomic<uint32_t>& c) noexcept : counter(c) {
+            counter.fetch_add(1, std::memory_order_acq_rel);
+        }
+        ~InFlightGuard() {
+            counter.fetch_sub(1, std::memory_order_release);
+        }
     };
 
     static std::array<Slot, Capacity>& slots() noexcept {
@@ -272,6 +331,7 @@ private:
         const uintptr_t caller = 0;
 #endif
         auto& slot = slots()[Index];
+        InFlightGuard guard(slot.in_flight);
         Service* svc = slot.service.load(std::memory_order_acquire);
         FnPtr next = load_chained_next<FnPtr>(slot.next_fn_slot);
         return Tag::invoke(svc, next, caller, std::forward<Args>(args)...);

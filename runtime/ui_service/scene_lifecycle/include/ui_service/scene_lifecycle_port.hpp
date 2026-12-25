@@ -11,6 +11,17 @@
 
 namespace ark::runtime {
 
+[[nodiscard]] inline bool is_result_scene_name(std::string_view name) noexcept {
+    return name == "NormalGameResultScene" ||
+           name == "CourseGameResultScene" ||
+           name == "WorldGameResultScene" ||
+           name == "ParallelGameResultScene" ||
+           name == "BeyondGameResultScene" ||
+           name == "BreachedGameResultScene" ||
+           name == "LinkPlayGameResultScene" ||
+           name == "ParallelLinkPlayGameResultScene";
+}
+
 /**
  * Domain-Neutral Scene Activity Delegate Registry Port (`scene_lifecycle`).
  */

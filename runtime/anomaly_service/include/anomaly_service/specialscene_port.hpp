@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -76,7 +77,7 @@ public:
                                std::string_view owner_mod_id = {}) = 0;
     virtual void unregister_song(std::string_view song_id) = 0;
     virtual size_t unregister_mod(std::string_view owner_mod_id) = 0;
-    [[nodiscard]] virtual const SpecialSceneSpec* find_scene(std::string_view song_id) const = 0;
+    [[nodiscard]] virtual std::optional<SpecialSceneSpec> find_scene(std::string_view song_id) const = 0;
     [[nodiscard]] virtual std::string active_song_id() const = 0;
 };
 

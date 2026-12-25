@@ -315,7 +315,7 @@ layout CourseModeLayout course_mode {
 
 class GameScene [rtti("GameScene"), reflect(rw_offline), vtable_len("GameplaySeams.GameSceneExpectedSlots"), base("N7cocos2d4NodeE")] {
     vslot 119 update(float dt) -> void @ key("GameplaySeams.GameSceneUpdateSlot") [rw_offline];
-    vslot 162 setPaused(bool paused) -> void @ key("GameplaySeams.GameSceneSetPausedSlot") [rw_offline];
+    vslot 162 setPaused(bool paused, bool show_overlay) -> void @ key("GameplaySeams.GameSceneSetPausedSlot") [rw_offline];
     vslot 164 isFinished() -> bool @ key("GameplaySeams.GameSceneIsFinishedSlot") [ro];
     field int32 gameMode @ key("GameplaySeams.GameSceneGameModeOffset") [ro];
     field int32 difficulty @ key("GameplaySeams.GameSceneDifficultyOffset") [ro];

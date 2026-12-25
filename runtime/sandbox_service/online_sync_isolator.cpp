@@ -140,8 +140,6 @@ IsolatorHookState& isolator_hook_state() {
     return s;
 }
 
-thread_local std::string t_result_song_id;
-
 template <typename Fn>
 Fn load_chained_next(const std::atomic<void* const*>& slot_ptr_atomic) noexcept {
     void* const* slot = slot_ptr_atomic.load(std::memory_order_acquire);
@@ -171,7 +169,7 @@ void apply_not_saved_latch_at_builder(void* scene) {
 
     const std::string song_id = extract_result_song_id(data);
     if (!song_id.empty()) {
-        t_result_song_id = song_id;
+        iso->set_last_result_song_id(song_id);
     }
     if (iso->should_force_result_not_saved(song_id)) {
         data.set_not_saved(1);
@@ -203,11 +201,12 @@ uint8_t hooked_online_eligible() {
 
     if (iso && base != 0 && caller > base) {
         const uintptr_t return_rva = caller - base;
-        if (iso->should_block_online_submit(t_result_song_id, return_rva)) {
+        const std::string result_song = iso->last_result_song_id();
+        if (iso->should_block_online_submit(result_song, return_rva)) {
             char buf[64]{};
             std::snprintf(buf, sizeof(buf), "rva=0x%zx song=%s",
                           static_cast<size_t>(return_rva),
-                          t_result_song_id.empty() ? "<none>" : t_result_song_id.c_str());
+                          result_song.empty() ? "<none>" : result_song.c_str());
             iso->log_isolation_event("online_eligible_blocked", buf);
             return 0;
         }
@@ -225,7 +224,7 @@ uintptr_t hooked_result_submit(void* scene) {
     auto* iso = st.instance.load(std::memory_order_acquire);
     if (iso) {
         std::string song_id = extract_result_song_id(extract_result_data(scene, st.bindings.get()));
-        if (song_id.empty()) song_id = t_result_song_id;
+        if (song_id.empty()) song_id = iso->last_result_song_id();
         if (iso->should_block_online_submit(song_id, 0)) {
             char buf[96]{};
             std::snprintf(buf, sizeof(buf), "slot=%zu song=%s",
@@ -255,7 +254,7 @@ void hooked_http_send(void* client, void* request) {
                 return;
             }
             if (OnlineSyncIsolator::is_score_upload_http_request(req_type, *url_sv) &&
-                iso->should_block_http_score_upload(*url_sv, t_result_song_id)) {
+                iso->should_block_http_score_upload(*url_sv, iso->last_result_song_id())) {
                 iso->log_isolation_event("http_send_blocked", url_sv->substr(0, url_sv->find_first_of("?#")));
                 return;
             }
@@ -280,7 +279,8 @@ bindings::GameStdString run_filtered_cloud_export(void* manager,
 
     auto& st = isolator_hook_state();
     auto* iso = st.instance.load(std::memory_order_acquire);
-    if (!iso || !manager || iso->protected_song_count() == 0) {
+    if (!iso || !manager ||
+        (!iso->is_reflect_isolation_latched() && !iso->is_session_modified() && iso->protected_song_count() == 0)) {
         return next_fn(manager);
     }
 
@@ -401,8 +401,7 @@ bool hooked_score_manager_save_score(void* manager, void* game_result, bool flag
         const bindings::ResultDataView rv(game_result, st.bindings.get());
         const std::string sid = extract_result_song_id(rv);
         if (iso->block_native_write(sid)) {
-            const int64_t date = *reinterpret_cast<const int64_t*>(
-                static_cast<const uint8_t*>(game_result) + 0x30);
+            const int64_t date = rv.date();
             (void)iso->intercept_native_save_score(
                 sid, rv.difficulty(), rv.score(), rv.max_pure(), rv.pure(), rv.far(), rv.lost(),
                 rv.gauge_type(), static_cast<float>(rv.hp()), date);
@@ -439,6 +438,7 @@ OnlineSyncIsolator::OnlineSyncIsolator(core::ILogger* logger) : logger_(logger) 
 
 OnlineSyncIsolator::~OnlineSyncIsolator() {
     uninstall_inline_hooks();
+    drain_retired_synthetic_results(/*include_active=*/true);
 }
 
 bool is_valid_custom_song_id(std::string_view song_id) noexcept {
@@ -562,6 +562,9 @@ void OnlineSyncIsolator::bind_host_sqlite_and_helpers(const core::IBinaryImage& 
     if (auto addr = sig.verify_entry(bindings::CocosFactorySignatures::kRefRetain)) {
         ref_retain_addr_ = *addr;
     }
+    if (auto addr = sig.verify_entry(bindings::CocosFactorySignatures::kRefRelease)) {
+        ref_release_addr_ = *addr;
+    }
 
     sqlite_.exec         = reinterpret_cast<SqliteApi::ExecFn>(image.find_exported_symbol("sqlite3_exec"));
     sqlite_.prepare      = reinterpret_cast<SqliteApi::PrepareFn>(image.find_exported_symbol("sqlite3_prepare_v2"));
@@ -612,8 +615,7 @@ bool OnlineSyncIsolator::install_chained_hooks(const core::IBinaryImage& image,
     ArkHookResult res{};
     if (registry.hook_inline_verified(kOwner, S::kOnlineEligible,
                                       reinterpret_cast<void*>(&hooked_online_eligible),
-                                      kSafetyPriority, &res)) {
-        st.next_online_eligible.store(res.next_fn_slot, std::memory_order_release);
+                                      kSafetyPriority, &res, &st.next_online_eligible)) {
         chained_handles_.push_back(res.handle);
         online_eligible_hooked_ = true;
     }
@@ -629,8 +631,7 @@ bool OnlineSyncIsolator::install_chained_hooks(const core::IBinaryImage& image,
         if (result_offline_addrs_[i] != 0 &&
             registry.hook_inline_verified(kOwner, S::kResultSubmits[i],
                                           reinterpret_cast<void*>(kSubmitHooks[i]),
-                                          kSafetyPriority, &res)) {
-            st.next_result_submits[i].store(res.next_fn_slot, std::memory_order_release);
+                                          kSafetyPriority, &res, &st.next_result_submits[i])) {
             chained_handles_.push_back(res.handle);
             ++result_submits_hooked_;
             if (i == 0) normal_submit_hooked_ = true;
@@ -640,8 +641,7 @@ bool OnlineSyncIsolator::install_chained_hooks(const core::IBinaryImage& image,
     // 3. Defense-in-depth transport guard on HttpClient::send (0x12D8BCC) blocking POST /score/song
     if (registry.hook_inline_verified(kOwner, bindings::HttpClientSignatures::kSend,
                                       reinterpret_cast<void*>(&hooked_http_send),
-                                      kSafetyPriority, &res)) {
-        st.next_http_send.store(res.next_fn_slot, std::memory_order_release);
+                                      kSafetyPriority, &res, &st.next_http_send)) {
         chained_handles_.push_back(res.handle);
         http_send_guard_hooked_ = true;
     }
@@ -649,15 +649,13 @@ bool OnlineSyncIsolator::install_chained_hooks(const core::IBinaryImage& image,
     // 4. ScorePolicy::cloud_scores (0x106F5CC) & cloud_clears (0x0FDB150) 336B shadow filter
     if (registry.hook_inline_verified(kOwner, S::kCloudScores,
                                       reinterpret_cast<void*>(&hooked_cloud_scores),
-                                      kSafetyPriority, &res)) {
-        st.next_cloud_scores.store(res.next_fn_slot, std::memory_order_release);
+                                      kSafetyPriority, &res, &st.next_cloud_scores)) {
         chained_handles_.push_back(res.handle);
         cloud_scores_hooked_ = true;
     }
     if (registry.hook_inline_verified(kOwner, S::kCloudClears,
                                       reinterpret_cast<void*>(&hooked_cloud_clears),
-                                      kSafetyPriority, &res)) {
-        st.next_cloud_clears.store(res.next_fn_slot, std::memory_order_release);
+                                      kSafetyPriority, &res, &st.next_cloud_clears)) {
         chained_handles_.push_back(res.handle);
         cloud_clears_hooked_ = true;
     }
@@ -670,8 +668,7 @@ bool OnlineSyncIsolator::install_chained_hooks(const core::IBinaryImage& image,
     for (size_t i = 0; i < S::kResultBuilders.size(); ++i) {
         if (registry.hook_inline_verified(kOwner, S::kResultBuilders[i],
                                           reinterpret_cast<void*>(kBuilderHooks[i]),
-                                          kSafetyPriority, &res)) {
-            st.next_result_builders[i].store(res.next_fn_slot, std::memory_order_release);
+                                          kSafetyPriority, &res, &st.next_result_builders[i])) {
             chained_handles_.push_back(res.handle);
             ++result_builders_hooked_;
         }
@@ -680,29 +677,25 @@ bool OnlineSyncIsolator::install_chained_hooks(const core::IBinaryImage& image,
     // 6. Phase 2A/2B (Route A2): ScoreManager read/write hooks for zero-pollution st3 custom scores
     if (registry.hook_inline_verified(kOwner, S::kScoreManagerGetScore,
                                       reinterpret_cast<void*>(&hooked_score_manager_get_score),
-                                      kSafetyPriority, &res)) {
-        st.next_sm_get_score.store(res.next_fn_slot, std::memory_order_release);
+                                      kSafetyPriority, &res, &st.next_sm_get_score)) {
         chained_handles_.push_back(res.handle);
         score_manager_get_score_hooked_ = true;
     }
     if (registry.hook_inline_verified(kOwner, S::kScoreManagerGetClearType,
                                       reinterpret_cast<void*>(&hooked_score_manager_get_clear_type),
-                                      kSafetyPriority, &res)) {
-        st.next_sm_get_clear.store(res.next_fn_slot, std::memory_order_release);
+                                      kSafetyPriority, &res, &st.next_sm_get_clear)) {
         chained_handles_.push_back(res.handle);
         score_manager_get_clear_hooked_ = true;
     }
     if (registry.hook_inline_verified(kOwner, S::kScoreManagerSaveScore,
                                       reinterpret_cast<void*>(&hooked_score_manager_save_score),
-                                      kSafetyPriority, &res)) {
-        st.next_sm_save_score.store(res.next_fn_slot, std::memory_order_release);
+                                      kSafetyPriority, &res, &st.next_sm_save_score)) {
         chained_handles_.push_back(res.handle);
         score_manager_save_score_hooked_ = true;
     }
     if (registry.hook_inline_verified(kOwner, S::kScoreManagerSaveClearType,
                                       reinterpret_cast<void*>(&hooked_score_manager_save_clear_type),
-                                      kSafetyPriority, &res)) {
-        st.next_sm_save_clear.store(res.next_fn_slot, std::memory_order_release);
+                                      kSafetyPriority, &res, &st.next_sm_save_clear)) {
         chained_handles_.push_back(res.handle);
         score_manager_save_clear_hooked_ = true;
     }
@@ -778,13 +771,14 @@ void OnlineSyncIsolator::uninstall_inline_hooks() {
     for (auto& a : st.result_offline_addrs) {
         a.store(0, std::memory_order_release);
     }
+    drain_retired_synthetic_results(/*include_active=*/true);
 }
 
 bool OnlineSyncIsolator::is_official_server_url(std::string_view url) noexcept {
     const size_t scheme = url.find("://");
     if (scheme == std::string_view::npos) return false;
     const auto rest = url.substr(scheme + 3);
-    auto authority = rest.substr(0, rest.find_first_of("/?#"));
+    auto authority = rest.substr(0, rest.find_first_of("/?#\\"));
     if (const size_t at = authority.rfind('@'); at != std::string_view::npos) {
         authority = authority.substr(at + 1);
     }
@@ -1053,7 +1047,7 @@ void OnlineSyncIsolator::reset_session_locked(void* scene) {
     current_ = {};
     session_scene_ = scene;
     active_song_id_.clear();
-    t_result_song_id.clear();
+    last_result_song_id_.clear();
     session_reasons_.clear();
     pre_run_score_snapshot_.clear();
     pre_run_snapshot_song_id_.clear();
@@ -1089,7 +1083,7 @@ void OnlineSyncIsolator::begin_gameplay_session(std::string_view song_id, void* 
     if (!scene || scene != session_scene_) reset_session_locked(scene);
     if (song_id.empty() || !active_song_id_.empty()) return;
     active_song_id_ = song_id;
-    t_result_song_id = active_song_id_;
+    last_result_song_id_ = active_song_id_;
     current_.song_id = active_song_id_;
     current_.policy = custom_song_policy_;
     current_.custom = protected_songs_.contains(active_song_id_);
@@ -1179,21 +1173,55 @@ bool OnlineSyncIsolator::has_result_session() const {
 }
 
 void OnlineSyncIsolator::end_gameplay_session(const void* expected_scene) {
-    std::lock_guard lock(mutex_);
-    if (expected_scene && session_scene_ != expected_scene) {
-        if (preparing_scene_ == expected_scene) {
-            preparing_scene_ = nullptr;
-            preparing_reasons_.clear();
+    {
+        std::lock_guard lock(mutex_);
+        if (expected_scene && session_scene_ != expected_scene) {
+            if (preparing_scene_ == expected_scene) {
+                preparing_scene_ = nullptr;
+                preparing_reasons_.clear();
+            }
+            return;
         }
-        return;
+        session_scene_ = nullptr;
+        current_.ended = true;
+        last_result_song_id_.clear();
     }
-    session_scene_ = nullptr;
-    current_.ended = true;
+    drain_retired_synthetic_results(/*include_active=*/false);
 }
 
 std::string OnlineSyncIsolator::active_song_id() const {
     std::lock_guard lock(mutex_);
     return active_song_id_;
+}
+
+void OnlineSyncIsolator::set_last_result_song_id(std::string_view song_id) {
+    std::lock_guard lock(mutex_);
+    last_result_song_id_.assign(song_id.data(), song_id.size());
+}
+
+std::string OnlineSyncIsolator::last_result_song_id() const {
+    std::lock_guard lock(mutex_);
+    return last_result_song_id_;
+}
+
+void OnlineSyncIsolator::drain_retired_synthetic_results(bool include_active) {
+    std::vector<void*> to_release;
+    {
+        std::lock_guard lock(synthetic_cache_mutex_);
+        to_release.swap(retired_synthetic_results_);
+        if (include_active) {
+            for (auto& [_, cached] : synthetic_game_results_) {
+                if (cached.native_result_ptr) to_release.push_back(cached.native_result_ptr);
+            }
+            synthetic_game_results_.clear();
+        }
+    }
+    if (ref_release_addr_ != 0) {
+        auto release_fn = reinterpret_cast<RefRetainFn>(ref_release_addr_);
+        for (void* ptr : to_release) {
+            if (ptr) release_fn(ptr);
+        }
+    }
 }
 
 bool OnlineSyncIsolator::protect_write(const void* scene, uint64_t run, std::string_view reason) {
@@ -1356,14 +1384,16 @@ int32_t OnlineSyncIsolator::active_custom_partner_native_id() const noexcept {
 }
 
 bool OnlineSyncIsolator::should_block_http_character_sync(std::string_view target_url) const {
-    // The profile favorite can be a previewed character, independent of
-    // CharacterManager's current selection. Its ID is in the request body.
-    // Protect the whole time custom slots are exposed, including the first
-    // tap before the scene selection callback, on community servers too.
+    // Protect both favorite_character AND user/me/character* whenever custom
+    // partner catalog slots are exposed (including the very first selection
+    // switch before custom_partner_active_ is armed).
+    const bool catalog_or_custom =
+        partner_catalog_active_.load(std::memory_order_acquire) ||
+        custom_partner_active_.load(std::memory_order_acquire);
     if (partner_endpoint(target_url) == kFavoriteCharacter) {
-        return partner_catalog_active_.load() || is_custom_partner_active();
+        return catalog_or_custom;
     }
-    if (!custom_partner_active_.load(std::memory_order_acquire)) {
+    if (!catalog_or_custom) {
         return false;
     }
     if (target_url.empty() || is_official_server_url(target_url)) {
@@ -1490,6 +1520,7 @@ bool OnlineSyncIsolator::execute_sqlite_purge_locked(const std::vector<std::stri
         if (out_error) *out_error = "Host SQLite score purge symbols unavailable on this platform";
         return false;
     }
+    std::lock_guard sqlite_lock(sqlite_mutex_);
 
     const auto& b = bindings_.get();
     const auto score_mgr_view = bindings::GameManagerView::from_isolation_global(host_base_, b).score_manager();
@@ -1644,6 +1675,7 @@ std::vector<std::string> OnlineSyncIsolator::pending_score_purges() const {
 std::vector<NativeLocalScoreRecord> OnlineSyncIsolator::read_native_local_scores() const {
     std::vector<NativeLocalScoreRecord> out;
     if (!sqlite_.read_ready() || host_base_ == 0) return out;
+    std::lock_guard sqlite_lock(sqlite_mutex_);
 
     const auto& b = bindings_.get();
     const auto score_mgr_view = bindings::GameManagerView::from_isolation_global(host_base_, b).score_manager();
@@ -1947,6 +1979,7 @@ bool OnlineSyncIsolator::backup_st3_database(std::string* out_backup_path, std::
         if (out_error) *out_error = "st3 backup directory not configured";
         return false;
     }
+    std::lock_guard sqlite_lock(sqlite_mutex_);
     const auto& b = bindings_.get();
     void* db = bindings::GameManagerView::from_isolation_global(host_base_, b).score_manager().db();
     if (!db) {

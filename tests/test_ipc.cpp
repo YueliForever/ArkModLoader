@@ -271,6 +271,32 @@ void test_local_ipc_loopback_tcp_websocket_and_editor_sync_e2e() {
 #endif
     }
 
+    // 6a2. Sandboxed iframe Origin: null MUST also be rejected with 403 Forbidden (P0-B5).
+    {
+        auto null_ws = connect_loopback();
+#ifdef _WIN32
+        ARK_CHECK(null_ws != INVALID_SOCKET);
+#else
+        ARK_CHECK(null_ws >= 0);
+#endif
+        const std::string null_req =
+            "GET / HTTP/1.1\r\n"
+            "Host: 127.0.0.1\r\n"
+            "Origin: null\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n";
+        ::send(null_ws, null_req.data(), static_cast<int>(null_req.size()), 0);
+        const std::string null_hdr = pump_until_reply(null_ws, 16);
+        ARK_CHECK(null_hdr.find("403 Forbidden") != std::string::npos);
+#ifdef _WIN32
+        closesocket(null_ws);
+#else
+        ::close(null_ws);
+#endif
+    }
+
     // 6b. RFC 6455 WebSocket client E2E on the SAME loopback port!
     auto ws_sock = connect_loopback();
 #ifdef _WIN32

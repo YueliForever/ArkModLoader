@@ -25,15 +25,27 @@ uint64_t StandaloneStoryExtension::add_overlay_button(
     uint64_t parent, float x, float y, float width, float height, int32_t z,
     std::function<void()> action,
     std::vector<std::unique_ptr<ButtonAction>>& action_store) {
-    if (!ui_tree_ || !ui_tree_->create_native_button_handle) return kInvalidNodeHandle;
+    if (!ui_tree_) return kInvalidNodeHandle;
     auto holder = std::make_unique<ButtonAction>();
     holder->fn = std::move(action);
     ButtonAction* raw_ptr = holder.get();
-    const uint64_t button = ui_tree_->create_native_button_handle(
-        kStoryOverlayOwner, parent,
-        "img/1080/ark_mod_manager/btn_primary.png",
-        "img/1080/ark_mod_manager/btn_primary_pressed.png",
-        z, &on_overlay_button_click_trampoline, raw_ptr);
+    // Decoupled from ark.mod_manager private PNG assets: prefer native button with game-stock
+    // dialog texture, and fall back to a touch region if native button factory is unavailable.
+    uint64_t button = kInvalidNodeHandle;
+    if (ui_tree_->create_native_button_handle) {
+        button = ui_tree_->create_native_button_handle(
+            kStoryOverlayOwner, parent,
+            "layouts/dialog/dialogtop.png",
+            "layouts/dialog/dialogtop.png",
+            z, &on_overlay_button_click_trampoline, raw_ptr);
+    }
+    if (button == kInvalidNodeHandle &&
+        ARK_API_HAS_FIELD(ui_tree_, ArkUiTreeAPI, create_touch_region) &&
+        ui_tree_->create_touch_region) {
+        ArkUiDesignRect rect{x, y, width, height};
+        button = ui_tree_->create_touch_region(
+            kStoryOverlayOwner, parent, &rect, &on_overlay_button_click_trampoline, raw_ptr);
+    }
     if (button != kInvalidNodeHandle) {
         action_store.push_back(std::move(holder));
         if (ui_tree_->size_handle_sprite) (void)ui_tree_->size_handle_sprite(button, width, height);

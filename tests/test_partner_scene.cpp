@@ -1,7 +1,9 @@
 #include "support/test_assert.hpp"
+#include "../extensions/partners/live_partner_catalog.hpp"
 #include "../extensions/partners/partner_interaction.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -363,9 +365,208 @@ void test_partner_result_scene_early_transform_and_topbar_icon_reload() {
     store.close();
     fs::remove_all(tmp, ec);
 }
+
+void test_p0_a1_live_partner_catalog_no_deadlock_with_set_owned_hook() {
+    namespace fs = std::filesystem;
+    const auto tmp = fs::temp_directory_path() / "ark_p0_a1_catalog_deadlock";
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+
+    PartnerStore store;
+    StoredPartnerRecord rec;
+    ARK_CHECK(store.open(tmp));
+    ARK_CHECK(store.create_from_json(R"({"id":"test.deadlock","name":"NoDeadlock"})", rec));
+    ARK_CHECK(rec.native_id >= kPartnerNativeIdMin && rec.native_id <= kPartnerNativeIdMax);
+
+    // Synthetic Character & CharacterManager matching Android/iOS libc++ 3-pointer vector layout.
+    struct FakeChar {
+        uint8_t pad0[12]{};
+        int32_t character_id = 0;
+        uint8_t pad1[0x100]{};
+    };
+    struct FakeVecPtrs {
+        void* begin = nullptr;
+        void* end = nullptr;
+        void* cap = nullptr;
+    };
+    struct FakeCharMgr {
+        FakeVecPtrs owned_ids{};      // offset 0x00
+        FakeVecPtrs all_characters{}; // offset 0x18
+        uint8_t pad_mid[0x28]{};      // offset 0x30..0x57
+        void* selected_char = nullptr;// offset 0x58 (default CharacterManagerSelectedCharOffset)
+    };
+    static_assert(offsetof(FakeCharMgr, selected_char) == 0x58);
+
+    static FakeChar s_official_ch{};
+    static FakeChar s_custom_ch{};
+    s_official_ch.character_id = 0;
+    s_custom_ch.character_id = rec.native_id;
+    static std::array<void*, 2> s_all_ptrs{&s_official_ch, &s_custom_ch};
+    static std::vector<int32_t> s_owned_storage{0};
+    static FakeCharMgr s_mgr{};
+    s_mgr.all_characters = {s_all_ptrs.data(), s_all_ptrs.data() + s_all_ptrs.size(),
+                            s_all_ptrs.data() + s_all_ptrs.size()};
+    s_mgr.owned_ids = {s_owned_storage.data(), s_owned_storage.data() + s_owned_storage.size(),
+                       s_owned_storage.data() + s_owned_storage.size()};
+    s_mgr.selected_char = &s_official_ch;
+
+    static void* s_installed_detour = nullptr;
+    static std::atomic<void*> s_next_slot{nullptr};
+    static int s_orig_set_owned_calls = 0;
+    static int s_hooked_entry_reentries = 0;
+    static std::vector<int32_t> s_last_synced_ids;
+    s_installed_detour = nullptr;
+    s_next_slot.store(nullptr, std::memory_order_relaxed);
+    s_orig_set_owned_calls = 0;
+    s_hooked_entry_reentries = 0;
+    s_last_synced_ids.clear();
+
+    // The real target function that reads the 3-pointer GameInt32VectorView!
+    static auto real_set_owned = +[](void* mgr, const void* vec_view) {
+        ++s_orig_set_owned_calls;
+        ARK_CHECK(mgr == &s_mgr && vec_view != nullptr);
+        const int32_t* beg = nullptr;
+        const int32_t* end = nullptr;
+        std::memcpy(&beg, static_cast<const uint8_t*>(vec_view) + 0, sizeof(beg));
+        std::memcpy(&end, static_cast<const uint8_t*>(vec_view) + sizeof(void*), sizeof(end));
+        ARK_CHECK(beg != nullptr && end != nullptr && end >= beg);
+        s_last_synced_ids.assign(beg, end);
+        s_owned_storage = s_last_synced_ids;
+        s_mgr.owned_ids = {s_owned_storage.data(), s_owned_storage.data() + s_owned_storage.size(),
+                           s_owned_storage.data() + s_owned_storage.size()};
+    };
+    // Simulates calling the hooked entry point `fn_set_owned_chars_` directly — jumps to the detour!
+    static auto hooked_set_owned_entry = +[](void* mgr, const void* vec_view) {
+        ++s_hooked_entry_reentries;
+        if (s_installed_detour) {
+            reinterpret_cast<void (*)(void*, const void*)>(s_installed_detour)(mgr, vec_view);
+        } else {
+            real_set_owned(mgr, vec_view);
+        }
+    };
+    static auto get_char_mgr = +[]() -> void* { return &s_mgr; };
+
+    static ArkHostBindingAPI s_binding{};
+    s_binding.api_version = ARK_HOST_BINDING_API_VERSION;
+    s_binding.struct_size = sizeof(s_binding);
+    s_binding.query_symbol = [](const ArkModContext*, const char* name, ArkVerifiedSymbolInfo* out) -> bool {
+        if (!name || !out) return false;
+        std::memset(out, 0, sizeof(*out));
+        if (std::strcmp(name, "CommunityMode::getCharacterManager") == 0) {
+            out->verified = true;
+            out->resolved_addr = reinterpret_cast<uintptr_t>(get_char_mgr);
+            return true;
+        }
+        if (std::strcmp(name, "CommunityMode::setOwnedCharacters") == 0) {
+            out->verified = true;
+            out->has_prologue = true;
+            out->rva = 0x1234;
+            out->resolved_addr = reinterpret_cast<uintptr_t>(hooked_set_owned_entry);
+            return true;
+        }
+        return false;
+    };
+    s_binding.query_struct_offset = [](const ArkModContext*, const char* key, size_t* out) -> bool {
+        if (!key || !out) return false;
+        if (std::strstr(key, "OwnedIdsOffset")) { *out = offsetof(FakeCharMgr, owned_ids); return true; }
+        if (std::strstr(key, "AllCharsOffset")) { *out = offsetof(FakeCharMgr, all_characters); return true; }
+        if (std::strstr(key, "SelectedCharOffset")) { *out = offsetof(FakeCharMgr, selected_char); return true; }
+        if (std::strcmp(key, "CharacterIdOffset") == 0) { *out = offsetof(FakeChar, character_id); return true; }
+        return false;
+    };
+
+    static ArkHostHookAPI s_hook{};
+    s_hook.api_version = ARK_HOST_HOOK_API_VERSION;
+    s_hook.struct_size = sizeof(s_hook);
+    s_hook.hook_inline_verified = [](const ArkModContext*, uintptr_t, bool, const uint8_t*,
+                                     void* detour_fn, int32_t, ArkHookResult* out) -> bool {
+        s_installed_detour = detour_fn;
+        s_next_slot.store(reinterpret_cast<void*>(real_set_owned), std::memory_order_release);
+        if (out) {
+            out->handle = 42;
+            out->original_fn = reinterpret_cast<void*>(real_set_owned);
+            out->next_fn_slot = reinterpret_cast<void* const*>(&s_next_slot);
+        }
+        return true;
+    };
+    s_hook.unhook_native = [](const ArkModContext*, uint64_t h) -> bool {
+        if (h == 42) s_installed_detour = nullptr;
+        return true;
+    };
+
+    static ArkHostVfsAPI s_vfs{};
+    s_vfs.api_version = ARK_HOST_VFS_API_VERSION;
+    s_vfs.struct_size = sizeof(s_vfs);
+    s_vfs.mount_file_scoped = [](const ArkModContext*, const char*, int32_t, const char*, const char*) { return true; };
+    s_vfs.unmount_scoped = [](const ArkModContext*, const char*) {};
+
+    static ArkHostAPI s_host{};
+    s_host.api_version = ARK_API_MAKE_VERSION(2u, 2u);
+    s_host.struct_size = sizeof(s_host);
+    s_host.get_sandbox_mode = []() { return ARK_SANDBOX_OFFLINE; };
+    s_host.import_mod_api = [](const char*, const char* api_name, uint32_t, ArkModApiExport* out) -> bool {
+        if (!api_name || !out) return false;
+        std::memset(out, 0, sizeof(*out));
+        if (std::strcmp(api_name, ARK_HOST_BINDING_API_NAME) == 0) {
+            out->api_table = &s_binding; out->struct_size = sizeof(s_binding); out->api_version = s_binding.api_version; return true;
+        }
+        if (std::strcmp(api_name, ARK_HOST_HOOK_API_NAME) == 0) {
+            out->api_table = &s_hook; out->struct_size = sizeof(s_hook); out->api_version = s_hook.api_version; return true;
+        }
+        if (std::strcmp(api_name, ARK_HOST_VFS_API_NAME) == 0) {
+            out->api_table = &s_vfs; out->struct_size = sizeof(s_vfs); out->api_version = s_vfs.api_version; return true;
+        }
+        return false;
+    };
+
+    static ArkRuntimeServicesAPI s_services{};
+    s_services.struct_size = sizeof(s_services);
+    s_services.isolation_set_partner_catalog_active = [](bool) { return true; };
+    s_services.vfs_read_original_string = [](const char*, char* buf, size_t cap, size_t* out_len) -> bool {
+        static constexpr std::string_view kOrig = R"([{"character_id":0,"name":"Hikari"}])";
+        if (out_len) *out_len = kOrig.size();
+        if (buf && cap > kOrig.size()) {
+            std::memcpy(buf, kOrig.data(), kOrig.size());
+            buf[kOrig.size()] = '\0';
+        }
+        return true;
+    };
+
+    const auto* fake_ctx = reinterpret_cast<const ArkModContext*>(uintptr_t{0x1000});
+    ark::sdk::HostClient client;
+    ARK_CHECK(client.bind(fake_ctx, &s_host));
+
+    LivePartnerCatalog catalog;
+    catalog.bind(&client, &s_services, nullptr, &store);
+    ARK_CHECK(s_installed_detour != nullptr);
+
+    // Must NOT deadlock when setOwnedCharacters hook is installed during rebuild_and_mount / on_gl_scene_ready!
+    ARK_CHECK(catalog.rebuild_and_mount(ARK_SANDBOX_OFFLINE, ARK_NET_MODE_OFFLINE));
+    catalog.on_gl_scene_ready("MainMenuScene", /*user_data_ready=*/true,
+                              ARK_SANDBOX_OFFLINE, ARK_NET_MODE_OFFLINE);
+    ARK_CHECK(s_orig_set_owned_calls == 1);
+    ARK_CHECK(s_hooked_entry_reentries == 0);
+    ARK_CHECK(std::find(s_last_synced_ids.begin(), s_last_synced_ids.end(), rec.native_id) != s_last_synced_ids.end());
+
+    // Calling the hooked entry directly (simulating game calling setOwnedCharacters) must also append custom ID cleanly!
+    const std::array<int32_t, 1> game_only{0};
+    struct { const int32_t* b; const int32_t* e; const int32_t* c; } view{
+        game_only.data(), game_only.data() + 1, game_only.data() + 1};
+    hooked_set_owned_entry(&s_mgr, &view);
+    ARK_CHECK(s_orig_set_owned_calls == 2);
+    ARK_CHECK(std::find(s_last_synced_ids.begin(), s_last_synced_ids.end(), rec.native_id) != s_last_synced_ids.end());
+
+    // Unbinding must cleanly remove the custom ID without deadlocking, and unhook before draining!
+    catalog.unbind();
+    ARK_CHECK(s_installed_detour == nullptr);
+    ARK_CHECK(std::find(s_last_synced_ids.begin(), s_last_synced_ids.end(), rec.native_id) == s_last_synced_ids.end());
+    store.close();
+    fs::remove_all(tmp, ec);
+}
 } // namespace
 
 ARK_REGISTER_TEST(partners_v2, test_partner_scene_recreation_and_repeated_calibration);
 ARK_REGISTER_TEST(partners_v2, test_partner_main_menu_greeting_waits_for_transition_end);
 ARK_REGISTER_TEST(partners_v2, test_partner_result_scene_early_transform_and_topbar_icon_reload);
+ARK_REGISTER_TEST(partners_v2, test_p0_a1_live_partner_catalog_no_deadlock_with_set_owned_hook);
 } // namespace ark::tests

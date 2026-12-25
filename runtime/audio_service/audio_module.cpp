@@ -9,6 +9,7 @@
 #include "audio_service/fmod_audio_service.hpp"
 #include "generated/audio_deps.generated.hpp"
 #include "host/scene_events.hpp"
+#include "ui_service/ui_bridge_port.hpp"
 
 namespace ark::runtime {
 namespace {
@@ -44,6 +45,9 @@ public:
             }
             if (auto* mt = ctx.main_thread) {
                 c_cfg.is_main_thread = [mt]() { return !mt->has_main_thread() || mt->is_main_thread(); };
+            }
+            if (auto* ui = deps().ui_bridge) {
+                c_cfg.play_ui_sfx = [ui](int32_t sfx_id) { return ui->play_ui_sfx(sfx_id); };
             }
             c_abi_ = std::make_unique<AudioCAbiBridge>(std::move(c_cfg));
             if (!c_abi_->export_to_mod_bus(deps().mod_bus_facet->mod_bus())) {
@@ -83,13 +87,21 @@ public:
     }
 
     bool install_hooks(RuntimeContext& ctx) override {
-        if (ctx.has_rtti() && ctx.inline_hooks_available && fmod_audio_ && deps().hook_facet) {
-            (void)fmod_audio_->install_provider_hooks(deps().hook_facet->hook_registry());
+        if (!fmod_audio_ || !deps().hook_facet) return true;
+        auto& registry = deps().hook_facet->hook_registry();
+        if (ctx.has_rtti() && ctx.inline_hooks_available) {
+            (void)fmod_audio_->install_provider_hooks(registry);
+        } else if (ctx.safe_mode && registry.is_safe_mode_essential_inline_hooking_available()) {
+            (void)fmod_audio_->install_essential_vfs_redirect_hooks(registry);
         }
         return true;
     }
 
     void on_runtime_ready(RuntimeContext&) override {
+        if (c_abi_ && deps().ui_bridge) {
+            auto* ui = deps().ui_bridge;
+            c_abi_->set_play_ui_sfx([ui](int32_t sfx_id) { return ui->play_ui_sfx(sfx_id); });
+        }
         if (auto* rs = deps().runtime_services_registry) {
             RuntimeServicesAudioOps ops{};
             ops.ctx = fmod_audio_.get();

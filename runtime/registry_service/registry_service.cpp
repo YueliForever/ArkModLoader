@@ -145,6 +145,8 @@ void RegistryService::seed_builtin_descriptors_locked() {
         {"hooks", "Observer/Modifier/Exclusive-Claim hook arbitration", AccessTier::Standard, ""},
         {"mods", "Cross-Mod public API export/require & unified event bus", AccessTier::Standard, ""},
         {"ipc", "Loopback 127.0.0.1 TCP/WebSocket local editor IPC bridge", AccessTier::CapabilityGated, "local_ipc"},
+        {"webview", "Sandboxed native WebView UI bridge & structured RPC channel", AccessTier::CapabilityGated, "webview_ui"},
+        {"wasm", "Sandboxed WebAssembly (WAMR) instruction-metered module runtime", AccessTier::Standard, ""},
         {"platform_bridge", "Android SAF picker, native AlertDialogs, secure streaming ZIP & SHA-256 revisioned asset store", AccessTier::CapabilityGated, "file_import"},
         {"net", "Offline mock responses and user-configured endpoints for Mod requests", AccessTier::CapabilityGated, "net_route"},
         {"net_diagnostics", "Read-only metadata for a Mod's controlled network requests", AccessTier::CapabilityGated, "net_observe"},
@@ -254,7 +256,24 @@ std::optional<std::string> RegistryService::register_descriptor(std::string_view
     auto qid = qualify_id(owner_mod_id, local_name, false, out_error);
     if (!qid) return std::nullopt;
 
+    static constexpr size_t kMaxDescriptorsPerMod = 256u;
+    static constexpr size_t kMaxAttrsPerDescriptor = 64u;
+    if (spec.attributes.size() > kMaxAttrsPerDescriptor) {
+        if (out_error) *out_error = "descriptor attribute count exceeds limit (64)";
+        return std::nullopt;
+    }
+
     std::lock_guard lock(mutex_);
+    size_t owned_count = 0;
+    for (const auto& [_, b] : registries_) {
+        for (const auto& [__, d] : b) {
+            if (!d.builtin && d.owner_mod_id == owner_mod_id) ++owned_count;
+        }
+    }
+    if (owned_count >= kMaxDescriptorsPerMod) {
+        if (out_error) *out_error = "per-mod descriptor registration limit exceeded (256)";
+        return std::nullopt;
+    }
     auto& bucket = registries_[std::string(kind)];
     if (bucket.find(*qid) != bucket.end()) {
         if (out_error) *out_error = "descriptor already registered: " + *qid;
@@ -286,18 +305,43 @@ bool RegistryService::register_or_update_internal(TypeDescriptor descriptor, std
         if (out_error) *out_error = "internal descriptor requires non-empty id and owner_mod_id";
         return false;
     }
+    static constexpr size_t kMaxDescriptorsPerMod = 256u;
+    static constexpr size_t kMaxAttrsPerDescriptor = 64u;
+    if (descriptor.attributes.size() > kMaxAttrsPerDescriptor) {
+        if (out_error) *out_error = "descriptor attribute count exceeds limit (64)";
+        return false;
+    }
+    if (!track_owner(descriptor.owner_mod_id)) {
+        if (out_error) *out_error = "failed to track descriptor owner";
+        return false;
+    }
     std::lock_guard lock(mutex_);
-    if (!track_owner(descriptor.owner_mod_id)) return false;
     descriptor.activation = core::current_owner();
-    if (descriptor.activation && descriptor.builtin) return false;
+    if (descriptor.activation && descriptor.builtin) {
+        if (out_error) *out_error = "mod activation cannot register built-in descriptor";
+        return false;
+    }
     auto& bucket = registries_[descriptor.kind];
-    if (auto it = bucket.find(descriptor.id); it != bucket.end() && !core::same_owner(it->second.activation)) {
+    const auto existing = bucket.find(descriptor.id);
+    if (existing != bucket.end() && !core::same_owner(existing->second.activation)) {
         if (out_error) *out_error = "descriptor belongs to a different activation";
         return false;
     }
-    if (auto it = bucket.find(descriptor.id); it != bucket.end() && it->second.builtin && !descriptor.builtin) {
+    if (existing != bucket.end() && existing->second.builtin && !descriptor.builtin) {
         if (out_error) *out_error = "cannot overwrite built-in descriptor: " + descriptor.id;
         return false;
+    }
+    if (existing == bucket.end() && !descriptor.builtin && descriptor.owner_mod_id != kBuiltinNamespace) {
+        size_t owned_count = 0;
+        for (const auto& [_, b] : registries_) {
+            for (const auto& [__, d] : b) {
+                if (!d.builtin && d.owner_mod_id == descriptor.owner_mod_id) ++owned_count;
+            }
+        }
+        if (owned_count >= kMaxDescriptorsPerMod) {
+            if (out_error) *out_error = "per-mod descriptor registration limit exceeded (256)";
+            return false;
+        }
     }
     if (descriptor.version.empty()) descriptor.version = "1.0.0";
     bucket.insert_or_assign(descriptor.id, std::move(descriptor));

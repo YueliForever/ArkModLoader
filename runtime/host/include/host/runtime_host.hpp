@@ -200,6 +200,7 @@ private:
     std::atomic_flag advancing_stop_ = ATOMIC_FLAG_INIT;
     std::atomic<bool> stop_requested_{false};
     bool assembling_ = false;
+    bool destroying_ = false;
     std::atomic<size_t> platform_calls_{0};
     // Platform recovery commands may arrive before the full manager is available.
     std::mutex platform_commands_mutex_;

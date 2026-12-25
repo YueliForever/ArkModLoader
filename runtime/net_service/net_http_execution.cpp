@@ -46,9 +46,85 @@ bool valid_request(const NetRequest& request) noexcept {
     if ((request.method == "GET" || request.method == "HEAD") && !request.body.empty()) return false;
     if (!valid_headers(request.headers)) return false;
     if (!request.url.empty()) {
-        return NetService::is_valid_dynamic_url(request.url) && !NetService::is_official_url(request.url);
+        // Basic syntax check here; private/loopback SSRF policy (with explicit community
+        // server exception) is enforced under mutex_ inside submit_impl().
+        return is_valid_dynamic_url_syntax(request.url, /*allow_private_or_http=*/true) &&
+               !NetService::is_official_url(request.url);
     }
     return is_valid_registry_local_name(request.endpoint) && valid_path(request.path, true);
+}
+
+void wipe_string(std::string& s) noexcept {
+    volatile char* p = s.data();
+    for (size_t i = 0; i < s.size(); ++i) p[i] = '\0';
+    s.clear();
+}
+
+bool is_blocked_download_extension(const std::filesystem::path& p) {
+    std::string ext = core::path_to_generic_utf8(p.extension());
+    for (char& c : ext) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
+    }
+    static constexpr std::string_view kBlocked[] = {
+        ".so", ".dylib", ".dll", ".dex", ".odex", ".vdex", ".apk", ".jar",
+        ".elf", ".oat", ".wasm", ".exe", ".bat", ".cmd", ".ps1", ".sh"
+    };
+    for (std::string_view b : kBlocked) {
+        if (ext == b) return true;
+    }
+    return false;
+}
+
+bool has_executable_magic(const std::filesystem::path& file_path) {
+    std::ifstream in(file_path, std::ios::binary);
+    if (!in) return false;
+    unsigned char hdr[4]{};
+    in.read(reinterpret_cast<char*>(hdr), 4);
+    const auto n = in.gcount();
+    if (n >= 2 && hdr[0] == 'M' && hdr[1] == 'Z') return true; // PE/DLL/EXE
+    if (n < 4) return false;
+    if (hdr[0] == 0x7Fu && hdr[1] == 'E' && hdr[2] == 'L' && hdr[3] == 'F') return true; // ELF
+    if (hdr[0] == 'd' && hdr[1] == 'e' && hdr[2] == 'x' && hdr[3] == '\n') return true;  // DEX
+    if (hdr[0] == 'v' && hdr[1] == 'd' && hdr[2] == 'e' && hdr[3] == 'x') return true;   // VDEX
+    if (hdr[0] == 0x00u && hdr[1] == 'a' && hdr[2] == 's' && hdr[3] == 'm') return true; // Wasm
+    const uint32_t m = (static_cast<uint32_t>(hdr[0]) << 24) |
+                       (static_cast<uint32_t>(hdr[1]) << 16) |
+                       (static_cast<uint32_t>(hdr[2]) << 8) |
+                       static_cast<uint32_t>(hdr[3]);
+    return m == 0xFEEDFACEu || m == 0xCEFAEDFEu ||
+           m == 0xFEEDFACFu || m == 0xCFFAEDFEu ||
+           m == 0xCAFEBABEu || m == 0xBEBAFECAu;
+}
+
+bool has_symlink_component_within_root(const std::filesystem::path& target,
+                                       const std::filesystem::path& root) {
+    std::error_code ec;
+    const auto st = std::filesystem::symlink_status(target, ec);
+    if (!ec && std::filesystem::is_symlink(st)) return true;
+    const auto canon_root = std::filesystem::weakly_canonical(root, ec);
+    if (ec || canon_root.empty()) return true;
+    std::filesystem::path cur = target.parent_path();
+    for (int depth = 0; depth < 64 && !cur.empty(); ++depth) {
+        const auto pst = std::filesystem::symlink_status(cur, ec);
+        if (!ec && std::filesystem::is_symlink(pst)) return true;
+        const auto cur_canon = std::filesystem::weakly_canonical(cur, ec);
+        if (!ec && cur_canon == canon_root) break;
+        const auto next = cur.parent_path();
+        if (next == cur) break;
+        cur = next;
+    }
+    return false;
+}
+
+bool url_matches_origin_prefix(std::string_view url, std::string_view origin) noexcept {
+    if (origin.empty() || url.size() < origin.size()) return false;
+    std::string_view clean_origin = origin;
+    while (clean_origin.ends_with('/')) clean_origin.remove_suffix(1);
+    if (clean_origin.empty() || url.size() < clean_origin.size()) return false;
+    if (!equals_ascii_ci(url.substr(0, clean_origin.size()), clean_origin)) return false;
+    if (url.size() == clean_origin.size()) return true;
+    const char next = url[clean_origin.size()];
+    return next == '/' || next == '?' || next == '#';
 }
 
 
@@ -103,8 +179,28 @@ bool is_path_inside_root(const std::filesystem::path& target, const std::filesys
 
 } // namespace
 
-bool NetService::validate_download_path_locked(std::string_view path, std::string& error) const {
+bool NetService::matches_configured_community_origin_locked(std::string_view url) const {
+    if (community_profile_) {
+        if (url_matches_origin_prefix(url, community_profile_->api_origin) ||
+            url_matches_origin_prefix(url, community_profile_->auth_origin)) {
+            return true;
+        }
+    }
+    for (const auto& r : backend_routes_) {
+        if (url_matches_origin_prefix(url, r.to_prefix)) return true;
+    }
+    return false;
+}
+
+bool NetService::validate_download_path_locked(std::string_view owner,
+                                               std::string_view path,
+                                               std::string& error,
+                                               const core::OwnerToken* explicit_owner) const {
     if (path.empty()) return true;
+    if (writes_paused_checker_ && writes_paused_checker_()) {
+        error = "downloads are paused while backup/restore is active";
+        return false;
+    }
     if (path.size() > 1024) {
         error = "download_path too long";
         return false;
@@ -122,18 +218,47 @@ bool NetService::validate_download_path_locked(std::string_view path, std::strin
             return false;
         }
     }
-    if (!allowed_download_roots_.empty()) {
-        bool inside_any = false;
-        for (const auto& root : allowed_download_roots_) {
-            if (is_path_inside_root(p, core::path_from_utf8(root))) {
-                inside_any = true;
-                break;
-            }
-        }
-        if (!inside_any) {
-            error = "download_path must reside inside an allowed mod data or cache directory";
+    const core::OwnerToken& token = explicit_owner ? *explicit_owner : core::current_owner();
+    const bool allow_native_binary_artifact =
+        (token && token->active() &&
+         (token->authority == core::Authority::FirstParty || token->authority == core::Authority::Manager)) ||
+        (!token && (owner == "ark.updater" || owner == "ark.mod_manager"));
+    if (!allow_native_binary_artifact && is_blocked_download_extension(p)) {
+        error = "download_path uses a blocked executable extension";
+        return false;
+    }
+    if (allowed_download_roots_.empty()) {
+        error = "download_path rejected: no allowed download roots configured";
+        return false;
+    }
+
+    const bool is_unprivileged_mod = token && !allow_native_binary_artifact;
+    if (is_unprivileged_mod && !user_mod_data_root_.empty()) {
+        const std::string_view owner_id = token->mod_id.empty() ? owner : std::string_view(token->mod_id);
+        if (!is_valid_storage_mod_id(owner_id)) {
+            error = "invalid mod id for download confinement";
             return false;
         }
+        const auto mod_files = core::path_from_utf8(user_mod_data_root_) /
+                               core::path_from_utf8(owner_id) / "files";
+        if (!is_path_inside_root(p, mod_files) || has_symlink_component_within_root(p, mod_files)) {
+            error = "download_path must reside inside the owning mod's private files directory";
+            return false;
+        }
+        return true;
+    }
+
+    bool inside_any = false;
+    for (const auto& root : allowed_download_roots_) {
+        const auto root_path = core::path_from_utf8(root);
+        if (is_path_inside_root(p, root_path) && !has_symlink_component_within_root(p, root_path)) {
+            inside_any = true;
+            break;
+        }
+    }
+    if (!inside_any) {
+        error = "download_path must reside inside an allowed mod data or cache directory";
+        return false;
     }
     return true;
 }
@@ -201,6 +326,7 @@ uint64_t NetService::credential(std::string_view owner, NetCredentialSpec spec, 
         return 0;
     }
     if (spec.origin.ends_with('/')) spec.origin.pop_back();
+    for (char& c : spec.origin) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
     if (!is_valid_storage_mod_id(owner) || !spec.origin.starts_with("https://") ||
         spec.origin.find_first_of("/?#", 8) != std::string::npos ||
         !is_valid_dynamic_url(spec.origin) || !is_valid_registry_local_name(spec.slot) ||
@@ -209,7 +335,6 @@ uint64_t NetService::credential(std::string_view owner, NetCredentialSpec spec, 
         error = "invalid credential operation, HTTPS origin, slot or value";
         return 0;
     }
-    for (char& c : spec.origin) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
     if (spec.origin.ends_with(":443")) spec.origin.resize(spec.origin.size() - 4);
     const std::string scope = std::string(owner) + "\n" + spec.origin + "\n" + spec.slot;
     NetRequest request;
@@ -241,7 +366,12 @@ uint64_t NetService::submit_impl(std::string_view owner, NetRequest request, std
                 released.insert(pending_.extract(it++));
             } else ++it;
         }
-        if (!validate_download_path_locked(request.download_path, error)) {
+        if (!validate_download_path_locked(owner, request.download_path, error)) {
+            return 0;
+        }
+        if (is_dynamic_url && !is_valid_dynamic_url(request.url) &&
+            !matches_configured_community_origin_locked(request.url)) {
+            error = "dynamic URL targets a blocked private/loopback/reserved host";
             return 0;
         }
         std::string destination_key;
@@ -322,13 +452,17 @@ uint64_t NetService::submit_impl(std::string_view owner, NetRequest request, std
             return ticket.id();
         }
 
-        auto enqueue_live = [&](std::string target_url) -> uint64_t {
+        auto enqueue_live = [&](std::string target_url, bool allow_private) -> uint64_t {
             if (!transport_) {
                 error = "network transport is unavailable";
                 return 0;
             }
             if (is_official_url(target_url)) {
                 error = "mod HTTP requests must NEVER target official lowiro.com hosts";
+                return 0;
+            }
+            if (!allow_private && !is_valid_dynamic_url(target_url)) {
+                error = "URL targets a blocked private/loopback/reserved host";
                 return 0;
             }
             if (!ensure_workers_started_locked(false)) {
@@ -340,7 +474,7 @@ uint64_t NetService::submit_impl(std::string_view owner, NetRequest request, std
             request.on_progress = [this, ticket, alive = alive_](uint64_t received, int64_t total) {
                 if (alive->load(std::memory_order_acquire)) enqueue_progress(ticket, received, total);
             };
-            jobs_.push_back({ticket, std::move(target_url), std::move(request), deadline, {}});
+            jobs_.push_back({ticket, std::move(target_url), std::move(request), deadline, {}, {}, 1, allow_private, mod_id});
             wake_.notify_one();
             return ticket.id();
         };
@@ -376,7 +510,9 @@ uint64_t NetService::submit_impl(std::string_view owner, NetRequest request, std
                 }
             }
             if (!target_url.empty() && transport_) {
-                return enqueue_live(std::move(target_url));
+                const bool allow_private =
+                    !is_dynamic_url || matches_configured_community_origin_locked(target_url);
+                return enqueue_live(std::move(target_url), allow_private);
             }
             if (mode_ == ARK_SANDBOX_OFFLINE) {
                 id = dispatch_mock("community endpoint is unavailable or absent from the user configuration");
@@ -391,14 +527,15 @@ uint64_t NetService::submit_impl(std::string_view owner, NetRequest request, std
             }
         } else {
             if (is_dynamic_url) {
-                return enqueue_live(request.url);
+                const bool allow_private = matches_configured_community_origin_locked(request.url);
+                return enqueue_live(request.url, allow_private);
             }
             const auto endpoint = endpoints_.find({mod_id, request.endpoint});
             if (endpoint == endpoints_.end()) {
                 error = "endpoint is unavailable or absent from the user configuration";
                 return 0;
             }
-            return enqueue_live(endpoint->second + request.path);
+            return enqueue_live(endpoint->second + request.path, /*allow_private=*/true);
         }
     }
     return id;
@@ -429,7 +566,10 @@ bool NetService::cancel_request(std::string_view owner, uint64_t id) {
 }
 
 void NetService::retire(PendingMap& retired) {
-    for (auto& [_, pending] : retired) pending.request.retire();
+    for (auto& [_, pending] : retired) {
+        if (pending.credential && pending.response) wipe_string(pending.response->body);
+        pending.request.retire();
+    }
 }
 
 void NetService::detach_routes_locked(bool routed, PendingMap& retired) {
@@ -638,7 +778,9 @@ void NetService::deliver_response(const RequestReceipt& receipt) {
     // deadline can replace a queued 200 with a timeout or unconfirmed write.
     if (pending.response && std::any_cast<NetDiagnostic>(&receipt.result)) {
         pending.on_complete(receipt.id, *pending.response);
+        if (pending.credential) wipe_string(pending.response->body);
     } else {
+        if (pending.credential && pending.response) wipe_string(pending.response->body);
         pending.on_complete(receipt.id, NetResponse{0, {}, receipt.error});
     }
 }
@@ -716,6 +858,19 @@ NetResponse NetService::execute_job(Job& job) {
     // An actual remote response remains evidence even after the caller
     // retired. Only the subsequent local publication still requires a lease.
     if (response.final_url.empty()) response.final_url = job.target_url;
+    // Post-transfer SSRF / redirect re-validation on response.final_url.
+    if (response.error.empty()) {
+        const bool bad_final =
+            is_official_url(response.final_url) ||
+            (job.target_url.starts_with("https://") && !response.final_url.starts_with("https://")) ||
+            (!job.allow_private_origin && !is_valid_dynamic_url(response.final_url)) ||
+            (job.allow_private_origin && !is_valid_dynamic_url(response.final_url) &&
+             !is_allowed_redirect(job.target_url, response.final_url));
+        if (bad_final) {
+            wipe_string(response.body);
+            return failure("Blocked redirect destination in final_url");
+        }
+    }
     if (!response.bytes_received) response.bytes_received = response.body.size();
     if (!downloading || !response.error.empty() || response.status < 200 || response.status >= 300) return response;
 
@@ -750,13 +905,21 @@ NetResponse NetService::execute_job(Job& job) {
         if (!equals_ascii_ci(response.sha256, request.expected_sha256))
             return failure("Downloaded file SHA-256 verification failed");
     }
+    const auto& owner_tok = ticket.owner();
+    const bool allow_native_binary_artifact =
+        (owner_tok && owner_tok->active() &&
+         (owner_tok->authority == core::Authority::FirstParty || owner_tok->authority == core::Authority::Manager)) ||
+        (!owner_tok && (job.owner_mod_id == "ark.updater" || job.owner_mod_id == "ark.mod_manager"));
+    if (!allow_native_binary_artifact && has_executable_magic(temporary)) {
+        return failure("Downloaded file contains blocked executable magic bytes");
+    }
     {
         std::lock_guard lock(mutex_);
         std::string validation_error;
         const auto path = core::path_to_generic_utf8(destination);
         if (stopping_ || !pending_.contains(ticket.id()) || cancelled() ||
-            !validate_download_path_locked(path, validation_error) || (!remote_write && !ticket.commit()))
-            return NetResponse{response.status, {}, "HTTP download cancelled"};
+            !validate_download_path_locked(job.owner_mod_id, path, validation_error, &owner_tok) || (!remote_write && !ticket.commit()))
+            return NetResponse{response.status, {}, validation_error.empty() ? "HTTP download cancelled" : validation_error};
     }
     fs::rename(temporary, destination, ec);
     if (ec) return failure("Failed finalizing downloaded file: " + ec.message());

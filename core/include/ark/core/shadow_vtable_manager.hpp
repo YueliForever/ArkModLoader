@@ -38,6 +38,8 @@ public:
     bool detach(void* instance);
     [[nodiscard]] void** original_vtable(void* instance) const;
     [[nodiscard]] static void** canonical_vtable(const void* instance);
+    static void register_ro_vtable_range(uintptr_t lo, uintptr_t hi) noexcept;
+    static void clear_ro_vtable_ranges() noexcept;
     [[nodiscard]] bool is_tracked(void* instance) const;
     [[nodiscard]] bool has_hooks_for(void* instance) const;
     [[nodiscard]] bool has_class_hooks(void** vtable) const;

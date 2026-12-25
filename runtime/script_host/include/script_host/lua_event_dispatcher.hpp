@@ -64,6 +64,7 @@ private:
 
     struct LuaEventChannel {
         std::shared_ptr<const LuaEventList> snapshot;
+        std::atomic<bool> has_subscribers{false};
     };
 
     std::array<LuaEventChannel, idl::kLuaEventSlotCount> event_channels_{};

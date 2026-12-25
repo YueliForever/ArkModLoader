@@ -45,6 +45,7 @@ SIGNATURE_TO_VCALL = {
     "int32()": "Int_This",
     "float()": "Float_This",
     "void(bool)": "Void_This_Bool",
+    "void(bool, bool)": "Void_This_Bool_Bool",
     "void(int32)": "Void_This_Int",
     "uint8()": "Uint8_This",
     "void(uint8)": "Void_This_Uint8",

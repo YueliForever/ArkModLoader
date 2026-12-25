@@ -28,6 +28,31 @@ namespace {
 
 constexpr int64_t kArkDocEnvelopeVersion = 1;
 constexpr std::string_view kDocSuffix = ".arkdoc.json";
+constexpr size_t kMaxDocumentReadBytes = 32u * 1024u * 1024u;
+
+std::optional<std::string_view> extract_raw_envelope_payload(std::string_view raw) noexcept {
+    const std::string_view marker = "\"payload\":";
+    const size_t pos = raw.find(marker);
+    if (pos == std::string_view::npos) return std::nullopt;
+    size_t start = pos + marker.size();
+    while (start < raw.size() &&
+           (raw[start] == ' ' || raw[start] == '\t' || raw[start] == '\r' || raw[start] == '\n')) {
+        ++start;
+    }
+    size_t end = raw.size();
+    while (end > start &&
+           (raw[end - 1] == ' ' || raw[end - 1] == '\t' || raw[end - 1] == '\r' || raw[end - 1] == '\n')) {
+        --end;
+    }
+    if (end <= start || raw[end - 1] != '}') return std::nullopt;
+    --end;
+    while (end > start &&
+           (raw[end - 1] == ' ' || raw[end - 1] == '\t' || raw[end - 1] == '\r' || raw[end - 1] == '\n')) {
+        --end;
+    }
+    if (end <= start) return std::nullopt;
+    return raw.substr(start, end - start);
+}
 
 std::string format_crc32_hex(uint32_t crc) {
     char buf[16];
@@ -96,12 +121,18 @@ core::Result<std::string> read_document_bytes(const std::filesystem::path& path)
         (!ec || ec == std::errc::no_such_file_or_directory)) {
         return ReadResult::failure({ErrorCode::NotFound, "Document not found"});
     }
-    if (std::filesystem::is_symlink(status)) status = std::filesystem::status(path, ec);
+    if (std::filesystem::is_symlink(status)) {
+        return ReadResult::failure({ErrorCode::IoError, "Refusing to read symlink document"});
+    }
     if (ec) {
         return ReadResult::failure({ErrorCode::IoError, "Failed to inspect document: " + ec.message()});
     }
     if (!std::filesystem::is_regular_file(status)) {
         return ReadResult::failure({ErrorCode::IoError, "Document path is not a regular file"});
+    }
+    const uintmax_t file_sz = std::filesystem::file_size(path, ec);
+    if (!ec && file_sz > kMaxDocumentReadBytes) {
+        return ReadResult::failure({ErrorCode::IoError, "Document exceeds maximum allowed size (32 MiB)"});
     }
 
     std::ifstream input(path, std::ios::binary);
@@ -111,12 +142,19 @@ core::Result<std::string> read_document_bytes(const std::filesystem::path& path)
     std::string bytes;
     std::array<char, 8192> buffer;
     while (input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()))) {
+        if (bytes.size() + buffer.size() > kMaxDocumentReadBytes) {
+            return ReadResult::failure({ErrorCode::IoError, "Document exceeds maximum allowed size (32 MiB)"});
+        }
         bytes.append(buffer.data(), buffer.size());
     }
     if (!input.eof() || input.bad()) {
         return ReadResult::failure({ErrorCode::IoError, "Failed to read document bytes"});
     }
-    bytes.append(buffer.data(), static_cast<size_t>(input.gcount()));
+    const size_t tail = static_cast<size_t>(input.gcount());
+    if (bytes.size() + tail > kMaxDocumentReadBytes) {
+        return ReadResult::failure({ErrorCode::IoError, "Document exceeds maximum allowed size (32 MiB)"});
+    }
+    bytes.append(buffer.data(), tail);
     return ReadResult::success(std::move(bytes));
 }
 
@@ -157,7 +195,12 @@ bool atomic_write_file(const std::filesystem::path& target_path,
     std::FILE* fp = nullptr;
     if (_wfopen_s(&fp, tmp_path.c_str(), L"wb") != 0) fp = nullptr;
 #else
-    std::FILE* fp = std::fopen(tmp_path.c_str(), "wb");
+    std::FILE* fp = nullptr;
+    const int fd = ::open(tmp_path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    if (fd >= 0) {
+        fp = ::fdopen(fd, "wb");
+        if (!fp) ::close(fd);
+    }
 #endif
     if (!fp) {
         if (out_error) *out_error = "Failed to open temporary file for atomic write";
@@ -276,14 +319,19 @@ DocumentLoadResult load_versioned_document(const std::filesystem::path& path,
     }
     auto raw = std::move(read).value();
 
-    // Detect legacy non-JSON files cleanly before invoking the JSON parser
+    // Detect empty/NUL-corrupted files before falling back to LegacyFormat
     size_t first_non_ws = 0;
     while (first_non_ws < raw.size() &&
            (raw[first_non_ws] == ' ' || raw[first_non_ws] == '\t' ||
             raw[first_non_ws] == '\r' || raw[first_non_ws] == '\n')) {
         ++first_non_ws;
     }
-    if (first_non_ws >= raw.size() || raw[first_non_ws] != '{') {
+    if (first_non_ws >= raw.size() || raw[first_non_ws] == '\0') {
+        res.status = DocumentLoadStatus::Corrupted;
+        res.error = "Empty or NUL-corrupted document file";
+        return res;
+    }
+    if (raw[first_non_ws] != '{') {
         res.status = DocumentLoadStatus::LegacyFormat;
         res.legacy_bytes = std::move(raw);
         return res;
@@ -331,13 +379,22 @@ DocumentLoadResult load_versioned_document(const std::filesystem::path& path,
     }
     const uint32_t doc_sv = static_cast<uint32_t>(raw_sv);
 
-    // Verify IEEE CRC-32 over canonical serialized payload
-    std::string canon_payload;
-    core::json::serialize(*payload_val, canon_payload);
-    const uint32_t actual_crc = core::crc32_compute(
-        reinterpret_cast<const uint8_t*>(canon_payload.data()), canon_payload.size());
+    // Verify IEEE CRC-32 over raw payload slice (locale-independent) or canonical serialized payload
     const std::string expected_crc = crc_val->as_str();
-    if (format_crc32_hex(actual_crc) != expected_crc) {
+    bool crc_ok = false;
+    if (const auto raw_payload = extract_raw_envelope_payload(raw)) {
+        const uint32_t raw_crc = core::crc32_compute(
+            reinterpret_cast<const uint8_t*>(raw_payload->data()), raw_payload->size());
+        crc_ok = (format_crc32_hex(raw_crc) == expected_crc);
+    }
+    if (!crc_ok) {
+        std::string canon_payload;
+        core::json::serialize(*payload_val, canon_payload);
+        const uint32_t actual_crc = core::crc32_compute(
+            reinterpret_cast<const uint8_t*>(canon_payload.data()), canon_payload.size());
+        crc_ok = (format_crc32_hex(actual_crc) == expected_crc);
+    }
+    if (!crc_ok) {
         res.status = DocumentLoadStatus::Corrupted;
         res.error = "CRC-32 integrity check failed for namespace '" + doc_ns + "'";
         return res;

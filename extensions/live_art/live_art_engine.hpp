@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "ark_sdk.hpp"
+#include "ark_extension_lifetime.hpp"
 #include "ark_gameplay_api.h"
 #include "ark_graphics_media_api.h"
 #include "ark_live_art_api.h"
@@ -134,6 +135,7 @@ struct LiveArtStatus {
 class StandaloneLiveArtExtension {
 public:
     bool init(const ArkModContext* ctx, const ArkHostAPI* host);
+    void detach_sources();
     void shutdown();
 
     [[nodiscard]] bool is_ready() const noexcept { return bound_; }
@@ -260,7 +262,14 @@ private:
         int32_t watch_ticks = 0;
     };
 
+    struct PendingBgChar {
+        void* owner_scene = nullptr;
+        void* init_running_scene = nullptr;
+        int32_t ticks = 0;
+    };
+
     void ensure_alpha_video_shaders();
+    void apply_spine_time_scale_locked(const LiveArtInstance& inst) const;
     void load_persisted_config();
     void save_persisted_config();
     void register_mod_settings();
@@ -313,8 +322,6 @@ private:
     bool bg_char_hook_installed_ = false;
     bool alpha_shaders_compiled_ = false;
     std::atomic<bool> gyro_parallax_enabled_{true};
-    std::atomic<void* const*> next_accel_fn_{nullptr};
-    std::atomic<void* const*> next_bg_char_fn_{nullptr};
 
     uintptr_t sprite3d_create_addr_ = 0;
     uintptr_t sprite3d_create_file_addr_ = 0;
@@ -323,6 +330,7 @@ private:
     uintptr_t spine_add_anim_addr_ = 0;
     uintptr_t spine_set_skin_addr_ = 0;
     uintptr_t spine_set_two_color_addr_ = 0;
+    uintptr_t spine_set_time_scale_addr_ = 0;
 
     mutable std::mutex mutex_;
     ArkLiveArtTilt raw_tilt_{0.0f, 0.0f, 0.0f};
@@ -335,12 +343,12 @@ private:
     std::vector<PartnerArtBinding> partner_bindings_;
     std::vector<ActiveBgScene> active_bg_scenes_;
     std::unordered_map<void*, int32_t> bg_char_partner_ids_;
-    std::unordered_map<void*, int32_t> pending_bg_chars_;
+    std::unordered_map<void*, PendingBgChar> pending_bg_chars_;
     bool pending_bg_rebind_ = false;
     uint64_t next_handle_ = 1;
 };
 
-StandaloneLiveArtExtension* active_extension() noexcept;
+ark::sdk::ExtensionCallGate<StandaloneLiveArtExtension>::Lease active_extension() noexcept;
 bool register_live_art_lua_bridge(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua);
 void unregister_live_art_lua_bridge(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua);
 

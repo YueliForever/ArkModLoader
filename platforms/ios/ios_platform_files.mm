@@ -102,7 +102,23 @@ runtime::ImageProcessResult process_image_ios_impl(const std::string& spec_json)
             return res;
         }
 
-        CGImageRef cgImg = CGImageSourceCreateImageAtIndex(src, 0, nil);
+        uint64_t thumb_max = static_cast<uint64_t>(std::max(width, height));
+        if (fit != "contain" && fit != "stretch") {
+            const double scale = std::max(static_cast<double>(width) / static_cast<double>(src_w),
+                                          static_cast<double>(height) / static_cast<double>(src_h));
+            thumb_max = static_cast<uint64_t>(std::ceil(static_cast<double>(std::max(src_w, src_h)) * scale));
+        }
+        thumb_max = std::clamp<uint64_t>(thumb_max, 16ull, std::min<uint64_t>(4096ull, std::max(src_w, src_h)));
+        NSDictionary* thumbOpts = @{
+            (__bridge NSString*)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+            (__bridge NSString*)kCGImageSourceCreateThumbnailWithTransform: @YES,
+            (__bridge NSString*)kCGImageSourceShouldCacheImmediately: @YES,
+            (__bridge NSString*)kCGImageSourceThumbnailMaxPixelSize: @(thumb_max),
+        };
+        CGImageRef cgImg = CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)thumbOpts);
+        if (!cgImg) {
+            cgImg = CGImageSourceCreateImageAtIndex(src, 0, nil);
+        }
         CFRelease(src);
         if (!cgImg) {
             res.error = "Failed to decode source image";
@@ -294,8 +310,83 @@ runtime::ImageProcessResult render_placeholder_cover_ios_impl(const std::string&
     }
 }
 
+constexpr size_t kMaxPickedDepth = 10;
+constexpr size_t kMaxPickedEntries = 4096;
+constexpr uint64_t kMaxPickedTotalBytes = 1024ull * 1024ull * 1024ull;
+
+bool copy_directory_confined_no_symlinks(const std::filesystem::path& src_root,
+                                         const std::filesystem::path& dst_root,
+                                         size_t depth,
+                                         size_t& entry_count,
+                                         uint64_t& total_bytes,
+                                         std::string& error) {
+    namespace fs = std::filesystem;
+    if (depth > kMaxPickedDepth) {
+        error = "Selected directory exceeds max depth limit";
+        return false;
+    }
+    std::error_code ec;
+    for (fs::directory_iterator it(src_root, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+        if (++entry_count > kMaxPickedEntries) {
+            error = "Selected directory exceeds entry count limit";
+            return false;
+        }
+        const fs::path entry_path = it->path();
+        const fs::file_status st = fs::symlink_status(entry_path, ec);
+        if (ec || fs::is_symlink(st)) {
+            error = "Blocked symlink inside selected directory";
+            return false;
+        }
+        const std::string name = entry_path.filename().string();
+        if (name.empty() || name == "." || name == ".." ||
+            name.find('/') != std::string::npos || name.find('\\') != std::string::npos ||
+            name.find('\0') != std::string::npos) {
+            error = "Unsafe filename inside selected directory";
+            return false;
+        }
+        const fs::path target = dst_root / name;
+        if (fs::is_directory(st)) {
+            fs::create_directory(target, ec);
+            if (ec) {
+                error = "Failed creating staged subdirectory: " + ec.message();
+                return false;
+            }
+            if (!copy_directory_confined_no_symlinks(entry_path, target, depth + 1,
+                                                     entry_count, total_bytes, error)) {
+                return false;
+            }
+        } else if (fs::is_regular_file(st)) {
+            const uint64_t sz = fs::file_size(entry_path, ec);
+            if (ec || sz > kMaxPickedTotalBytes - total_bytes) {
+                error = "Selected directory exceeds 1 GiB size safety limit";
+                return false;
+            }
+            total_bytes += sz;
+            fs::copy_file(entry_path, target, fs::copy_options::overwrite_existing, ec);
+            if (ec) {
+                error = "Failed copying selected file: " + ec.message();
+                return false;
+            }
+        }
+    }
+    if (ec) {
+        error = "Failed traversing selected directory: " + ec.message();
+        return false;
+    }
+    return true;
+}
+
 void copy_picked_item_to_staging(uint64_t req_id, BOOL directory_mode, NSURL* url) {
     auto st = shared_bridge_state();
+    struct BusyReset {
+        std::shared_ptr<IosBridgeState> state;
+        ~BusyReset() {
+            if (!state) return;
+            std::lock_guard lock(state->mutex);
+            state->picker_busy = false;
+        }
+    } busy_reset{st};
+
     std::string staging_root;
     {
         std::lock_guard lock(st->mutex);
@@ -313,35 +404,55 @@ void copy_picked_item_to_staging(uint64_t req_id, BOOL directory_mode, NSURL* ur
     bool ok = false;
 
     @autoreleasepool {
+        namespace fs = std::filesystem;
         const std::string src = from_ns(url.path);
-        const std::string leaf = std::filesystem::path(src).filename().string();
-        std::filesystem::path stage_dir =
-            std::filesystem::path(staging_root) / ("tmp_pick_" + std::to_string(req_id));
+        const fs::path src_path(src);
+        const std::string leaf = src_path.filename().string();
+        fs::path stage_dir =
+            fs::path(staging_root) / ("tmp_pick_" + std::to_string(req_id));
         std::error_code ec;
-        std::filesystem::remove_all(stage_dir, ec);
-        ec.clear();
-        std::filesystem::create_directories(stage_dir, ec);
-        if (ec) {
-            error = "Failed to create staging directory: " + ec.message();
-        } else if (directory_mode) {
-            std::filesystem::copy(src, stage_dir,
-                                  std::filesystem::copy_options::recursive |
-                                      std::filesystem::copy_options::overwrite_existing,
-                                  ec);
-            if (ec) {
-                error = "Failed copying selected directory: " + ec.message();
-            } else {
-                staged_path = stage_dir.string();
-                ok = true;
-            }
+        const fs::file_status src_st = fs::symlink_status(src_path, ec);
+        if (ec || fs::is_symlink(src_st)) {
+            error = "Selected item is unavailable or is a symlink";
         } else {
-            const std::filesystem::path dst = stage_dir / (leaf.empty() ? "picked.bin" : leaf);
-            std::filesystem::copy_file(src, dst, std::filesystem::copy_options::overwrite_existing, ec);
+            fs::remove_all(stage_dir, ec);
+            ec.clear();
+            fs::create_directories(stage_dir, ec);
             if (ec) {
-                error = "Failed copying selected file: " + ec.message();
+                error = "Failed to create staging directory: " + ec.message();
+            } else if (directory_mode) {
+                if (!fs::is_directory(src_st)) {
+                    error = "Selected item is not a directory";
+                } else {
+                    size_t entry_count = 0;
+                    uint64_t total_bytes = 0;
+                    if (copy_directory_confined_no_symlinks(src_path, stage_dir, 0,
+                                                            entry_count, total_bytes, error)) {
+                        staged_path = stage_dir.string();
+                        ok = true;
+                    } else {
+                        std::error_code rm_ec;
+                        fs::remove_all(stage_dir, rm_ec);
+                    }
+                }
             } else {
-                staged_path = dst.string();
-                ok = true;
+                if (!fs::is_regular_file(src_st)) {
+                    error = "Selected item is not a regular file";
+                } else {
+                    const uint64_t sz = fs::file_size(src_path, ec);
+                    if (ec || sz > kMaxPickedTotalBytes) {
+                        error = "Selected file exceeds 1 GiB size safety limit";
+                    } else {
+                        const fs::path dst = stage_dir / (leaf.empty() ? "picked.bin" : leaf);
+                        fs::copy_file(src_path, dst, fs::copy_options::overwrite_existing, ec);
+                        if (ec) {
+                            error = "Failed copying selected file: " + ec.message();
+                        } else {
+                            staged_path = dst.string();
+                            ok = true;
+                        }
+                    }
+                }
             }
         }
     }
@@ -395,6 +506,7 @@ didPickDocumentsAtURLs:(NSArray<NSURL*>*)urls {
     if (st) {
         std::lock_guard lock(st->mutex);
         if (st->active_picker_delegate == self) st->active_picker_delegate = nil;
+        if (isExport) st->picker_busy = false;
     }
 }
 
@@ -416,6 +528,7 @@ didPickDocumentsAtURLs:(NSArray<NSURL*>*)urls {
     if (st) {
         std::lock_guard lock(st->mutex);
         if (st->active_picker_delegate == self) st->active_picker_delegate = nil;
+        st->picker_busy = false;
     }
 }
 
@@ -452,6 +565,11 @@ void present_ios_export_file_picker(uint64_t req_id,
     std::string staging_root;
     {
         std::lock_guard lock(st->mutex);
+        if (st->picker_busy) {
+            report_err("Another document picker is already active");
+            return;
+        }
+        st->picker_busy = true;
         staging_root = st->staging_root;
         if (staging_root.empty() && !st->base_dir.empty()) {
             staging_root = (fs::path(st->base_dir) / "platform_staging").string();
@@ -488,6 +606,10 @@ void present_ios_export_file_picker(uint64_t req_id,
     dispatch_async(dispatch_get_main_queue(), ^{
         UIViewController* vc = top_view_controller();
         if (!vc) {
+            {
+                std::lock_guard lock(st->mutex);
+                st->picker_busy = false;
+            }
             if (!temp_dir_str.empty()) {
                 std::error_code rm_ec;
                 fs::remove_all(temp_dir_str, rm_ec);
@@ -530,9 +652,23 @@ void present_ios_export_file_picker(uint64_t req_id,
 void bind_ios_files_and_media_dispatch(runtime::PlatformBridgeService::JniDispatch& dispatch,
                                        const std::shared_ptr<IosBridgeState>& st) {
     dispatch.pick_directory = [st](uint64_t req_id) {
+        {
+            std::lock_guard lock(st->mutex);
+            if (st->picker_busy) {
+                if (auto target = PlatformBridgeService::acquire_callback_target()) {
+                    target->post_picker_result(req_id, false, "", "Another document picker is already active");
+                }
+                return;
+            }
+            st->picker_busy = true;
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             UIViewController* vc = top_view_controller();
             if (!vc) {
+                {
+                    std::lock_guard lock(st->mutex);
+                    st->picker_busy = false;
+                }
                 if (auto target = PlatformBridgeService::acquire_callback_target()) {
                     target->post_picker_result(req_id, false, "", "No active UIViewController");
                 }
@@ -553,14 +689,33 @@ void bind_ios_files_and_media_dispatch(runtime::PlatformBridgeService::JniDispat
             }
             picker.delegate = del;
             picker.allowsMultipleSelection = NO;
+            if (picker.popoverPresentationController) {
+                picker.popoverPresentationController.sourceView = vc.view;
+                picker.popoverPresentationController.sourceRect =
+                    CGRectMake(vc.view.bounds.size.width * 0.5, vc.view.bounds.size.height * 0.5, 1, 1);
+            }
             [vc presentViewController:picker animated:YES completion:nil];
         });
     };
 
     dispatch.pick_file = [st](uint64_t req_id, const std::string& /*mime_type*/) {
+        {
+            std::lock_guard lock(st->mutex);
+            if (st->picker_busy) {
+                if (auto target = PlatformBridgeService::acquire_callback_target()) {
+                    target->post_picker_result(req_id, false, "", "Another document picker is already active");
+                }
+                return;
+            }
+            st->picker_busy = true;
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             UIViewController* vc = top_view_controller();
             if (!vc) {
+                {
+                    std::lock_guard lock(st->mutex);
+                    st->picker_busy = false;
+                }
                 if (auto target = PlatformBridgeService::acquire_callback_target()) {
                     target->post_picker_result(req_id, false, "", "No active UIViewController");
                 }
@@ -581,6 +736,11 @@ void bind_ios_files_and_media_dispatch(runtime::PlatformBridgeService::JniDispat
             }
             picker.delegate = del;
             picker.allowsMultipleSelection = NO;
+            if (picker.popoverPresentationController) {
+                picker.popoverPresentationController.sourceView = vc.view;
+                picker.popoverPresentationController.sourceRect =
+                    CGRectMake(vc.view.bounds.size.width * 0.5, vc.view.bounds.size.height * 0.5, 1, 1);
+            }
             [vc presentViewController:picker animated:YES completion:nil];
         });
     };
@@ -601,7 +761,9 @@ void bind_ios_files_and_media_dispatch(runtime::PlatformBridgeService::JniDispat
     };
 
     dispatch.render_placeholder_cover = [](uint64_t req_id, const std::string& spec_json) {
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        // UIKit text/image drawing (UIGraphicsBeginImageContextWithOptions / NSString drawInRect)
+        // must run on the main thread.
+        dispatch_async(dispatch_get_main_queue(), ^{
             auto result = render_placeholder_cover_ios_impl(spec_json);
             if (auto target = PlatformBridgeService::acquire_callback_target()) {
                 target->post_image_result(req_id, std::move(result));
@@ -638,33 +800,72 @@ core::VfsApkAssetLister make_ios_bundle_asset_lister() {
             }
             if (roots.empty()) return;
 
+            if (prefix.find('\0') != std::string_view::npos ||
+                prefix.find('\\') != std::string_view::npos ||
+                prefix.find(':') != std::string_view::npos) {
+                return;
+            }
+            std::filesystem::path rel_prefix;
+            if (!prefix.empty()) {
+                std::string pstr(prefix);
+                while (!pstr.empty() && pstr.front() == '/') pstr.erase(pstr.begin());
+                for (const auto& part : std::filesystem::path(pstr)) {
+                    if (part == "..") return;
+                    if (part == "." || part.empty()) continue;
+                    rel_prefix /= part;
+                }
+            }
+
+            constexpr size_t kMaxAssetDepth = 10;
+            constexpr size_t kMaxAssetCount = 8192;
             std::vector<std::string> results;
             for (const auto& root : roots) {
-                std::filesystem::path dir = root;
-                if (!prefix.empty()) {
-                    dir /= std::string(prefix);
-                }
+                if (results.size() >= kMaxAssetCount) break;
                 std::error_code ec;
-                if (!std::filesystem::is_directory(dir, ec) || ec) {
+                const std::filesystem::path canon_root = std::filesystem::weakly_canonical(root, ec);
+                if (ec || canon_root.empty() || !std::filesystem::is_directory(canon_root, ec)) {
                     continue;
                 }
-                auto collect_entry = [&](const std::filesystem::directory_entry& entry) {
-                    std::error_code st_ec;
-                    if (!entry.is_regular_file(st_ec) || st_ec) return;
-                    const std::string rel = std::filesystem::relative(entry.path(), root, st_ec).generic_string();
-                    if (!st_ec && !rel.empty() && rel[0] != '.') {
-                        results.push_back(rel);
+                const std::filesystem::path start_dir =
+                    rel_prefix.empty() ? canon_root : std::filesystem::weakly_canonical(canon_root / rel_prefix, ec);
+                if (ec || !std::filesystem::is_directory(start_dir, ec)) {
+                    continue;
+                }
+                auto rit = canon_root.begin();
+                auto sit = start_dir.begin();
+                bool confined = true;
+                for (; rit != canon_root.end(); ++rit, ++sit) {
+                    if (sit == start_dir.end() || *sit != *rit) {
+                        confined = false;
+                        break;
                     }
-                };
-                if (recursive) {
-                    for (const auto& entry : std::filesystem::recursive_directory_iterator(dir, ec)) {
-                        if (ec) break;
-                        collect_entry(entry);
-                    }
-                } else {
-                    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
-                        if (ec) break;
-                        collect_entry(entry);
+                }
+                if (!confined) continue;
+
+                std::vector<std::pair<std::filesystem::path, size_t>> stack;
+                stack.emplace_back(start_dir, 0);
+                while (!stack.empty() && results.size() < kMaxAssetCount) {
+                    auto [cur_dir, depth] = std::move(stack.back());
+                    stack.pop_back();
+                    std::error_code dir_ec;
+                    for (std::filesystem::directory_iterator it(cur_dir, dir_ec);
+                         !dir_ec && it != std::filesystem::directory_iterator();
+                         it.increment(dir_ec)) {
+                        if (results.size() >= kMaxAssetCount) break;
+                        std::error_code st_ec;
+                        const auto st = std::filesystem::symlink_status(it->path(), st_ec);
+                        if (st_ec || std::filesystem::is_symlink(st)) continue;
+                        if (std::filesystem::is_directory(st)) {
+                            if (recursive && depth < kMaxAssetDepth) {
+                                stack.emplace_back(it->path(), depth + 1);
+                            }
+                        } else if (std::filesystem::is_regular_file(st)) {
+                            const std::string rel =
+                                std::filesystem::relative(it->path(), canon_root, st_ec).generic_string();
+                            if (!st_ec && !rel.empty() && rel[0] != '.') {
+                                results.push_back(rel);
+                            }
+                        }
                     }
                 }
             }

@@ -13,6 +13,17 @@ namespace {
 
 using Sprite3DCreateFileFn = void* (*)(const void*);
 
+void* resolve_node_root_scene(const ArkUiTreeAPI* ui_tree, void* node) noexcept {
+    if (!ui_tree || !ui_tree->inspect_node || !node) return nullptr;
+    void* cur = node;
+    ArkUiNodeInfo info{};
+    for (int depth = 0; depth < 16 && cur; ++depth) {
+        if (!ui_tree->inspect_node(cur, &info) || !info.parent_ptr) break;
+        cur = info.parent_ptr;
+    }
+    return (cur != node) ? cur : nullptr;
+}
+
 } // namespace
 
 void* StandaloneLiveArtExtension::create_sprite_3d_raw(std::string_view model_vfs_path) const {
@@ -75,11 +86,13 @@ bool StandaloneLiveArtExtension::unbind_background_character(std::string_view mo
 void StandaloneLiveArtExtension::on_bg_char_initialized(void* bg_char, int32_t partner_id) {
     if (!bg_char) return;
     log(ARK_LOG_INFO, "BackgroundCharacter::initWithCharacter observed partner_id=" + std::to_string(partner_id));
+    void* owner_scene = resolve_node_root_scene(ui_tree_, bg_char);
+    void* running_scene = (ui_tree_ && ui_tree_->get_running_scene) ? ui_tree_->get_running_scene() : nullptr;
     std::lock_guard lock(mutex_);
     if (bg_char_partner_ids_.size() > 128) bg_char_partner_ids_.clear();
     bg_char_partner_ids_[bg_char] = partner_id;
     if (pending_bg_chars_.size() > 32) pending_bg_chars_.clear();
-    pending_bg_chars_[bg_char] = 0;
+    pending_bg_chars_[bg_char] = PendingBgChar{owner_scene, running_scene, 0};
     for (auto& sc : active_bg_scenes_) {
         sc.attached = false;
     }
@@ -212,7 +225,7 @@ constexpr int32_t kMainMenuPartnerSpriteZ = 2147483647;       // 0x7fffffff (Mai
 constexpr int32_t kMainMenuPartnerShadowZ = 2147483646;       // 0x7ffffffe (MainMenuScene::m_partnerShadow)
 constexpr int32_t kMainMenuLiveArtZ       = 2147483645;       // 0x7ffffffd (same container layer!)
 
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || (defined(__APPLE__) && defined(__MACH__))
 bool parse_partner_id_from_char_path(std::string_view path, int32_t& out_id) noexcept {
     if (path.size() < 6 || path.find("char/") == std::string_view::npos) return false;
     const size_t slash = path.rfind('/');
@@ -231,6 +244,38 @@ bool parse_partner_id_from_char_path(std::string_view path, int32_t& out_id) noe
 }
 
 bool read_libc_string_view_safe(const uint8_t* str_bytes, std::string& out) noexcept {
+#if defined(__APPLE__) && defined(__MACH__)
+    // Apple iOS ARM64 libc++ std::string (_LIBCPP_ABI_ALTERNATE_STRING_LAYOUT, 24 bytes):
+    // Short: (byte[23] & 0x80) == 0 -> len = byte[23] (<=22), data at bytes[0..len]
+    // Long:  (byte[23] & 0x80) != 0 -> const char* ptr (+0), uint64_t size (+8), uint64_t cap_flag (+16)
+    const uint8_t tag = str_bytes[23];
+    if ((tag & 0x80u) == 0u) {
+        const size_t len = static_cast<size_t>(tag & 0x7Fu);
+        if (len < 6 || len > 22) return false;
+        const char* p = reinterpret_cast<const char*>(str_bytes);
+        for (size_t i = 0; i < len; ++i) {
+            const unsigned char c = static_cast<unsigned char>(p[i]);
+            if (c < 0x20 || c > 0x7E) return false;
+        }
+        out.assign(p, len);
+        return true;
+    }
+    const char* ptr = nullptr;
+    uint64_t len = 0;
+    uint64_t cap_flag = 0;
+    std::memcpy(&ptr, str_bytes + 0, sizeof(ptr));
+    std::memcpy(&len, str_bytes + 8, sizeof(len));
+    std::memcpy(&cap_flag, str_bytes + 16, sizeof(cap_flag));
+    const uint64_t cap = cap_flag & ~(uint64_t{1} << 63);
+    const auto addr = reinterpret_cast<uintptr_t>(ptr);
+    if (len < 6 || len > 128 || cap < len || addr < 0x10000u) return false;
+    for (size_t i = 0; i < static_cast<size_t>(len); ++i) {
+        const unsigned char c = static_cast<unsigned char>(ptr[i]);
+        if (c < 0x20 || c > 0x7E) return false;
+    }
+    out.assign(ptr, static_cast<size_t>(len));
+    return true;
+#else
     // Android NDK arm64 libc++ std::string (24 bytes):
     // Short: byte[0] bit0 == 0 -> len = byte[0] >> 1 (<=22), data at bytes[1..1+len]
     // Long:  byte[0] bit0 == 1 -> uint64_t cap_flag, uint64_t size, const char* ptr
@@ -260,6 +305,7 @@ bool read_libc_string_view_safe(const uint8_t* str_bytes, std::string& out) noex
     }
     out.assign(ptr, static_cast<size_t>(len));
     return true;
+#endif
 }
 #endif
 
@@ -267,12 +313,12 @@ bool detect_main_menu_partner_id(void* raw_scene,
                                  void* raw_main_sp,
                                  void* raw_shadow_sp,
                                  int32_t& out_id) noexcept {
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || (defined(__APPLE__) && defined(__MACH__))
     if (!raw_scene || !raw_main_sp || !raw_shadow_sp) return false;
     const auto* base = static_cast<const uint8_t*>(raw_scene);
-    // In Arcaea 6.x and 7.x MainMenuScene, {m_partnerSprite, m_partnerShadow, std::string m_texPath}
-    // are adjacent fields (at +0x340, +0x348, +0x350). Scan safely by matching the exact pointer pair.
-    for (size_t off = 0x2c0; off <= 0x3e0; off += sizeof(void*)) {
+    // In Arcaea 6.x and 7.x MainMenuScene (Android & iOS), {m_partnerSprite, m_partnerShadow,
+    // std::string m_texPath} are adjacent fields. Scan safely by matching the exact pointer pair.
+    for (size_t off = 0x260; off <= 0x420; off += sizeof(void*)) {
         void* p0 = nullptr;
         void* p1 = nullptr;
         std::memcpy(&p0, base + off, sizeof(p0));
@@ -608,11 +654,12 @@ void StandaloneLiveArtExtension::process_pending_background_attachments() {
             }
         }
         for (auto it = pending_bg_chars_.begin(); it != pending_bg_chars_.end();) {
-            if (it->second >= 90) {
+            if (it->second.ticks >= 90) {
+                bg_char_partner_ids_.erase(it->first);
                 it = pending_bg_chars_.erase(it);
                 continue;
             }
-            ++it->second;
+            ++it->second.ticks;
             direct_chars.push_back(it->first);
             ++it;
         }
@@ -629,16 +676,12 @@ void StandaloneLiveArtExtension::process_pending_background_attachments() {
     // 1. Direct BackgroundCharacter pointers observed from hook_bg_char_init (works regardless of scene hierarchy!)
     void* running_scene = ui_tree_->get_running_scene ? ui_tree_->get_running_scene() : nullptr;
     for (void* bg_char : direct_chars) {
-        void* owner = nullptr;
-        if (ui_tree_->inspect_node) {
-            // Walk parent chain up to top-most scene/root ancestor
-            void* cur = bg_char;
-            ArkUiNodeInfo info{};
-            for (int depth = 0; depth < 16 && cur; ++depth) {
-                if (!ui_tree_->inspect_node(cur, &info) || !info.parent_ptr) break;
-                cur = info.parent_ptr;
+        void* owner = resolve_node_root_scene(ui_tree_, bg_char);
+        if (owner) {
+            std::lock_guard lock(mutex_);
+            if (auto pit = pending_bg_chars_.find(bg_char); pit != pending_bg_chars_.end()) {
+                pit->second.owner_scene = owner;
             }
-            if (cur != bg_char) owner = cur;
         }
         if (!owner) owner = running_scene;
         if (!owner) continue;
@@ -692,7 +735,9 @@ void StandaloneLiveArtExtension::on_scene_enter(std::string_view scene_name, uin
     if (scene_name != "MainMenuScene" && scene_name != "SongSelectScene" &&
         scene_name != "PartnerSelectDialog" && scene_name != "PartnerSelectExpandedViewLayer" &&
         scene_name != "NormalGameResultScene" && scene_name != "WorldGameResultScene" &&
-        scene_name != "CourseGameResultScene" && scene_name != "ParallelGameResultScene") {
+        scene_name != "CourseGameResultScene" && scene_name != "ParallelGameResultScene" &&
+        scene_name != "BeyondGameResultScene" && scene_name != "BreachedGameResultScene" &&
+        scene_name != "LinkPlayGameResultScene" && scene_name != "ParallelLinkPlayGameResultScene") {
         return;
     }
 
@@ -738,15 +783,49 @@ void StandaloneLiveArtExtension::on_scene_enter(std::string_view scene_name, uin
 
 void StandaloneLiveArtExtension::on_scene_exit(void* scene_ptr) {
     if (!scene_ptr) return;
+    std::vector<std::pair<void*, void*>> unowned_candidates;
+    {
+        std::lock_guard lock(mutex_);
+        for (const auto& [bg_char, entry] : pending_bg_chars_) {
+            if (entry.owner_scene == nullptr) {
+                unowned_candidates.emplace_back(bg_char, entry.init_running_scene);
+            }
+        }
+    }
+
+    // Resolve parent chains outside mutex_ while exiting scene children are still alive.
+    std::vector<void*> stale_unowned;
+    for (const auto& [bg_char, init_running] : unowned_candidates) {
+        void* root = resolve_node_root_scene(ui_tree_, bg_char);
+        if (root == scene_ptr || (root == nullptr && init_running == scene_ptr)) {
+            stale_unowned.push_back(bg_char);
+        }
+    }
+
     std::vector<LiveArtInstance> dead;
     {
         std::lock_guard lock(mutex_);
         std::erase_if(active_bg_scenes_, [scene_ptr](const ActiveBgScene& sc) {
             return sc.raw_scene == scene_ptr;
         });
+        for (void* bg_char : stale_unowned) {
+            pending_bg_chars_.erase(bg_char);
+            bg_char_partner_ids_.erase(bg_char);
+        }
+        for (auto it = pending_bg_chars_.begin(); it != pending_bg_chars_.end();) {
+            if (it->second.owner_scene == scene_ptr) {
+                bg_char_partner_ids_.erase(it->first);
+                it = pending_bg_chars_.erase(it);
+            } else {
+                ++it;
+            }
+        }
         for (auto it = instances_.begin(); it != instances_.end();) {
             if (it->owner_scene == scene_ptr) {
-                if (it->bound_bg_char) bg_char_partner_ids_.erase(it->bound_bg_char);
+                if (it->bound_bg_char) {
+                    bg_char_partner_ids_.erase(it->bound_bg_char);
+                    pending_bg_chars_.erase(it->bound_bg_char);
+                }
                 dead.push_back(std::move(*it));
                 it = instances_.erase(it);
             } else {

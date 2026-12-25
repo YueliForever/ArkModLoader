@@ -57,8 +57,8 @@ void Arm64TrampolineBuilder::encode_abs_jump(uint64_t target_addr,
 void Arm64TrampolineBuilder::encode_indirect_dispatch(
     uint64_t atomic_slot_addr,
     uint8_t out_stub[kIndirectDispatchBytes]) noexcept {
-    const uint32_t ldr_slot_addr = 0x58000090u; // LDR X16, #16 (PC+16 -> 8-byte aligned literal)
-    const uint32_t ldr_head_fn   = 0xF9400210u; // LDR X16, [X16]
+    const uint32_t ldr_slot_addr = 0x58000090u; // LDR  X16, #16 (PC+16 -> 8-byte aligned literal)
+    const uint32_t ldr_head_fn   = 0xC8DFFE10u; // LDAR X16, [X16] (acquire-load atomic head_slot)
     const uint32_t br_x16        = 0xD61F0200u; // BR  X16
     const uint32_t nop           = 0xD503201Fu; // NOP
     std::memcpy(out_stub + 0,  &ldr_slot_addr, 4);

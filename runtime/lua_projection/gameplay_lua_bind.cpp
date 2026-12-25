@@ -1172,9 +1172,28 @@ void register_game(ILuaBindingRegistrar& reg) {
     idl_register_game(reg);
     if (auto* host = dynamic_cast<LuaScriptHost*>(&reg)) {
         host->set_event_payload_pusher(idl::LuaEventSlot::FrameTick, [host](lua_State* L, const void* raw) {
+            static int kReusableFrameStateKey = 0;
             lua_pushnumber(L, static_cast<lua_Number>(raw ? *static_cast<const float*>(raw) : 0.0f));
             auto* gp = gameplay_ports(host).gameplay;
-            encode_live_game_state(L, gp ? gp->read_state() : LiveGameplayState{});
+            const LiveGameplayState st = gp ? gp->read_state() : LiveGameplayState{};
+            lua_rawgetp(L, LUA_REGISTRYINDEX, &kReusableFrameStateKey);
+            if (!lua_istable(L, -1)) {
+                lua_pop(L, 1);
+                lua_createtable(L, 0, 11);
+                lua_pushvalue(L, -1);
+                lua_rawsetp(L, LUA_REGISTRYINDEX, &kReusableFrameStateKey);
+            }
+            lua_pushboolean(L, st.active ? 1 : 0);      lua_setfield(L, -2, "active");
+            lua_pushinteger(L, st.time_ms);             lua_setfield(L, -2, "time_ms");
+            lua_pushnumber(L, st.hp);                   lua_setfield(L, -2, "hp");
+            lua_pushinteger(L, st.score);               lua_setfield(L, -2, "score");
+            lua_pushinteger(L, st.combo);               lua_setfield(L, -2, "combo");
+            lua_pushinteger(L, st.max_pure);            lua_setfield(L, -2, "max_pure");
+            lua_pushinteger(L, st.pure);                lua_setfield(L, -2, "pure");
+            lua_pushinteger(L, st.far);                 lua_setfield(L, -2, "far");
+            lua_pushinteger(L, st.lost);                lua_setfield(L, -2, "lost");
+            lua_pushboolean(L, st.paused ? 1 : 0);      lua_setfield(L, -2, "paused");
+            lua_pushboolean(L, st.finished ? 1 : 0);    lua_setfield(L, -2, "finished");
         });
         host->set_event_payload_pusher(idl::LuaEventSlot::NoteJudged, [](lua_State* L, const void* raw) {
             const auto* p = static_cast<const NoteJudgedLuaPayload*>(raw);

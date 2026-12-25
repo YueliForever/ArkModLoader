@@ -20,64 +20,97 @@ void copy_cstr_out(char* dst, size_t cap, std::string_view src) noexcept {
     dst[n] = '\0';
 }
 
+bool storage_bucket_permitted(const char* bucket_id) noexcept {
+    if (!bucket_id || !bucket_id[0]) return false;
+    if (core::is_trusted_host_or_first_party()) return true;
+    // First-party native extensions executing inside a Lua binding (e.g., ark.modes, ark.story)
+    // legitimately persist to their own extension-managed buckets on behalf of Lua callers.
+    if (const auto& exec = core::native_lua_executor();
+        exec && exec->active() && exec->authority == core::Authority::FirstParty) {
+        return true;
+    }
+    const auto& owner = core::current_owner();
+    return owner && owner->active() && owner->mod_id == bucket_id;
+}
+
+bool descriptor_owner_permitted(const char* owner_mod_id, bool allow_internal) noexcept {
+    if (allow_internal && !core::is_trusted_host_or_first_party()) return false;
+    if (core::is_trusted_host_or_first_party()) return true;
+    const auto& owner = core::current_owner();
+    return owner && owner->active() && owner_mod_id && owner->mod_id == owner_mod_id;
+}
+
 bool abi_storage_get_string(const char* bucket_id, const char* key,
                             char* out_buf, size_t out_cap, size_t* out_len) {
+    if (!storage_bucket_permitted(bucket_id)) return false;
     auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
-    return f && f->storage_ops().get_string &&
-           f->storage_ops().get_string(f->storage_ops().ctx, bucket_id, key, out_buf, out_cap, out_len);
+    const auto ops = f ? f->storage_ops() : RuntimeServicesStorageOps{};
+    return ops.get_string && ops.get_string(ops.ctx, bucket_id, key, out_buf, out_cap, out_len);
 }
 bool abi_storage_set_string(const char* bucket_id, const char* key, const char* value) {
+    if (!storage_bucket_permitted(bucket_id)) return false;
     auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
-    return f && f->storage_ops().set_string &&
-           f->storage_ops().set_string(f->storage_ops().ctx, bucket_id, key, value);
+    const auto ops = f ? f->storage_ops() : RuntimeServicesStorageOps{};
+    return ops.set_string && ops.set_string(ops.ctx, bucket_id, key, value);
 }
 bool abi_storage_remove_key(const char* bucket_id, const char* key) {
+    if (!storage_bucket_permitted(bucket_id)) return false;
     auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
-    return f && f->storage_ops().remove_key &&
-           f->storage_ops().remove_key(f->storage_ops().ctx, bucket_id, key);
+    const auto ops = f ? f->storage_ops() : RuntimeServicesStorageOps{};
+    return ops.remove_key && ops.remove_key(ops.ctx, bucket_id, key);
 }
 bool abi_storage_save(const char* bucket_id) {
+    if (!storage_bucket_permitted(bucket_id)) return false;
     auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
-    return f && f->storage_ops().save &&
-           f->storage_ops().save(f->storage_ops().ctx, bucket_id);
+    const auto ops = f ? f->storage_ops() : RuntimeServicesStorageOps{};
+    return ops.save && ops.save(ops.ctx, bucket_id);
 }
 size_t abi_storage_list_entries(const char* bucket_id, ArkKvEntryVisitor visitor, void* ud) {
+    if (!storage_bucket_permitted(bucket_id)) return 0u;
     auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
-    return (f && f->storage_ops().list_entries)
-               ? f->storage_ops().list_entries(f->storage_ops().ctx, bucket_id, visitor, ud)
-               : 0u;
+    const auto ops = f ? f->storage_ops() : RuntimeServicesStorageOps{};
+    return ops.list_entries ? ops.list_entries(ops.ctx, bucket_id, visitor, ud) : 0u;
 }
 bool abi_storage_get_bool(const char* bucket_id, const char* key, bool* out_val) {
+    if (!storage_bucket_permitted(bucket_id)) return false;
     auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
-    return f && f->storage_ops().get_bool &&
-           f->storage_ops().get_bool(f->storage_ops().ctx, bucket_id, key, out_val);
+    const auto ops = f ? f->storage_ops() : RuntimeServicesStorageOps{};
+    return ops.get_bool && ops.get_bool(ops.ctx, bucket_id, key, out_val);
 }
 bool abi_storage_set_bool(const char* bucket_id, const char* key, bool val) {
+    if (!storage_bucket_permitted(bucket_id)) return false;
     auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
-    return f && f->storage_ops().set_bool &&
-           f->storage_ops().set_bool(f->storage_ops().ctx, bucket_id, key, val);
+    const auto ops = f ? f->storage_ops() : RuntimeServicesStorageOps{};
+    return ops.set_bool && ops.set_bool(ops.ctx, bucket_id, key, val);
 }
 
 bool abi_registry_register_descriptor(const char* owner_mod_id, const char* kind, const char* id,
                                       const ArkRegistryDescriptorSpec* spec, bool allow_internal,
                                       char* out_err, size_t out_err_cap) {
+    if (!descriptor_owner_permitted(owner_mod_id, allow_internal)) {
+        copy_cstr_out(out_err, out_err_cap, "Forbidden registry descriptor owner or internal namespace");
+        return false;
+    }
     auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
-    if (!f || !f->registry_ops().register_descriptor) {
+    const auto ops = f ? f->registry_ops() : RuntimeServicesRegistryOps{};
+    if (!ops.register_descriptor) {
         copy_cstr_out(out_err, out_err_cap, "RegistryService unavailable");
         return false;
     }
-    return f->registry_ops().register_descriptor(
-        f->registry_ops().ctx, owner_mod_id, kind, id, spec, allow_internal, out_err, out_err_cap);
+    return ops.register_descriptor(
+        ops.ctx, owner_mod_id, kind, id, spec, allow_internal, out_err, out_err_cap);
 }
 bool abi_registry_unregister_descriptor(const char* kind, const char* id, const char* owner_mod_id) {
+    if (!descriptor_owner_permitted(owner_mod_id, false)) return false;
     auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
-    return f && f->registry_ops().unregister_descriptor &&
-           f->registry_ops().unregister_descriptor(f->registry_ops().ctx, kind, id, owner_mod_id);
+    const auto ops = f ? f->registry_ops() : RuntimeServicesRegistryOps{};
+    return ops.unregister_descriptor && ops.unregister_descriptor(ops.ctx, kind, id, owner_mod_id);
 }
 bool abi_registry_add_host_capabilities(const char* const* caps, size_t count) {
+    if (!core::is_trusted_host_or_first_party()) return false;
     auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
-    return f && f->registry_ops().add_host_capabilities &&
-           f->registry_ops().add_host_capabilities(f->registry_ops().ctx, caps, count);
+    const auto ops = f ? f->registry_ops() : RuntimeServicesRegistryOps{};
+    return ops.add_host_capabilities && ops.add_host_capabilities(ops.ctx, caps, count);
 }
 bool abi_registry_has_capability(const char* capability) {
     auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
@@ -406,12 +439,17 @@ bool abi_binding_restore_code_patch(const void* mod_ctx, const char* patch_key) 
 }
 
 bool abi_manager_get_crash_status(ArkCrashStatusSnapshot* out_status) {
+    if (!core::is_trusted_host_or_first_party()) return false;
     auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
     const auto ops = f ? f->manager_ops() : RuntimeServicesManagerOps{};
     return ops.get_crash_status ? ops.get_crash_status(ops.ctx, out_status) : false;
 }
 
 bool abi_manager_install_profile_package(const char* amod_path, char* out_err, size_t out_err_cap) {
+    if (!core::is_trusted_host_or_first_party()) {
+        copy_cstr_out(out_err, out_err_cap, "Forbidden: manager authority required");
+        return false;
+    }
     auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
     const auto ops = f ? f->manager_ops() : RuntimeServicesManagerOps{};
     if (!ops.install_profile_package) {
@@ -423,6 +461,10 @@ bool abi_manager_install_profile_package(const char* amod_path, char* out_err, s
 
 bool abi_manager_import_mod_archive(const char* archive_path, const char* display_name,
                                     uint32_t* out_imported_count, char* out_err, size_t out_err_cap) {
+    if (!core::is_trusted_host_or_first_party()) {
+        copy_cstr_out(out_err, out_err_cap, "Forbidden: manager authority required");
+        return false;
+    }
     auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
     const auto ops = f ? f->manager_ops() : RuntimeServicesManagerOps{};
     if (!ops.import_mod_archive) {
@@ -434,12 +476,14 @@ bool abi_manager_import_mod_archive(const char* archive_path, const char* displa
 
 uint64_t abi_manager_import_async(const char* path, const char* display, bool profile,
                                   ArkPackageResultFn callback, void* user_data) {
+    if (!core::is_trusted_host_or_first_party()) return 0;
     auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
     const auto ops = f ? f->manager_ops() : RuntimeServicesManagerOps{};
     return ops.import_async ? ops.import_async(ops.ctx, path, display, profile, callback, user_data) : 0;
 }
 
 bool abi_manager_reload_all() {
+    if (!core::is_trusted_host_or_first_party()) return false;
     auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
     const auto ops = f ? f->manager_ops() : RuntimeServicesManagerOps{};
     return ops.reload_all ? ops.reload_all(ops.ctx) : false;
@@ -470,6 +514,7 @@ bool abi_vfs_read_original_string(const char* asset_path, char* out_buf, size_t 
 }
 
 bool abi_manager_query_mod_consent_status(const char* mod_id, ArkModConsentStatus* out_status) {
+    if (!core::is_trusted_host_or_first_party()) return false;
     if (!mod_id || !mod_id[0] || !out_status || out_status->struct_size < sizeof(ArkModConsentStatus)) {
         return false;
     }
@@ -479,12 +524,14 @@ bool abi_manager_query_mod_consent_status(const char* mod_id, ArkModConsentStatu
 }
 
 bool abi_isolation_set_custom_partner_active(bool active, int32_t native_partner_id) {
+    if (!core::is_trusted_host_or_first_party()) return false;
     auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
     const auto ops = f ? f->isolation_ops() : RuntimeServicesIsolationOps{};
     return ops.set_custom_partner_active && ops.set_custom_partner_active(ops.ctx, active, native_partner_id);
 }
 
 bool abi_isolation_set_partner_catalog_active(bool active) {
+    if (!core::is_trusted_host_or_first_party()) return false;
     auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
     const auto ops = f ? f->isolation_ops() : RuntimeServicesIsolationOps{};
     return ops.set_partner_catalog_active && ops.set_partner_catalog_active(ops.ctx, active);
@@ -536,18 +583,21 @@ RuntimeServicesFacade::~RuntimeServicesFacade() {
 }
 
 void RuntimeServicesFacade::reset_to_defaults() noexcept {
-    storage_ops_ = {};
-    settings_ops_ = {};
-    registry_ops_ = {};
-    hooks_ops_ = {};
-    catalog_ops_ = {};
-    audio_ops_ = {};
-    vfs_ops_ = {};
-    lifecycle_ops_ = {};
-    manager_ops_ = {};
-    settings_ui_ops_ = {};
-    diagnostics_ops_ = {};
-    isolation_ops_ = {};
+    {
+        std::unique_lock lock(ops_mutex_);
+        storage_ops_ = {};
+        settings_ops_ = {};
+        registry_ops_ = {};
+        hooks_ops_ = {};
+        catalog_ops_ = {};
+        audio_ops_ = {};
+        vfs_ops_ = {};
+        lifecycle_ops_ = {};
+        manager_ops_ = {};
+        settings_ui_ops_ = {};
+        diagnostics_ops_ = {};
+        isolation_ops_ = {};
+    }
     services_api_ = idl::make_ArkRuntimeServicesAPI(
         abi_storage_get_string,
         abi_storage_set_string,
@@ -645,6 +695,7 @@ void RuntimeServicesFacade::unexport() {
 
 void RuntimeServicesFacade::withdraw(void* owner) noexcept {
     if (!owner) return;
+    std::unique_lock lock(ops_mutex_);
     if (storage_ops_.ctx == owner) storage_ops_ = {};
     if (settings_ops_.ctx == owner) settings_ops_ = {};
     if (registry_ops_.ctx == owner) registry_ops_ = {};
@@ -660,50 +711,62 @@ void RuntimeServicesFacade::withdraw(void* owner) noexcept {
 }
 
 void RuntimeServicesFacade::register_storage_ops(const RuntimeServicesStorageOps& ops) noexcept {
+    std::unique_lock lock(ops_mutex_);
     storage_ops_ = ops;
 }
 
 void RuntimeServicesFacade::register_settings_ops(const RuntimeServicesSettingsOps& ops) noexcept {
+    std::unique_lock lock(ops_mutex_);
     settings_ops_ = ops;
 }
 
 void RuntimeServicesFacade::register_registry_ops(const RuntimeServicesRegistryOps& ops) noexcept {
+    std::unique_lock lock(ops_mutex_);
     registry_ops_ = ops;
 }
 
 void RuntimeServicesFacade::register_hooks_ops(const RuntimeServicesHooksOps& ops) noexcept {
+    std::unique_lock lock(ops_mutex_);
     hooks_ops_ = ops;
 }
 
 void RuntimeServicesFacade::register_catalog_ops(const RuntimeServicesCatalogOps& ops) noexcept {
+    std::unique_lock lock(ops_mutex_);
     catalog_ops_ = ops;
 }
 
 void RuntimeServicesFacade::register_audio_ops(const RuntimeServicesAudioOps& ops) noexcept {
+    std::unique_lock lock(ops_mutex_);
     audio_ops_ = ops;
 }
 
 void RuntimeServicesFacade::register_vfs_ops(const RuntimeServicesVfsOps& ops) noexcept {
+    std::unique_lock lock(ops_mutex_);
     vfs_ops_ = ops;
 }
 
 void RuntimeServicesFacade::register_lifecycle_ops(const RuntimeServicesLifecycleOps& ops) noexcept {
+    std::unique_lock lock(ops_mutex_);
     lifecycle_ops_ = ops;
 }
 
 void RuntimeServicesFacade::register_manager_ops(const RuntimeServicesManagerOps& ops) noexcept {
+    std::unique_lock lock(ops_mutex_);
     manager_ops_ = ops;
 }
 
 void RuntimeServicesFacade::register_settings_ui_ops(const RuntimeServicesSettingsUiOps& ops) noexcept {
+    std::unique_lock lock(ops_mutex_);
     settings_ui_ops_ = ops;
 }
 
 void RuntimeServicesFacade::register_diagnostics_ops(const RuntimeServicesDiagnosticsOps& ops) noexcept {
+    std::unique_lock lock(ops_mutex_);
     diagnostics_ops_ = ops;
 }
 
 void RuntimeServicesFacade::register_isolation_ops(const RuntimeServicesIsolationOps& ops) noexcept {
+    std::unique_lock lock(ops_mutex_);
     isolation_ops_ = ops;
 }
 

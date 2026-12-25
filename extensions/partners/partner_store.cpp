@@ -43,6 +43,8 @@ std::string normalize_scene_key(std::string_view key) {
     if (key == "SongSelectScene" || key == "song_select") return "song_select";
     if (key == "NormalGameResultScene" || key == "WorldGameResultScene" ||
         key == "CourseGameResultScene" || key == "ParallelGameResultScene" ||
+        key == "BeyondGameResultScene" || key == "BreachedGameResultScene" ||
+        key == "LinkPlayGameResultScene" || key == "ParallelLinkPlayGameResultScene" ||
         key == "result") {
         return "result";
     }
@@ -147,7 +149,7 @@ bool PartnerStore::is_safe_relative_asset_path(std::string_view rel) noexcept {
 bool PartnerStore::is_forbidden_executable_ext(std::string_view path_or_name) noexcept {
     const std::string lower = to_lower_ascii(path_or_name);
     static constexpr std::string_view kBlocked[] = {
-        ".lua", ".luac", ".so", ".dylib", ".dll", ".wasm", ".dex", ".apk",
+        ".lua", ".luac", ".so", ".dylib", ".dll", ".wasm", ".dex", ".odex", ".vdex", ".apk",
         ".jar", ".sh", ".exe", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".mjs", ".py",
     };
     for (std::string_view ext : kBlocked) {
@@ -406,14 +408,27 @@ bool PartnerStore::record_from_json(const JsonValue& j,
     if (const auto* v = j.find("step_stat")) out.step_stat = std::clamp(v->as_float(out.step_stat), 0.0f, 9999.0f);
     if (const auto* v = j.find("over_stat")) out.over_stat = std::clamp(v->as_float(out.over_stat), 0.0f, 9999.0f);
 
+    auto read_safe_asset = [&](const JsonValue& parent, const char* key, std::string& dst,
+                               const char* label) -> bool {
+        const auto* v = parent.find(key);
+        if (!v || !v->is_string()) return true;
+        if (!v->str_val.empty() &&
+            (!is_safe_relative_asset_path(v->str_val) || is_forbidden_executable_ext(v->str_val))) {
+            if (out_err) *out_err = std::string("unsafe or forbidden asset path for ") + label;
+            return false;
+        }
+        dst = v->str_val;
+        return true;
+    };
+
     if (const auto* assets = j.find("assets"); assets && assets->is_object()) {
-        if (const auto* v = assets->find("standing"); v && v->is_string()) out.standing_art = v->str_val;
-        if (const auto* v = assets->find("awakened"); v && v->is_string()) out.awakened_art = v->str_val;
-        if (const auto* v = assets->find("icon"); v && v->is_string()) out.icon = v->str_val;
-        if (const auto* v = assets->find("cutin_image"); v && v->is_string()) out.cutin_image = v->str_val;
-        if (const auto* v = assets->find("cutin_sfx"); v && v->is_string()) out.cutin_sfx = v->str_val;
+        if (!read_safe_asset(*assets, "standing", out.standing_art, "assets.standing")) return false;
+        if (!read_safe_asset(*assets, "awakened", out.awakened_art, "assets.awakened")) return false;
+        if (!read_safe_asset(*assets, "icon", out.icon, "assets.icon")) return false;
+        if (!read_safe_asset(*assets, "cutin_image", out.cutin_image, "assets.cutin_image")) return false;
+        if (!read_safe_asset(*assets, "cutin_sfx", out.cutin_sfx, "assets.cutin_sfx")) return false;
         if (const auto* c = assets->find("icon_crop"); c && c->is_object()) {
-            if (const auto* v = c->find("source"); v && v->is_string()) out.icon_crop.source = v->str_val;
+            if (!read_safe_asset(*c, "source", out.icon_crop.source, "assets.icon_crop.source")) return false;
             if (const auto* v = c->find("cx")) out.icon_crop.cx = v->as_float(out.icon_crop.cx);
             if (const auto* v = c->find("cy")) out.icon_crop.cy = v->as_float(out.icon_crop.cy);
             if (const auto* v = c->find("scale")) out.icon_crop.scale = std::clamp(v->as_float(out.icon_crop.scale), 0.1f, 20.0f);
@@ -424,10 +439,10 @@ bool PartnerStore::record_from_json(const JsonValue& j,
         if (const auto* v = da->find("enabled"); v && v->is_bool()) out.dynamic_art.enabled = v->bool_val;
         if (const auto* v = da->find("backend"); v && v->is_string()) out.dynamic_art.backend = v->str_val;
         if (const auto* sp = da->find("spine"); sp && sp->is_object()) {
-            if (const auto* v = sp->find("model"); v && v->is_string()) out.dynamic_art.spine_model_rel = v->str_val;
-            if (const auto* v = sp->find("atlas"); v && v->is_string()) out.dynamic_art.spine_atlas_rel = v->str_val;
-            if (const auto* v = sp->find("model_uncap"); v && v->is_string()) out.dynamic_art.spine_model_uncap_rel = v->str_val;
-            if (const auto* v = sp->find("atlas_uncap"); v && v->is_string()) out.dynamic_art.spine_atlas_uncap_rel = v->str_val;
+            if (!read_safe_asset(*sp, "model", out.dynamic_art.spine_model_rel, "dynamic_art.spine.model")) return false;
+            if (!read_safe_asset(*sp, "atlas", out.dynamic_art.spine_atlas_rel, "dynamic_art.spine.atlas")) return false;
+            if (!read_safe_asset(*sp, "model_uncap", out.dynamic_art.spine_model_uncap_rel, "dynamic_art.spine.model_uncap")) return false;
+            if (!read_safe_asset(*sp, "atlas_uncap", out.dynamic_art.spine_atlas_uncap_rel, "dynamic_art.spine.atlas_uncap")) return false;
             if (const auto* v = sp->find("scale")) {
                 const float sc = v->as_float(out.dynamic_art.spine_scale);
                 if (std::isfinite(sc) && sc > 0.01f && sc <= 10.0f) out.dynamic_art.spine_scale = sc;
@@ -520,6 +535,10 @@ bool PartnerStore::record_from_json(const JsonValue& j,
             std::vector<std::string> clips;
             for (const auto& elem : arr.arr_val) {
                 if (elem.is_string() && !elem.str_val.empty()) {
+                    if (!is_safe_relative_asset_path(elem.str_val) || is_forbidden_executable_ext(elem.str_val)) {
+                        if (out_err) *out_err = "unsafe or forbidden voice asset path in group: " + group;
+                        return false;
+                    }
                     clips.push_back(elem.str_val);
                 }
             }
@@ -610,12 +629,19 @@ std::filesystem::path PartnerStore::partner_dir(std::string_view partner_id) con
 std::filesystem::path PartnerStore::resolve_asset_path(const StoredPartnerRecord& rec,
                                                        std::string_view rel_or_abs) const {
     if (rel_or_abs.empty()) return {};
-    std::filesystem::path p(rel_or_abs);
-    if (p.is_absolute()) return p;
     if (!is_safe_relative_asset_path(rel_or_abs)) return {};
+    std::filesystem::path p(rel_or_abs);
+    if (p.is_absolute()) return {};
     std::lock_guard lock(mutex_);
     if (root_dir_.empty() || !is_valid_partner_id(rec.id)) return {};
-    return root_dir_ / rec.id / p;
+    const auto base = (root_dir_ / rec.id).lexically_normal();
+    const auto full = (base / p).lexically_normal();
+    const auto rel = full.lexically_relative(base);
+    if (rel.empty()) return {};
+    for (const auto& part : rel) {
+        if (part == "..") return {};
+    }
+    return full;
 }
 
 bool PartnerStore::load_index_locked(std::string* out_err) {

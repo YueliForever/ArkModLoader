@@ -104,8 +104,26 @@ bool parse_action_obj(const JsonVal& obj, SpecialSceneAction& out, std::string* 
             out.strings[field] = std::get<std::string>(v->v);
         }
     }
-    if (const auto* v = obj.find("value"); v && v->is_num()) {
-        out.floats["value"] = static_cast<float>(std::get<double>(v->v));
+    if (const auto* v = obj.find("value")) {
+        auto uit = out.strings.find("uniform");
+        const bool has_uniform_name = (uit != out.strings.end() && !uit->second.empty());
+        const std::string& target_key = has_uniform_name ? uit->second : std::string("value");
+        if (v->is_num()) {
+            out.floats[target_key] = static_cast<float>(std::get<double>(v->v));
+        } else if (has_uniform_name && v->is_arr()) {
+            const auto& a = std::get<JsonArray>(v->v);
+            if (a.size() == 2 && a[0].is_num() && a[1].is_num()) {
+                out.vec2s[target_key] = {static_cast<float>(std::get<double>(a[0].v)),
+                                         static_cast<float>(std::get<double>(a[1].v))};
+            } else if (a.size() == 4 && a[0].is_num() && a[1].is_num() && a[2].is_num() && a[3].is_num()) {
+                out.vec4s[target_key] = {static_cast<float>(std::get<double>(a[0].v)),
+                                         static_cast<float>(std::get<double>(a[1].v)),
+                                         static_cast<float>(std::get<double>(a[2].v)),
+                                         static_cast<float>(std::get<double>(a[3].v))};
+            }
+        } else if (has_uniform_name && v->is_str()) {
+            out.textures[target_key] = std::get<std::string>(v->v);
+        }
     }
     return true;
 }
@@ -322,10 +340,11 @@ size_t SpecialSceneTimelineEngine::unregister_mod(std::string_view owner_mod_id)
     return removed;
 }
 
-const SpecialSceneSpec* SpecialSceneTimelineEngine::find_scene(std::string_view song_id) const {
+std::optional<SpecialSceneSpec> SpecialSceneTimelineEngine::find_scene(std::string_view song_id) const {
     std::lock_guard lock(mutex_);
     auto it = scenes_.find(std::string(song_id));
-    return it == scenes_.end() ? nullptr : &it->second;
+    if (it == scenes_.end()) return std::nullopt;
+    return it->second;
 }
 
 void SpecialSceneTimelineEngine::set_action_dispatcher(SpecialSceneActionDispatcher dispatcher) {

@@ -20,18 +20,23 @@ public:
     // Bind once at plugin initialization. The host revokes the handler with ctx.
     bool bind(const ark::sdk::HostClient& client, const char* channel) {
         if (!client.bound() || !channel || !*channel || ctx_) return false;
-        api_ = ark::sdk::import_api<ArkDispatchAPI>(client.host());
-        if (!api_) return true; // Older hosts predate activation scopes.
-        ctx_ = client.ctx();
-        channel_ = channel;
-        return api_->register_handler && api_->call &&
-               api_->register_handler(ctx_, channel_.c_str(), 0,
+        const auto* api = ark::sdk::import_api<ArkDispatchAPI>(client.host());
+        if (!api) return true; // Older hosts predate activation scopes.
+        if (!api->register_handler || !api->call) return false;
+        std::string ch(channel);
+        const uint64_t handle = api->register_handler(
+            client.ctx(), ch.c_str(), 0,
             [](const char*, size_t, ArkDispatchReply, void*, void* target) {
                 if (!pending_ || pending_->target != target) return ARK_DISPATCH_INVALID_ARGUMENT;
                 auto* operation = std::exchange(pending_, nullptr);
                 operation->result = operation->work();
                 return ARK_DISPATCH_OK;
-            }, this) != 0;
+            }, this);
+        if (handle == 0) return false;
+        api_ = api;
+        ctx_ = client.ctx();
+        channel_ = std::move(ch);
+        return true;
     }
 
     bool run(std::function<bool()> work) const {

@@ -44,6 +44,14 @@ ark::sdk::ExtensionCallGate<StandaloneReplayExtension>::Lease active_extension()
     return g_ext.acquire();
 }
 
+ark::sdk::ExtensionCallGate<StandaloneReplayExtension>::Lease acquire_callback(void* token) noexcept {
+    return g_ext.acquire_callback(token);
+}
+
+void* callback_token() noexcept {
+    return g_ext.callback_token();
+}
+
 bool StandaloneReplayExtension::init(const ArkModContext* ctx, const ArkHostAPI* host) {
     if (!sdk_.bind(ctx, host) || !sdk_.lifecycle()) return false;
     if (!resource_call_.bind(sdk_, "ark.replay:sync_resources")) return false;
@@ -66,17 +74,17 @@ bool StandaloneReplayExtension::init(const ArkModContext* ctx, const ArkHostAPI*
 
     auto se_sub = sdk_.on_scene_enter(
         [](const ArkSceneEventInfo* ev, void* ud) {
-            if (ev && ud) static_cast<StandaloneReplayExtension*>(ud)->on_scene_enter(*ev);
+            if (auto self = g_ext.acquire_callback(ud); self && ev) self->on_scene_enter(*ev);
         },
-        this);
+        g_ext.callback_token());
     auto sx_sub = sdk_.on_scene_exit(
         [](const ArkSceneEventInfo* ev, void* ud) {
-            if (ev && ud) static_cast<StandaloneReplayExtension*>(ud)->on_scene_exit(*ev);
+            if (auto self = g_ext.acquire_callback(ud); self && ev) self->on_scene_exit(*ev);
         },
-        this);
+        g_ext.callback_token());
 
     auto sub_bin = [&](const char* topic, ArkModBinaryEventCallback cb) -> bool {
-        auto sub = sdk_.on_binary_event(topic, cb, this);
+        auto sub = sdk_.on_binary_event(topic, cb, g_ext.callback_token());
         if (!sub) return false;
         subs_.add(std::move(sub));
         return true;
@@ -86,53 +94,54 @@ bool StandaloneReplayExtension::init(const ArkModContext* ctx, const ArkHostAPI*
     subs_.add(std::move(se_sub));
     subs_.add(std::move(sx_sub));
     subs_.add(sdk_.on_frame_tick([](float, void* data) {
-        (void)static_cast<StandaloneReplayExtension*>(data)->poll_playback_entry();
-    }, this));
+        if (auto self = g_ext.acquire_callback(data)) (void)self->poll_playback_entry();
+    }, g_ext.callback_token()));
 
     const bool ok_subs =
         ok_scene &&
         sub_bin(ARK_EVENT_TOPIC_SANDBOX_CHANGED,
                 [](const ArkModBinaryEvent* ev, void* ud) {
-                    if (const auto* p = ark::sdk::decode_binary_event<ArkSandboxChangedEvent, ARK_EVENT_TAG_SANDBOX_CHANGED>(ev); p && ud) {
-                        auto* self = static_cast<StandaloneReplayExtension*>(ud);
-                        self->sandbox_mode_.store(p->mode, std::memory_order_release);
-                        if (p->mode != ARK_SANDBOX_OFFLINE) self->stop_playback();
+                    if (const auto* p = ark::sdk::decode_binary_event<ArkSandboxChangedEvent, ARK_EVENT_TAG_SANDBOX_CHANGED>(ev)) {
+                        if (auto self = g_ext.acquire_callback(ud)) {
+                            self->sandbox_mode_.store(p->mode, std::memory_order_release);
+                            if (p->mode != ARK_SANDBOX_OFFLINE) self->stop_playback();
+                        }
                     }
                 }) &&
         sub_bin(ARK_EVENT_TOPIC_MOD_UNLOADED,
                 [](const ArkModBinaryEvent* ev, void* ud) {
-                    if (const auto* p = ark::sdk::decode_binary_event<ArkModUnloadedEvent, ARK_EVENT_TAG_MOD_UNLOADED>(ev); p && ud) {
-                        static_cast<StandaloneReplayExtension*>(ud)->unregister_mod(p->mod_id);
+                    if (const auto* p = ark::sdk::decode_binary_event<ArkModUnloadedEvent, ARK_EVENT_TAG_MOD_UNLOADED>(ev)) {
+                        if (auto self = g_ext.acquire_callback(ud)) self->unregister_mod(p->mod_id);
                     }
                 }) &&
         sub_bin(ARK_GAMEPLAY_TOPIC_CHART_READY,
                 [](const ArkModBinaryEvent* ev, void* ud) {
-                    if (const auto* p = ark::sdk::decode_binary_event<ArkGameplayChartReadyEvent, ARK_GAMEPLAY_TAG_CHART_READY>(ev); p && ud) {
-                        static_cast<StandaloneReplayExtension*>(ud)->on_chart_ready(*p);
+                    if (const auto* p = ark::sdk::decode_binary_event<ArkGameplayChartReadyEvent, ARK_GAMEPLAY_TAG_CHART_READY>(ev)) {
+                        if (auto self = g_ext.acquire_callback(ud)) self->on_chart_ready(*p);
                     }
                 }) &&
         sub_bin(ARK_GAMEPLAY_TOPIC_FRAME,
                 [](const ArkModBinaryEvent* ev, void* ud) {
-                    if (const auto* p = ark::sdk::decode_binary_event<ArkGameplayFrameEvent, ARK_GAMEPLAY_TAG_FRAME>(ev); p && ud) {
-                        static_cast<StandaloneReplayExtension*>(ud)->on_gameplay_frame(p->snapshot);
+                    if (const auto* p = ark::sdk::decode_binary_event<ArkGameplayFrameEvent, ARK_GAMEPLAY_TAG_FRAME>(ev)) {
+                        if (auto self = g_ext.acquire_callback(ud)) self->on_gameplay_frame(p->snapshot);
                     }
                 }) &&
         sub_bin(ARK_GAMEPLAY_TOPIC_NOTE_JUDGED,
                 [](const ArkModBinaryEvent* ev, void* ud) {
-                    if (const auto* p = ark::sdk::decode_binary_event<ArkGameplayNoteJudgedEvent, ARK_GAMEPLAY_TAG_NOTE_JUDGED>(ev); p && ud) {
-                        static_cast<StandaloneReplayExtension*>(ud)->on_note_judged(*p);
+                    if (const auto* p = ark::sdk::decode_binary_event<ArkGameplayNoteJudgedEvent, ARK_GAMEPLAY_TAG_NOTE_JUDGED>(ev)) {
+                        if (auto self = g_ext.acquire_callback(ud)) self->on_note_judged(*p);
                     }
                 }) &&
         sub_bin(ARK_GAMEPLAY_TOPIC_TOUCH_SAMPLE,
                 [](const ArkModBinaryEvent* ev, void* ud) {
-                    if (const auto* p = ark::sdk::decode_binary_event<ArkGameplayTouchSampleEvent, ARK_GAMEPLAY_TAG_TOUCH_SAMPLE>(ev); p && ud) {
-                        static_cast<StandaloneReplayExtension*>(ud)->on_touch_sample(*p);
+                    if (const auto* p = ark::sdk::decode_binary_event<ArkGameplayTouchSampleEvent, ARK_GAMEPLAY_TAG_TOUCH_SAMPLE>(ev)) {
+                        if (auto self = g_ext.acquire_callback(ud)) self->on_touch_sample(*p);
                     }
                 }) &&
         sub_bin(ARK_GAMEPLAY_TOPIC_EXIT,
                 [](const ArkModBinaryEvent* ev, void* ud) {
-                    if (const auto* p = ark::sdk::decode_binary_event<ArkGameplayExitEvent, ARK_GAMEPLAY_TAG_EXIT>(ev); p && ud) {
-                        static_cast<StandaloneReplayExtension*>(ud)->on_gameplay_exit(*p);
+                    if (const auto* p = ark::sdk::decode_binary_event<ArkGameplayExitEvent, ARK_GAMEPLAY_TAG_EXIT>(ev)) {
+                        if (auto self = g_ext.acquire_callback(ud)) self->on_gameplay_exit(*p);
                     }
                 });
 

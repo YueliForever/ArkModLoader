@@ -416,7 +416,7 @@ inline std::string owner_or_unknown(const char* caller_mod_id) {
 static bool lua_live_art_is_ready(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     idl_bridge::push_bool(lua, call, static_cast<bool>(ext->is_ready()));
@@ -426,7 +426,7 @@ static bool lua_live_art_is_ready(ArkLuaCallContext* call, const char* caller_mo
 static bool lua_live_art_status(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const auto value = ext->status();
@@ -451,7 +451,7 @@ static bool lua_live_art_status(ArkLuaCallContext* call, const char* caller_mod,
 static bool lua_live_art_spawn(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     uint64_t arg2 = 0;
@@ -468,7 +468,7 @@ static bool lua_live_art_spawn(ArkLuaCallContext* call, const char* caller_mod,
 static bool lua_live_art_destroy(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const std::string_view arg1 = idl_bridge::mod_id_sv(caller_mod);
@@ -481,7 +481,7 @@ static bool lua_live_art_destroy(ArkLuaCallContext* call, const char* caller_mod
 static bool lua_live_art_get_root(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     uint64_t arg1 = 0;
@@ -494,7 +494,7 @@ static bool lua_live_art_get_root(ArkLuaCallContext* call, const char* caller_mo
 static bool lua_live_art_set_expression(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     uint64_t arg1 = 0;
@@ -508,7 +508,7 @@ static bool lua_live_art_set_expression(ArkLuaCallContext* call, const char* cal
 static bool lua_live_art_trigger_motion(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     uint64_t arg1 = 0;
@@ -523,7 +523,7 @@ static bool lua_live_art_trigger_motion(ArkLuaCallContext* call, const char* cal
 static bool lua_live_art_set_paused(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     uint64_t arg1 = 0;
@@ -536,7 +536,7 @@ static bool lua_live_art_set_paused(ArkLuaCallContext* call, const char* caller_
 static bool lua_live_art_set_speed(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     uint64_t arg1 = 0;
@@ -551,7 +551,7 @@ static bool lua_live_art_set_speed(ArkLuaCallContext* call, const char* caller_m
 static bool lua_live_art_set_transform(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     uint64_t arg1 = 0;
@@ -572,7 +572,7 @@ static bool lua_live_art_set_transform(ArkLuaCallContext* call, const char* call
 static bool lua_live_art_bind_background_character(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     int32_t arg2 = -1;
@@ -590,7 +590,7 @@ static bool lua_live_art_bind_background_character(ArkLuaCallContext* call, cons
 static bool lua_live_art_unbind_background_character(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const std::string_view arg1 = idl_bridge::mod_id_sv(caller_mod);
@@ -603,7 +603,7 @@ static bool lua_live_art_unbind_background_character(ArkLuaCallContext* call, co
 static bool lua_live_art_get_tilt(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const auto value = ext->current_tilt();
@@ -616,7 +616,7 @@ static bool lua_live_art_get_tilt(ArkLuaCallContext* call, const char* caller_mo
 static bool lua_live_art_set_synthetic_tilt(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext) return true;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     (void)lua;
@@ -631,7 +631,7 @@ static bool lua_live_art_set_synthetic_tilt(ArkLuaCallContext* call, const char*
 static bool lua_live_art_list_backends(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const auto value = collect_live_art_backends(ext);
@@ -642,7 +642,7 @@ static bool lua_live_art_list_backends(ArkLuaCallContext* call, const char* call
 static bool lua_live_art_is_spine_ready(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     idl_bridge::push_bool(lua, call, static_cast<bool>(ext->is_spine_ready()));
@@ -652,7 +652,7 @@ static bool lua_live_art_is_spine_ready(ArkLuaCallContext* call, const char* cal
 static bool lua_live_art_spine_set_animation(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     uint64_t arg1 = 0;
@@ -669,7 +669,7 @@ static bool lua_live_art_spine_set_animation(ArkLuaCallContext* call, const char
 static bool lua_live_art_spine_add_animation(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     uint64_t arg1 = 0;
@@ -687,7 +687,7 @@ static bool lua_live_art_spine_add_animation(ArkLuaCallContext* call, const char
 static bool lua_live_art_spine_set_skin(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     uint64_t arg1 = 0;

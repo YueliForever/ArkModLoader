@@ -233,7 +233,13 @@ void GameplayContext::rewind_camera_and_scene_controls(void* scene,
                 cv.set_judged_flag(1);
                 if (vh_matched && (apply_cam_cb || native_apply_cam)) {
                     const int32_t orig_dur = cv.duration_ms();
-                    cv.set_duration_ms(0);
+                    // Preserve remaining transition duration when seeking into the middle of an active camera move.
+                    const int64_t end_ms = static_cast<int64_t>(fire_ms) + std::max<int32_t>(0, orig_dur);
+                    const int32_t replay_dur =
+                        (orig_dur > 0 && static_cast<int64_t>(target_ms) < end_ms)
+                            ? static_cast<int32_t>(end_ms - static_cast<int64_t>(target_ms))
+                            : 0;
+                    cv.set_duration_ms(replay_dur);
                     if (apply_cam_cb) apply_cam_cb(vh.raw(), ev);
                     else native_apply_cam(vh.raw(), ev);
                     cv.set_duration_ms(orig_dur);
@@ -256,6 +262,12 @@ void GameplayContext::rewind_camera_and_scene_controls(void* scene,
 
     if (vh_matched && vh_vt != 0) {
         vh.set_track_alpha(255);
+    }
+    // Restore TrackLayer opacity so an in-flight trackhide/trackshow fade does not linger across seek.
+    if (cocos_) {
+        if (const auto tl_handle = track_layer_handle(); tl_handle != kInvalidNodeHandle) {
+            (void)cocos_->set_opacity(tl_handle, 255);
+        }
     }
 
     const auto chart = gm.logic_chart();
@@ -293,6 +305,25 @@ void GameplayContext::rewind_camera_and_scene_controls(void* scene,
             return bindings::LogicNoteView(lhs, b).end_time_ms() <
                    bindings::LogicNoteView(rhs, b).end_time_ms();
         });
+        // Clear any lingering redline (sc_type==3) / arcahvdistort (sc_type==7) active from a later time
+        // before replaying only the events strictly preceding target_ms.
+        if (vh_matched && (apply_sc_cb || native_apply_sc)) {
+            bool cleared_redline = false;
+            bool cleared_distort = false;
+            for (void* ev : sc_events) {
+                const bindings::LogicSceneControlView scv(ev, b);
+                const int32_t sc_type = scv.control_type();
+                if ((sc_type == 3 && !cleared_redline) || (sc_type == 7 && !cleared_distort)) {
+                    const float orig_p1 = scv.param1();
+                    scv.set_param1(0.0f);
+                    if (apply_sc_cb) apply_sc_cb(vh.raw(), ev);
+                    else native_apply_sc(vh.raw(), ev);
+                    scv.set_param1(orig_p1);
+                    if (sc_type == 3) cleared_redline = true;
+                    if (sc_type == 7) cleared_distort = true;
+                }
+            }
+        }
         for (void* ev : sc_events) {
             const bindings::LogicSceneControlView scv(ev, b);
             scv.set_missed_flag(0);
@@ -333,7 +364,14 @@ void GameplayContext::rewind_camera_and_scene_controls(void* scene,
                 // hidegroup (verified from 0x7e04d4 & 0x132f40c)
                 set_group_hidden(scv.timing_group_idx(), param2 != 0);
             } else if (vh_matched && (apply_sc_cb || native_apply_sc)) {
-                scv.set_param1(0.0f);
+                float replay_p1 = 0.0f;
+                if ((sc_type == 3 || sc_type == 7) && param1 > 0.0f) {
+                    const double end_ms = static_cast<double>(fire_ms) + static_cast<double>(param1) * 1000.0;
+                    if (static_cast<double>(target_ms) < end_ms) {
+                        replay_p1 = static_cast<float>((end_ms - static_cast<double>(target_ms)) / 1000.0);
+                    }
+                }
+                scv.set_param1(replay_p1);
                 if (apply_sc_cb) apply_sc_cb(vh.raw(), ev);
                 else native_apply_sc(vh.raw(), ev);
                 scv.set_param1(param1);
@@ -485,7 +523,20 @@ void GameplayContext::rewind_long_notes_and_arc_groups(void* game,
             }
         }
         if (kind == NoteKind::Hold) lnv.set_hold_touched_flag(0);
-        if (end < target_ms) continue;
+        if (end < target_ms) {
+            // Forward-seek past a Hold/Arc: mark all unjudged judge points as consumed so resuming
+            // never fires an instant LOST cascade for skipped notes.
+            auto* jp_begin = lnv.judge_points_begin();
+            auto* jp_end = lnv.judge_points_end();
+            const size_t stride = lnv.judge_point_stride();
+            if (valid_stride_range(jp_begin, jp_end, stride, 4096)) {
+                const size_t count = static_cast<size_t>(jp_end - jp_begin) / stride;
+                for (size_t idx = 0; idx < count; ++idx) {
+                    lnv.set_judge_point_judged(idx, 1);
+                }
+            }
+            continue;
+        }
 
         if (kind == NoteKind::Arc) {
             bindings::LogicArcNoteView(note, b).reset_advance_flags();
@@ -508,9 +559,7 @@ void GameplayContext::rewind_long_notes_and_arc_groups(void* game,
             const size_t count = static_cast<size_t>(jp_end - jp_begin) / stride;
             for (size_t idx = 0; idx < count; ++idx) {
                 const bool past = lnv.judge_point_time(idx) < target_ms;
-                if (replay_seek || !past) {
-                    lnv.set_judge_point_judged(idx, past ? 1 : 0);
-                }
+                lnv.set_judge_point_judged(idx, past ? 1 : 0);
             }
         }
     }
@@ -790,7 +839,15 @@ bool GameplayContext::seek_to_ms_impl(int32_t target_ms, bool reset_notes, bool 
                 }
                 if (note_pipeline_) note_pipeline_->rebase_render_state(render_note.raw(), visible, restored_opacity);
             }
-            if (consumed && !replay_seek) continue;
+            if (consumed && !replay_seek) {
+                // Forward-seek past an unjudged note must mark it judged so resuming does not
+                // immediately fire LOSTs for every skipped note (C-13).
+                if (nv.judged_flag() == 0) {
+                    nv.set_missed_flag(0);
+                    nv.set_judged_flag(1);
+                }
+                continue;
+            }
             // Rewind judgement while preserving the chart's input-enable flag.
             nv.set_missed_flag(0);
             nv.set_judged_flag(consumed ? 1 : 0);

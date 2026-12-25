@@ -265,7 +265,8 @@ private:
     bool settle_note_miss_internal(void* game_model,
                                    void* logic_note,
                                    bool allow_inactive_child,
-                                   int32_t direction = 0) const;
+                                   int32_t direction = 0,
+                                   std::optional<int32_t> time_ms = std::nullopt) const;
     void collect_active_fingers(void* game_model, std::vector<ArkActiveFingerSample>& out) const;
     void evaluate_gestures(void* game_model, int32_t now_ms,
                            const std::vector<ArkActiveFingerSample>& fingers);
@@ -343,11 +344,12 @@ private:
     bool have_replay_clock_ = false;
     int32_t last_replay_clock_ms_ = 0;
     int32_t replay_start_ms_ = 0;
+    size_t replay_point_cursor_ = 0;
     core::OwnerToken replay_owner_;
     std::string replay_owner_mod_;
-    std::vector<ArkReplayJudgeEvent> replay_point_events_;
+    std::shared_ptr<const std::vector<ArkReplayJudgeEvent>> replay_point_events_;
     std::vector<uint8_t> replay_point_consumed_;
-    std::vector<ArkReplayJudgeEvent> replay_long_events_;
+    std::shared_ptr<const std::vector<ArkReplayJudgeEvent>> replay_long_events_;
 };
 
 } // namespace ark::runtime

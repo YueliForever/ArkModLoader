@@ -351,7 +351,11 @@ size_t TweenEngine::tick(float dt) {
             steps.push_back(PendingStep{tw, eased});
 
             if (active_time >= tw.spec.duration_sec) {
-                ++tw.cycles_done;
+                const int completed_cycles =
+                    (tw.spec.duration_sec > 0.0f)
+                        ? std::max(1, static_cast<int>(std::floor(active_time / tw.spec.duration_sec)))
+                        : 1;
+                tw.cycles_done += completed_cycles;
                 const bool done = (tw.spec.repeat_count >= 0 && tw.cycles_done >= tw.spec.repeat_count);
                 if (done) {
                     if (tw.spec.on_complete) {
@@ -359,8 +363,11 @@ size_t TweenEngine::tick(float dt) {
                     }
                     continue;
                 }
-                tw.elapsed = tw.spec.delay_sec;
-                if (tw.spec.ping_pong) {
+                const float rem = (tw.spec.duration_sec > 0.0f)
+                                      ? std::fmod(active_time, tw.spec.duration_sec)
+                                      : 0.0f;
+                tw.elapsed = tw.spec.delay_sec + rem;
+                if (tw.spec.ping_pong && (completed_cycles & 1) != 0) {
                     tw.reversing = !tw.reversing;
                 }
             }

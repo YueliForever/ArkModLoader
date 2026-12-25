@@ -152,6 +152,30 @@ std::string escape_inline_script_body(std::string_view js) {
     return out;
 }
 
+size_t find_html_tag_outside_comments(std::string_view lower, std::string_view tag_prefix, bool require_boundary) noexcept {
+    size_t pos = 0;
+    while (pos < lower.size()) {
+        if (lower.compare(pos, 4, "<!--") == 0) {
+            const size_t end_comment = lower.find("-->", pos + 4);
+            if (end_comment == std::string_view::npos) return std::string_view::npos;
+            pos = end_comment + 3;
+            continue;
+        }
+        if (lower.compare(pos, tag_prefix.size(), tag_prefix) == 0) {
+            if (!require_boundary) return pos;
+            const size_t after = pos + tag_prefix.size();
+            if (after < lower.size()) {
+                const char c = lower[after];
+                if (c == '>' || c == '/' || c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+                    return pos;
+                }
+            }
+        }
+        ++pos;
+    }
+    return std::string_view::npos;
+}
+
 std::string inject_bootstrap_into_html(std::string html, std::string_view bootstrap_js) {
     if (bootstrap_js.empty()) return html;
     if (html.find("/*__ark_bootstrap__*/") != std::string::npos) return html;
@@ -161,17 +185,20 @@ std::string inject_bootstrap_into_html(std::string html, std::string_view bootst
 
     const std::string lower = ascii_lower(html);
     size_t insert_pos = std::string::npos;
-    if (const size_t head_pos = lower.find("<head"); head_pos != std::string::npos) {
+    if (const size_t head_pos = find_html_tag_outside_comments(lower, "<head", true);
+        head_pos != std::string::npos) {
         const size_t head_gt = lower.find('>', head_pos);
         if (head_gt != std::string::npos) insert_pos = head_gt + 1;
     }
     if (insert_pos == std::string::npos) {
-        if (const size_t script_pos = lower.find("<script"); script_pos != std::string::npos) {
+        if (const size_t script_pos = find_html_tag_outside_comments(lower, "<script", true);
+            script_pos != std::string::npos) {
             insert_pos = script_pos;
         }
     }
     if (insert_pos == std::string::npos) {
-        if (const size_t dt_pos = lower.find("<!doctype"); dt_pos != std::string::npos) {
+        if (const size_t dt_pos = find_html_tag_outside_comments(lower, "<!doctype", true);
+            dt_pos != std::string::npos) {
             const size_t dt_gt = lower.find('>', dt_pos);
             if (dt_gt != std::string::npos) insert_pos = dt_gt + 1;
         }
@@ -216,8 +243,13 @@ uint64_t capi_open(const ArkWebViewOpenSpec* raw_spec,
 
     WebViewOpenSpec spec;
     spec.owner_mod_id = raw_spec->owner_mod_id ? raw_spec->owner_mod_id : "";
-    core::OwnerScope executor(core::current_owner() ? core::OwnerToken{} : core::native_resource_owner(spec.owner_mod_id));
+    core::OwnerScope executor(core::native_resource_owner(spec.owner_mod_id));
+    if (!executor.entered()) {
+        copy_cstr("WebView owner retired", out_err, out_err_cap);
+        return 0;
+    }
     const auto active_owner = core::current_owner();
+    spec.untrusted_caller_paths = true;
     spec.mod_root_dir = raw_spec->mod_root_dir ? raw_spec->mod_root_dir : "";
     spec.entry_path = raw_spec->entry_path ? raw_spec->entry_path : "";
     spec.inline_html = raw_spec->inline_html ? raw_spec->inline_html : "";
@@ -287,8 +319,13 @@ uint64_t capi_open_v2(const ArkWebViewOpenSpecV2* raw_spec,
 
     WebViewOpenSpec spec;
     spec.owner_mod_id = raw_spec->owner_mod_id ? raw_spec->owner_mod_id : "";
-    core::OwnerScope executor(core::current_owner() ? core::OwnerToken{} : core::native_resource_owner(spec.owner_mod_id));
+    core::OwnerScope executor(core::native_resource_owner(spec.owner_mod_id));
+    if (!executor.entered()) {
+        copy_cstr("WebView owner retired", out_err, out_err_cap);
+        return 0;
+    }
     const auto active_owner = core::current_owner();
+    spec.untrusted_caller_paths = true;
     spec.mod_root_dir = raw_spec->mod_root_dir ? raw_spec->mod_root_dir : "";
     spec.mod_files_root = raw_spec->mod_files_root ? raw_spec->mod_files_root : "";
     spec.entry_path = raw_spec->entry_path ? raw_spec->entry_path : "";
@@ -406,7 +443,8 @@ bool capi_is_open(uint64_t handle) {
 uint32_t capi_close_all_for_mod(const char* owner_mod_id, const char* reason) {
     auto* svc = CAbiSlot::get();
     if (!svc || !owner_mod_id) return 0u;
-    core::OwnerScope executor(core::current_owner() ? core::OwnerToken{} : core::native_resource_owner(owner_mod_id));
+    core::OwnerScope executor(core::native_resource_owner(owner_mod_id));
+    if (!executor.entered()) return 0u;
     return static_cast<uint32_t>(
         svc->close_all_for_mod(owner_mod_id, reason ? std::string_view(reason) : std::string_view("mod_closed")));
 }
@@ -429,7 +467,8 @@ bool capi_mount_virtual_file(uint64_t handle,
 void capi_unregister_mod(const char* owner_mod_id) {
     auto* svc = CAbiSlot::get();
     if (!svc || !owner_mod_id) return;
-    core::OwnerScope executor(core::current_owner() ? core::OwnerToken{} : core::native_resource_owner(owner_mod_id));
+    core::OwnerScope executor(core::native_resource_owner(owner_mod_id));
+    if (!executor.entered()) return;
     svc->unregister_mod(owner_mod_id);
 }
 
@@ -441,6 +480,12 @@ WebViewService::WebViewService(std::string mods_root_dir,
                                MainThreadDispatcher* main_thread,
                                std::function<void(bool)> backend_readiness)
     : mods_root_dir_(std::move(mods_root_dir)),
+      mod_data_root_dir_([&]() -> std::string {
+          if (mods_root_dir_.empty()) return {};
+          const fs::path p = core::path_from_utf8(mods_root_dir_);
+          if (!p.has_parent_path()) return {};
+          return core::path_to_generic_utf8(p.parent_path() / "mod_data");
+      }()),
       logger_(logger),
       owned_dispatcher_(main_thread ? nullptr : std::make_unique<MainThreadDispatcher>()),
       main_thread_(main_thread ? main_thread : owned_dispatcher_.get()),
@@ -466,7 +511,13 @@ void WebViewService::shutdown() {
     callback_registration_.reset();
     capi_registration_.reset();
 
-    std::vector<std::shared_ptr<ViewInstance>> closing;
+    struct ClosingBudget {
+        std::shared_ptr<ViewInstance> inst;
+        bool release_budget = false;
+        size_t release_vbytes = 0;
+        core::OwnerToken budget_owner;
+    };
+    std::vector<ClosingBudget> closing;
     std::vector<std::string> snapshot_paths;
     WebViewBackend backend_copy;
     MainThreadDispatcher* mt_copy = nullptr;
@@ -476,9 +527,15 @@ void WebViewService::shutdown() {
         mt_copy = main_thread_;
         closing.reserve(views_.size());
         for (auto& [_, inst] : views_) {
-            closing.push_back(std::move(inst));
+            ClosingBudget item;
+            item.release_budget = std::exchange(inst->budget_reserved, false);
+            item.release_vbytes = std::exchange(inst->virtual_bytes, 0);
+            item.budget_owner = inst->requester ? inst->requester : inst->token;
+            item.inst = std::move(inst);
+            closing.push_back(std::move(item));
         }
         views_.clear();
+        open_view_count_.store(0u, std::memory_order_release);
         snapshot_paths.reserve(tracked_snapshots_.size());
         for (const auto& [path, _] : tracked_snapshots_) {
             snapshot_paths.push_back(path);
@@ -492,22 +549,18 @@ void WebViewService::shutdown() {
         delete_snapshot_path_unlocked(backend_copy, path);
     }
 
-    for (auto& inst : closing) {
+    for (auto& item : closing) {
+        auto& inst = item.inst;
         if (mt_copy && !inst->dispatch_owner_key.empty()) {
             mt_copy->cancel_for_owner(inst->dispatch_owner_key);
         }
-        if (inst->budget_reserved) {
-            const auto& budget_owner = inst->requester ? inst->requester : inst->token;
-            if (budget_owner) {
-                if (auto* ledger = budget_owner->budget_if_allocated()) {
-                    ledger->release(core::BudgetBucket::WebViewSessions, 1);
-                    if (inst->virtual_bytes > 0) {
-                        ledger->release(core::BudgetBucket::WebViewVirtualBytes, inst->virtual_bytes);
-                    }
+        if (item.release_budget && item.budget_owner) {
+            if (auto* ledger = item.budget_owner->budget_if_allocated()) {
+                ledger->release(core::BudgetBucket::WebViewSessions, 1);
+                if (item.release_vbytes > 0) {
+                    ledger->release(core::BudgetBucket::WebViewVirtualBytes, item.release_vbytes);
                 }
             }
-            inst->budget_reserved = false;
-            inst->virtual_bytes = 0;
         }
         invalidate(std::move(inst->invocations));
         if (backend_copy.close) {
@@ -571,6 +624,11 @@ void WebViewService::publish_backend_change(std::unique_lock<std::mutex>& lock, 
         lock.lock();
         publishing_backend_ = false;
     }
+}
+
+void WebViewService::set_mod_data_root_dir(std::string dir) {
+    std::lock_guard lock(mutex_);
+    mod_data_root_dir_ = std::move(dir);
 }
 
 void WebViewService::set_vfs_facet(core::IVfsFacet* vfs) noexcept {
@@ -655,6 +713,9 @@ std::string WebViewService::strict_csp_header() {
            "font-src 'self' data:; "
            "media-src 'self' blob:; "
            "object-src 'none'; "
+           "frame-src 'none'; "
+           "child-src 'none'; "
+           "worker-src 'none'; "
            "frame-ancestors 'none'; "
            "base-uri 'none'; "
            "form-action 'none';";
@@ -832,12 +893,23 @@ std::string WebViewService::build_bootstrap_js(uint64_t handle,
                   static_cast<double>(std::clamp(safe_area.left, 0.0f, 0.45f)),
                   static_cast<double>(std::clamp(safe_area.right, 0.0f, 0.45f)));
 
+    static std::atomic<uint64_t> bootstrap_epoch_seq{1};
+    const uint64_t base_epoch_seed = bootstrap_epoch_seq.fetch_add(1, std::memory_order_relaxed);
     std::ostringstream js;
     js << "(function(){\n"
        << "if(window.arkWeb && window.arkWeb.__initialized) return;\n"
        << "var _seq=1, _pending={}, _listeners={}, _readySent=false, _revealed=false;\n"
-       << "var _epoch=(window.performance && performance.timeOrigin) || Date.now();\n"
-       << "var _document=Math.floor(_epoch*1000)+'-'+Math.random().toString(36).slice(2);\n"
+       << "var _epoch=" << base_epoch_seed << ";\n"
+       << "try{\n"
+       << "  var _ek='__ark_doc_epoch_" << handle << "';\n"
+       << "  var _prev=Number(window.sessionStorage && window.sessionStorage.getItem(_ek))||0;\n"
+       << "  _epoch=Math.max(_epoch,_prev+1);\n"
+       << "  if(window.sessionStorage) window.sessionStorage.setItem(_ek,String(_epoch));\n"
+       << "}catch(e){\n"
+       << "  var _now=(window.performance && performance.timeOrigin)||Date.now();\n"
+       << "  _epoch=Math.max(_epoch,Math.floor(_now*1000));\n"
+       << "}\n"
+       << "var _document=_epoch+'-'+Math.random().toString(36).slice(2);\n"
        << "var _safeArea=" << sa_buf << ";\n"
        << "function _sendRaw(obj){\n"
        << "  obj.document=_document; var s=JSON.stringify(obj);\n"
@@ -1022,17 +1094,45 @@ WebViewOpenResult WebViewService::open(WebViewOpenSpec spec, WebViewCallbacks ca
                 return result;
             }
         }
-        // Confine third-party mod_root_dir inside mods_root_dir_ when configured.
+        // Confine third-party mod_root_dir to <mods_root>/<owner_mod_id> and
+        // mod_files_root to <mod_data_root>/<owner_mod_id>/files (fail-closed).
         std::string resolved_mod_root = !spec.mod_root_dir.empty()
                                             ? spec.mod_root_dir
                                             : (!mods_root_dir_.empty() ? (mods_root_dir_ + "/" + spec.owner_mod_id) : std::string{});
-        if (!privileged && token && !mods_root_dir_.empty() && !spec.mod_root_dir.empty()) {
-            std::error_code ec;
-            const fs::path base_canon = fs::weakly_canonical(core::path_from_utf8(mods_root_dir_), ec);
-            const fs::path cand_canon = fs::weakly_canonical(core::path_from_utf8(spec.mod_root_dir), ec);
-            if (ec || base_canon.empty() || !path_is_within_canonical(cand_canon, base_canon)) {
-                result.error = "WebView mod_root_dir escapes mods root";
-                return result;
+        std::string resolved_mod_files_root = spec.mod_files_root;
+        if (!privileged && token) {
+            if (!resolved_mod_root.empty()) {
+                std::error_code ec;
+                if (spec.untrusted_caller_paths && mods_root_dir_.empty()) {
+                    result.error = "WebView mod_root_dir unavailable without configured mods root";
+                    return result;
+                }
+                if (!mods_root_dir_.empty()) {
+                    const fs::path base_canon = fs::weakly_canonical(
+                        spec.untrusted_caller_paths
+                            ? (core::path_from_utf8(mods_root_dir_) / core::path_from_utf8(spec.owner_mod_id))
+                            : core::path_from_utf8(mods_root_dir_),
+                        ec);
+                    const fs::path cand_canon = fs::weakly_canonical(core::path_from_utf8(resolved_mod_root), ec);
+                    if (ec || base_canon.empty() || !path_is_within_canonical(cand_canon, base_canon)) {
+                        result.error = "WebView mod_root_dir escapes owning mod directory";
+                        return result;
+                    }
+                }
+            }
+            if (spec.untrusted_caller_paths && !resolved_mod_files_root.empty()) {
+                std::error_code ec;
+                if (mod_data_root_dir_.empty()) {
+                    result.error = "WebView mod_files_root unavailable without configured mod_data root";
+                    return result;
+                }
+                const fs::path owner_files_canon = fs::weakly_canonical(
+                    core::path_from_utf8(mod_data_root_dir_) / core::path_from_utf8(spec.owner_mod_id) / "files", ec);
+                const fs::path cand_files = fs::weakly_canonical(core::path_from_utf8(resolved_mod_files_root), ec);
+                if (ec || owner_files_canon.empty() || !path_is_within_canonical(cand_files, owner_files_canon)) {
+                    result.error = "WebView mod_files_root escapes owning mod files directory";
+                    return result;
+                }
             }
         }
 
@@ -1060,7 +1160,7 @@ WebViewOpenResult WebViewService::open(WebViewOpenSpec spec, WebViewCallbacks ca
         inst->requester = std::move(spec.requester);
         inst->owner_mod_id = spec.owner_mod_id;
         inst->mod_root_dir = std::move(resolved_mod_root);
-        inst->mod_files_root = spec.mod_files_root;
+        inst->mod_files_root = std::move(resolved_mod_files_root);
         inst->entry_path = clean_entry;
         inst->bootstrap_js = build_bootstrap_js(handle, spec.initial_data_json, safe_area);
         inst->mode = spec.mode;
@@ -1095,6 +1195,7 @@ WebViewOpenResult WebViewService::open(WebViewOpenSpec spec, WebViewCallbacks ca
                 clean_entry, VirtualFile{std::move(spec.inline_html), "text/html; charset=utf-8"});
         }
         views_.emplace(handle, inst);
+        open_view_count_.store(views_.size(), std::memory_order_release);
     }
 
     WebViewBackendOpenRequest req;
@@ -1113,22 +1214,24 @@ WebViewOpenResult WebViewService::open(WebViewOpenSpec spec, WebViewCallbacks ca
 
     std::string backend_err;
     if (!backend_copy.open(req, backend_err)) {
+        bool release_budget = false;
+        size_t release_vbytes = 0;
+        core::OwnerToken budget_owner;
         {
             std::lock_guard lock(mutex_);
             views_.erase(handle);
+            open_view_count_.store(views_.size(), std::memory_order_release);
+            release_budget = std::exchange(inst->budget_reserved, false);
+            release_vbytes = std::exchange(inst->virtual_bytes, 0);
+            budget_owner = inst->requester ? inst->requester : inst->token;
         }
-        if (inst->budget_reserved) {
-            const auto& budget_owner = inst->requester ? inst->requester : inst->token;
-            if (budget_owner) {
-                if (auto* ledger = budget_owner->budget_if_allocated()) {
-                    ledger->release(core::BudgetBucket::WebViewSessions, 1);
-                    if (inst->virtual_bytes > 0) {
-                        ledger->release(core::BudgetBucket::WebViewVirtualBytes, inst->virtual_bytes);
-                    }
+        if (release_budget && budget_owner) {
+            if (auto* ledger = budget_owner->budget_if_allocated()) {
+                ledger->release(core::BudgetBucket::WebViewSessions, 1);
+                if (release_vbytes > 0) {
+                    ledger->release(core::BudgetBucket::WebViewVirtualBytes, release_vbytes);
                 }
             }
-            inst->budget_reserved = false;
-            inst->virtual_bytes = 0;
         }
         result.error = backend_err.empty() ? "Failed to open OS WebView" : std::move(backend_err);
         return result;
@@ -1166,34 +1269,36 @@ bool WebViewService::close_internal(uint64_t handle,
     WebViewCallbacks retired_cbs;
     Invocations retired_invocations;
     std::unordered_map<uint64_t, WebViewCaptureCallback> retired_captures;
+    bool release_budget = false;
+    size_t release_vbytes = 0;
+    core::OwnerToken budget_owner;
     {
         std::lock_guard lock(mutex_);
         const auto it = views_.find(handle);
         if (it == views_.end()) return false;
         inst = std::move(it->second);
         views_.erase(it);
+        open_view_count_.store(views_.size(), std::memory_order_release);
         backend_copy = backend_;
         mt_copy = main_thread_;
         retired_invocations.swap(inst->invocations);
         retired_captures.swap(inst->pending_captures);
         retired_cbs = std::exchange(inst->callbacks, {});
+        release_budget = std::exchange(inst->budget_reserved, false);
+        release_vbytes = std::exchange(inst->virtual_bytes, 0);
+        budget_owner = inst->requester ? inst->requester : inst->token;
     }
 
     if (mt_copy && !inst->dispatch_owner_key.empty()) {
         mt_copy->cancel_for_owner(inst->dispatch_owner_key);
     }
-    if (inst->budget_reserved) {
-        const auto& budget_owner = inst->requester ? inst->requester : inst->token;
-        if (budget_owner) {
-            if (auto* ledger = budget_owner->budget_if_allocated()) {
-                ledger->release(core::BudgetBucket::WebViewSessions, 1);
-                if (inst->virtual_bytes > 0) {
-                    ledger->release(core::BudgetBucket::WebViewVirtualBytes, inst->virtual_bytes);
-                }
+    if (release_budget && budget_owner) {
+        if (auto* ledger = budget_owner->budget_if_allocated()) {
+            ledger->release(core::BudgetBucket::WebViewSessions, 1);
+            if (release_vbytes > 0) {
+                ledger->release(core::BudgetBucket::WebViewVirtualBytes, release_vbytes);
             }
         }
-        inst->budget_reserved = false;
-        inst->virtual_bytes = 0;
     }
     invalidate(std::move(retired_invocations));
     if (notify_backend && backend_copy.close) {
@@ -1367,19 +1472,33 @@ bool WebViewService::set_visible(uint64_t handle, bool visible) {
 bool WebViewService::reload(uint64_t handle) {
     WebViewBackend backend_copy;
     Invocations retired;
+    std::unordered_map<uint64_t, WebViewCaptureCallback> retired_captures;
+    core::OwnerToken owner_token;
     {
         std::lock_guard lock(mutex_);
         if (!accessible_locked(handle) || !backend_.reload) return false;
         auto& view = *views_.at(handle);
         retired.swap(view.invocations);
+        retired_captures.swap(view.pending_captures);
+        owner_token = view.token;
         ++view.revision;
-        if (!view.document.empty()) view.retired_document = std::exchange(view.document, {});
+        if (!view.document.empty()) {
+            view.retired_document = std::exchange(view.document, {});
+        }
         view.newest_id = 0;
         view.seen.reset();
         view.ready_fired = false;
         backend_copy = backend_;
     }
     invalidate(std::move(retired));
+    if (!retired_captures.empty() && (!owner_token || owner_token->active())) {
+        core::OwnerScope scope(owner_token);
+        if (scope.entered()) {
+            for (auto& [_, cb] : retired_captures) {
+                if (cb) cb(false, "webview_reloaded", 0, 0);
+            }
+        }
+    }
     backend_copy.reload(handle);
     return true;
 }
@@ -1466,11 +1585,14 @@ void WebViewService::delete_snapshot_path_unlocked(const WebViewBackend& backend
 void WebViewService::cleanup_snapshots_for_mod(std::string_view owner_mod_id) {
     std::vector<std::string> to_delete;
     WebViewBackend backend_copy;
+    const auto& caller = core::current_owner();
     {
         std::lock_guard lock(mutex_);
         backend_copy = backend_;
         for (auto it = tracked_snapshots_.begin(); it != tracked_snapshots_.end();) {
-            if (it->second.owner_mod_id == owner_mod_id) {
+            const bool owner_match = it->second.owner_mod_id == owner_mod_id &&
+                                     (!caller || it->second.token == caller || core::is_manager());
+            if (owner_match) {
                 to_delete.push_back(it->first);
                 it = tracked_snapshots_.erase(it);
             } else {
@@ -1567,24 +1689,45 @@ void WebViewService::post_snapshot_captured(uint64_t handle,
                                             std::string path_or_error,
                                             int32_t width,
                                             int32_t height) {
+    WebViewBackend initial_backend;
+    {
+        std::lock_guard lock(mutex_);
+        initial_backend = backend_;
+    }
     if (!alive_->load(std::memory_order_acquire)) {
         if (ok && !path_or_error.empty()) {
-            WebViewBackend backend_copy;
-            {
-                std::lock_guard lock(mutex_);
-                backend_copy = backend_;
-            }
-            delete_snapshot_path_unlocked(backend_copy, path_or_error);
+            delete_snapshot_path_unlocked(initial_backend, path_or_error);
         }
         return;
     }
 
+    struct SnapshotFileGuard {
+        std::function<void(const std::string&)> deleter;
+        std::string path;
+        bool armed = false;
+        void disarm() noexcept { armed = false; }
+        ~SnapshotFileGuard() {
+            if (!armed || path.empty()) return;
+            if (deleter) {
+                deleter(path);
+            } else {
+                std::error_code ec;
+                fs::remove(core::path_from_utf8(path), ec);
+            }
+        }
+    };
+
+    auto guard = std::make_shared<SnapshotFileGuard>();
+    if (ok && !path_or_error.empty()) {
+        guard->deleter = initial_backend.delete_snapshot_file;
+        guard->path = path_or_error;
+        guard->armed = true;
+    }
     auto payload = std::make_shared<std::string>(std::move(path_or_error));
-    const bool scheduled = run_on_main(handle, [this, handle, req_id, ok, payload, width, height]() {
+    (void)run_on_main(handle, [this, handle, req_id, ok, payload, guard, width, height]() {
         WebViewCaptureCallback cb;
         std::vector<std::string> evicted_paths;
         WebViewBackend backend_copy;
-        bool keep_file = false;
         {
             std::lock_guard lock(mutex_);
             backend_copy = backend_;
@@ -1595,7 +1738,7 @@ void WebViewService::post_snapshot_captured(uint64_t handle,
                     cb = std::move(cit->second);
                     view.pending_captures.erase(cit);
                     if (ok && !payload->empty()) {
-                        keep_file = true;
+                        guard->disarm();
                         TrackedSnapshot entry;
                         entry.owner_mod_id = view.owner_mod_id;
                         entry.token = view.token;
@@ -1631,22 +1774,10 @@ void WebViewService::post_snapshot_captured(uint64_t handle,
         for (const auto& old_path : evicted_paths) {
             delete_snapshot_path_unlocked(backend_copy, old_path);
         }
-        if (ok && !keep_file && !payload->empty()) {
-            delete_snapshot_path_unlocked(backend_copy, *payload);
-        }
         if (cb) {
             cb(ok, *payload, width, height);
         }
     });
-
-    if (!scheduled && ok && !payload->empty()) {
-        WebViewBackend backend_copy;
-        {
-            std::lock_guard lock(mutex_);
-            backend_copy = backend_;
-        }
-        delete_snapshot_path_unlocked(backend_copy, *payload);
-    }
 }
 
 void WebViewService::on_scene_enter(std::string_view, bool active_game, ArkNodeHandle root,
@@ -1783,6 +1914,7 @@ void WebViewService::notify_visible_count() {
 }
 
 uint32_t WebViewService::on_frame() {
+    if (open_view_count_.load(std::memory_order_acquire) == 0u) return 0u;
     std::vector<std::pair<uint64_t, bool>> expired;
     uint32_t visible = 0;
     const int64_t now_ms = steady_now_ms();
@@ -2182,12 +2314,14 @@ void WebViewService::dispatch_js_message_on_main(uint64_t handle, const std::str
                 // reload. A late bootstrap, including one from a page older
                 // than the last retirement, cannot claim this generation.
                 const auto& last = inst->document.empty() ? inst->retired_document : inst->document;
+                const uint64_t min_epoch = std::max(inst->min_document_epoch, document_epoch(last));
+                const uint64_t next_epoch = document_epoch(page->as_str());
                 // DOM-ready also establishes the page if its first notice
                 // met a full queue. Invocations never establish a session.
-                if ((type != "document" && type != "ready") ||
-                    document_epoch(page->as_str()) <= document_epoch(last)) return;
+                if ((type != "document" && type != "ready") || next_epoch <= min_epoch) return;
                 retired.swap(inst->invocations);
                 inst->document = page->as_str();
+                inst->min_document_epoch = next_epoch;
                 inst->newest_id = 0;
                 inst->seen.reset();
                 inst->ready_fired = false;

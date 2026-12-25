@@ -14,10 +14,8 @@
 #include <new>
 #include <sstream>
 
-extern "C" {
 #include "lauxlib.h"
 #include "lua.h"
-}
 
 namespace ark::runtime {
 
@@ -819,13 +817,15 @@ void LuaSandboxEnv::invalidate_mod_ark_cache_locked(lua_State* L, std::string_vi
     for (const auto& [_, rec] : mod_envs_) {
         if (rec.state != L) continue;
         if (rec.ark_cache_ref == LUA_NOREF || rec.ark_cache_ref == LUA_REFNIL) continue;
-        lua_rawgeti(L, LUA_REGISTRYINDEX, rec.ark_cache_ref);
-        if (lua_istable(L, -1)) {
-            lua_pushlstring(L, top_key.data(), top_key.size());
-            lua_pushnil(L);
-            lua_rawset(L, -3);
-        }
-        lua_pop(L, 1);
+        (void)lua_bind::protected_invoke(L, [&](lua_State* vm) {
+            lua_rawgeti(vm, LUA_REGISTRYINDEX, rec.ark_cache_ref);
+            if (lua_istable(vm, -1)) {
+                lua_pushlstring(vm, top_key.data(), top_key.size());
+                lua_pushnil(vm);
+                lua_rawset(vm, -3);
+            }
+            lua_pop(vm, 1);
+        });
     }
 }
 
@@ -882,10 +882,12 @@ void LuaSandboxEnv::register_namespace_locked(lua_State* L, const LuaNamespaceSp
     for (const auto& [state, _] : ark_templates_) {
         if (ns_it->path.empty() || all_materialized_.contains(state) ||
             (materialized_top_keys_.contains(state) && materialized_top_keys_[state].contains(top_key))) {
-            apply_namespace_to_template_locked(state, *ns_it);
-            if (!top_key.empty()) {
-                run_custom_hooks_for_key_locked(state, top_key);
-            }
+            (void)lua_bind::protected_invoke(state, [&](lua_State* vm) {
+                apply_namespace_to_template_locked(vm, *ns_it);
+                if (!top_key.empty()) {
+                    run_custom_hooks_for_key_locked(vm, top_key);
+                }
+            });
         }
     }
 }
@@ -910,9 +912,11 @@ void LuaSandboxEnv::register_custom_namespace_hook_locked(lua_State* L,
                 (!materialized_top_keys_.contains(state) || !materialized_top_keys_[state].contains(k))) {
                 continue;
             }
-            lua_rawgeti(state, LUA_REGISTRYINDEX, ref);
-            it->second(state, lua_gettop(state));
-            lua_pop(state, 1);
+            (void)lua_bind::protected_invoke(state, [&](lua_State* vm) {
+                lua_rawgeti(vm, LUA_REGISTRYINDEX, ref);
+                it->second(vm, lua_gettop(vm));
+                lua_pop(vm, 1);
+            });
         }
     }
 }

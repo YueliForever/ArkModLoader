@@ -13,6 +13,7 @@
 namespace ark::runtime {
 
 core::OwnerToken HotReloadManager::activation_owner(std::string_view id, core::Backend backend) const {
+    std::lock_guard lock(mutex_);
     const auto it = activations_.find(std::string(id));
     if (it == activations_.end()) return {};
     const auto& activation = it->second;
@@ -27,32 +28,47 @@ core::OwnerToken HotReloadManager::activation_owner(std::string_view id, core::B
 
 HotReloadManager::Activation& HotReloadManager::begin_activation(const core::ModManifest& mod,
                                                                 core::Authority role) {
-    auto [it, inserted] = activations_.try_emplace(mod.id);
-    auto& activation = it->second;
-    // A resident native backend keeps the same package and mounts. Only the
-    // script children get new credentials on a script-only refresh.
+    Activation* activation_ptr = nullptr;
+    bool inserted = false;
+    core::OwnerToken package_owner;
+    {
+        std::lock_guard lock(mutex_);
+        auto [it, did_insert] = activations_.try_emplace(mod.id);
+        activation_ptr = &it->second;
+        inserted = did_insert;
+        // A resident native backend keeps the same package and mounts. Only the
+        // script children get new credentials on a script-only refresh.
+        if (inserted) {
+            const auto generation = b_.main_thread ? b_.main_thread->begin_mod_generation(mod.id) : 0;
+            package_owner = core::issue_owner(mod, core::Backend::Package, generation, {}, role);
+            activation_ptr->package = package_owner;
+        }
+    }
     if (inserted) {
-        const auto generation = b_.main_thread ? b_.main_thread->begin_mod_generation(mod.id) : 0;
-        activation.package = core::issue_owner(mod, core::Backend::Package, generation, {}, role);
-        core::OwnerScope scope(activation.package);
+        core::OwnerScope scope(package_owner);
         mount_mod_assets(mod);
     }
-    return activation;
+    return *activation_ptr;
 }
 
 bool HotReloadManager::start_native(const core::ModManifest& mod, Activation& activation,
                                     std::string& error, bool& needs_opt_in,
                                     CapabilitySnapshot::Registration& registration) {
     namespace fs = std::filesystem;
-    activation.native = core::issue_owner(mod, core::Backend::Native, 0, activation.package);
-    if (!activation.native) return false;
+    core::OwnerToken native_tok;
+    {
+        std::lock_guard lock(mutex_);
+        native_tok = core::issue_owner(mod, core::Backend::Native, 0, activation.package);
+        activation.native = native_tok;
+    }
+    if (!native_tok) return false;
     if (b_.load_native_mod) {
-        core::OwnerScope scope(activation.native);
+        core::OwnerScope scope(native_tok);
         if (scope.entered() && b_.load_native_mod(mod, error)) return true;
     }
-    activation.native->disconnect();
+    native_tok->disconnect();
     if (!b_.supports_private_native_dcl || !b_.load_private_dcl_native_mod ||
-        !activation.native->drained() || (b_.has_native_instance && b_.has_native_instance(activation.native))) {
+        !native_tok->drained() || (b_.has_native_instance && b_.has_native_instance(native_tok))) {
         return false;
     }
     std::vector<AmodTrustedPublisher> trusted_pubs_copy;
@@ -89,10 +105,15 @@ bool HotReloadManager::start_native(const core::ModManifest& mod, Activation& ac
             } else {
                 error.clear();
                 registration.reset();
-                if (activation.native) activation.native->revoke();
-                activation.native = core::issue_owner(mod, core::Backend::Native, 0, activation.package);
-                core::OwnerScope staged_owner(activation.native);
-                return activation.native && b_.load_private_dcl_native_mod(
+                if (native_tok) native_tok->revoke();
+                core::OwnerToken staged_native;
+                {
+                    std::lock_guard lock(mutex_);
+                    staged_native = core::issue_owner(mod, core::Backend::Native, 0, activation.package);
+                    activation.native = staged_native;
+                }
+                core::OwnerScope staged_owner(staged_native);
+                return staged_native && b_.load_private_dcl_native_mod(
                     mod, staged->staged_path, staged->sha256, error);
             }
         }
@@ -108,8 +129,14 @@ HotReloadManager::ActivationResult HotReloadManager::execute_activation_plan(
     for (const auto& p : provided) if (p.active) available.insert(p.id);
     for (const auto& mod : ordered) {
         const auto& id = mod.id;
-        const auto previous = activations_.find(id);
-        const bool resident = previous != activations_.end() && previous->second.native_started;
+        bool resident = false;
+        bool had_cleanup_failure = false;
+        {
+            std::lock_guard lock(mutex_);
+            const auto previous = activations_.find(id);
+            resident = previous != activations_.end() && previous->second.native_started;
+            had_cleanup_failure = cleanup_failures_.contains(id);
+        }
         const bool native = !system && mod.is_native_entry() && !resident;
         std::string error;
         for (const auto& dep : mod.dependencies) {
@@ -118,7 +145,7 @@ HotReloadManager::ActivationResult HotReloadManager::execute_activation_plan(
                 break;
             }
         }
-        if (cleanup_failures_.contains(id)) {
+        if (had_cleanup_failure) {
             result.restart.insert(id);
             error = "Previous instance cleanup failed. Restart required";
         }
@@ -142,12 +169,15 @@ HotReloadManager::ActivationResult HotReloadManager::execute_activation_plan(
             if (ok) {
                 auto& a = begin_activation(mod, system && id == kBuiltinModManagerId ?
                     core::Authority::Manager : core::Authority::User);
-                a.stage = InstanceStage::Activating;
+                {
+                    std::lock_guard lock(mutex_);
+                    a.stage = InstanceStage::Activating;
+                }
                 if (native) {
                     ok = start_native(mod, a, error, needs_opt_in, registration);
+                    std::lock_guard lock(mutex_);
                     a.native_started = ok;
                     if (ok) {
-                        std::lock_guard lock(mutex_);
                         active_native_mods_.insert_or_assign(id, mod);
                     }
                 }
@@ -158,7 +188,10 @@ HotReloadManager::ActivationResult HotReloadManager::execute_activation_plan(
                     if (!node.active_capabilities.empty() || mod.manifest_version >= 3 ||
                         !mod.required_binding_keys.empty()) record_provider(std::move(node));
                 }
-                if (ok) a.stage = InstanceStage::Ready;
+                if (ok) {
+                    std::lock_guard lock(mutex_);
+                    a.stage = InstanceStage::Ready;
+                }
             }
         } catch (const std::exception& e) {
             ok = false;
@@ -173,16 +206,34 @@ HotReloadManager::ActivationResult HotReloadManager::execute_activation_plan(
             available.insert(id);
             continue;
         }
-        if (auto it = activations_.find(id); it != activations_.end()) {
-            auto& a = it->second;
-            if (a.native && !a.native_started && (b_.has_native_instance && b_.has_native_instance(a.native))) {
-                a.native_started = true;
+        bool has_activation = false;
+        core::OwnerToken failed_native;
+        bool was_native_started = false;
+        {
+            std::lock_guard lock(mutex_);
+            if (auto it = activations_.find(id); it != activations_.end()) {
+                has_activation = true;
+                failed_native = it->second.native;
+                was_native_started = it->second.native_started;
+            }
+        }
+        if (has_activation) {
+            if (failed_native && !was_native_started &&
+                (b_.has_native_instance && b_.has_native_instance(failed_native))) {
                 std::lock_guard lock(mutex_);
+                if (auto it = activations_.find(id); it != activations_.end()) {
+                    it->second.native_started = true;
+                }
                 active_native_mods_.insert_or_assign(id, mod);
             }
             stop_instances({id});
         }
-        if (active_native_mods_.contains(id)) {
+        bool native_resident = false;
+        {
+            std::lock_guard lock(mutex_);
+            native_resident = active_native_mods_.contains(id);
+        }
+        if (native_resident) {
             error = "Native plugin remains resident (restart required): " + error;
         }
         const bool missing = pre.state == ModuleActivationState::DegradedMissingBindings;
@@ -201,6 +252,7 @@ HotReloadManager::ActivationResult HotReloadManager::execute_activation_plan(
 }
 
 InstanceStage HotReloadManager::activation_stage(std::string_view id) const {
+    std::lock_guard lock(mutex_);
     const auto it = activations_.find(std::string(id));
     return it == activations_.end() ? InstanceStage::Stopped : it->second.stage;
 }
@@ -209,52 +261,67 @@ bool HotReloadManager::stop_instances(const std::vector<std::string>& ids, bool 
     core::OwnerScope host({});
     // Close the whole affected set before invoking any cleanup. Only the
     // lifecycle gate writes this index. A suspended stop owns its old tokens.
-    for (const auto& id : ids) {
-        auto it = activations_.find(id);
-        if (it == activations_.end()) continue;
-        auto& a = it->second;
-        if (a.stage == InstanceStage::Stopping || a.stage == InstanceStage::Releasing) continue;
-        // A resident backend may keep its own mount on a script refresh,
-        // but it cannot survive replacing any of its live user providers.
-        const bool loses_provider = refresh && a.native_started &&
-            std::ranges::any_of(active_native_mods_.at(id).dependencies, [&](const auto& dependency) {
-                return std::ranges::find(ids, dependency.id) != ids.end();
-            });
-        a.scripts_only = refresh && a.native_started && !loses_provider;
-        if (a.scripts_only && !a.lua && !a.wasm) continue;
-        a.notify = notify;
-        a.stage = InstanceStage::Stopping;
-        stops_.push_back(id);
-        if (a.lua) a.lua->invalidate();
-        if (a.wasm) a.wasm->invalidate();
-        if (!a.scripts_only) {
-            if (a.package) a.package->invalidate();
-            if (a.native) a.native->invalidate();
-        }
-    }
-    pending_ = !stops_.empty();
-    if (pending_) {
+    struct StopTarget {
+        std::string id;
+        bool scripts_only = false;
+        core::OwnerToken package;
+        core::OwnerToken native;
+        core::OwnerToken lua;
+        core::OwnerToken wasm;
+    };
+    std::vector<StopTarget> to_disconnect;
+    {
         std::lock_guard lock(mutex_);
-        for (auto& state : mods_) {
-            if (const auto it = activations_.find(state.id); it != activations_.end() &&
-                it->second.stage == InstanceStage::Stopping) {
-                state.loaded = false;
-                state.blocked_stage = "drain";
+        for (const auto& id : ids) {
+            auto it = activations_.find(id);
+            if (it == activations_.end()) continue;
+            auto& a = it->second;
+            if (a.stage == InstanceStage::Stopping || a.stage == InstanceStage::Releasing) continue;
+            // A resident backend may keep its own mount on a script refresh,
+            // but it cannot survive replacing any of its live user providers.
+            bool loses_provider = false;
+            if (refresh && a.native_started) {
+                if (const auto nit = active_native_mods_.find(id); nit != active_native_mods_.end()) {
+                    loses_provider = std::ranges::any_of(nit->second.dependencies, [&](const auto& dependency) {
+                        return std::ranges::find(ids, dependency.id) != ids.end();
+                    });
+                }
+            }
+            a.scripts_only = refresh && a.native_started && !loses_provider;
+            if (a.scripts_only && !a.lua && !a.wasm) continue;
+            a.notify = notify;
+            a.stage = InstanceStage::Stopping;
+            stops_.push_back(id);
+            to_disconnect.push_back(StopTarget{id, a.scripts_only, a.package, a.native, a.lua, a.wasm});
+        }
+        pending_ = !stops_.empty();
+        if (pending_) {
+            for (auto& state : mods_) {
+                if (const auto it = activations_.find(state.id); it != activations_.end() &&
+                    it->second.stage == InstanceStage::Stopping) {
+                    state.loaded = false;
+                    state.blocked_stage = "drain";
+                }
             }
         }
     }
-    for (const auto& id : ids) {
-        auto it = activations_.find(id);
-        if (it == activations_.end() || it->second.stage != InstanceStage::Stopping) continue;
-        auto& a = it->second;
-        if (!a.scripts_only) {
-            withdraw_provider(id);
-            if (a.package && b_.main_thread) b_.main_thread->end_mod_generation(id, a.package->generation);
-            if (a.package) a.package->disconnect();
-            if (a.native) a.native->disconnect();
+    for (const auto& t : to_disconnect) {
+        if (t.lua) t.lua->invalidate();
+        if (t.wasm) t.wasm->invalidate();
+        if (!t.scripts_only) {
+            if (t.package) t.package->invalidate();
+            if (t.native) t.native->invalidate();
         }
-        if (a.lua) a.lua->disconnect();
-        if (a.wasm) a.wasm->disconnect();
+    }
+    for (const auto& t : to_disconnect) {
+        if (!t.scripts_only) {
+            withdraw_provider(t.id);
+            if (t.package && b_.main_thread) b_.main_thread->end_mod_generation(t.id, t.package->generation);
+            if (t.package) t.package->disconnect();
+            if (t.native) t.native->disconnect();
+        }
+        if (t.lua) t.lua->disconnect();
+        if (t.wasm) t.wasm->disconnect();
     }
     return drain_stops();
 }
@@ -263,42 +330,51 @@ bool HotReloadManager::drain_stops() {
     core::OwnerScope host({});
     if (!stops_.empty() && b_.scripts_drained && !b_.scripts_drained()) return false;
     while (!stops_.empty()) {
-        const auto& id = stops_.front();
-        auto& a = activations_.at(id);
-        if (a.stage == InstanceStage::Releasing) return false; // retained for process restart
-        if ((a.lua && !a.lua->drained()) || (a.wasm && !a.wasm->drained()) ||
-            (!a.scripts_only && ((a.native && !a.native->drained()) || (a.package && !a.package->drained())))) {
-            // A consumer may still hold its provider. Never pop another item
-            // until the head has returned, even when stopping from its callback.
+        const std::string id = stops_.front();
+        Activation snap{};
+        {
             std::lock_guard lock(mutex_);
-            for (auto& m : mods_) {
-                if (m.id != id) continue;
-                m.loaded = false;
-                m.last_error = a.native && !a.native->drained()
-                    ? "Native call in flight. Restart if it does not return" : "Stopping: callback in flight";
-                if (a.native && !a.native->drained()) m.requires_restart = true;
+            auto it = activations_.find(id);
+            if (it == activations_.end()) {
+                stops_.pop_front();
+                continue;
             }
-            return false;
+            auto& a = it->second;
+            if (a.stage == InstanceStage::Releasing) return false; // retained for process restart
+            if ((a.lua && !a.lua->drained()) || (a.wasm && !a.wasm->drained()) ||
+                (!a.scripts_only && ((a.native && !a.native->drained()) || (a.package && !a.package->drained())))) {
+                // A consumer may still hold its provider. Never pop another item
+                // until the head has returned, even when stopping from its callback.
+                for (auto& m : mods_) {
+                    if (m.id != id) continue;
+                    m.loaded = false;
+                    m.last_error = a.native && !a.native->drained()
+                        ? "Native call in flight. Restart if it does not return" : "Stopping: callback in flight";
+                    if (a.native && !a.native->drained()) m.requires_restart = true;
+                }
+                return false;
+            }
+            a.stage = InstanceStage::Releasing;
+            snap = a;
         }
-        a.stage = InstanceStage::Releasing;
         size_t failures = 0;
         auto cleanup = [&](auto&& action) {
             try { action(); } catch (...) { ++failures; }
         };
-        bool resident = a.native_started && !a.scripts_only;
+        bool resident = snap.native_started && !snap.scripts_only;
         if (resident) {
             if (b_.shutdown_native_mod) cleanup([&] { resident = !b_.shutdown_native_mod(id); });
             // An image may stay mapped after every instance has gone. Without
             // explicit proof of that distinction, retain the dependency tail.
             bool has_instance = true;
             if (resident && b_.has_native_instance) {
-                cleanup([&] { has_instance = b_.has_native_instance(a.native); });
+                cleanup([&] { has_instance = b_.has_native_instance(snap.native); });
             }
             if (resident && (failures || has_instance)) {
                 // Untracked native calls or failed shutdown retain the whole
                 // dependency tail. Never send a second shutdown notification.
                 std::lock_guard lock(mutex_);
-                if (const auto count = failures + a.native->cleanup_failures()) cleanup_failures_[id] += count;
+                if (const auto count = failures + snap.native->cleanup_failures()) cleanup_failures_[id] += count;
                 for (auto& m : mods_) {
                     if (m.id != id) continue;
                     m.loaded = false;
@@ -308,7 +384,7 @@ bool HotReloadManager::drain_stops() {
                 return false;
             }
         }
-        if (a.notify) {
+        if (snap.notify) {
             if (b_.module_registry) cleanup([&] { b_.module_registry->notify_mod_unload(id); });
             if (b_.on_mod_unload) cleanup([&] { b_.on_mod_unload(id); });
         }
@@ -317,24 +393,24 @@ bool HotReloadManager::drain_stops() {
             token->revoke();
             failures += token->cleanup_failures();
         };
-        revoke(a.lua);
-        revoke(a.wasm);
-        if (!a.scripts_only) {
-            revoke(a.native);
-            revoke(a.package);
+        revoke(snap.lua);
+        revoke(snap.wasm);
+        if (!snap.scripts_only) {
+            revoke(snap.native);
+            revoke(snap.package);
         }
-        if (a.lua && b_.script_engine) {
-            core::OwnerScope scope(a.lua);
+        if (snap.lua && b_.script_engine) {
+            core::OwnerScope scope(snap.lua);
             cleanup([&] { b_.script_engine->remove_callbacks_for_mod(id); });
         }
-        if (a.wasm && b_.wasm_host) {
-            core::OwnerScope scope(a.wasm);
+        if (snap.wasm && b_.wasm_host) {
+            core::OwnerScope scope(snap.wasm);
             cleanup([&] { b_.wasm_host->unload(id); });
         }
         {
             std::lock_guard lock(mutex_);
             if (failures) cleanup_failures_[id] += failures;
-            if (!a.scripts_only) {
+            if (!snap.scripts_only) {
                 if (!resident) active_native_mods_.erase(id);
                 if (auto risk = high_risk_edit_mods_.find(id); risk != high_risk_edit_mods_.end()) {
                     std::erase_if(risk->second, [](const auto& report) { return !report.owner; });
@@ -343,7 +419,7 @@ bool HotReloadManager::drain_stops() {
             }
             for (auto& m : mods_) {
                 if (m.id != id) continue;
-                if (!a.scripts_only) {
+                if (!snap.scripts_only) {
                     m.loaded = false;
                     m.blocked_stage = resident ? "restart" : failures ? "cleanup" : "";
                     m.native_active = resident;
@@ -352,18 +428,20 @@ bool HotReloadManager::drain_stops() {
                 if (resident) m.last_error = "Native backend remains resident (restart required)";
                 else if (failures) m.last_error = "Instance cleanup failed";
             }
+            if (auto it = activations_.find(id); it != activations_.end()) {
+                if (snap.scripts_only) {
+                    it->second.lua.reset();
+                    it->second.wasm.reset();
+                    it->second.stage = InstanceStage::Ready;
+                    it->second.scripts_only = false;
+                } else {
+                    it->second.stage = InstanceStage::Stopped;
+                    activations_.erase(it);
+                }
+            }
         }
         if (failures && b_.logger) b_.logger->log(ARK_LOG_ERROR, "HotReload",
             id + " cleanup_failures=" + std::to_string(failures));
-        if (a.scripts_only) {
-            a.lua.reset();
-            a.wasm.reset();
-            a.stage = InstanceStage::Ready;
-            a.scripts_only = false;
-        } else {
-            a.stage = InstanceStage::Stopped;
-            activations_.erase(id);
-        }
         stops_.pop_front();
     }
     pending_ = false;
@@ -436,26 +514,31 @@ bool HotReloadManager::release_activations() {
     if (b_.main_thread && !b_.main_thread->is_event_thread()) return false;
     // Upgrade a suspended script-only refresh to a full stop. The old head
     // remains first, so an in-flight consumer still pins its providers.
-    for (const auto& id : stops_) {
-        auto& a = activations_.at(id);
-        if (!a.scripts_only) continue;
-        a.scripts_only = false;
-        a.package->invalidate();
-        a.native->invalidate();
-    }
+    std::vector<core::OwnerToken> to_invalidate;
     std::vector<std::string> stop;
-    // Partially activated consumers precede the successfully published order.
-    for (const auto& [id, activation] : activations_) {
-        if (activation.stage != InstanceStage::Ready) stop.push_back(id);
-    }
-    for (const auto* ids : {&mounted_user_mod_ids_, &mounted_system_mod_ids_}) {
-        for (auto& id : hot_reload_detail::plan_stop_all(*ids)) {
-            if (std::ranges::find(stop, id) == stop.end()) stop.push_back(std::move(id));
+    {
+        std::lock_guard lock(mutex_);
+        for (const auto& id : stops_) {
+            auto it = activations_.find(id);
+            if (it == activations_.end() || !it->second.scripts_only) continue;
+            it->second.scripts_only = false;
+            if (it->second.package) to_invalidate.push_back(it->second.package);
+            if (it->second.native) to_invalidate.push_back(it->second.native);
+        }
+        // Partially activated consumers precede the successfully published order.
+        for (const auto& [id, activation] : activations_) {
+            if (activation.stage != InstanceStage::Ready) stop.push_back(id);
+        }
+        for (const auto* ids : {&mounted_user_mod_ids_, &mounted_system_mod_ids_}) {
+            for (auto& id : hot_reload_detail::plan_stop_all(*ids)) {
+                if (std::ranges::find(stop, id) == stop.end()) stop.push_back(std::move(id));
+            }
+        }
+        for (const auto& [id, _] : activations_) {
+            if (std::ranges::find(stop, id) == stop.end()) stop.push_back(id);
         }
     }
-    for (const auto& [id, _] : activations_) {
-        if (std::ranges::find(stop, id) == stop.end()) stop.push_back(id);
-    }
+    for (const auto& tok : to_invalidate) tok->invalidate();
     return stop_instances(stop, false, false);
 }
 

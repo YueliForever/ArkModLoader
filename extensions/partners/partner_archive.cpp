@@ -504,31 +504,131 @@ bool PartnerArchiveManager::import_archive(std::string_view src_zip_path,
     }
 
     StoredPartnerRecord committed{};
-    if (!store_->upsert_record(rec, &committed, out_err)) {
-        return false;
-    }
-
-    // Copy extracted asset files into committed partner directory.
-    const auto dst_dir = store_->partner_dir(committed.id);
     if (conflict_resolved == "overwritten") {
-        // Clear old asset subdirs so stale assets don't linger.
-        for (const char* sub : {"assets", "spine", "spine_uncap", "voices"}) {
-            std::filesystem::remove_all(dst_dir / sub, ec);
-            ec.clear();
+        // Atomic overwrite: stage all new assets first, back up old asset subdirs,
+        // swap new assets in, then commit record; roll back completely on any failure.
+        const auto dst_dir = store_->partner_dir(rec.id);
+        if (dst_dir.empty()) {
+            if (out_err) *out_err = "invalid destination partner directory";
+            return false;
         }
-    }
-    for (const auto& entry : std::filesystem::recursive_directory_iterator(staging.path, ec)) {
-        if (ec) break;
-        if (!entry.is_regular_file()) continue;
-        const auto rel = std::filesystem::relative(entry.path(), staging.path, ec);
-        if (ec) continue;
-        const std::string rel_str = to_slash_path(rel);
-        if (rel_str == "partner.json" || rel_str == "manifest_meta.json") continue;
-        const auto dst = dst_dir / rel;
-        std::filesystem::create_directories(dst.parent_path(), ec);
-        std::filesystem::copy_file(entry.path(), dst, std::filesystem::copy_options::overwrite_existing, ec);
+        const std::string tag = std::to_string(staging_seq_++);
+        const auto stage_dir = dst_dir / (".import_stage_" + tag);
+        const auto backup_dir = dst_dir / (".import_bak_" + tag);
+        std::filesystem::remove_all(stage_dir, ec);
+        ec.clear();
+        std::filesystem::remove_all(backup_dir, ec);
+        ec.clear();
+
+        auto cleanup_temps = [&]() {
+            std::error_code cec;
+            std::filesystem::remove_all(stage_dir, cec);
+            cec.clear();
+            std::filesystem::remove_all(backup_dir, cec);
+        };
+
+        std::filesystem::create_directories(stage_dir, ec);
         if (ec) {
-            if (out_err) *out_err = "failed to copy imported asset " + rel_str + ": " + ec.message();
+            cleanup_temps();
+            if (out_err) *out_err = "failed to create overwrite staging dir: " + ec.message();
+            return false;
+        }
+
+        // 1. Copy all imported non-manifest files into stage_dir first.
+        std::unordered_set<std::string> staged_top_entries;
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(staging.path, ec)) {
+            if (ec) break;
+            if (!entry.is_regular_file()) continue;
+            const auto rel = std::filesystem::relative(entry.path(), staging.path, ec);
+            if (ec) break;
+            const std::string rel_str = to_slash_path(rel);
+            if (rel_str == "partner.json" || rel_str == "manifest_meta.json") continue;
+            if (auto it = rel.begin(); it != rel.end()) {
+                staged_top_entries.insert(it->string());
+            }
+            const auto dst = stage_dir / rel;
+            std::filesystem::create_directories(dst.parent_path(), ec);
+            if (ec) break;
+            std::filesystem::copy_file(entry.path(), dst, std::filesystem::copy_options::overwrite_existing, ec);
+            if (ec) break;
+        }
+        if (ec) {
+            cleanup_temps();
+            if (out_err) *out_err = "failed to stage imported assets: " + ec.message();
+            return false;
+        }
+
+        // 2. Move existing asset subdirs/entries to backup_dir.
+        std::unordered_set<std::string> to_swap = {"assets", "spine", "spine_uncap", "voices"};
+        for (const auto& name : staged_top_entries) to_swap.insert(name);
+        std::vector<std::string> backed_up;
+        std::filesystem::create_directories(backup_dir, ec);
+        for (const auto& name : to_swap) {
+            if (ec) break;
+            const auto existing_path = dst_dir / name;
+            std::error_code ex_ec;
+            if (std::filesystem::exists(existing_path, ex_ec)) {
+                std::filesystem::rename(existing_path, backup_dir / name, ec);
+                if (!ec) backed_up.push_back(name);
+            }
+        }
+        auto rollback_swap = [&]() {
+            std::error_code rec_ec;
+            for (const auto& name : staged_top_entries) {
+                std::filesystem::remove_all(dst_dir / name, rec_ec);
+                rec_ec.clear();
+            }
+            for (const auto& name : backed_up) {
+                std::filesystem::rename(backup_dir / name, dst_dir / name, rec_ec);
+                rec_ec.clear();
+            }
+            cleanup_temps();
+        };
+        if (ec) {
+            rollback_swap();
+            if (out_err) *out_err = "failed backing up existing partner assets: " + ec.message();
+            return false;
+        }
+
+        // 3. Move staged asset entries into dst_dir.
+        for (const auto& name : staged_top_entries) {
+            std::filesystem::rename(stage_dir / name, dst_dir / name, ec);
+            if (ec) break;
+        }
+        if (ec) {
+            rollback_swap();
+            if (out_err) *out_err = "failed committing staged partner assets: " + ec.message();
+            return false;
+        }
+
+        // 4. Commit updated partner record; rollback assets if store commit fails.
+        if (!store_->upsert_record(rec, &committed, out_err)) {
+            rollback_swap();
+            return false;
+        }
+        cleanup_temps();
+    } else {
+        if (!store_->upsert_record(rec, &committed, out_err)) {
+            return false;
+        }
+        const auto dst_dir = store_->partner_dir(committed.id);
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(staging.path, ec)) {
+            if (ec) break;
+            if (!entry.is_regular_file()) continue;
+            const auto rel = std::filesystem::relative(entry.path(), staging.path, ec);
+            if (ec) break;
+            const std::string rel_str = to_slash_path(rel);
+            if (rel_str == "partner.json" || rel_str == "manifest_meta.json") continue;
+            const auto dst = dst_dir / rel;
+            std::filesystem::create_directories(dst.parent_path(), ec);
+            if (ec) break;
+            std::filesystem::copy_file(entry.path(), dst, std::filesystem::copy_options::overwrite_existing, ec);
+            if (ec) break;
+        }
+        if (ec) {
+            std::string del_err;
+            (void)store_->delete_partner(committed.id, &del_err);
+            if (out_err) *out_err = "failed to copy imported assets: " + ec.message();
             return false;
         }
     }

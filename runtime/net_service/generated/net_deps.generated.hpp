@@ -9,11 +9,13 @@
 #include "host/runtime_module.hpp"
 #include "host/service_locator.hpp"
 #include "sandbox_service/isolation_port.hpp"
+#include "storage_service/mod_storage_port.hpp"
 
 namespace ark::runtime {
 
 struct NetDeps {
     ISandboxIsolationPort* sandbox_isolation = nullptr;
+    IModStoragePort* mod_storage = nullptr;
     IRegistryPort* registry = nullptr;
     core::IHookFacet* hook_facet = nullptr;
     core::IModBusFacet* mod_bus_facet = nullptr;
@@ -29,6 +31,7 @@ public:
         (void)services;
         (void)facets;
         deps_.sandbox_isolation = &services.require<ISandboxIsolationPort>();
+        deps_.mod_storage = services.get<IModStoragePort>();
         deps_.registry = services.get<IRegistryPort>();
         deps_.hook_facet = facets.hook;
         deps_.mod_bus_facet = facets.mod_bus;

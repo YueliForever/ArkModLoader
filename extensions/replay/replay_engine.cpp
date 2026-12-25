@@ -331,19 +331,22 @@ bool StandaloneReplayExtension::start_playback(std::string_view owner_mod_id,
         pause_timeline_button_ = services_->pause_add_timeline_button(
             kMetadata.id, "playback_timeline", "回放进度",
             [](int32_t* current, int32_t* duration, void* ud) {
-                const auto snap = static_cast<StandaloneReplayExtension*>(ud)->playback_state();
+                auto self = acquire_callback(ud);
+                if (!self) return false;
+                const auto snap = self->playback_state();
                 *current = snap.time_ms;
                 *duration = snap.duration_ms;
                 return snap.active;
             },
             [](int32_t target, void* ud) {
-                auto* self = static_cast<StandaloneReplayExtension*>(ud);
+                auto self = acquire_callback(ud);
+                if (!self) return false;
                 if (self->seek_playback(target)) return true;
                 if (self->platform_ && self->platform_->show_toast) {
                     self->platform_->show_toast("无法跳转回放，已保留当前位置", 1);
                 }
                 return false;
-            }, this);
+            }, callback_token());
     }
 
     if (gameplay_ && ARK_API_HAS_FIELD(gameplay_, ArkGameplayAPI, latch_chart_not_saved) &&

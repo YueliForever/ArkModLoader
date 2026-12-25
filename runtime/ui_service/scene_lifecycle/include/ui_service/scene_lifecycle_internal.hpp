@@ -104,6 +104,11 @@ struct SceneLifecycleState {
 #endif
     std::atomic<IUiBridgePort*> bridge{nullptr};
     std::atomic<ITweenPort*> tweens{nullptr};
+    std::atomic<bool> has_custom_scenes{false};
+    std::atomic<bool> transition_active{false};
+    std::atomic<ArkNodeHandle> fast_main_root{kInvalidNodeHandle};
+    std::atomic<uint8_t> fast_phase{static_cast<uint8_t>(ScenePhase::Entered)};
+    std::atomic<bool> fast_initialized{false};
 
     mutable std::mutex mutex;
     std::unordered_map<void**, scene_lifecycle_detail::HookedSceneEntry> vptr_map;
@@ -209,6 +214,14 @@ struct SceneLifecycleState {
         uint64_t custom_token = 0;
         core::OwnerToken custom_owner{};
     };
+    void sync_fast_flags_locked() noexcept {
+        has_custom_scenes.store(!custom_scenes.empty(), std::memory_order_release);
+        transition_active.store(transition_fsm.state.active, std::memory_order_release);
+        fast_main_root.store(presentation.view.main, std::memory_order_release);
+        fast_phase.store(static_cast<uint8_t>(presentation.view.phase), std::memory_order_release);
+        fast_initialized.store(presentation.view.initialized, std::memory_order_release);
+    }
+
     std::unordered_map<void*, SceneRoot> active_roots;
     std::unordered_map<void*, CustomSceneRecord> custom_scenes;
     std::vector<StoredReturnRoute> return_routes;

@@ -459,8 +459,10 @@ void SongSelectService::publish_accepted_launch(SongLaunchCandidate& c) {
         st.launch.attempt.reset();
         if (pending) {
             st.launch.pending = std::move(record);
+            st.has_pending_launch.store(true, std::memory_order_release);
             record.options_token = 0; // The guard no longer owns the reservation.
         } else {
+            st.has_pending_launch.store(false, std::memory_order_release);
             remember_unconfirmed(st, record);
         }
     }
@@ -542,6 +544,7 @@ void SongSelectService::cancel_pending_launch(LaunchInterruption reason) {
         }
         remember_unconfirmed(*state_, *pending);
         cancelled = std::exchange(state_->launch.pending, std::nullopt);
+        state_->has_pending_launch.store(false, std::memory_order_release);
     }
     if (cancelled->options_token) gameplay_->cancel_launch_options(cancelled->options_token);
     cancelled->ticket.finish(RequestPhase::Unconfirmed, cause, target_of(*cancelled));
@@ -549,6 +552,7 @@ void SongSelectService::cancel_pending_launch(LaunchInterruption reason) {
 }
 
 void SongSelectService::observe_gameplay_entry(void* scene) {
+    if (!state_->has_pending_launch.load(std::memory_order_acquire)) return;
     if (!dispatcher_->is_main_thread()) return;
     cancel_pending_launch(LaunchInterruption::Expired);
     if (!gameplay_ || !scene) return;
@@ -584,6 +588,7 @@ void SongSelectService::observe_gameplay_entry(void* scene) {
         ambiguous = old && generation == old->scene_generation &&
                     (old->song_id.empty() || (song_id == old->song_id && difficulty == old->difficulty));
         pending = std::exchange(state_->launch.pending, std::nullopt);
+        state_->has_pending_launch.store(false, std::memory_order_release);
     }
 
     const auto token = std::exchange(pending->options_token, 0);

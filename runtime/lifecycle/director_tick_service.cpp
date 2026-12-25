@@ -16,11 +16,21 @@ constexpr std::string_view kHookOwner = "ark:director_tick";
 using MainLoopFn = void (*)(void* director);
 
 struct DirectorTickState {
+    struct CallbackHolder {
+        DirectorFrameCallback fn;
+    };
     std::atomic<void* const*> next_main_loop{nullptr};
+    std::atomic<const CallbackHolder*> active_cb{nullptr};
+    std::atomic<uint32_t> in_flight{0};
+    std::atomic<int64_t> last_tp_ns{0};
     std::mutex mutex;
-    DirectorFrameCallback callback;
-    bool has_last_tp = false;
-    std::chrono::steady_clock::time_point last_tp{};
+    std::vector<std::unique_ptr<const CallbackHolder>> retired_cbs;
+
+    void reclaim_retired_locked() {
+        if (!retired_cbs.empty() && in_flight.load(std::memory_order_seq_cst) == 0u) {
+            retired_cbs.clear();
+        }
+    }
 };
 
 DirectorTickState& director_tick_state() {
@@ -30,23 +40,23 @@ DirectorTickState& director_tick_state() {
 
 void hooked_director_main_loop(void* director) {
     auto& st = director_tick_state();
+    // Lock-free 120Hz frame tick: compute dt via atomic monotonic timestamp & read immutable callback pointer.
     float dt = 1.0f / 60.0f;
-    DirectorFrameCallback cb;
-    {
-        std::lock_guard lock(st.mutex);
-        const auto now = std::chrono::steady_clock::now();
-        if (st.has_last_tp) {
-            const float raw = std::chrono::duration<float>(now - st.last_tp).count();
-            dt = std::clamp(raw, 0.0005f, 0.05f);
-        }
-        st.last_tp = now;
-        st.has_last_tp = true;
-        cb = st.callback;
+    const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                               std::chrono::steady_clock::now().time_since_epoch())
+                               .count();
+    const int64_t prev_ns = st.last_tp_ns.exchange(now_ns, std::memory_order_relaxed);
+    if (prev_ns > 0 && now_ns > prev_ns) {
+        const float raw = static_cast<float>(now_ns - prev_ns) * 1e-9f;
+        dt = std::clamp(raw, 0.0005f, 0.05f);
     }
 
-    if (cb) {
-        cb(dt);
+    st.in_flight.fetch_add(1, std::memory_order_seq_cst);
+    const auto* holder = st.active_cb.load(std::memory_order_acquire);
+    if (holder && holder->fn) {
+        holder->fn(dt);
     }
+    st.in_flight.fetch_sub(1, std::memory_order_release);
 
     if (auto next = core::load_chained_next<MainLoopFn>(st.next_main_loop)) {
         next(director);
@@ -90,8 +100,13 @@ bool DirectorTickService::install_on_vtable(void** director_vtable,
     auto& st = director_tick_state();
     {
         std::lock_guard lock(st.mutex);
-        st.callback = std::move(on_frame);
-        st.has_last_tp = false;
+        auto next_holder = std::make_unique<DirectorTickState::CallbackHolder>(
+            DirectorTickState::CallbackHolder{std::move(on_frame)});
+        if (const auto* old = st.active_cb.exchange(next_holder.release(), std::memory_order_seq_cst)) {
+            st.retired_cbs.emplace_back(old);
+        }
+        st.last_tp_ns.store(0, std::memory_order_relaxed);
+        st.reclaim_retired_locked();
     }
 
     ArkHookResult res{};
@@ -100,14 +115,17 @@ bool DirectorTickService::install_on_vtable(void** director_vtable,
             &director_vtable[dir.main_loop_slot],
             reinterpret_cast<void*>(&hooked_director_main_loop),
             0,
-            &res)) {
+            &res,
+            &st.next_main_loop)) {
         std::lock_guard lock(st.mutex);
-        st.callback = nullptr;
+        if (const auto* old = st.active_cb.exchange(nullptr, std::memory_order_seq_cst)) {
+            st.retired_cbs.emplace_back(old);
+        }
+        st.reclaim_retired_locked();
         return false;
     }
 
     main_loop_handle_ = res.handle;
-    st.next_main_loop.store(res.next_fn_slot, std::memory_order_release);
     installed_ = true;
     if (logger_) {
         logger_->log(ARK_LOG_INFO, "DirectorTick",
@@ -126,8 +144,11 @@ void DirectorTickService::uninstall() {
     st.next_main_loop.store(nullptr, std::memory_order_release);
     {
         std::lock_guard lock(st.mutex);
-        st.callback = nullptr;
-        st.has_last_tp = false;
+        if (const auto* old = st.active_cb.exchange(nullptr, std::memory_order_seq_cst)) {
+            st.retired_cbs.emplace_back(old);
+        }
+        st.last_tp_ns.store(0, std::memory_order_relaxed);
+        st.reclaim_retired_locked();
     }
     installed_ = false;
 }

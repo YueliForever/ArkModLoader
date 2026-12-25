@@ -369,6 +369,23 @@ bool NativeHookRegistry::hook_inline_verified_impl(std::string_view owner_mod_id
         return true;
     }
 
+    // Reject partial overlap with any existing 16-byte inline hook prologue region.
+    constexpr uintptr_t kInlinePatchLen = 16;
+    if (target_addr > UINTPTR_MAX - kInlinePatchLen) {
+        return false;
+    }
+    const uintptr_t new_end = target_addr + kInlinePatchLen;
+    for (const auto& [existing_addr, existing_chain] : inline_chains_) {
+        if (!existing_chain) continue;
+        const uintptr_t existing_end = existing_addr + existing_chain->pristine_bytes.size();
+        if (target_addr < existing_end && existing_addr < new_end) {
+            log(ARK_LOG_WARN,
+                "Inline hook target overlaps existing 16-byte inline hook range for mod '" +
+                    std::string(owner_mod_id) + "'");
+            return false;
+        }
+    }
+
     // First inline hook on target_addr: read and verify pristine 16-byte prologue
     std::array<uint8_t, 16> pristine{};
     const bool have_bytes = read_host_or_live_bytes(target_addr, pristine.data(), pristine.size());
@@ -511,15 +528,24 @@ bool NativeHookRegistry::unhook(uint64_t handle, std::string_view requester_mod_
         auto it = vtable_chains_.find(key);
         if (it == vtable_chains_.end()) return false;
         auto& chain = *it->second;
+        std::unique_ptr<std::atomic<void*>> removed_slot;
+        size_t removed_idx = chain.entries.size();
         for (auto eit = chain.entries.begin(); eit != chain.entries.end(); ++eit) {
             if ((*eit)->handle == handle) {
-                (*eit)->next_slot->store(chain.true_original, std::memory_order_release);
-                retire_slot_locked(std::move((*eit)->next_slot));
+                removed_idx = static_cast<size_t>(eit - chain.entries.begin());
+                removed_slot = std::move((*eit)->next_slot);
                 chain.entries.erase(eit);
                 break;
             }
         }
         rewire_vtable_chain_locked(chain);
+        if (removed_slot) {
+            void* successor = (removed_idx < chain.entries.size())
+                                  ? chain.entries[removed_idx]->detour_fn
+                                  : chain.true_original;
+            removed_slot->store(successor, std::memory_order_release);
+            retire_slot_locked(std::move(removed_slot));
+        }
         if (chain.entries.empty()) {
             vtable_chains_.erase(it);
         }
@@ -529,15 +555,24 @@ bool NativeHookRegistry::unhook(uint64_t handle, std::string_view requester_mod_
     auto it = inline_chains_.find(key);
     if (it == inline_chains_.end()) return false;
     auto& chain = *it->second;
+    std::unique_ptr<std::atomic<void*>> removed_slot;
+    size_t removed_idx = chain.entries.size();
     for (auto eit = chain.entries.begin(); eit != chain.entries.end(); ++eit) {
         if ((*eit)->handle == handle) {
-            (*eit)->next_slot->store(chain.true_original, std::memory_order_release);
-            retire_slot_locked(std::move((*eit)->next_slot));
+            removed_idx = static_cast<size_t>(eit - chain.entries.begin());
+            removed_slot = std::move((*eit)->next_slot);
             chain.entries.erase(eit);
             break;
         }
     }
     rewire_inline_chain_locked(chain);
+    if (removed_slot) {
+        void* successor = (removed_idx < chain.entries.size())
+                              ? chain.entries[removed_idx]->detour_fn
+                              : chain.true_original;
+        removed_slot->store(successor, std::memory_order_release);
+        retire_slot_locked(std::move(removed_slot));
+    }
     if (chain.entries.empty() && !chain.uses_indirect_stub) {
         inline_chains_.erase(it);
     }
@@ -592,6 +627,7 @@ void NativeHookRegistry::shutdown_all() {
         if (chain) {
             if (chain->head_slot) {
                 chain->head_slot->store(chain->true_original, std::memory_order_release);
+                retire_slot_locked(std::move(chain->head_slot));
             }
             for (auto& e : chain->entries) {
                 if (e && e->next_slot) {

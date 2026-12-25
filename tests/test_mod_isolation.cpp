@@ -76,11 +76,10 @@
 #include "safety_service/crash_guard.hpp"
 #include "sandbox_service/online_sync_isolator.hpp"
 #include "script_host/bindings/lua_bindings.hpp"
+#include "script_host/lua_json_codec.hpp"
 #include "script_host/lua_script_host.hpp"
 
-extern "C" {
 #include "lua.h"
-}
 #include "storage_service/mod_storage_service.hpp"
 #include "storage_service/settings_registry.hpp"
 #include "support/test_files.hpp"
@@ -896,6 +895,12 @@ void test_unified_versioned_atomic_persistence() {
         ARK_CHECK(atomic_write_file(doc_file, raw));
         const auto corrupted = store.load("user_prefs", 2);
         ARK_CHECK(corrupted.status == DocumentLoadStatus::Corrupted);
+
+        // P0-C3 regression: 0-byte and NUL-leading files MUST be Corrupted, never LegacyFormat!
+        ARK_CHECK(atomic_write_file(doc_file, ""));
+        ARK_CHECK(store.load("user_prefs", 2).status == DocumentLoadStatus::Corrupted);
+        ARK_CHECK(atomic_write_file(doc_file, std::string_view("\0\0\0\0", 4)));
+        ARK_CHECK(store.load("user_prefs", 2).status == DocumentLoadStatus::Corrupted);
 
         ARK_CHECK(store.remove("user_prefs"));
         ARK_CHECK(!store.exists("user_prefs"));
@@ -2597,6 +2602,137 @@ void test_lua_callback_recovers_after_allocation_failure() {
     ARK_CHECK(lua_gettop(L) == 1);
 }
 
+void test_p0b4_b5_lua_sandbox_vfs_nul_and_isolator_hardening() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+
+    // 1. Sandbox blocks user table __gc finalizers, bounds gmatch iterator steps, and bounds DAG lua_to_json.
+    {
+        LuaScriptHost host;
+        // Verify set_memory_limit_bytes is monotonic across 16 MiB boundary (no cliff at 16 MiB + 1).
+        host.set_memory_limit_bytes(16u * 1024u * 1024u + 1u);
+        std::string err;
+        ARK_CHECK(host.execute_script("mod.mono", 0, "local s = string.rep('a', 1024 * 1024); assert(#s == 1048576)", &err));
+
+        // Defining __gc in setmetatable MUST fail in sandbox.
+        ARK_CHECK(!host.execute_script("mod.gc", 0, R"LUA(
+            local t = {}
+            setmetatable(t, { __gc = function() end })
+        )LUA", &err));
+        ARK_CHECK(err.find("__gc") != std::string::npos);
+
+        // Pathological backtracking hits the 65,536 match work limit cleanly.
+        ARK_CHECK(!host.execute_script("mod.pat", 0, R"LUA(
+            local s = string.rep("a", 40) .. "b"
+            string.match(s, "a*a*a*a*a*a*a*a*c")
+        )LUA", &err));
+        ARK_CHECK(err.find("work limit") != std::string::npos || err.find("complexity") != std::string::npos);
+
+        // gmatch iterator charges watchdog budget per iteration step.
+        ARK_CHECK(!host.execute_script("mod.gm", 0, R"LUA(
+            local s = string.rep("a", 50000)
+            local n = 0
+            for _ in string.gmatch(s, "a") do n = n + 1 end
+        )LUA", &err));
+        ARK_CHECK(err.find("watchdog") != std::string::npos || err.find("work limit") != std::string::npos);
+
+        // 16-level diamond DAG table in lua_to_json stays bounded without exponential blowup.
+        ARK_CHECK(host.execute_script("mod.dag", 0, R"LUA(
+            local t = { "leaf" }
+            for i = 1, 16 do t = { t, t } end
+            _G.dag = t
+        )LUA", &err));
+        {
+            std::lock_guard lock(host.vm_mutex());
+            LuaScriptHost::ScopedVm sel(host, "mod.dag");
+            lua_State* L = sel.state();
+            ARK_CHECK(L != nullptr);
+            // Push the DAG via eval_repl's env isn't needed; convert a freshly built DAG directly on stack.
+            lua_newtable(L);
+            for (int i = 0; i < 16; ++i) {
+                lua_newtable(L);
+                lua_pushvalue(L, -2);
+                lua_rawseti(L, -2, 1);
+                lua_pushvalue(L, -2);
+                lua_rawseti(L, -2, 2);
+                lua_remove(L, -2);
+            }
+            const auto jv = lua_bind::lua_to_json(L, -1);
+            lua_pop(L, 1);
+            ARK_CHECK(jv.is_arr());
+        }
+    }
+
+    // 2. VFS rejects embedded NUL bytes and invalidates dir_index on mount/unmount.
+    {
+        files::ScopedTempDir tmp("ark_vfs_p0b5");
+        const std::string nul_path("songs/a\0b.png", 13);
+        ARK_CHECK(!VirtualFileSystem::normalize_virtual_path(nul_path).has_value());
+
+        const fs::path d1 = tmp / "dir1";
+        files::write_text_file(d1 / "a.txt", "v1");
+        struct SimpleStorage final : IStorageProvider {
+            std::string root;
+            explicit SimpleStorage(std::string r) : root(std::move(r)) {}
+            std::string mods_root_dir() const override { return root; }
+            std::string cache_dir() const override { return root; }
+            std::string logs_dir() const override { return root; }
+            bool file_exists(std::string_view p) const override {
+                std::error_code ec;
+                return fs::is_regular_file(fs::path(std::string(p)), ec);
+            }
+        } storage{tmp.path().string()};
+
+        VirtualFileSystem vfs(&storage);
+        ARK_CHECK(vfs.mount_directory("mod.a", 10, "res", d1.string()));
+        ARK_CHECK(vfs.resolve("res/a.txt").has_value());
+        ARK_CHECK(!vfs.resolve("res/b.txt").has_value());
+        // Add b.txt on disk and remount directory -> dir_index_mount_gen_ invalidates stale miss.
+        files::write_text_file(d1 / "b.txt", "v2");
+        ARK_CHECK(vfs.unmount_directory("mod.a", "res"));
+        ARK_CHECK(vfs.mount_directory("mod.a", 10, "res", d1.string()));
+        ARK_CHECK(vfs.resolve("res/b.txt").has_value());
+    }
+
+    // 3. OnlineSyncIsolator: reflect latch + official URL backslash check + partner catalog character sync block.
+    {
+        OnlineSyncIsolator iso;
+        iso.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+        ARK_CHECK(OnlineSyncIsolator::is_official_server_url("https://arcapi.lowiro.com\\latte\\v30"));
+        std::string rerr;
+        ARK_CHECK(iso.enforce_offline_reflect_guard("mod.test", "test_reflect", /*require_native_hooks=*/false, &rerr));
+        ARK_CHECK(iso.protected_song_count() == 0);
+        ARK_CHECK(iso.is_reflect_isolation_latched());
+        ARK_CHECK(iso.should_block_http_character_sync("https://arcapi.lowiro.com/latte/v30/user/me/character") == false);
+        iso.set_partner_catalog_active(true);
+        ARK_CHECK(iso.should_block_http_character_sync("https://arcapi.lowiro.com/latte/v30/user/me/character") == true);
+    }
+
+    // 4. P0-E2/E3: ResourceBudgetLedger destructor releases global reservations;
+    //    ModStorageService blocks Mach-O/PE/Wasm magic & .dylib/.wasm extensions.
+    {
+        auto& global_nodes = GlobalResourceBudget::instance().counter(BudgetBucket::UiNodes);
+        const uint64_t base_used = global_nodes.current.load(std::memory_order_acquire);
+        {
+            ResourceBudgetLedger ledger(false);
+            ARK_CHECK(ledger.try_reserve(BudgetBucket::UiNodes, 7) == BudgetRejectCode::Ok);
+            ARK_CHECK(global_nodes.current.load(std::memory_order_acquire) >= base_used + 7);
+        }
+        ARK_CHECK(global_nodes.current.load(std::memory_order_acquire) == base_used);
+
+        files::ScopedTempDir st_tmp("ark_p0e_storage_magic");
+        ModStorageService st(st_tmp.path().generic_string());
+        std::string ferr;
+        ARK_CHECK(!st.write_file("mod.p0e", "payload.dylib", "hello", &ferr));
+        ARK_CHECK(!st.write_file("mod.p0e", "payload.wasm", "hello", &ferr));
+        ARK_CHECK(!st.write_file("mod.p0e", "bin.dat", std::string("\xCF\xFA\xED\xFE\x00\x00", 6), &ferr));
+        ARK_CHECK(!st.write_file("mod.p0e", "pe.dat", std::string("MZ\x90\x00", 4), &ferr));
+        ARK_CHECK(!st.write_file("mod.p0e", "wa.dat", std::string("\x00" "asm\x01\x00\x00\x00", 8), &ferr));
+        ARK_CHECK(st.write_file("mod.p0e", "ok.txt", "safe_text", &ferr));
+    }
+}
+
+ARK_REGISTER_TEST(mod_isolation, test_p0b4_b5_lua_sandbox_vfs_nul_and_isolator_hardening);
 ARK_REGISTER_TEST(mod_isolation, test_lua_callback_recovers_after_allocation_failure);
 ARK_REGISTER_TEST(mod_isolation, test_lua_vm_budget_and_retirement);
 ARK_REGISTER_TEST(mod_isolation, test_lua_nested_self_removal);

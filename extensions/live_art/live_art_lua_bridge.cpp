@@ -20,7 +20,8 @@
 namespace ark_live_art_ext {
 
 static LiveArtSpec parse_live_art_spec(const ArkHostLuaBridgeAPI* lua, ArkLuaCallContext* call, ArkLuaTableHandle tbl);
-static std::vector<std::string> collect_live_art_backends(StandaloneLiveArtExtension* ext);
+static std::vector<std::string> collect_live_art_backends(
+    const ark::sdk::ExtensionCallGate<StandaloneLiveArtExtension>::Lease& ext);
 
 #include "generated/idl_live_art_lua_bridge.generated.hpp"
 
@@ -137,7 +138,8 @@ static LiveArtSpec parse_live_art_spec(const ArkHostLuaBridgeAPI* lua, ArkLuaCal
     return spec;
 }
 
-static std::vector<std::string> collect_live_art_backends(StandaloneLiveArtExtension* ext) {
+static std::vector<std::string> collect_live_art_backends(
+    const ark::sdk::ExtensionCallGate<StandaloneLiveArtExtension>::Lease& ext) {
     std::vector<std::string> out{"layered", "frames", "sprite3d", "alpha_video", "spine"};
     for (auto& name : ext->list_external_backends()) out.push_back(std::move(name));
     return out;

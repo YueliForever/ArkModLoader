@@ -1417,8 +1417,14 @@ public:
     [[nodiscard]] uint64_t id() const noexcept { return token_; }
     uint64_t release() noexcept { return std::exchange(token_, 0); }
     void reset() noexcept {
-        if (active() && api_->struct_size >= sizeof(Table) && api_->*Release)
-            (void)(api_->*Release)(ctx_, release());
+        if (active()) {
+            const uintptr_t base = reinterpret_cast<uintptr_t>(api_);
+            const uintptr_t member_end =
+                reinterpret_cast<uintptr_t>(&(api_->*Release)) - base + sizeof(api_->*Release);
+            if (api_->struct_size >= member_end && api_->*Release) {
+                (void)(api_->*Release)(ctx_, release());
+            }
+        }
         token_ = 0;
     }
 private:
@@ -1443,7 +1449,7 @@ public:
         reset();
         if (!ctx || !host) return false;
         if (ARK_API_VERSION_MAJOR_OF(host->api_version) != ARK_API_VERSION_MAJOR ||
-            host->api_version < ARK_API_VERSION_PACKED ||
+            host->api_version < ARK_API_MAKE_VERSION(ARK_API_VERSION_MAJOR, 0u) ||
             host->struct_size < sizeof(ArkHostAPI) ||
             !host->import_mod_api) {
             return false;
@@ -1508,13 +1514,18 @@ public:
     // Read immediately after a successful legacy launch in the same activation.
     [[nodiscard]] uint64_t last_launch_id() const noexcept {
         uint64_t id{};
-        return songs_ && songs_->get_last_launch_id(ctx_, &id) == ARK_SONG_SELECT_OK ? id : 0;
+        return (ARK_API_HAS_FIELD(songs_, ArkSongSelectAPI, get_last_launch_id) &&
+                songs_->get_last_launch_id &&
+                songs_->get_last_launch_id(ctx_, &id) == ARK_SONG_SELECT_OK) ? id : 0;
     }
 
     [[nodiscard]] LaunchMatch match_launch(uint64_t id, uint64_t root) const noexcept {
         ArkSongLaunchStatus status{};
         status.struct_size = sizeof(status);
-        if (!id || !songs_ || !scene_ || songs_->get_launch_status(ctx_, id, &status) != ARK_SONG_SELECT_OK)
+        if (!id || !songs_ || !scene_ ||
+            !ARK_API_HAS_FIELD(songs_, ArkSongSelectAPI, get_launch_status) || !songs_->get_launch_status ||
+            !ARK_API_HAS_FIELD(scene_, ArkSceneAPI, get_scene_generation) || !scene_->get_scene_generation ||
+            songs_->get_launch_status(ctx_, id, &status) != ARK_SONG_SELECT_OK)
             return LaunchMatch::Rejected;
         if (status.phase <= ARK_SONG_SELECT_AWAITING_CONFIRMATION) return LaunchMatch::Waiting;
         if (status.phase == ARK_SONG_SELECT_SUCCEEDED && !root) return LaunchMatch::Waiting;
@@ -1557,18 +1568,33 @@ public:
     [[nodiscard]] const ArkPlatformBridgeAPI* platform() const noexcept { return platform_; }
     [[nodiscard]] const ArkRuntimeServicesAPI* runtime_services() const noexcept { return runtime_services_; }
 
-    [[nodiscard]] std::optional<std::string> diagnostics_snapshot_json(bool shareable_redacted = false) const {
+    [[nodiscard]] std::optional<std::string> diagnostics_snapshot_json(
+        bool shareable_redacted = false, bool* out_truncated = nullptr) const {
+        if (out_truncated) *out_truncated = false;
         if (!ARK_API_HAS_FIELD(runtime_services_, ArkRuntimeServicesAPI, diagnostics_get_snapshot_json) ||
             !runtime_services_->diagnostics_get_snapshot_json) {
             return std::nullopt;
         }
-        // Size probing would take a second, potentially different snapshot.
-        std::string buf(65536u + 1, '\0');
-        size_t written = 0;
-        if (!runtime_services_->diagnostics_get_snapshot_json(shareable_redacted, buf.data(), buf.size(), &written) ||
-            !written || written >= buf.size()) return std::nullopt;
-        buf.resize(written);
-        return buf;
+        constexpr size_t kMaxSnapshotBytes = 4u * 1024u * 1024u;
+        size_t cap = 65536u + 1u;
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            std::string buf(cap, '\0');
+            size_t written = 0;
+            const bool ok = runtime_services_->diagnostics_get_snapshot_json(
+                shareable_redacted, buf.data(), buf.size(), &written);
+            if (ok && written > 0 && written < buf.size()) {
+                buf.resize(written);
+                return buf;
+            }
+            if (written >= buf.size() && written < kMaxSnapshotBytes) {
+                cap = std::min(kMaxSnapshotBytes, written + 4096u + 1u);
+                continue;
+            }
+            if (out_truncated && written >= buf.size()) *out_truncated = true;
+            return std::nullopt;
+        }
+        if (out_truncated) *out_truncated = true;
+        return std::nullopt;
     }
 
     [[nodiscard]] std::optional<ArkPlatformCapabilities> platform_capabilities() const noexcept {

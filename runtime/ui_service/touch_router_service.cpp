@@ -74,36 +74,105 @@ bool handle_native_touch(ArkTrackTouchPhase phase, void* glview, int num, const 
         router->set_last_design_size(batch_design_sz);
     }
 
-    if (capped > 0 && converted[0]) {
-        const int64_t ptr0 = id_arr ? id_arr[0] : 0;
-        if (router->dispatch_design_touch_ex(phase, ptr0, dxs[0], dys[0], geom_rev)) {
-            // If END arrived for a pointer that had been forwarded to the game, never leave it stranded.
-            if (phase == ARK_TRACK_TOUCH_END && id_arr && router->has_native_touch_id(ptr0)) {
+    uint64_t ui_consumed_mask = 0;
+    for (int k = 0; k < valid_n; ++k) {
+        const int orig_idx = idx_map[k];
+        const int64_t pid = dids[k];
+        if (router->dispatch_design_touch_ex(phase, pid, dxs[k], dys[k], geom_rev)) {
+            // Never swallow MOVE/END for a pointer that was already forwarded to the native game;
+            // doing so leaves held notes/arcs permanently stuck.
+            const bool tracked_by_game =
+                (phase == ARK_TRACK_TOUCH_END || phase == ARK_TRACK_TOUCH_MOVE) &&
+                id_arr && router->has_native_touch_id(pid);
+            if (!tracked_by_game) {
+                ui_consumed_mask |= (1ull << orig_idx);
+            }
+        }
+    }
+
+    if (router->has_active_modal() || router->is_touch_input_blocked()) {
+        // Even under a modal/input-block, allow END events for already-tracked native pointers
+        // to drain cleanly so multi-touch fingers are never stranded.
+        if (phase == ARK_TRACK_TOUCH_END && id_arr && capped > 0) {
+            uint64_t mask = 0;
+            int pass_count = 0;
+            for (int i = 0; i < capped; ++i) {
+                if (router->has_native_touch_id(id_arr[i])) {
+                    ++pass_count;
+                } else {
+                    mask |= (1ull << i);
+                }
+            }
+            if (pass_count > 0) {
+                if (out_consumed_mask) *out_consumed_mask = mask;
                 return false;
             }
+        }
+        return true;
+    }
+
+    if (capped > 0 && ui_consumed_mask != 0) {
+        const uint64_t all_mask = (capped >= 64) ? ~0ull : ((1ull << capped) - 1ull);
+        if ((ui_consumed_mask & all_mask) == all_mask) {
             return true;
         }
     }
-    if (router->has_active_modal() || router->is_touch_input_blocked()) return true;
-    if (!router->gameplay_input_ready()) return false;
-    router->observe_forwarded_touches(phase, glview, num, id_arr, xs, ys);
 
+    if (!router->gameplay_input_ready()) {
+        if (out_consumed_mask) *out_consumed_mask = ui_consumed_mask;
+        return false;
+    }
+
+    if (ui_consumed_mask == 0) {
+        router->observe_forwarded_touches(phase, glview, num, id_arr, xs, ys);
+    } else if (id_arr && capped > 0) {
+        int64_t rem_ids[kStackMax]{};
+        float rem_xs[kStackMax]{};
+        float rem_ys[kStackMax]{};
+        int rem_n = 0;
+        for (int i = 0; i < capped; ++i) {
+            if ((ui_consumed_mask & (1ull << i)) != 0) continue;
+            rem_ids[rem_n] = id_arr[i];
+            rem_xs[rem_n] = xs[i];
+            rem_ys[rem_n] = ys[i];
+            ++rem_n;
+        }
+        if (rem_n > 0) {
+            router->observe_forwarded_touches(phase, glview, rem_n, rem_ids, rem_xs, rem_ys);
+        }
+    }
+
+    uint64_t gameplay_mask = 0;
     if (valid_n > 0 && id_arr) {
         const auto filter = router->gameplay_touch_filter();
         if (filter.intercept) {
-            uint64_t local_mask = 0;
-            filter.intercept(phase, valid_n, dids, dxs, dys, &local_mask, filter.user_data);
-            if (out_consumed_mask && phase == ARK_TRACK_TOUCH_BEGIN && local_mask != 0) {
-                uint64_t mapped = 0;
-                for (int k = 0; k < valid_n; ++k) {
-                    if ((local_mask & (1ull << k)) != 0) {
-                        mapped |= (1ull << idx_map[k]);
+            int64_t f_dids[kStackMax]{};
+            float f_dxs[kStackMax]{};
+            float f_dys[kStackMax]{};
+            int f_idx_map[kStackMax]{};
+            int f_n = 0;
+            for (int k = 0; k < valid_n; ++k) {
+                if ((ui_consumed_mask & (1ull << idx_map[k])) != 0) continue;
+                f_dids[f_n] = dids[k];
+                f_dxs[f_n] = dxs[k];
+                f_dys[f_n] = dys[k];
+                f_idx_map[f_n] = idx_map[k];
+                ++f_n;
+            }
+            if (f_n > 0) {
+                uint64_t local_mask = 0;
+                filter.intercept(phase, f_n, f_dids, f_dxs, f_dys, &local_mask, filter.user_data);
+                if (phase == ARK_TRACK_TOUCH_BEGIN && local_mask != 0) {
+                    for (int k = 0; k < f_n; ++k) {
+                        if ((local_mask & (1ull << k)) != 0) {
+                            gameplay_mask |= (1ull << f_idx_map[k]);
+                        }
                     }
                 }
-                *out_consumed_mask = mapped;
             }
         }
     }
+    if (out_consumed_mask) *out_consumed_mask = ui_consumed_mask | gameplay_mask;
     return false;
 }
 
@@ -114,7 +183,7 @@ void forward_touches_filtered(ArkTrackTouchPhase phase, TouchesFn orig,
     auto* router = touch_state().router.load(std::memory_order_acquire);
     const auto filter = router && router->gameplay_input_ready() ? router->gameplay_touch_filter() : GameplayTouchFilter{};
 
-    if (phase == ARK_TRACK_TOUCH_BEGIN && consumed_mask != 0 && num > 0 && ids && xs && ys && num <= 16) {
+    if (consumed_mask != 0 && num > 0 && ids && xs && ys && num <= 16) {
         int64_t f_ids[16]{};
         float f_xs[16]{};
         float f_ys[16]{};
@@ -154,18 +223,20 @@ void hooked_touches_begin(void* self, int num, void* ids, float* xs, float* ys,
 
 void hooked_touches_move(void* self, int num, void* ids, float* xs, float* ys,
                          void* zs, float* forces, void* extra) {
-    if (handle_native_touch(ARK_TRACK_TOUCH_MOVE, self, num, ids, xs, ys, nullptr)) return;
+    uint64_t consumed = 0;
+    if (handle_native_touch(ARK_TRACK_TOUCH_MOVE, self, num, ids, xs, ys, &consumed)) return;
     forward_touches_filtered(ARK_TRACK_TOUCH_MOVE,
                              core::load_chained_next<TouchesFn>(touch_state().next_move),
-                             self, num, ids, xs, ys, zs, forces, extra, 0);
+                             self, num, ids, xs, ys, zs, forces, extra, consumed);
 }
 
 void hooked_touches_end(void* self, int num, void* ids, float* xs, float* ys,
                         void* zs, float* forces, void* extra) {
-    if (handle_native_touch(ARK_TRACK_TOUCH_END, self, num, ids, xs, ys, nullptr)) return;
+    uint64_t consumed = 0;
+    if (handle_native_touch(ARK_TRACK_TOUCH_END, self, num, ids, xs, ys, &consumed)) return;
     forward_touches_filtered(ARK_TRACK_TOUCH_END,
                              core::load_chained_next<TouchesFn>(touch_state().next_end),
-                             self, num, ids, xs, ys, zs, forces, extra, 0);
+                             self, num, ids, xs, ys, zs, forces, extra, consumed);
 }
 
 void hooked_touches_cancel(void* self, int num, void* ids, float* xs, float* ys,
@@ -242,14 +313,17 @@ const TouchRouterService::ActiveChildLayer* TouchRouterService::top_overlay_laye
 }
 
 bool TouchRouterService::is_owner_scene_active_locked(void* owner_scene, void* running_scene) const noexcept {
+    const bool stale_scene = (running_scene && active_scene_ptr_ && active_scene_ptr_ != running_scene);
     // Embedded children (e.g. TopBar) share focus. Only the last live
     // overlay may receive input while a dialog is on the screen.
-    if (const auto* top_overlay = top_overlay_layer_locked()) {
-        if (owner_scene != top_overlay->ptr) return false;
+    if (!stale_scene) {
+        if (const auto* top_overlay = top_overlay_layer_locked()) {
+            if (owner_scene != top_overlay->ptr) return false;
+        }
     }
     if (!owner_scene) return true;
     if (find_child_layer_locked(owner_scene) != nullptr) {
-        return !running_scene || !active_scene_ptr_ || active_scene_ptr_ == running_scene;
+        return !stale_scene;
     }
     if (running_scene && owner_scene != running_scene) return false;
     if (active_scene_ptr_ && owner_scene != active_scene_ptr_) return false;
@@ -743,6 +817,8 @@ size_t TouchRouterService::cleanup_scene(void* scene_ptr) {
     size_t removed_buttons = 0;
     {
         std::lock_guard lock(mutex_);
+        void* const running_scene = running_scene_raw();
+        const ModalEntry* active_modal_before = active_modal_locked(running_scene);
         const bool is_active_main = (active_scene_ptr_ == nullptr || active_scene_ptr_ == scene_ptr);
         const size_t before = buttons_.size();
         const size_t modals_before = modals_.size();
@@ -790,9 +866,10 @@ size_t TouchRouterService::cleanup_scene(void* scene_ptr) {
         }
         prune_gestures_locked();
         removed_buttons = before - buttons_.size();
-        modal_changed = (modals_.size() != modals_before);
+        const ModalEntry* active_modal_after = active_modal_locked(running_scene);
+        modal_changed = (modals_.size() != modals_before) || (active_modal_after != active_modal_before);
         pi = platform_input_;
-        compute_window_block_state_locked(running_scene_raw(), win_touch, win_back, win_kbd);
+        compute_window_block_state_locked(running_scene, win_touch, win_back, win_kbd);
     }
     push_window_block_state(pi, win_touch, win_back, win_kbd);
     if (modal_changed) notify_focus_changed();
@@ -899,15 +976,17 @@ void TouchRouterService::pop_modal(std::string_view modal_id) {
 }
 
 const TouchRouterService::ModalEntry* TouchRouterService::active_modal_locked(void* running_scene) const noexcept {
-    const auto* top_overlay = top_overlay_layer_locked();
+    const bool stale_scene = (running_scene && active_scene_ptr_ && active_scene_ptr_ != running_scene);
+    const auto* top_overlay = stale_scene ? nullptr : top_overlay_layer_locked();
     for (auto it = modals_.rbegin(); it != modals_.rend(); ++it) {
         if (!is_modal_entry_valid_locked(*it, running_scene)) continue;
         // A native overlay that opened AFTER a scene-local modal temporarily suspends it,
         // while a modal pushed AFTER the overlay (e.g. Practice Mode opened from PauseLayer)
         // takes focus above that overlay.
-        if (it->persistent || !it->owner_scene ||
+        if (it->persistent ||
             is_owner_scene_active_locked(it->owner_scene, running_scene) ||
-            (top_overlay && it->focus_seq > top_overlay->focus_seq)) {
+            (top_overlay && it->focus_seq > top_overlay->focus_seq) ||
+            (!top_overlay && !it->owner_scene)) {
             return &*it;
         }
     }
@@ -954,13 +1033,15 @@ void TouchRouterService::compute_window_block_state_locked(void* running_scene,
     block_touch = false;
     block_back = false;
     block_kbd = false;
-    const auto* top_overlay = top_overlay_layer_locked();
+    const bool stale_scene = (running_scene && active_scene_ptr_ && active_scene_ptr_ != running_scene);
+    const auto* top_overlay = stale_scene ? nullptr : top_overlay_layer_locked();
     for (const auto& m : modals_) {
         if (!m.block_back_key) continue;
         if (!is_modal_entry_valid_locked(m, running_scene)) continue;
-        if (m.persistent || !m.owner_scene ||
+        if (m.persistent ||
             is_owner_scene_active_locked(m.owner_scene, running_scene) ||
-            (top_overlay && m.focus_seq > top_overlay->focus_seq)) {
+            (top_overlay && m.focus_seq > top_overlay->focus_seq) ||
+            (!top_overlay && !m.owner_scene)) {
             block_back = true;
             break;
         }
@@ -1131,26 +1212,32 @@ void TouchRouterService::register_child_layer_context(void* layer_ptr, uint64_t 
     IPlatformInputPort* pi = nullptr;
     bool win_touch = false, win_back = false, win_kbd = false;
     bool modal_focus_changed = false;
+    bool overlay_transition = overlay;
     {
         std::lock_guard lock(mutex_);
         if (layer_ptr == active_scene_ptr_) return;
+        bool was_overlay = false;
         auto it = std::ranges::find(active_child_layers_, layer_ptr, &ActiveChildLayer::ptr);
         if (it != active_child_layers_.end()) {
             if ((!layer_generation || layer_generation == it->generation) && it->overlay == overlay) return;
+            was_overlay = it->overlay;
             active_child_layers_.erase(it);
         }
+        overlay_transition = overlay || was_overlay;
         void* const running_scene = running_scene_raw();
-        const bool had_active_modal = active_modal_locked(running_scene) != nullptr;
+        const ModalEntry* prev_modal = active_modal_locked(running_scene);
         active_child_layers_.push_back(ActiveChildLayer{layer_ptr, layer_generation, overlay, ++focus_seq_});
-        if (overlay) {
-            modal_focus_changed = (active_modal_locked(running_scene) != nullptr) != had_active_modal;
+        if (overlay_transition) {
+            modal_focus_changed = (active_modal_locked(running_scene) != prev_modal);
             pi = platform_input_;
             compute_window_block_state_locked(running_scene, win_touch, win_back, win_kbd);
         }
     }
-    if (overlay) {
-        (void)dispatch_design_touch(3, 0, 0);
-        cancel_native_touches();
+    if (overlay_transition) {
+        if (overlay) {
+            (void)dispatch_design_touch(3, 0, 0);
+            cancel_native_touches();
+        }
         push_window_block_state(pi, win_touch, win_back, win_kbd);
         if (modal_focus_changed) notify_focus_changed();
     }

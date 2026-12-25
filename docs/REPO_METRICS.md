@@ -41,8 +41,8 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **383** across **27** suites
-- **Python tooling tests (`tools/test_tools_suite.py`)**: **39**
+- **Per-test CTest registrations**: **393** across **27** suites
+- **Python tooling tests (`tools/test_tools_suite.py`)**: **40**
 - **libFuzzer untrusted-input targets**: **7** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest, fuzz_wasm_module`)
 
 | CTest Suite | Registered Tests |
@@ -51,27 +51,27 @@
 | `a12_catalog` | 6 |
 | `a15_closure` | 6 |
 | `api_extensions` | 21 |
-| `audio_catalog` | 39 |
+| `audio_catalog` | 40 |
 | `backup_restore` | 8 |
 | `binding_profiles` | 17 |
 | `configuration` | 8 |
-| `core_hooks` | 17 |
+| `core_hooks` | 18 |
 | `extensions` | 11 |
-| `gameplay_charts` | 20 |
+| `gameplay_charts` | 21 |
 | `hook_contracts` | 3 |
 | `lifecycle` | 7 |
-| `mod_isolation` | 27 |
+| `mod_isolation` | 28 |
 | `mods_sandbox` | 32 |
 | `ops_extensions` | 6 |
 | `package_trust` | 9 |
-| `partners_v2` | 10 |
-| `runtime_contracts` | 44 |
+| `partners_v2` | 11 |
+| `runtime_contracts` | 45 |
 | `sdk_audit` | 8 |
 | `sdk_contracts` | 15 |
 | `ui_ipc` | 24 |
-| `wasm_host` | 7 |
-| `webview` | 12 |
-| `wp210` | 7 |
+| `wasm_host` | 8 |
+| `webview` | 13 |
+| `wp210` | 9 |
 | `wp220` | 4 |
 | `wp230` | 10 |
 

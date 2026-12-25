@@ -82,6 +82,7 @@ public:
     void revoke_client_session(uint64_t client_id);
     void clear_client_sessions();
     [[nodiscard]] bool is_client_authenticated(uint64_t client_id) const;
+    [[nodiscard]] bool client_authorized_for_mod(uint64_t client_id, std::string_view mod_id) const;
     [[nodiscard]] size_t authenticated_client_count() const;
     [[nodiscard]] std::vector<uint64_t> authenticated_client_ids() const;
     [[nodiscard]] std::vector<uint64_t> clients_authorized_for_dap_mod(std::string_view mod_id) const;

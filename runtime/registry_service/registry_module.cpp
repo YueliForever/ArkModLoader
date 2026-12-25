@@ -114,7 +114,10 @@ private:
                     copy_cstr_out(out_err, out_err_cap, "Internal registry descriptor requires trusted first-party authority");
                     return false;
                 }
-                return reg->register_or_update_internal(std::move(td));
+                std::string err;
+                const bool ok = reg->register_or_update_internal(std::move(td), &err);
+                if (!ok && !err.empty()) copy_cstr_out(out_err, out_err_cap, err);
+                return ok;
             }
             std::string err;
             const auto qid = reg->register_descriptor(owner_mod_id, kind, id, std::move(td), &err);

@@ -2,6 +2,8 @@
 
 #include "ark/core/activation.hpp"
 
+#include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -69,6 +71,7 @@ public:
     [[nodiscard]] bool render_hooks_installed() const noexcept { return render_hooks_installed_; }
     void set_post_render_note_hook(PostRenderNoteHook cb) override;
     void set_pre_render_arc_hook(PreRenderArcHook cb) override;
+    void begin_frame_snapshot();
     void rebase_render_state(void* render_note, bool visible, std::optional<uint8_t> opacity) override;
     void handle_native_render_update(StockNoteKind kind, void* render_note, int32_t time_ms,
                                      void (*orig)(void*, int32_t));
@@ -138,6 +141,11 @@ private:
         core::OwnerToken activation = core::current_owner();
     };
 
+    struct ChildOpacityBackup {
+        void* node = nullptr;
+        uint8_t opacity = 255;
+    };
+
     struct SavedRenderBaseline {
         float scale_x = 1.0f;
         float scale_y = 1.0f;
@@ -149,7 +157,49 @@ private:
         bool visible = true;
         std::optional<uint8_t> arc_tap_model_opacity;
         bool arc_tap_shadow_visible = false;
+        std::optional<uint8_t> arc_head_opacity;
+        std::optional<uint8_t> arc_cap_opacity;
+        uint8_t inline_mesh_child_count = 0;
+        std::array<ChildOpacityBackup, 8> inline_mesh_children{};
+        std::vector<ChildOpacityBackup> overflow_mesh_children;
     };
+
+    struct PendingRenderRebase {
+        void* render_note = nullptr;
+        bool visible = true;
+        std::optional<uint8_t> opacity;
+    };
+
+    struct CustomRenderEntry {
+        CustomNoteMetadata meta;
+        RenderTransformHandler render_fn;
+    };
+
+    struct BaselineSlot {
+        SavedRenderBaseline baseline{};
+        bool active = false;
+        uint64_t last_frame = 0;
+    };
+
+    // GL-thread-private per-frame snapshot (zero per-note mutex locks / heap allocs).
+    struct FrameRenderSnapshot {
+        uint64_t synced_config_version = 0;
+        uint64_t synced_baseline_epoch = 0;
+        uint64_t frame_seq = 0;
+        PreRenderArcHook pre_render_arc_hook;
+        PostRenderNoteHook post_render_note_hook;
+        std::vector<RenderTransformHandler> transforms;
+        std::unordered_map<const void*, CustomRenderEntry> custom_render_notes;
+        std::unordered_set<const void*> synthetic_arcs;
+        bool has_custom_render_notes = false;
+        bool has_synthetic_arcs = false;
+        std::unordered_map<const void*, BaselineSlot> baselines;
+    };
+
+    void sync_frame_snapshot_if_needed();
+    void bump_render_config_version_locked() noexcept {
+        render_config_version_.fetch_add(1, std::memory_order_release);
+    }
 
     NotePipelineVTables vtables_{};
     core::NativeHookRegistry* render_hook_registry_ = nullptr;
@@ -163,6 +213,9 @@ private:
     LongNoteContinuationHandler long_note_continuation_;
     PostRenderNoteHook post_render_note_hook_;
     PreRenderArcHook pre_render_arc_hook_;
+    std::atomic<uint64_t> render_config_version_{1};
+    std::atomic<uint64_t> baseline_epoch_{1};
+    std::atomic<bool> has_pending_rebases_{false};
     mutable std::mutex mutex_;
     struct TypeEntry {
         std::string owner;
@@ -182,10 +235,11 @@ private:
     LiveNoteEntry& track_note_locked(const void* scene, const void* note);
     std::unordered_map<const void*, LiveNoteEntry> live_notes_;
     std::unordered_map<uint64_t, const void*> note_handles_;
-    std::unordered_map<const void*, SavedRenderBaseline> saved_render_baselines_;
+    std::vector<PendingRenderRebase> pending_rebases_;
     uint64_t next_note_handle_ = 1;
     std::vector<TransformEntry> transforms_;
     uint64_t next_transform_id_ = 1;
+    FrameRenderSnapshot frame_snap_{};
 };
 
 } // namespace ark::runtime

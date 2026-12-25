@@ -264,8 +264,8 @@ HostApiExporter::HostApiExporter() {
         auto rec = self->contexts().borrow(ctx);
         OwnerScope scope(rec ? rec->owner : nullptr);
         if (!rec || !rec->owner->permits(ARK_CAP_VFS_OVERLAY)) return false;
-        const auto scoped_owner = rec->owner->mod_id + ":" + sub_owner;
-        return self->vfs().mount_file(scoped_owner, priority, virtual_path, host_file_path);
+        return self->vfs().mount_file_scoped(rec->owner->mod_id, sub_owner, priority,
+                                             virtual_path, host_file_path);
     };
 
     host_vfs_api_.unmount_scoped = [](const ArkModContext* ctx, const char* sub_owner) {
@@ -274,8 +274,7 @@ HostApiExporter::HostApiExporter() {
         auto rec = self->contexts().borrow(ctx);
         OwnerScope scope(rec ? rec->owner : nullptr);
         if (!rec || !rec->owner->permits(ARK_CAP_VFS_OVERLAY)) return;
-        const auto scoped_owner = rec->owner->mod_id + ":" + sub_owner;
-        self->vfs().unmount_mod(scoped_owner);
+        (void)self->vfs().unmount_scoped(rec->owner->mod_id, sub_owner);
     };
 
     host_vfs_api_.mount_directory_scoped = [](const ArkModContext* ctx,
@@ -290,10 +289,9 @@ HostApiExporter::HostApiExporter() {
         auto rec = self->contexts().borrow(ctx);
         OwnerScope scope(rec ? rec->owner : nullptr);
         if (!rec || !rec->owner->permits(ARK_CAP_VFS_OVERLAY)) return false;
-        const auto scoped_owner = rec->owner->mod_id + ":" + sub_owner;
-        return self->vfs().mount_directory(scoped_owner, priority,
-                                           virtual_prefix ? virtual_prefix : "",
-                                           host_dir_path);
+        return self->vfs().mount_dir_scoped(rec->owner->mod_id, sub_owner, priority,
+                                            virtual_prefix ? virtual_prefix : "",
+                                            host_dir_path);
     };
 
     host_vfs_api_.unmount_directory = [](const ArkModContext* ctx, const char* virtual_prefix) -> bool {
@@ -327,13 +325,8 @@ HostApiExporter::HostApiExporter() {
             copy_err("Invalid ArkVfsRewriteRuleSpec");
             return 0;
         }
-        std::string owner = rec->owner->mod_id;
-        if (spec->scope && spec->scope[0] != '\0') {
-            owner += ":";
-            owner += spec->scope;
-        }
         VfsRewriteRuleSpec native;
-        native.mod_id = std::move(owner);
+        native.mod_id = rec->owner->mod_id;
         native.priority = spec->priority;
         native.match_mode = spec->match_mode <= 2
                                 ? static_cast<VfsRewriteMatchMode>(spec->match_mode)
@@ -357,7 +350,12 @@ HostApiExporter::HostApiExporter() {
             }
         }
         std::string err;
-        const uint64_t id = self->vfs().add_rewrite_rule(std::move(native), &err);
+        uint64_t id = 0;
+        if (spec->scope && spec->scope[0] != '\0') {
+            id = self->vfs().add_rewrite_rule_scoped(rec->owner->mod_id, spec->scope, std::move(native), &err).value_or(0);
+        } else {
+            id = self->vfs().add_rewrite_rule(std::move(native), &err);
+        }
         if (id == 0 && !err.empty()) copy_err(err);
         return id;
     };
@@ -380,9 +378,9 @@ HostApiExporter::HostApiExporter() {
             return 0;
         }
         if (!sub_owner || sub_owner[0] == '\0') {
-            return self->vfs().clear_rewrite_scope(rec->owner->mod_id);
+            return self->vfs().clear_rewrite_scope_for_mod(rec->owner->mod_id);
         }
-        return self->vfs().clear_rewrite_scope(rec->owner->mod_id + ":" + std::string(sub_owner));
+        return self->vfs().clear_rewrite_scope_for_mod(rec->owner->mod_id, sub_owner);
     };
 
     host_vfs_api_.list_assets = [](const char* virtual_prefix,
@@ -698,7 +696,18 @@ HostApiExporter::HostApiExporter() {
         const auto* image = self->image();
         if (!source || !image) return false;
         const auto profile = image->binding_profile();
-        if (!profile || profile->build_id.empty() || profile->build_id != image->build_id()) return false;
+        auto eq_ci = [](std::string_view a, std::string_view b) noexcept {
+            if (a.size() != b.size()) return false;
+            for (size_t i = 0; i < a.size(); ++i) {
+                const unsigned char ca = static_cast<unsigned char>(a[i]);
+                const unsigned char cb = static_cast<unsigned char>(b[i]);
+                const unsigned char la = (ca >= 'A' && ca <= 'Z') ? static_cast<unsigned char>(ca + 32) : ca;
+                const unsigned char lb = (cb >= 'A' && cb <= 'Z') ? static_cast<unsigned char>(cb + 32) : cb;
+                if (la != lb) return false;
+            }
+            return true;
+        };
+        if (!profile || profile->build_id.empty() || !eq_ci(profile->build_id, image->build_id())) return false;
         return source->query_class_metadata(*profile, rtti, *out);
     };
 

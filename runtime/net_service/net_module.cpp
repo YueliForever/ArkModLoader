@@ -36,6 +36,12 @@ public:
             };
             if (!ctx.cache_dir.empty()) roots.push_back(ctx.cache_dir);
             net_service_->set_allowed_download_roots(std::move(roots));
+            net_service_->set_user_mod_data_root(ctx.base_files_dir + "/mod_data");
+        }
+        if (deps().mod_storage) {
+            net_service_->set_writes_paused_checker([storage = deps().mod_storage]() {
+                return storage->writes_paused();
+            });
         }
 
         if (deps().network_mode_facet) {

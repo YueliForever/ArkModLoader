@@ -1,14 +1,16 @@
 #include "live_partner_catalog.hpp"
+#include "ark_extension_lifetime.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <filesystem>
+#include <type_traits>
 
 namespace ark_partners_ext {
 namespace {
 
-constexpr const char* kMergedCatalogScope = "partner_catalog:merged";
+constexpr const char* kMergedCatalogScope = "partner_catalog.merged";
 
 using GetCharacterManagerFn = void* (*)();
 using SetOwnedCharactersFn = void (*)(void*, const void*);
@@ -55,7 +57,31 @@ bool partner_has_shell_skill(const StoredPartnerRecord& rec) noexcept {
     return false;
 }
 
-std::atomic<LivePartnerCatalog*> g_active_catalog{nullptr};
+// Read-only libc++ std::vector<int32_t> ABI layout (`{begin, end, end_cap}` on
+// Android/iOS 64-bit libc++). Passed ONLY to CharacterManager::setOwnedCharacters,
+// which takes `const std::vector<int32_t>&` and iterates [begin, end) without
+// mutating capacity or freeing the caller-owned buffer.
+struct GameInt32VectorView {
+    const int32_t* begin = nullptr;
+    const int32_t* end = nullptr;
+    const int32_t* end_cap = nullptr;
+};
+static_assert(sizeof(GameInt32VectorView) == 3 * sizeof(void*));
+static_assert(std::is_standard_layout_v<GameInt32VectorView>);
+
+ark::sdk::ExtensionCallGate<LivePartnerCatalog> g_active_catalog;
+std::atomic<void* const*> g_next_init_char{nullptr};
+std::atomic<void* const*> g_next_set_owned_chars{nullptr};
+std::atomic<void* const*> g_next_set_char_skill_id{nullptr};
+std::atomic<void* const*> g_next_update_char_ui{nullptr};
+
+template <typename Fn>
+Fn load_chained_fn(const std::atomic<void* const*>& slot_atomic) noexcept {
+    void* const* slot = slot_atomic.load(std::memory_order_acquire);
+    if (!slot) return nullptr;
+    return reinterpret_cast<Fn>(
+        reinterpret_cast<const std::atomic<void*>*>(slot)->load(std::memory_order_acquire));
+}
 
 JsonValue build_native_character_entry(const StoredPartnerRecord& rec, const PartnerGlobalToggles& toggles) {
     JsonValue obj = JsonValue::object();
@@ -141,98 +167,129 @@ void LivePartnerCatalog::bind(const ark::sdk::HostClient* sdk,
                               const ArkUiTreeAPI* ui_tree,
                               PartnerStore* store,
                               SkillDescResolver skill_desc_resolver) {
-    std::lock_guard lock(mutex_);
-    init_char_hook_.reset();
-    set_owned_chars_hook_.reset();
-    set_char_skill_id_hook_.reset();
-    update_char_ui_hook_.reset();
-    ability_to_partner_id_.clear();
-    sdk_ = sdk;
-    services_ = services;
-    ui_tree_ = ui_tree;
-    store_ = store;
-    skill_desc_resolver_ = std::move(skill_desc_resolver);
-    fn_get_char_mgr_ = 0;
-    fn_set_owned_chars_ = 0;
-    fn_init_char_ = 0;
-    fn_set_char_skill_id_ = 0;
-    fn_update_char_ui_ = 0;
-    off_owned_ids_ = 0;
-    off_all_chars_ = 24;
-    off_selected_char_ = 0x58;
-    off_char_id_ = 12;
-    g_active_catalog.store(this, std::memory_order_release);
+    unbind();
+    {
+        std::lock_guard lock(mutex_);
+        ability_to_partner_id_.clear();
+        sdk_ = sdk;
+        services_ = services;
+        ui_tree_ = ui_tree;
+        store_ = store;
+        skill_desc_resolver_ = std::move(skill_desc_resolver);
+        fn_get_char_mgr_ = 0;
+        fn_set_owned_chars_ = 0;
+        fn_init_char_ = 0;
+        fn_set_char_skill_id_ = 0;
+        fn_update_char_ui_ = 0;
+        off_owned_ids_ = 0;
+        off_all_chars_ = 24;
+        off_selected_char_ = 0x58;
+        off_char_id_ = 12;
+        off_char_over_ = kCharOverOffset;
+        off_char_frag_ = kCharFragOffset;
+        off_char_prog_ = kCharProgOffset;
+        off_char_level_ = kCharLevelOffset;
+        off_char_ability_ = kCharAbilityOffset;
+        off_ability_world_only_ = kAbilityWorldOnlyOffset;
+        off_ability_no_link_play_ = kAbilityNoLinkPlayOffset;
+        off_dialog_current_char_ = kDialogCurrentCharOffset;
+        off_dialog_name_label_ = kDialogNameLabelOffset;
+        off_dialog_second_name_label_ = kDialogSecondNameLabelOffset;
+        off_dialog_skill_desc_label_ = kDialogSkillDescLabelOffset;
+        off_dialog_illust_label_ = kDialogIllustLabelOffset;
 
-    if (sdk_ && sdk_->binding()) {
-        if (sdk_->binding()->query_symbol) {
-            ArkVerifiedSymbolInfo sym{};
-            if (sdk_->binding()->query_symbol(sdk_->ctx(), "CommunityMode::getCharacterManager", &sym) && sym.verified) {
-                fn_get_char_mgr_ = sym.resolved_addr;
-            }
-            sym = {};
-            if (sdk_->binding()->query_symbol(sdk_->ctx(), "CommunityMode::setOwnedCharacters", &sym) && sym.verified) {
-                fn_set_owned_chars_ = sym.resolved_addr;
-                if (sym.has_prologue && sdk_->hook()) {
-                    set_owned_chars_hook_ = sdk_->hook_inline(
-                        sym.rva, /*is_rva=*/true, sym.expected_prologue,
-                        reinterpret_cast<void*>(&LivePartnerCatalog::detour_set_owned_characters), 0);
-                    if (set_owned_chars_hook_) {
-                        sdk_->log(ARK_LOG_INFO, "PartnerCatalog",
-                                  "Installed CommunityMode::setOwnedCharacters hook (custom partners never lock)");
+        if (sdk_ && sdk_->binding() && sdk_->binding()->query_struct_offset) {
+            auto query_off = [&](size_t& dst, std::initializer_list<const char*> keys) {
+                for (const char* k : keys) {
+                    size_t off = 0;
+                    if (sdk_->binding()->query_struct_offset(sdk_->ctx(), k, &off)) {
+                        dst = off;
+                        return;
                     }
                 }
-            }
-            sym = {};
-            if (sdk_->binding()->query_symbol(sdk_->ctx(), "CommunityMode::initCharacter", &sym) && sym.verified) {
-                fn_init_char_ = sym.resolved_addr;
-                if (sym.has_prologue && sdk_->hook()) {
-                    init_char_hook_ = sdk_->hook_inline(
-                        sym.rva, /*is_rva=*/true, sym.expected_prologue,
-                        reinterpret_cast<void*>(&LivePartnerCatalog::detour_init_character), 0);
-                    if (init_char_hook_) {
-                        sdk_->log(ARK_LOG_INFO, "PartnerCatalog",
-                                  "Installed CommunityMode::initCharacter inline hook for native custom partner slots (150..199)");
-                    } else {
-                        sdk_->log(ARK_LOG_WARN, "PartnerCatalog",
-                                  "Failed to hook CommunityMode::initCharacter; custom partners may not appear in native selector");
-                    }
-                }
-            }
-            sym = {};
-            if (sdk_->binding()->query_symbol(sdk_->ctx(), "CommunityMode::setCharacterSkillId", &sym) && sym.verified) {
-                fn_set_char_skill_id_ = sym.resolved_addr;
-                if (sym.has_prologue && sdk_->hook()) {
-                    set_char_skill_id_hook_ = sdk_->hook_inline(
-                        sym.rva, /*is_rva=*/true, sym.expected_prologue,
-                        reinterpret_cast<void*>(&LivePartnerCatalog::detour_set_character_skill_id), 0);
-                }
-            }
-            sym = {};
-            if (sdk_->binding()->query_symbol(sdk_->ctx(), "CommunityMode::updateCharacterUi", &sym) && sym.verified) {
-                fn_update_char_ui_ = sym.resolved_addr;
-                if (sym.has_prologue && sdk_->hook()) {
-                    update_char_ui_hook_ = sdk_->hook_inline(
-                        sym.rva, /*is_rva=*/true, sym.expected_prologue,
-                        reinterpret_cast<void*>(&LivePartnerCatalog::detour_update_character_ui), 0);
-                    if (update_char_ui_hook_) {
-                        sdk_->log(ARK_LOG_INFO, "PartnerCatalog",
-                                  "Installed CommunityMode::updateCharacterUi hook for authentic vanilla PartnerSelectDialog labels");
-                    }
+            };
+            query_off(off_owned_ids_, {"CommunityMode.CharacterManagerOwnedIdsOffset", "CharacterManagerOwnedIdsOffset"});
+            query_off(off_all_chars_, {"CommunityMode.CharacterManagerAllCharsOffset", "CharacterManagerAllCharsOffset"});
+            query_off(off_selected_char_, {"CommunityMode.CharacterManagerSelectedCharOffset", "CharacterManagerSelectedCharOffset"});
+            query_off(off_char_id_, {"CommunityMode.CharacterIdOffset", "CharacterIdOffset"});
+            query_off(off_char_over_, {"CommunityMode.CharacterOverOffset"});
+            query_off(off_char_frag_, {"CommunityMode.CharacterFragOffset"});
+            query_off(off_char_prog_, {"CommunityMode.CharacterProgOffset"});
+            query_off(off_char_level_, {"CommunityMode.CharacterLevelOffset"});
+            query_off(off_char_ability_, {"CommunityMode.CharacterAbilityOffset"});
+            query_off(off_ability_world_only_, {"CommunityMode.AbilityWorldOnlyOffset"});
+            query_off(off_ability_no_link_play_, {"CommunityMode.AbilityNoLinkPlayOffset"});
+            query_off(off_dialog_current_char_, {"PartnerSelectDialog.CurrentCharOffset"});
+            query_off(off_dialog_name_label_, {"PartnerSelectDialog.NameLabelOffset"});
+            query_off(off_dialog_second_name_label_, {"PartnerSelectDialog.SecondNameLabelOffset"});
+            query_off(off_dialog_skill_desc_label_, {"PartnerSelectDialog.SkillDescLabelOffset"});
+            query_off(off_dialog_illust_label_, {"PartnerSelectDialog.IllustLabelOffset"});
+        }
+    }
+
+    g_active_catalog.publish(this);
+
+    std::lock_guard lock(mutex_);
+    if (sdk_ && sdk_->binding() && sdk_->binding()->query_symbol) {
+        ArkVerifiedSymbolInfo sym{};
+        if (sdk_->binding()->query_symbol(sdk_->ctx(), "CommunityMode::getCharacterManager", &sym) && sym.verified) {
+            fn_get_char_mgr_ = sym.resolved_addr;
+        }
+        sym = {};
+        if (sdk_->binding()->query_symbol(sdk_->ctx(), "CommunityMode::setOwnedCharacters", &sym) && sym.verified) {
+            fn_set_owned_chars_ = sym.resolved_addr;
+            if (sym.has_prologue && sdk_->hook()) {
+                set_owned_chars_hook_ = sdk_->hook_inline(
+                    sym.rva, /*is_rva=*/true, sym.expected_prologue,
+                    reinterpret_cast<void*>(&LivePartnerCatalog::detour_set_owned_characters), 0);
+                if (set_owned_chars_hook_) {
+                    g_next_set_owned_chars.store(set_owned_chars_hook_.next_fn_slot(), std::memory_order_release);
+                    sdk_->log(ARK_LOG_INFO, "PartnerCatalog",
+                              "Installed CommunityMode::setOwnedCharacters hook (custom partners never lock)");
                 }
             }
         }
-        if (sdk_->binding()->query_struct_offset) {
-            size_t off = 0;
-            if (sdk_->binding()->query_struct_offset(sdk_->ctx(), "CommunityMode.CharacterManagerOwnedIdsOffset", &off) ||
-                sdk_->binding()->query_struct_offset(sdk_->ctx(), "CharacterManagerOwnedIdsOffset", &off)) {
-                off_owned_ids_ = off;
+        sym = {};
+        if (sdk_->binding()->query_symbol(sdk_->ctx(), "CommunityMode::initCharacter", &sym) && sym.verified) {
+            fn_init_char_ = sym.resolved_addr;
+            if (sym.has_prologue && sdk_->hook()) {
+                init_char_hook_ = sdk_->hook_inline(
+                    sym.rva, /*is_rva=*/true, sym.expected_prologue,
+                    reinterpret_cast<void*>(&LivePartnerCatalog::detour_init_character), 0);
+                if (init_char_hook_) {
+                    g_next_init_char.store(init_char_hook_.next_fn_slot(), std::memory_order_release);
+                    sdk_->log(ARK_LOG_INFO, "PartnerCatalog",
+                              "Installed CommunityMode::initCharacter inline hook for native custom partner slots (150..199)");
+                } else {
+                    sdk_->log(ARK_LOG_WARN, "PartnerCatalog",
+                              "Failed to hook CommunityMode::initCharacter; custom partners may not appear in native selector");
+                }
             }
-            if (sdk_->binding()->query_struct_offset(sdk_->ctx(), "CommunityMode.CharacterManagerAllCharsOffset", &off) ||
-                sdk_->binding()->query_struct_offset(sdk_->ctx(), "CharacterManagerAllCharsOffset", &off)) {
-                off_all_chars_ = off;
+        }
+        sym = {};
+        if (sdk_->binding()->query_symbol(sdk_->ctx(), "CommunityMode::setCharacterSkillId", &sym) && sym.verified) {
+            fn_set_char_skill_id_ = sym.resolved_addr;
+            if (sym.has_prologue && sdk_->hook()) {
+                set_char_skill_id_hook_ = sdk_->hook_inline(
+                    sym.rva, /*is_rva=*/true, sym.expected_prologue,
+                    reinterpret_cast<void*>(&LivePartnerCatalog::detour_set_character_skill_id), 0);
+                if (set_char_skill_id_hook_) {
+                    g_next_set_char_skill_id.store(set_char_skill_id_hook_.next_fn_slot(), std::memory_order_release);
+                }
             }
-            if (sdk_->binding()->query_struct_offset(sdk_->ctx(), "CharacterIdOffset", &off)) {
-                off_char_id_ = off;
+        }
+        sym = {};
+        if (sdk_->binding()->query_symbol(sdk_->ctx(), "CommunityMode::updateCharacterUi", &sym) && sym.verified) {
+            fn_update_char_ui_ = sym.resolved_addr;
+            if (sym.has_prologue && sdk_->hook()) {
+                update_char_ui_hook_ = sdk_->hook_inline(
+                    sym.rva, /*is_rva=*/true, sym.expected_prologue,
+                    reinterpret_cast<void*>(&LivePartnerCatalog::detour_update_character_ui), 0);
+                if (update_char_ui_hook_) {
+                    g_next_update_char_ui.store(update_char_ui_hook_.next_fn_slot(), std::memory_order_release);
+                    sdk_->log(ARK_LOG_INFO, "PartnerCatalog",
+                              "Installed CommunityMode::updateCharacterUi hook for authentic vanilla PartnerSelectDialog labels");
+                }
             }
         }
     }
@@ -240,14 +297,26 @@ void LivePartnerCatalog::bind(const ark::sdk::HostClient* sdk,
 
 void LivePartnerCatalog::unbind() {
     unmount_all();
-    std::lock_guard lock(mutex_);
-    if (g_active_catalog.load(std::memory_order_acquire) == this) {
-        g_active_catalog.store(nullptr, std::memory_order_release);
+    ark::sdk::ScopedNativeHook old_init;
+    ark::sdk::ScopedNativeHook old_set_owned;
+    ark::sdk::ScopedNativeHook old_set_skill;
+    ark::sdk::ScopedNativeHook old_update_ui;
+    {
+        std::lock_guard lock(mutex_);
+        old_init = std::move(init_char_hook_);
+        old_set_owned = std::move(set_owned_chars_hook_);
+        old_set_skill = std::move(set_char_skill_id_hook_);
+        old_update_ui = std::move(update_char_ui_hook_);
     }
-    init_char_hook_.reset();
-    set_owned_chars_hook_.reset();
-    set_char_skill_id_hook_.reset();
-    update_char_ui_hook_.reset();
+    // Unhook before closing & draining the gate so in-flight detours finish cleanly
+    // and any late racing call still forwards to the retired next-slot target.
+    old_init.reset();
+    old_set_owned.reset();
+    old_set_skill.reset();
+    old_update_ui.reset();
+    g_active_catalog.close_and_wait();
+
+    std::lock_guard lock(mutex_);
     ability_to_partner_id_.clear();
     skill_desc_resolver_ = {};
     if (services_ && ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, isolation_set_custom_partner_active) &&
@@ -284,31 +353,45 @@ void LivePartnerCatalog::configure_character_instance_locked(void* character_sel
     const float frag_v = rec.frag_stat;
     const float prog_v = rec.step_stat;
     const int32_t lvl = 20;
-    std::memcpy(base + kCharOverOffset, &over_v, sizeof(over_v));
-    std::memcpy(base + kCharFragOffset, &frag_v, sizeof(frag_v));
-    std::memcpy(base + kCharProgOffset, &prog_v, sizeof(prog_v));
-    std::memcpy(base + kCharLevelOffset, &lvl, sizeof(lvl));
+    std::memcpy(base + off_char_over_, &over_v, sizeof(over_v));
+    std::memcpy(base + off_char_frag_, &frag_v, sizeof(frag_v));
+    std::memcpy(base + off_char_prog_, &prog_v, sizeof(prog_v));
+    std::memcpy(base + off_char_level_, &lvl, sizeof(lvl));
 
     void* ability = nullptr;
-    std::memcpy(&ability, base + kCharAbilityOffset, sizeof(ability));
+    std::memcpy(&ability, base + off_char_ability_, sizeof(ability));
     const bool want_shell = partner_has_shell_skill(rec);
     auto set_skill_fn = set_char_skill_id_hook_
                             ? set_char_skill_id_hook_.next<SetCharacterSkillIdFn>()
                             : reinterpret_cast<SetCharacterSkillIdFn>(fn_set_char_skill_id_);
+    auto call_set_skill_id = [&](std::string_view skill_id) -> bool {
+        if (!set_skill_fn || !services_ ||
+            !services_->init_game_std_string || !services_->destroy_game_std_string) {
+            return false;
+        }
+        alignas(8) uint8_t game_skill_str[24]{};
+        const char* data = skill_id.empty() ? "" : skill_id.data();
+        if (!services_->init_game_std_string(game_skill_str, data, skill_id.size())) {
+            return false;
+        }
+        set_skill_fn(character_self, game_skill_str);
+        (void)services_->destroy_game_std_string(game_skill_str);
+        return true;
+    };
     if (want_shell && !ability && set_skill_fn) {
-        const std::string shell_id(kNativeShellSkillId);
-        set_skill_fn(character_self, &shell_id);
-        std::memcpy(&ability, base + kCharAbilityOffset, sizeof(ability));
+        if (call_set_skill_id(kNativeShellSkillId)) {
+            std::memcpy(&ability, base + off_char_ability_, sizeof(ability));
+        }
     } else if (!want_shell && ability && set_skill_fn) {
         ability_to_partner_id_.erase(ability);
-        const std::string empty_id;
-        set_skill_fn(character_self, &empty_id);
-        ability = nullptr;
+        if (call_set_skill_id("")) {
+            ability = nullptr;
+        }
     }
     if (want_shell && ability) {
         auto* ab = static_cast<uint8_t*>(ability);
-        ab[kAbilityWorldOnlyOffset] = 0;
-        ab[kAbilityNoLinkPlayOffset] = 0;
+        ab[off_ability_world_only_] = 0;
+        ab[off_ability_no_link_play_] = 0;
         ability_to_partner_id_[ability] = rec.id;
     }
 #else
@@ -347,8 +430,11 @@ void LivePartnerCatalog::configure_all_custom_characters_locked(void* char_mgr,
 }
 
 bool LivePartnerCatalog::detour_init_character(void* character_self, int32_t character_id) {
-    if (auto* self = g_active_catalog.load(std::memory_order_acquire)) {
+    if (auto self = g_active_catalog.acquire()) {
         return self->handle_init_character(character_self, character_id);
+    }
+    if (auto orig = load_chained_fn<InitCharacterFn>(g_next_init_char)) {
+        return orig(character_self, character_id);
     }
     return false;
 }
@@ -392,8 +478,12 @@ bool LivePartnerCatalog::handle_init_character(void* character_self, int32_t cha
 }
 
 void LivePartnerCatalog::detour_set_owned_characters(void* char_mgr, const void* ids_vec_ptr) {
-    if (auto* self = g_active_catalog.load(std::memory_order_acquire)) {
+    if (auto self = g_active_catalog.acquire()) {
         self->handle_set_owned_characters(char_mgr, ids_vec_ptr);
+        return;
+    }
+    if (auto orig = load_chained_fn<SetOwnedCharactersFn>(g_next_set_owned_chars)) {
+        orig(char_mgr, ids_vec_ptr);
     }
 }
 
@@ -476,13 +566,25 @@ void LivePartnerCatalog::handle_set_owned_characters(void* char_mgr, const void*
     }
 
     in_detour = true;
-    orig(char_mgr, appended ? static_cast<const void*>(&merged) : ids_vec_ptr);
-    in_detour = false;
+    struct DetourReset {
+        bool& flag;
+        ~DetourReset() { flag = false; }
+    } reset{in_detour};
+    const GameInt32VectorView merged_view{
+        merged.data(),
+        merged.data() + merged.size(),
+        merged.data() + merged.size(),
+    };
+    orig(char_mgr, appended ? static_cast<const void*>(&merged_view) : ids_vec_ptr);
 }
 
 void LivePartnerCatalog::detour_set_character_skill_id(void* character_self, const void* skill_id_str_ptr) {
-    if (auto* self = g_active_catalog.load(std::memory_order_acquire)) {
+    if (auto self = g_active_catalog.acquire()) {
         self->handle_set_character_skill_id(character_self, skill_id_str_ptr);
+        return;
+    }
+    if (auto orig = load_chained_fn<SetCharacterSkillIdFn>(g_next_set_char_skill_id)) {
+        orig(character_self, skill_id_str_ptr);
     }
 }
 
@@ -506,19 +608,23 @@ void LivePartnerCatalog::handle_set_character_skill_id(void* character_self, con
     const auto rec = store_->find_by_native_id(cid);
     if (!rec) return;
     void* ability = nullptr;
-    std::memcpy(&ability, static_cast<const uint8_t*>(character_self) + kCharAbilityOffset, sizeof(ability));
+    std::memcpy(&ability, static_cast<const uint8_t*>(character_self) + off_char_ability_, sizeof(ability));
     if (ability) {
         auto* ab = static_cast<uint8_t*>(ability);
-        ab[kAbilityWorldOnlyOffset] = 0;
-        ab[kAbilityNoLinkPlayOffset] = 0;
+        ab[off_ability_world_only_] = 0;
+        ab[off_ability_no_link_play_] = 0;
         ability_to_partner_id_[ability] = rec->id;
     }
 #endif
 }
 
 void LivePartnerCatalog::detour_update_character_ui(void* dialog_self) {
-    if (auto* self = g_active_catalog.load(std::memory_order_acquire)) {
+    if (auto self = g_active_catalog.acquire()) {
         self->handle_update_character_ui(dialog_self);
+        return;
+    }
+    if (auto orig = load_chained_fn<UpdateCharacterUiFn>(g_next_update_char_ui)) {
+        orig(dialog_self);
     }
 }
 
@@ -550,9 +656,22 @@ void LivePartnerCatalog::handle_update_character_ui(void* dialog_self) {
 
     // Before calling orig(), ensure the custom Character has up-to-date Lv. 20 / stats / shell skill
     // so Arcaea's own updateCharacterUi natively populates Lv. 20, OVER/STEP/FRAG, exp bar, and SKILL ACTIVE!
+    size_t d_cur_off = kDialogCurrentCharOffset;
+    size_t d_name_off = kDialogNameLabelOffset;
+    size_t d_second_off = kDialogSecondNameLabelOffset;
+    size_t d_skill_off = kDialogSkillDescLabelOffset;
+    size_t d_illust_off = kDialogIllustLabelOffset;
+    {
+        std::lock_guard lock(mutex_);
+        d_cur_off = off_dialog_current_char_;
+        d_name_off = off_dialog_name_label_;
+        d_second_off = off_dialog_second_name_label_;
+        d_skill_off = off_dialog_skill_desc_label_;
+        d_illust_off = off_dialog_illust_label_;
+    }
     std::optional<StoredPartnerRecord> custom_rec;
     void* cur_ch = nullptr;
-    std::memcpy(&cur_ch, static_cast<const uint8_t*>(dialog_self) + kDialogCurrentCharOffset, sizeof(cur_ch));
+    std::memcpy(&cur_ch, static_cast<const uint8_t*>(dialog_self) + d_cur_off, sizeof(cur_ch));
     if (is_valid_ptr(cur_ch) && store && store->is_open()) {
         int32_t cid = -1;
         std::memcpy(&cid, static_cast<const uint8_t*>(cur_ch) + cid_off, sizeof(cid));
@@ -584,13 +703,13 @@ void LivePartnerCatalog::handle_update_character_ui(void* dialog_self) {
     };
 
     const std::string display_name = custom_rec->name.empty() ? custom_rec->id : custom_rec->name;
-    set_raw_label(kDialogNameLabelOffset, display_name);
-    set_raw_label(kDialogSecondNameLabelOffset, custom_rec->title);
+    set_raw_label(d_name_off, display_name);
+    set_raw_label(d_second_off, custom_rec->title);
     // When custom_rec->title is non-empty, nudge name_label +8px to match vanilla's
     // two-line top-right header positioning (updateCharacterUi uses -119 vs -127).
     if (!custom_rec->title.empty() && ui->inspect_node && ui->set_handle_position) {
         void* raw_name = nullptr;
-        std::memcpy(&raw_name, static_cast<const uint8_t*>(dialog_self) + kDialogNameLabelOffset, sizeof(raw_name));
+        std::memcpy(&raw_name, static_cast<const uint8_t*>(dialog_self) + d_name_off, sizeof(raw_name));
         if (is_valid_ptr(raw_name)) {
             ArkUiNodeInfo ni{};
             if (ui->inspect_node(raw_name, &ni)) {
@@ -604,8 +723,8 @@ void LivePartnerCatalog::handle_update_character_ui(void* dialog_self) {
     if (skill_desc.empty() && !custom_rec->flavor_quote.empty()) {
         skill_desc = custom_rec->flavor_quote;
     }
-    set_raw_label(kDialogSkillDescLabelOffset, skill_desc.empty() ? "-" : skill_desc);
-    set_raw_label(kDialogIllustLabelOffset, "");
+    set_raw_label(d_skill_off, skill_desc.empty() ? "-" : skill_desc);
+    set_raw_label(d_illust_off, "");
 #else
     (void)ui;
     (void)store;
@@ -624,6 +743,11 @@ void LivePartnerCatalog::sync_partner_select_dialog_ui(void* dialog_self) {
     uintptr_t get_mgr_va = 0;
     size_t all_off = 24;
     size_t cid_off = 12;
+    size_t d_cur_off = kDialogCurrentCharOffset;
+    size_t d_name_off = kDialogNameLabelOffset;
+    size_t d_second_off = kDialogSecondNameLabelOffset;
+    size_t d_skill_off = kDialogSkillDescLabelOffset;
+    size_t d_illust_off = kDialogIllustLabelOffset;
     {
         std::lock_guard lock(mutex_);
         ui = ui_tree_;
@@ -632,6 +756,11 @@ void LivePartnerCatalog::sync_partner_select_dialog_ui(void* dialog_self) {
         get_mgr_va = fn_get_char_mgr_;
         all_off = off_all_chars_;
         cid_off = off_char_id_;
+        d_cur_off = off_dialog_current_char_;
+        d_name_off = off_dialog_name_label_;
+        d_second_off = off_dialog_second_name_label_;
+        d_skill_off = off_dialog_skill_desc_label_;
+        d_illust_off = off_dialog_illust_label_;
     }
     if (!ui || !ui->inspect_node || !ui->wrap_borrowed_node || !ui->set_handle_text ||
         !store || !store->is_open()) {
@@ -663,7 +792,7 @@ void LivePartnerCatalog::sync_partner_select_dialog_ui(void* dialog_self) {
     };
 
     void* cur_ch = nullptr;
-    std::memcpy(&cur_ch, static_cast<const uint8_t*>(aside) + kDialogCurrentCharOffset, sizeof(cur_ch));
+    std::memcpy(&cur_ch, static_cast<const uint8_t*>(aside) + d_cur_off, sizeof(cur_ch));
     if (!is_valid_ptr(cur_ch)) return;
 
     // Verify `cur_ch` is a genuine live Character* inside CharacterManager::all_characters
@@ -705,7 +834,7 @@ void LivePartnerCatalog::sync_partner_select_dialog_ui(void* dialog_self) {
         std::lock_guard lock(mutex_);
         if (last_dialog_raw_ == aside && last_dialog_patched_cid_ >= kPartnerNativeIdMin &&
             has_dialog_name_base_y_ && ui->set_handle_position) {
-            if (void* raw_name = read_raw_label_ptr(kDialogNameLabelOffset)) {
+            if (void* raw_name = read_raw_label_ptr(d_name_off)) {
                 ArkUiNodeInfo ni{};
                 if (ui->inspect_node(raw_name, &ni)) {
                     const uint64_t h = ui->wrap_borrowed_node(raw_name, aside);
@@ -742,8 +871,8 @@ void LivePartnerCatalog::sync_partner_select_dialog_ui(void* dialog_self) {
         return std::string(buf);
     };
 
-    void* raw_name = read_raw_label_ptr(kDialogNameLabelOffset);
-    void* raw_skill = read_raw_label_ptr(kDialogSkillDescLabelOffset);
+    void* raw_name = read_raw_label_ptr(d_name_off);
+    void* raw_skill = read_raw_label_ptr(d_skill_off);
     const bool text_stale = (raw_name && get_raw_label_text(raw_name) != display_name) ||
                             (raw_skill && get_raw_label_text(raw_skill) != expected_skill);
 
@@ -786,8 +915,8 @@ void LivePartnerCatalog::sync_partner_select_dialog_ui(void* dialog_self) {
         if (h != 0) (void)ui->set_handle_text(h, text.c_str());
     };
 
-    set_raw_label(kDialogNameLabelOffset, display_name);
-    set_raw_label(kDialogSecondNameLabelOffset, rec->title);
+    set_raw_label(d_name_off, display_name);
+    set_raw_label(d_second_off, rec->title);
     if (have_base_y && raw_name && ui->set_handle_position) {
         ArkUiNodeInfo ni{};
         if (ui->inspect_node(raw_name, &ni)) {
@@ -797,8 +926,8 @@ void LivePartnerCatalog::sync_partner_select_dialog_ui(void* dialog_self) {
             }
         }
     }
-    set_raw_label(kDialogSkillDescLabelOffset, expected_skill);
-    set_raw_label(kDialogIllustLabelOffset, "");
+    set_raw_label(d_skill_off, expected_skill);
+    set_raw_label(d_illust_off, "");
 #endif
 }
 
@@ -906,12 +1035,12 @@ bool LivePartnerCatalog::set_catalog_guard_locked(bool active) {
 }
 
 void LivePartnerCatalog::unmount_all() {
-    std::lock_guard lock(mutex_);
+    std::unique_lock lock(mutex_);
     native_catalog_allowed_ = false;
     // Do not disarm profile protection until the native selector has stopped
     // exposing our slots. Unmounting VFS files alone leaves its cache intact.
     if (!added_owned_ids_.empty()) {
-        (void)sync_native_character_manager_locked({});
+        (void)sync_native_character_manager_locked(lock, {});
     }
     if (catalog_guard_requested_ && added_owned_ids_.empty() && set_native_selection_locked(-1)) {
         (void)set_catalog_guard_locked(false);
@@ -958,15 +1087,24 @@ void LivePartnerCatalog::on_gl_scene_ready(std::string_view scene_name,
     if (should_retry_merge) {
         (void)rebuild_and_mount(sandbox, network);
     } else if (should_sync_mgr) {
-        std::lock_guard lock(mutex_);
-        if (sync_native_character_manager_locked(partners)) {
+        std::unique_lock lock(mutex_);
+        if (sync_native_character_manager_locked(lock, partners)) {
             pending_char_mgr_sync_ = false;
         }
     }
 }
 
-bool LivePartnerCatalog::sync_native_character_manager_locked(const std::vector<StoredPartnerRecord>& partners) {
-    if (!gl_ready_ || !user_data_ready_ || !fn_get_char_mgr_ || !fn_set_owned_chars_) return false;
+bool LivePartnerCatalog::sync_native_character_manager_locked(
+    std::unique_lock<std::mutex>& lock,
+    const std::vector<StoredPartnerRecord>& partners) {
+    if (!gl_ready_ || !user_data_ready_ || !fn_get_char_mgr_ ||
+        (!set_owned_chars_hook_ && !fn_set_owned_chars_)) {
+        return false;
+    }
+    SetOwnedCharactersFn set_owned_fn = set_owned_chars_hook_
+                                            ? set_owned_chars_hook_.next<SetOwnedCharactersFn>()
+                                            : reinterpret_cast<SetOwnedCharactersFn>(fn_set_owned_chars_);
+    if (!set_owned_fn) return false;
     void* char_mgr = reinterpret_cast<GetCharacterManagerFn>(fn_get_char_mgr_)();
     if (!char_mgr) return false;
 
@@ -1031,11 +1169,20 @@ bool LivePartnerCatalog::sync_native_character_manager_locked(const std::vector<
         }
     }
     if (changed) {
-        reinterpret_cast<SetOwnedCharactersFn>(fn_set_owned_chars_)(char_mgr, &merged_ids);
+        const GameInt32VectorView merged_view{
+            merged_ids.data(),
+            merged_ids.data() + merged_ids.size(),
+            merged_ids.data() + merged_ids.size(),
+        };
+        const size_t all_count = loaded_ids.size();
+        const size_t owned_count = merged_ids.size();
+        lock.unlock();
+        set_owned_fn(char_mgr, &merged_view);
+        lock.lock();
         if (sdk_) {
             sdk_->log(ARK_LOG_INFO, "PartnerCatalog",
-                      "Synced native CharacterManager owned_ids (all_chars=" + std::to_string(loaded_ids.size()) +
-                          ", owned=" + std::to_string(merged_ids.size()) + ")");
+                      "Synced native CharacterManager owned_ids (all_chars=" + std::to_string(all_count) +
+                          ", owned=" + std::to_string(owned_count) + ")");
         }
     }
     return partners.empty() || !wanted.empty();
@@ -1194,7 +1341,7 @@ bool LivePartnerCatalog::rebuild_and_mount(ArkSandboxMode sandbox, ArkNetworkMod
         wrote_merged_json = true;
     }
 
-    std::lock_guard lock(mutex_);
+    std::unique_lock lock(mutex_);
     if (!sdk_ || !sdk_->bound()) return false;
     if (have_real_orig && cached_orig_json_.empty()) {
         cached_orig_json_ = orig_json;
@@ -1221,8 +1368,8 @@ bool LivePartnerCatalog::rebuild_and_mount(ArkSandboxMode sandbox, ArkNetworkMod
         // and native textures resolve immediately without ever touching official characters.
         for (const auto& rec : partners) {
             if (rec.native_id < kPartnerNativeIdMin || rec.native_id > kPartnerNativeIdMax) continue;
-            const std::string scope = "partner_native:" + rec.id;
             const std::string nid = std::to_string(rec.native_id);
+            const std::string scope = "partner_native." + nid;
 
             auto mount_if_exists = [&](const std::string& vpath, const std::filesystem::path& hpath) {
                 std::error_code ec;
@@ -1276,10 +1423,11 @@ bool LivePartnerCatalog::rebuild_and_mount(ArkSandboxMode sandbox, ArkNetworkMod
             offline_partner_ui_patch_ = sdk_->apply_code_patch("CommunityMode.offline_partner_ui");
         }
         if (user_data_ready_) {
-            pending_char_mgr_sync_ = !sync_native_character_manager_locked(partners);
+            pending_char_mgr_sync_ = !sync_native_character_manager_locked(lock, partners);
         } else {
             pending_char_mgr_sync_ = true;
         }
+        if (!sdk_ || !sdk_->bound()) return false;
         merged_json_path_ = merged_path.string();
         pending_catalog_merge_ = false;
         catalog_mounted_ = true;

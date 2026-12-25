@@ -189,16 +189,34 @@ void ActivationOwner::cleanup(bool sources_only) noexcept {
     // disconnect immediately. Keep VM references, leases and buffers until drain.
     OwnerScope scope(shared_from_this());
     {
-        std::lock_guard lock(mutex_);
-        if (cleaning_) return;
+        std::unique_lock lock(mutex_);
+        if (cleaning_) {
+            if (cleaning_thread_ == std::this_thread::get_id()) {
+                // Upgrade same-thread reentrant revoke() during disconnect() only once
+                // all active call scopes have drained; while a callback is still in flight
+                // (!drained()), order < 1000 resources must stay alive until Releasing.
+                if (!sources_only && drained()) revoke_requested_ = true;
+                return;
+            }
+            if (sources_only) return;
+            // Cross-thread revoke() waits for the active cleanup pass to finish and then
+            // executes any remaining order < 1000 cleanups on the caller's own thread.
+            cleanup_cv_.wait(lock, [this] { return !cleaning_; });
+        }
         cleaning_ = true;
+        cleaning_thread_ = std::this_thread::get_id();
+        if (!sources_only) revoke_requested_ = true;
     }
     for (;;) {
         std::function<void()> action;
         {
             std::lock_guard lock(mutex_);
-            if (registrations_.empty() || (sources_only && registrations_.back().order < 1000)) {
+            const bool full_revoke = !sources_only || (revoke_requested_ && drained());
+            if (registrations_.empty() || (!full_revoke && registrations_.back().order < 1000)) {
                 cleaning_ = false;
+                revoke_requested_ = false;
+                cleaning_thread_ = {};
+                cleanup_cv_.notify_all();
                 break;
             }
             action = std::move(registrations_.back().cleanup);

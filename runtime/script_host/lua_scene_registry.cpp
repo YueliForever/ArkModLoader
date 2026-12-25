@@ -3,10 +3,8 @@
 
 #include <algorithm>
 
-extern "C" {
 #include "lauxlib.h"
 #include "lua.h"
-}
 
 namespace ark::runtime {
 
@@ -182,7 +180,9 @@ bool LuaSceneRegistry::register_active_custom(ActiveCustomScene inst) {
     if (!spec || inst.vm != spec->vm || !core::same_owner(spec->vm->owner) ||
         !inst.opener || !inst.opener->owner->active()) return false;
     const ArkNodeHandle root = inst.root;
-    return active_custom_scenes_.try_emplace(root, std::move(inst)).second;
+    const bool ok = active_custom_scenes_.try_emplace(root, std::move(inst)).second;
+    if (ok) has_active_custom_.store(true, std::memory_order_release);
+    return ok;
 }
 
 const ActiveCustomScene* LuaSceneRegistry::begin_close(ArkNodeHandle root) {
@@ -207,6 +207,7 @@ std::optional<ActiveCustomScene> LuaSceneRegistry::take_active_custom(ArkNodeHan
     ActiveCustomScene out = std::move(it->second);
     out.alive = false;
     active_custom_scenes_.erase(it);
+    has_active_custom_.store(!active_custom_scenes_.empty(), std::memory_order_release);
     return out;
 }
 
@@ -252,6 +253,7 @@ void LuaSceneRegistry::close_all_and_reset(LuaScriptHost* host, lua_State* L) {
     for (auto& [_, spec] : custom_scene_types_) release_type_refs(L, spec);
     custom_scene_types_.clear();
     active_custom_scenes_.clear();
+    has_active_custom_.store(false, std::memory_order_release);
 }
 
 void LuaSceneRegistry::prune_owner(LuaScriptHost* host, lua_State* L) {

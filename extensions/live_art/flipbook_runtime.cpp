@@ -187,15 +187,30 @@ uint64_t StandaloneLiveArtExtension::spawn(std::string_view mod_id, uint64_t par
             inst.parts.push_back(std::move(ps));
         }
     } else if (spec.backend == LiveArtBackendKind::FrameSequence) {
-        if (!spec.frames.empty() && ui_tree_->create_sprite_handle) {
-            inst.flipbook_sprite = ui_tree_->create_sprite_handle(mod_str.c_str(), root, spec.frames[0].c_str(), 0);
+        if (spec.frames.empty() || !ui_tree_->create_sprite_handle) {
+            if (ui_tree_->remove_handle_node) (void)ui_tree_->remove_handle_node(root);
+            return 0;
+        }
+        inst.flipbook_sprite = ui_tree_->create_sprite_handle(mod_str.c_str(), root, spec.frames[0].c_str(), 0);
+        if (inst.flipbook_sprite == kInvalidNodeHandle || !ui_tree_->is_handle_valid(inst.flipbook_sprite)) {
+            if (ui_tree_->remove_handle_node) (void)ui_tree_->remove_handle_node(root);
+            return 0;
         }
     } else if (spec.backend == LiveArtBackendKind::Sprite3D) {
         void* raw_root = ui_tree_->raw_node_of ? ui_tree_->raw_node_of(root) : nullptr;
         void* s3d = create_sprite_3d_raw(spec.model_path);
-        if (s3d && raw_root && inst.owner_scene && ui_tree_->add_child_raw && ui_tree_->wrap_mod_node) {
-            (void)ui_tree_->add_child_raw(raw_root, s3d, 0);
-            inst.sprite3d_handle = ui_tree_->wrap_mod_node(mod_str.c_str(), s3d, inst.owner_scene, root);
+        if (!s3d || !raw_root || !inst.owner_scene || !ui_tree_->add_child_raw || !ui_tree_->wrap_mod_node) {
+            if (ui_tree_->remove_handle_node) (void)ui_tree_->remove_handle_node(root);
+            return 0;
+        }
+        if (!ui_tree_->add_child_raw(raw_root, s3d, 0)) {
+            if (ui_tree_->remove_handle_node) (void)ui_tree_->remove_handle_node(root);
+            return 0;
+        }
+        inst.sprite3d_handle = ui_tree_->wrap_mod_node(mod_str.c_str(), s3d, inst.owner_scene, root);
+        if (inst.sprite3d_handle == kInvalidNodeHandle) {
+            if (ui_tree_->remove_handle_node) (void)ui_tree_->remove_handle_node(root);
+            return 0;
         }
     } else if (spec.backend == LiveArtBackendKind::AlphaVideo) {
         ensure_alpha_video_shaders();
@@ -215,9 +230,16 @@ uint64_t StandaloneLiveArtExtension::spawn(std::string_view mod_id, uint64_t par
             if (ui_tree_->remove_handle_node) (void)ui_tree_->remove_handle_node(root);
             return 0;
         }
-        (void)ui_tree_->add_child_raw(raw_root, spine_node, 0);
+        if (!ui_tree_->add_child_raw(raw_root, spine_node, 0)) {
+            if (ui_tree_->remove_handle_node) (void)ui_tree_->remove_handle_node(root);
+            return 0;
+        }
         inst.spine_raw = spine_node;
         inst.spine_handle = ui_tree_->wrap_mod_node(mod_str.c_str(), spine_node, inst.owner_scene, root);
+        if (inst.spine_handle == kInvalidNodeHandle) {
+            if (ui_tree_->remove_handle_node) (void)ui_tree_->remove_handle_node(root);
+            return 0;
+        }
         // Apply Arcaea 7.3.1 defaults immediately after spawn.
         if (spine_set_two_color_addr_) {
             using SpineSetTwoColorFn = void (*)(void*, bool);
@@ -237,10 +259,14 @@ uint64_t StandaloneLiveArtExtension::spawn(std::string_view mod_id, uint64_t par
             alignas(8) uint8_t gs_anim[24]{};
             if (services_->init_game_std_string(gs_anim, spec.spine_initial_animation.data(), spec.spine_initial_animation.size())) {
                 using SpineSetAnimFn = void* (*)(void*, int32_t, const void*, bool);
-                (void)reinterpret_cast<SpineSetAnimFn>(spine_set_anim_addr_)(spine_node, 0, gs_anim, spec.spine_loop_initial);
+                void* entry = reinterpret_cast<SpineSetAnimFn>(spine_set_anim_addr_)(spine_node, 0, gs_anim, spec.spine_loop_initial);
                 (void)services_->destroy_game_std_string(gs_anim);
+                if (!entry) {
+                    log(ARK_LOG_WARN, "Spine initial animation not found in skeleton: " + spec.spine_initial_animation);
+                }
             }
         }
+        apply_spine_time_scale_locked(inst);
     } else if (spec.backend == LiveArtBackendKind::ExternalPlugin) {
         ExternalBackendEntry drv_entry{};
         bool found = false;
@@ -449,6 +475,9 @@ bool StandaloneLiveArtExtension::set_paused(uint64_t art_handle, bool paused) {
     for (auto& inst : instances_) {
         if (inst.handle == art_handle) {
             inst.spec.paused = paused;
+            if (inst.spec.backend == LiveArtBackendKind::Spine) {
+                apply_spine_time_scale_locked(inst);
+            }
             return true;
         }
     }
@@ -461,6 +490,9 @@ bool StandaloneLiveArtExtension::set_speed(uint64_t art_handle, float speed) {
     for (auto& inst : instances_) {
         if (inst.handle == art_handle) {
             inst.spec.speed = std::clamp(speed, 0.0f, 10.0f);
+            if (inst.spec.backend == LiveArtBackendKind::Spine) {
+                apply_spine_time_scale_locked(inst);
+            }
             return true;
         }
     }
@@ -637,7 +669,8 @@ void StandaloneLiveArtExtension::tick(float dt) {
                     }
                 }
             } else if (inst.spec.backend == LiveArtBackendKind::FrameSequence) {
-                if (inst.spec.frames.size() > 1 && inst.spec.fps > 0.01f &&
+                if (inst.flipbook_sprite != kInvalidNodeHandle &&
+                    inst.spec.frames.size() > 1 && inst.spec.fps > 0.01f &&
                     ui_tree_->is_handle_valid(inst.flipbook_sprite)) {
                     inst.flipbook_accum += step * inst.spec.fps;
                     if (inst.flipbook_accum >= 1.0f) {

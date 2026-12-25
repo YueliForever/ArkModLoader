@@ -157,6 +157,9 @@ def relocate_arm64_insn(orig_word: int, orig_pc: int, stub_pc: int) -> List[int]
     # ADRP Xd, #page
     if (orig_word & 0x9F000000) == 0x90000000:
         rd = orig_word & 0x1F
+        if rd == 31:
+            # Destination XZR discards result; never emit an instruction touching SP (reg 31).
+            return [_ARM64_NOP, _arm64_b(stub_pc + 4, orig_pc + 4)]
         imm21 = _sext((((orig_word >> 5) & 0x7FFFF) << 2) | ((orig_word >> 29) & 0x3), 21)
         target_page = (orig_pc & ~0xFFF) + (imm21 << 12)
         return [_arm64_adrp(stub_pc, target_page, rd), _arm64_b(stub_pc + 4, orig_pc + 4)]
@@ -164,6 +167,9 @@ def relocate_arm64_insn(orig_word: int, orig_pc: int, stub_pc: int) -> List[int]
     # ADR Xd, #offset -> ADRP + ADD
     if (orig_word & 0x9F000000) == 0x10000000:
         rd = orig_word & 0x1F
+        if rd == 31:
+            # ADR XZR is a dead write; emitting ADD X31, X31, #imm12 would corrupt SP!
+            return [_ARM64_NOP, _arm64_b(stub_pc + 4, orig_pc + 4)]
         imm21 = _sext((((orig_word >> 5) & 0x7FFFF) << 2) | ((orig_word >> 29) & 0x3), 21)
         target = orig_pc + imm21
         return [
@@ -200,6 +206,9 @@ def relocate_arm64_insn(orig_word: int, orig_pc: int, stub_pc: int) -> List[int]
         if is_fp or opc == 3:
             raise ValueError(f"Unsupported FP/PRFM literal load at 0x{orig_pc:x}: 0x{orig_word:08x}")
         rt = orig_word & 0x1F
+        if rt == 31:
+            # LDR XZR/WZR literal discards the loaded value; emitting ADD X31, X31, #imm12 would corrupt SP!
+            return [_ARM64_NOP, _arm64_b(stub_pc + 4, orig_pc + 4)]
         target = orig_pc + (_sext((orig_word >> 5) & 0x7FFFF, 19) << 2)
         ldr0 = (
             _arm64_ldr_uimm32(rt, rt, 0)

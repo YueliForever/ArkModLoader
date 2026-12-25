@@ -434,6 +434,7 @@ public:
     static constexpr size_t kFarOffset = 0x1C;
     static constexpr size_t kLostOffset = 0x20;
     static constexpr size_t kHpOffset = 0x28;
+    static constexpr size_t kDateOffset = 0x30;
     static constexpr size_t kDifficultyOffset = 0x50;
     static constexpr size_t kGaugeTypeOffset = 0x54;
     static constexpr size_t kMaxComboOffset = 0x60;
@@ -445,6 +446,7 @@ public:
     [[nodiscard]] int32_t far() const noexcept { return read<int32_t>(kFarOffset); }
     [[nodiscard]] int32_t lost() const noexcept { return read<int32_t>(kLostOffset); }
     [[nodiscard]] int32_t hp() const noexcept { return read<int32_t>(kHpOffset); }
+    [[nodiscard]] int64_t date() const noexcept { return read<int64_t>(kDateOffset); }
     [[nodiscard]] int32_t difficulty() const noexcept { return read<int32_t>(kDifficultyOffset); }
     [[nodiscard]] int32_t gauge_type() const noexcept { return read<int32_t>(kGaugeTypeOffset); }
     [[nodiscard]] int32_t max_combo() const noexcept { return read<int32_t>(kMaxComboOffset); }
@@ -466,7 +468,7 @@ public:
         if (is_survival_gauge()) {
             if (h < 0) return false;
             if (h == 0 && survival_zero_fail()) return false;
-            return h > 0;
+            return true;
         }
         return h >= 70;
     }

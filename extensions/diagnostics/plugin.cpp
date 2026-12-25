@@ -41,7 +41,8 @@ bool is_reserved_host_section(std::string_view section) {
 }
 
 // Raw platform and Mod log lines are unstructured. Drop the entire line on
-// sensitive markers, including URL userinfo, JSON keys and paths with spaces.
+// sensitive markers (credentials, URLs, filesystem paths, key material) while
+// preserving ordinary diagnostics containing slashes (e.g. "FPS 120/120" or "beat 1/4").
 std::string redact_diagnostic_line(std::string_view line) {
     std::string lower(line);
     std::transform(lower.begin(), lower.end(), lower.begin(),
@@ -49,7 +50,10 @@ std::string redact_diagnostic_line(std::string_view line) {
     for (const char* marker : {"authorization", "bearer ", "token", "cookie", "password",
                               "secret", "passwd", "keystore", "key_pass", "private key",
                               "private_key", "public_key", "pubkey", "api_key", "api-key",
-                              "mirror_url", "server_url", "manifest_url", "endpoint", "/", "\\"}) {
+                              "mirror_url", "server_url", "manifest_url", "endpoint",
+                              "://", "/data/", "/storage/", "/sdcard/", "/users/", "/home/",
+                              "/var/", "/private/", "/etc/", "/tmp/", "c:\\", "d:\\", "\\users\\",
+                              "private.key", "id_rsa", ".pem", ".p12", ".jks"}) {
         if (lower.find(marker) != std::string::npos) return "[REDACTED]";
     }
     return std::string(line);
@@ -1081,6 +1085,12 @@ bool StandaloneDiagnosticsExtension::export_logs_interactive(bool force_picker, 
     }
 
     const std::string fname = local_file.filename().string();
+    {
+        std::lock_guard lock(mutex_);
+        pending_sync_export_ = PendingInteractiveExport{local_file.string(), copied_clip};
+        has_pending_sync_export_ = true;
+        sync_export_consumed_ = false;
+    }
     const uint64_t req_id = platform_->export_file_to_directory(
         kModId, local_file.string().c_str(), fname.c_str(), "text/plain",
         [](uint64_t rid, int32_t ok, const char* exported_path, const char* error_utf8, void* ud) {
@@ -1093,6 +1103,10 @@ bool StandaloneDiagnosticsExtension::export_logs_interactive(bool force_picker, 
                 if (it != self->pending_exports_.end()) {
                     pe = std::move(it->second);
                     self->pending_exports_.erase(it);
+                } else if (self->has_pending_sync_export_) {
+                    pe = std::move(self->pending_sync_export_);
+                    self->has_pending_sync_export_ = false;
+                    self->sync_export_consumed_ = true;
                 } else {
                     pe.local_path = self->last_export_path_;
                 }
@@ -1121,6 +1135,11 @@ bool StandaloneDiagnosticsExtension::export_logs_interactive(bool force_picker, 
         },
         g_ext.callback_token());
     if (req_id == 0) {
+        {
+            std::lock_guard lock(mutex_);
+            has_pending_sync_export_ = false;
+            sync_export_consumed_ = false;
+        }
         const std::string notice = copied_clip
                                        ? "未能打开目录选择器，已导出并复制到剪贴板"
                                        : "未能打开目录选择器，日志已保存至本地导出目录";
@@ -1133,7 +1152,11 @@ bool StandaloneDiagnosticsExtension::export_logs_interactive(bool force_picker, 
     }
     {
         std::lock_guard lock(mutex_);
-        pending_exports_[req_id] = PendingInteractiveExport{local_file.string(), copied_clip};
+        if (!sync_export_consumed_) {
+            pending_exports_[req_id] = PendingInteractiveExport{local_file.string(), copied_clip};
+        }
+        has_pending_sync_export_ = false;
+        sync_export_consumed_ = false;
     }
     if (out_notice) *out_notice = "已打开系统目录选择器，请选择日志保存位置";
     return true;

@@ -82,6 +82,7 @@ void test_http_cancel_before_publication_and_remote_commit() {
         response.downloaded_path = request.download_path;
         return response;
     }, &dispatcher);
+    net.set_allowed_download_roots({tmp.path().generic_string()});
     NetRequest download{};
     download.url = "https://cdn.example.org/file";
     download.download_path = destination.generic_string();

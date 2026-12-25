@@ -1,14 +1,13 @@
 #include "script_host/lua_debug_session.hpp"
 
+#include "script_host/bindings/lua_bind_common.hpp"
 #include "script_host/lua_script_host.hpp"
 
 #include <algorithm>
 #include <cstdio>
 
-extern "C" {
 #include "lauxlib.h"
 #include "lua.h"
-}
 
 namespace ark::runtime {
 
@@ -260,63 +259,69 @@ LuaEvalResult LuaDebugSession::eval_repl(LuaScriptHost& host,
         return out;
     }
     const std::string chunk_name = "@" + target_mod + ":repl";
-    const int base_top = lua_gettop(L);
-
     LuaScriptHost::ScopedModExecution exec(&host, target_mod, "lua.repl", false);
 
-    bool loaded = false;
-    if (try_expression) {
-        std::string expr_src = "return " + std::string(code);
-        if (luaL_loadbufferx(L, expr_src.data(), expr_src.size(), chunk_name.c_str(), "t") == LUA_OK) {
-            loaded = true;
-        } else {
-            lua_pop(L, 1);
-        }
-    }
-    if (!loaded) {
-        if (luaL_loadbufferx(L, code.data(), code.size(), chunk_name.c_str(), "t") != LUA_OK) {
-            exec.mark_error();
-            const char* err = lua_tostring(L, -1);
-            out.error = err ? err : "Lua syntax error";
-            lua_settop(L, base_top);
-            return out;
-        }
-    }
+    std::string protected_err;
+    if (!lua_bind::protected_invoke(L, [&](lua_State* vm) {
+            const int base_top = lua_gettop(vm);
+            bool loaded = false;
+            if (try_expression) {
+                std::string expr_src = "return " + std::string(code);
+                if (luaL_loadbufferx(vm, expr_src.data(), expr_src.size(), chunk_name.c_str(), "t") == LUA_OK) {
+                    loaded = true;
+                } else {
+                    lua_pop(vm, 1);
+                }
+            }
+            if (!loaded) {
+                if (luaL_loadbufferx(vm, code.data(), code.size(), chunk_name.c_str(), "t") != LUA_OK) {
+                    exec.mark_error();
+                    const char* err = (lua_type(vm, -1) == LUA_TSTRING) ? lua_tostring(vm, -1) : nullptr;
+                    out.error = err ? err : "Lua syntax error";
+                    lua_settop(vm, base_top);
+                    return;
+                }
+            }
 
-    lua_rawgeti(L, LUA_REGISTRYINDEX, env_ref);
-    if (!lua_setupvalue(L, -2, 1)) {
-        lua_pop(L, 1);
-    }
+            lua_rawgeti(vm, LUA_REGISTRYINDEX, env_ref);
+            if (!lua_setupvalue(vm, -2, 1)) {
+                lua_pop(vm, 1);
+            }
 
-    host.reset_watchdog();
-    if (lua_pcall(L, 0, LUA_MULTRET, 0) != LUA_OK) {
+            host.reset_watchdog();
+            if (lua_pcall(vm, 0, LUA_MULTRET, 0) != LUA_OK) {
+                exec.mark_error();
+                const char* err = (lua_type(vm, -1) == LUA_TSTRING) ? lua_tostring(vm, -1) : nullptr;
+                out.error = err ? err : "Lua runtime error";
+                lua_settop(vm, base_top);
+                return;
+            }
+
+            if (!host.vm_token()->owner->active()) {
+                out.error = "Lua activation stopped during evaluation";
+                lua_settop(vm, base_top);
+                return;
+            }
+            const int nret = lua_gettop(vm) - base_top;
+            out.ok = true;
+            if (nret <= 0) {
+                out.result = "nil";
+                out.result_type = "nil";
+            } else {
+                out.result_type = lua_typename(vm, lua_type(vm, base_top + 1));
+                std::string joined;
+                for (int i = 1; i <= nret; ++i) {
+                    if (i > 1) joined += "\t";
+                    joined += format_lua_value_safe(vm, base_top + i);
+                }
+                out.result = std::move(joined);
+            }
+            lua_settop(vm, base_top);
+        }, &protected_err)) {
         exec.mark_error();
-        const char* err = lua_tostring(L, -1);
-        out.error = err ? err : "Lua runtime error";
-        lua_settop(L, base_top);
-        return out;
+        out.ok = false;
+        out.error = protected_err.empty() ? "Lua runtime error" : std::move(protected_err);
     }
-
-    if (!host.vm_token()->owner->active()) {
-        out.error = "Lua activation stopped during evaluation";
-        lua_settop(L, base_top);
-        return out;
-    }
-    const int nret = lua_gettop(L) - base_top;
-    out.ok = true;
-    if (nret <= 0) {
-        out.result = "nil";
-        out.result_type = "nil";
-    } else {
-        out.result_type = lua_typename(L, lua_type(L, base_top + 1));
-        std::string joined;
-        for (int i = 1; i <= nret; ++i) {
-            if (i > 1) joined += "\t";
-            joined += format_lua_value_safe(L, base_top + i);
-        }
-        out.result = std::move(joined);
-    }
-    lua_settop(L, base_top);
     return out;
 }
 

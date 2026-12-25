@@ -197,6 +197,8 @@ void publish_restore(const fs::path& work, const std::vector<RestoreItem>& items
     fs::rename(work / "stage", pending);
     for (const auto& item : items) {
         if (item.had_old) fs::rename(item.live, pending / "old" / item.key);
+        std::error_code dir_ec;
+        if (item.live.has_parent_path()) fs::create_directories(item.live.parent_path(), dir_ec);
         fs::rename(pending / "ready" / item.key, item.live);
     }
     if (cfg.allow_install_journal_write && !cfg.allow_install_journal_write("restore_committed")) {
@@ -477,8 +479,11 @@ void prepare_document(const RestoreItem& item, const fs::path& ready, bool local
     const bool state = item.key == "state";
     const auto ns = state ? "mods_state" : "settings";
     std::string error;
-    if (!data::prepare_document_update(item.live, ns, 1, &error))
-        throw std::runtime_error("Cannot replace " + item.entry + ": " + error);
+    const auto live_doc = data::load_versioned_document(item.live, ns, 1);
+    if (live_doc.status != data::DocumentLoadStatus::Corrupted) {
+        if (!data::prepare_document_update(item.live, ns, 1, &error))
+            throw std::runtime_error("Cannot replace " + item.entry + ": " + error);
+    }
     auto doc = data::load_versioned_document(ready, ns, 1);
     if (doc.status != data::DocumentLoadStatus::LegacyFormat && (!doc.ok() || !doc.payload.is_obj()))
         throw std::runtime_error("Invalid backup document " + item.entry + ": " + doc.error);
@@ -584,13 +589,14 @@ BackupArchiveResult HotReloadManager::export_full_backup(std::string_view dest_z
         return out;
     }
 
+    // Pause writes FIRST (draining in-flight file I/O) before flushing frozen in-memory state.
+    ScopedWritePause write_pause(b_.set_backup_writes_paused);
+    write_pause.pause();
+
     if (b_.on_backup_prepare && !b_.on_backup_prepare()) {
         out.error = "Failed to flush pending settings or storage before backup export";
         return out;
     }
-
-    ScopedWritePause write_pause(b_.set_backup_writes_paused);
-    write_pause.pause();
 
     const fs::path base_dir = core::path_from_utf8(base_dir_str);
     fs::path out_zip = dest_zip_path.empty()
@@ -852,15 +858,17 @@ RestoreBackupResult HotReloadManager::restore_full_backup(std::string_view src_z
         write_pause.pause();
         const auto plan = prepare_restore(stage, b_, result);
         bool allow_native_dcl = false;
+        std::vector<std::string> mounted_snapshot;
         {
             std::lock_guard lock(mutex_);
             if (!active_native_mods_.empty()) throw std::runtime_error("Disable active native mods and restart first");
             allow_native_dcl = allow_unbundled_native_extensions_;
+            mounted_snapshot = mounted_user_mod_ids_;
         }
         for (const auto& item : plan) {
             if (!item.directory) prepare_document(item, stage / "ready" / item.key, allow_native_dcl);
         }
-        if (stopping_ || !can_replace_files(mounted_user_mod_ids_))
+        if (stopping_ || !can_replace_files(mounted_snapshot))
             throw std::runtime_error("Active files in use. Retry when callbacks drain");
         publish_restore(work, plan, b_);
     } catch (const std::exception& ex) {

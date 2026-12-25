@@ -16,6 +16,9 @@ public:
         service_ = std::make_unique<WebViewService>(
             mods_root, ctx.safe_mode, ctx.logger, ctx.main_thread,
             ctx.publish->readiness_sink("webview_platform_backend"));
+        if (!ctx.base_files_dir.empty()) {
+            service_->set_mod_data_root_dir(ctx.base_files_dir + "/mod_data");
+        }
         if (deps().vfs_facet) {
             service_->set_vfs_facet(deps().vfs_facet);
         }

@@ -141,6 +141,9 @@ public:
     void begin_gameplay_session(std::string_view song_id, void* scene_ptr = nullptr) override;
     void end_gameplay_session(const void* expected_scene = nullptr) override;
     [[nodiscard]] std::string active_song_id() const override;
+    void set_last_result_song_id(std::string_view song_id);
+    [[nodiscard]] std::string last_result_song_id() const;
+    void drain_retired_synthetic_results(bool include_active = false);
 
     /* Internal logging helper for blocked uploads & NOT SAVED latches */
     void log_isolation_event(std::string_view stage, std::string_view detail) const;
@@ -295,7 +298,9 @@ private:
     uintptr_t rebuild_score_objects_addr_ = 0;
     uintptr_t game_result_create_addr_ = 0;
     uintptr_t ref_retain_addr_ = 0;
+    uintptr_t ref_release_addr_ = 0;
     SqliteApi sqlite_{};
+    mutable std::mutex sqlite_mutex_;
 
     bool inline_installed_ = false;
     bool online_eligible_hooked_ = false;
@@ -328,6 +333,7 @@ private:
     std::set<std::string> local_score_songs_;
     std::string local_score_ids_path_;
     std::string active_song_id_;
+    std::string last_result_song_id_;
     std::set<std::string> session_reasons_;
     // A second scene can prepare during the outgoing run. Only entered runs
     // receive an ID. Completed snapshots contain no game pointers or Mod leases.

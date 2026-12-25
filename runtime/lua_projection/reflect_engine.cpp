@@ -361,21 +361,55 @@ int lua_ref_set(lua_State* L) {
     }
     if (t == "uint8" || t == "uint16" || t == "int32" || t == "uint32") {
         if (!lua_isnumber(L, 3)) return push_false_err(L, "expected integer value");
+        const lua_Number raw_n = lua_tonumber(L, 3);
+        if (!std::isfinite(raw_n)) return push_false_err(L, "integer value must be finite");
+        if (t == "uint8") {
+            const lua_Integer raw_i = lua_tointeger(L, 3);
+            return write_mem_ok(L, dst, static_cast<uint8_t>(std::clamp<lua_Integer>(raw_i, 0, 255)));
+        }
+        if (t == "uint16") {
+            const lua_Integer raw_i = lua_tointeger(L, 3);
+            return write_mem_ok(L, dst, static_cast<uint16_t>(std::clamp<lua_Integer>(raw_i, 0, 65535)));
+        }
+        if (t == "int32") {
+            if (raw_n < static_cast<lua_Number>(std::numeric_limits<int32_t>::min()) ||
+                raw_n > static_cast<lua_Number>(std::numeric_limits<int32_t>::max())) {
+                return push_false_err(L, "int32 value out of range");
+            }
+            const lua_Integer raw_i = lua_tointeger(L, 3);
+            if (raw_i < std::numeric_limits<int32_t>::min() || raw_i > std::numeric_limits<int32_t>::max()) {
+                return push_false_err(L, "int32 value out of range");
+            }
+            return write_mem_ok(L, dst, static_cast<int32_t>(raw_i));
+        }
+        if (raw_n < 0.0 || raw_n > static_cast<lua_Number>(std::numeric_limits<uint32_t>::max())) {
+            return push_false_err(L, "uint32 value out of range");
+        }
         const lua_Integer raw_i = lua_tointeger(L, 3);
-        if (t == "uint8")  return write_mem_ok(L, dst, static_cast<uint8_t>(std::clamp<lua_Integer>(raw_i, 0, 255)));
-        if (t == "uint16") return write_mem_ok(L, dst, static_cast<uint16_t>(std::clamp<lua_Integer>(raw_i, 0, 65535)));
-        if (t == "int32")  return write_mem_ok(L, dst, static_cast<int32_t>(raw_i));
-        return write_mem_ok(L, dst, static_cast<uint32_t>(std::max<lua_Integer>(0, raw_i)));
+        if (raw_i < 0 || static_cast<uint64_t>(raw_i) > std::numeric_limits<uint32_t>::max()) {
+            return push_false_err(L, "uint32 value out of range");
+        }
+        return write_mem_ok(L, dst, static_cast<uint32_t>(raw_i));
     }
     if (t == "float" || t == "double") {
         if (!lua_isnumber(L, 3)) return push_false_err(L, "expected number value");
-        return (t == "float") ? write_mem_ok(L, dst, static_cast<float>(lua_tonumber(L, 3)))
-                              : write_mem_ok(L, dst, static_cast<double>(lua_tonumber(L, 3)));
+        const double num = static_cast<double>(lua_tonumber(L, 3));
+        if (!std::isfinite(num)) return push_false_err(L, "floating-point value must be finite");
+        if (t == "float") {
+            const float f = static_cast<float>(num);
+            if (!std::isfinite(f)) return push_false_err(L, "float value out of finite range");
+            return write_mem_ok(L, dst, f);
+        }
+        return write_mem_ok(L, dst, num);
     }
     if (t == "Vec2") {
         if (!lua_istable(L, 3)) return push_false_err(L, "expected {x=..., y=...} table for Vec2");
-        RawVec2 v{lua_bind::float_field(L, 3, "x", 0.0f), lua_bind::float_field(L, 3, "y", 0.0f)};
-        return write_mem_ok(L, dst, v);
+        const float vx = lua_bind::float_field(L, 3, "x", 0.0f);
+        const float vy = lua_bind::float_field(L, 3, "y", 0.0f);
+        if (!std::isfinite(vx) || !std::isfinite(vy)) {
+            return push_false_err(L, "Vec2 components must be finite");
+        }
+        return write_mem_ok(L, dst, RawVec2{vx, vy});
     }
     if (t == "Color3B") {
         if (!lua_istable(L, 3)) return push_false_err(L, "expected {r=..., g=..., b=...} table for Color3B");
@@ -442,6 +476,16 @@ int lua_ref_call(lua_State* L) {
             luaL_checktype(L, 3, LUA_TBOOLEAN);
             reinterpret_cast<void (*)(void*, bool)>(fn)(ctx.raw, lua_toboolean(L, 3) != 0);
             lua_pushboolean(L, 1); return 1;
+        case VCallSignature::Void_This_Bool_Bool: {
+            luaL_checktype(L, 3, LUA_TBOOLEAN);
+            bool arg2 = true;
+            if (!lua_isnoneornil(L, 4)) {
+                luaL_checktype(L, 4, LUA_TBOOLEAN);
+                arg2 = lua_toboolean(L, 4) != 0;
+            }
+            reinterpret_cast<void (*)(void*, bool, bool)>(fn)(ctx.raw, lua_toboolean(L, 3) != 0, arg2);
+            lua_pushboolean(L, 1); return 1;
+        }
         case VCallSignature::Void_This_Int:
             reinterpret_cast<void (*)(void*, int32_t)>(fn)(ctx.raw, static_cast<int32_t>(luaL_checkinteger(L, 3)));
             lua_pushboolean(L, 1); return 1;
@@ -491,6 +535,9 @@ void push_vcall_args_table(lua_State* L, const refl::VirtualSlot& slot, const Ar
         case VCallSignature::Void_This_Float_Float: set_f(1, frame.fpr[0]); set_f(2, frame.fpr[1]); break;
         case VCallSignature::Void_This_Bool:
             lua_pushboolean(L, (frame.gpr[1] & 0xFFu) != 0 ? 1 : 0); lua_rawseti(L, -2, 1); break;
+        case VCallSignature::Void_This_Bool_Bool:
+            lua_pushboolean(L, (frame.gpr[1] & 0xFFu) != 0 ? 1 : 0); lua_rawseti(L, -2, 1);
+            lua_pushboolean(L, (frame.gpr[2] & 0xFFu) != 0 ? 1 : 0); lua_rawseti(L, -2, 2); break;
         case VCallSignature::Void_This_Int:
             lua_pushinteger(L, static_cast<lua_Integer>(static_cast<int32_t>(frame.gpr[1]))); lua_rawseti(L, -2, 1); break;
         case VCallSignature::Void_This_Uint8:
@@ -523,6 +570,13 @@ void write_back_vcall_args(lua_State* L, int ctx_idx, const refl::VirtualSlot& s
         case VCallSignature::Void_This_Bool:
             lua_rawgeti(L, -1, 1);
             if (lua_isboolean(L, -1)) frame.gpr[1] = lua_toboolean(L, -1) != 0 ? 1u : 0u;
+            lua_pop(L, 1); break;
+        case VCallSignature::Void_This_Bool_Bool:
+            lua_rawgeti(L, -1, 1);
+            if (lua_isboolean(L, -1)) frame.gpr[1] = lua_toboolean(L, -1) != 0 ? 1u : 0u;
+            lua_pop(L, 1);
+            lua_rawgeti(L, -1, 2);
+            if (lua_isboolean(L, -1)) frame.gpr[2] = lua_toboolean(L, -1) != 0 ? 1u : 0u;
             lua_pop(L, 1); break;
         case VCallSignature::Void_This_Int:
             lua_rawgeti(L, -1, 1);

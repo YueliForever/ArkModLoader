@@ -387,6 +387,11 @@ FmodAudioService::~FmodAudioService() {
         }
         preloaded_sfx_owners_.clear();
     }
+    {
+        void* ch = pitch_dsp_channel_.exchange(nullptr, std::memory_order_acq_rel);
+        detach_pitch_dsp_slot(ch, pitch_dsp_stage2_);
+        detach_pitch_dsp_slot(ch, pitch_dsp_);
+    }
     uninstall_provider_hooks();
 }
 
@@ -710,10 +715,10 @@ bool FmodAudioService::install_provider_hooks(core::NativeHookRegistry& registry
     res = {};
     if (!set_bgm_paused_hook_ && provider_api_.set_bgm_paused) {
         if (auto lease = DetourSlots::SetBgmPausedPool::acquire(this);
-            lease && registry.hook_inline_verified("ark:fmod_audio",
-                                                   reinterpret_cast<uintptr_t>(provider_api_.set_bgm_paused),
-                                                   /*is_rva=*/false, nullptr,
-                                                   lease.fn_ptr(), 100, &res, lease.next_slot_sink())) {
+            lease && registry.hook_inline_essential("ark:fmod_audio",
+                                                    reinterpret_cast<uintptr_t>(provider_api_.set_bgm_paused),
+                                                    /*is_rva=*/false, nullptr,
+                                                    lease.fn_ptr(), 100, &res, lease.next_slot_sink())) {
             set_bgm_paused_hook_ = res.handle;
             slots_->set_bgm_paused_lease = std::move(lease);
         }
@@ -721,10 +726,10 @@ bool FmodAudioService::install_provider_hooks(core::NativeHookRegistry& registry
     res = {};
     if (!set_bgm_volume_hook_ && provider_api_.set_bgm_volume) {
         if (auto lease = DetourSlots::SetBgmVolumePool::acquire(this);
-            lease && registry.hook_inline_verified("ark:fmod_audio",
-                                                   reinterpret_cast<uintptr_t>(provider_api_.set_bgm_volume),
-                                                   /*is_rva=*/false, nullptr,
-                                                   lease.fn_ptr(), 100, &res, lease.next_slot_sink())) {
+            lease && registry.hook_inline_essential("ark:fmod_audio",
+                                                    reinterpret_cast<uintptr_t>(provider_api_.set_bgm_volume),
+                                                    /*is_rva=*/false, nullptr,
+                                                    lease.fn_ptr(), 100, &res, lease.next_slot_sink())) {
             set_bgm_volume_hook_ = res.handle;
             slots_->set_bgm_volume_lease = std::move(lease);
         }
@@ -831,10 +836,10 @@ bool FmodAudioService::install_essential_vfs_redirect_hooks(core::NativeHookRegi
     res = {};
     if (!set_bgm_paused_hook_ && provider_api_.set_bgm_paused) {
         if (auto lease = DetourSlots::SetBgmPausedPool::acquire(this);
-            lease && registry.hook_inline_verified("ark:fmod_audio",
-                                                   reinterpret_cast<uintptr_t>(provider_api_.set_bgm_paused),
-                                                   /*is_rva=*/false, nullptr,
-                                                   lease.fn_ptr(), 100, &res, lease.next_slot_sink())) {
+            lease && registry.hook_inline_essential("ark:fmod_audio",
+                                                    reinterpret_cast<uintptr_t>(provider_api_.set_bgm_paused),
+                                                    /*is_rva=*/false, nullptr,
+                                                    lease.fn_ptr(), 100, &res, lease.next_slot_sink())) {
             set_bgm_paused_hook_ = res.handle;
             slots_->set_bgm_paused_lease = std::move(lease);
         }
@@ -842,10 +847,10 @@ bool FmodAudioService::install_essential_vfs_redirect_hooks(core::NativeHookRegi
     res = {};
     if (!set_bgm_volume_hook_ && provider_api_.set_bgm_volume) {
         if (auto lease = DetourSlots::SetBgmVolumePool::acquire(this);
-            lease && registry.hook_inline_verified("ark:fmod_audio",
-                                                   reinterpret_cast<uintptr_t>(provider_api_.set_bgm_volume),
-                                                   /*is_rva=*/false, nullptr,
-                                                   lease.fn_ptr(), 100, &res, lease.next_slot_sink())) {
+            lease && registry.hook_inline_essential("ark:fmod_audio",
+                                                    reinterpret_cast<uintptr_t>(provider_api_.set_bgm_volume),
+                                                    /*is_rva=*/false, nullptr,
+                                                    lease.fn_ptr(), 100, &res, lease.next_slot_sink())) {
             set_bgm_volume_hook_ = res.handle;
             slots_->set_bgm_volume_lease = std::move(lease);
         }
@@ -1042,9 +1047,9 @@ void FmodAudioService::invalidate_channel() {
     cached_channel_.store(nullptr, std::memory_order_release);
     base_frequency_.store(0.0f, std::memory_order_release);
     applied_rate_.store(-1.0f, std::memory_order_release);
-    pitch_dsp_channel_.store(nullptr, std::memory_order_release);
-    pitch_dsp_.store(nullptr, std::memory_order_release);
-    pitch_dsp_stage2_.store(nullptr, std::memory_order_release);
+    void* old_ch = pitch_dsp_channel_.exchange(nullptr, std::memory_order_acq_rel);
+    detach_pitch_dsp_slot(old_ch, pitch_dsp_stage2_);
+    detach_pitch_dsp_slot(old_ch, pitch_dsp_);
 }
 
 void FmodAudioService::on_load_bgm_post(void* provider, const char* path, int slot) {

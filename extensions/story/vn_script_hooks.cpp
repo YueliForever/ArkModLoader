@@ -169,9 +169,9 @@ std::string read_game_string_via_cabi(const StandaloneStoryExtension* ext,
 }
 
 int32_t hooked_story_select_entry(void* self, void* story_entry_ptr) {
-    if (auto* owner = active_extension()) {
+    if (auto owner = active_extension()) {
         const std::string entry_id =
-            read_game_string_via_cabi(owner, story_entry_ptr, owner->story_entry_id_offset(), 256);
+            read_game_string_via_cabi(owner.get(), story_entry_ptr, owner->story_entry_id_offset(), 256);
         owner->on_native_story_entry_selected(entry_id);
     }
     if (auto orig = load_chained<StorySelectEntryFn>(g_next_story_select)) {
@@ -185,10 +185,10 @@ void hooked_vn_scene_init(void* self,
                           const void* script_name_str,
                           void* finish_cb,
                           uint8_t flag) {
-    if (auto* owner = active_extension()) {
+    if (auto owner = active_extension()) {
         const std::string entry_id =
-            read_game_string_via_cabi(owner, story_entry_ptr, owner->story_entry_id_offset(), 256);
-        const std::string script_name = read_game_string_via_cabi(owner, script_name_str, 0, 512);
+            read_game_string_via_cabi(owner.get(), story_entry_ptr, owner->story_entry_id_offset(), 256);
+        const std::string script_name = read_game_string_via_cabi(owner.get(), script_name_str, 0, 512);
         owner->on_native_vn_init(entry_id, script_name, self);
     }
     if (auto orig = load_chained<VnSceneInitFn>(g_next_vn_init)) {
@@ -197,8 +197,8 @@ void hooked_vn_scene_init(void* self,
 }
 
 bool hooked_vn_script_load(void* self, const void* script_path_str) {
-    auto* owner = active_extension();
-    const std::string path = owner ? read_game_string_via_cabi(owner, script_path_str, 0, 512) : std::string{};
+    auto owner = active_extension();
+    const std::string path = owner ? read_game_string_via_cabi(owner.get(), script_path_str, 0, 512) : std::string{};
     std::optional<std::string> override_path;
     if (owner) {
         override_path = owner->resolve_native_vn_script_override(path);
@@ -232,7 +232,13 @@ void hooked_vn_command_execute(void* self, void* vn_scene, void* finish_cb) {
     if (!orig) return;
     const char* cls_name = slot->class_name.load(std::memory_order_acquire);
 
-    if (auto* owner = active_extension(); owner && cls_name) {
+    if (auto owner = active_extension(); owner && cls_name) {
+        // Restore and release any previous VNScriptSay override on this VNScene once the
+        // script advances to the next command (previous async typewriter has completed).
+        if (vn_scene) {
+            owner->release_say_override_for_scene(vn_scene, /*restore_cmd=*/true);
+        }
+
         NativeVnCommandInvocation inv;
         inv.command_type = cls_name;
         inv.vn_scene_ptr = vn_scene;
@@ -240,27 +246,17 @@ void hooked_vn_command_execute(void* self, void* vn_scene, void* finish_cb) {
         const bool is_say = (inv.command_type == "VNScriptSay" || inv.command_type == "VNScriptSayLegacy");
         const bool is_play_game = (inv.command_type == "VNScriptPlayGame");
         if (is_say && self) {
-            inv.text_or_arg = read_game_string_via_cabi(owner, self, owner->vn_say_text_offset(), 4096);
+            inv.text_or_arg = read_game_string_via_cabi(owner.get(), self, owner->vn_say_text_offset(), 4096);
         } else if (is_play_game && self) {
-            inv.text_or_arg = read_game_string_via_cabi(owner, self, owner->vn_play_game_song_id_offset(), 256);
+            inv.text_or_arg = read_game_string_via_cabi(owner.get(), self, owner->vn_play_game_song_id_offset(), 256);
         }
 
         owner->dispatch_native_vn_command(inv);
 
-        const auto* svc = owner->services();
-        if (is_say && self && inv.override_text && svc &&
-            svc->init_game_std_string && svc->destroy_game_std_string) {
-            alignas(8) uint8_t replacement[24]{};
-            if (svc->init_game_std_string(replacement, inv.override_text->data(), inv.override_text->size())) {
-                auto* field = static_cast<uint8_t*>(self) + owner->vn_say_text_offset();
-                alignas(8) uint8_t saved[24]{};
-                std::memcpy(saved, field, sizeof(saved));
-                std::memcpy(field, replacement, sizeof(replacement));
-                orig(self, vn_scene, finish_cb);
-                svc->destroy_game_std_string(field);
-                std::memcpy(field, saved, sizeof(saved));
-                return;
-            }
+        // Keep the replaced GameStdString alive across frames for VNScene's async typewriter
+        // until the next VNScript command or VNScene exit restores the original string.
+        if (is_say && self && vn_scene && inv.override_text) {
+            (void)owner->activate_say_override(vn_scene, self, *inv.override_text);
         }
     }
 
@@ -388,11 +384,8 @@ void StandaloneStoryExtension::uninstall_hooks() {
     vn_script_hook_.reset();
     vn_cmd_hooks_.clear();
     hooked_vn_cmd_count_ = 0;
-    g_vn_cmd_table.clear();
-    g_next_story_select.store(nullptr, std::memory_order_release);
-    g_next_vn_init.store(nullptr, std::memory_order_release);
-    g_next_vn_script_load.store(nullptr, std::memory_order_release);
-    g_shadow_vtable.store(nullptr, std::memory_order_release);
+    // Keep g_vn_cmd_table / g_next_* / g_shadow_vtable populated so any late
+    // racing detour during unload still forwards to the retired original slot.
     installed_ = false;
 }
 
@@ -607,6 +600,9 @@ void StandaloneStoryExtension::on_native_story_entry_selected(std::string_view e
 }
 
 void StandaloneStoryExtension::on_native_vn_init(std::string_view entry_id, std::string_view script_name, void* scene) {
+    if (scene) {
+        release_say_override_for_scene(scene, /*restore_cmd=*/false);
+    }
     StoryPlaybackState snap;
     {
         std::lock_guard lock(mutex_);

@@ -120,7 +120,7 @@ VirtualFileSystem::VirtualFileSystem(const IStorageProvider* storage)
     : storage_(storage) {}
 
 std::optional<std::string> VirtualFileSystem::normalize_virtual_path(std::string_view raw_path) {
-    if (raw_path.empty()) return std::nullopt;
+    if (raw_path.empty() || raw_path.find('\0') != std::string_view::npos) return std::nullopt;
 
     if (raw_path.find('\\') == std::string_view::npos &&
         raw_path.front() != '/' &&
@@ -307,6 +307,7 @@ void VirtualFileSystem::set_mutation_callback(std::function<void()> cb) {
 
 void VirtualFileSystem::clear_caches() const {
     std::unique_lock cache_lock(cache_mutex_);
+    dir_index_mount_gen_ = 0;
     dir_index_current_.clear();
     dir_index_prev_.clear();
     resolve_cache_rewrites_.clear();
@@ -345,14 +346,17 @@ bool VirtualFileSystem::dir_mount_has_file(const MountEntry& entry,
         filename = rel.substr(slash + 1);
     }
 
+    const uint64_t mgen = mount_generation_.load(std::memory_order_acquire);
     const std::string filename_key(filename);
     {
         std::shared_lock cache_lock(cache_mutex_);
-        if (const auto it = dir_index_current_.find(host_dir); it != dir_index_current_.end()) {
-            return it->second.exists && it->second.files.contains(filename_key);
-        }
-        if (const auto it = dir_index_prev_.find(host_dir); it != dir_index_prev_.end()) {
-            return it->second.exists && it->second.files.contains(filename_key);
+        if (dir_index_mount_gen_ == mgen) {
+            if (const auto it = dir_index_current_.find(host_dir); it != dir_index_current_.end()) {
+                return it->second.exists && it->second.files.contains(filename_key);
+            }
+            if (const auto it = dir_index_prev_.find(host_dir); it != dir_index_prev_.end()) {
+                return it->second.exists && it->second.files.contains(filename_key);
+            }
         }
     }
 
@@ -372,9 +376,13 @@ bool VirtualFileSystem::dir_mount_has_file(const MountEntry& entry,
     }
     const bool present = idx.exists && idx.files.contains(filename_key);
 
-    {
+    if (mount_generation_.load(std::memory_order_acquire) == mgen) {
         std::unique_lock cache_lock(cache_mutex_);
-        if (dir_index_current_.size() >= kDirIndexGenCapacity) {
+        if (dir_index_mount_gen_ != mgen) {
+            dir_index_current_.clear();
+            dir_index_prev_.clear();
+            dir_index_mount_gen_ = mgen;
+        } else if (dir_index_current_.size() >= kDirIndexGenCapacity) {
             dir_index_prev_ = std::move(dir_index_current_);
             dir_index_current_.clear();
         }

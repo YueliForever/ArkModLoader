@@ -81,26 +81,53 @@ bool parse_ipv6_address(std::string_view folded, uint16_t (&parts)[8]) noexcept 
 }
 
 bool is_local_ipv4(const uint8_t (&ip)[4]) noexcept {
-    if (ip[0] == 0) return true;
-    if (ip[0] == 127) return true;                            // 127.0.0.0/8 loopback
-    if (ip[0] == 10) return true;                             // 10.0.0.0/8 RFC 1918
-    if (ip[0] == 172 && ip[1] >= 16 && ip[1] <= 31) return true; // 172.16.0.0/12 RFC 1918
-    if (ip[0] == 192 && ip[1] == 168) return true;            // 192.168.0.0/16 RFC 1918
-    if (ip[0] == 169 && ip[1] == 254) return true;
+    if (ip[0] == 0) return true;                                  // 0.0.0.0/8 "this network"
+    if (ip[0] == 127) return true;                                // 127.0.0.0/8 loopback
+    if (ip[0] == 10) return true;                                 // 10.0.0.0/8 RFC 1918
+    if (ip[0] == 100 && ip[1] >= 64 && ip[1] <= 127) return true; // 100.64.0.0/10 CGNAT (RFC 6598)
+    if (ip[0] == 172 && ip[1] >= 16 && ip[1] <= 31) return true;  // 172.16.0.0/12 RFC 1918
+    if (ip[0] == 192 && ip[1] == 168) return true;                // 192.168.0.0/16 RFC 1918
+    if (ip[0] == 169 && ip[1] == 254) return true;                // 169.254.0.0/16 link-local / metadata
+    if (ip[0] >= 224) return true;                                // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved
     return false;
 }
 
-bool is_private_or_loopback_host(std::string_view host) noexcept {
-    host = core::normalize_dns_host(host);
+bool is_localhost_name(std::string_view host) noexcept {
     if (equals_ascii_ci(host, "localhost")) return true;
+    constexpr std::string_view kSuffix = ".localhost";
+    return host.size() > kSuffix.size() &&
+           equals_ascii_ci(host.substr(host.size() - kSuffix.size()), kSuffix);
+}
+
+bool is_private_or_loopback_host_impl(std::string_view host) noexcept {
+    host = core::normalize_dns_host(host);
+    if (is_localhost_name(host)) return true;
     uint8_t ip[4]{};
     if (parse_ipv4_octets(host, ip)) return is_local_ipv4(ip);
 
     uint16_t address[8]{};
     if (!parse_ipv6_address(host, address)) return false;
-    if ((address[0] & 0xfe00u) == 0xfc00u || (address[0] & 0xffc0u) == 0xfe80u) return true;
+    // fc00::/7 (ULA), fe80::/10 (link-local), fec0::/10 (site-local), ff00::/8 (multicast)
+    if ((address[0] & 0xfe00u) == 0xfc00u ||
+        (address[0] & 0xffc0u) == 0xfe80u ||
+        (address[0] & 0xffc0u) == 0xfec0u ||
+        (address[0] & 0xff00u) == 0xff00u) {
+        return true;
+    }
+    // 64:ff9b::/96 (NAT64 well-known prefix) and 64:ff9b:1::/48 (local-use NAT64)
+    if (address[0] == 0x0064u && address[1] == 0xff9bu &&
+        ((address[2] == 0 && address[3] == 0 && address[4] == 0 && address[5] == 0) ||
+         address[2] == 0x0001u)) {
+        return true;
+    }
     if (std::any_of(address, address + 5, [](auto group) { return group != 0; })) return false;
-    if (address[5] == 0 && address[6] == 0 && address[7] <= 1) return true;
+    // :: (unspecified), ::1 (loopback), ::a.b.c.d (IPv4-compatible IPv6 such as [::127.0.0.1])
+    if (address[5] == 0) {
+        if (address[6] == 0 && address[7] <= 1) return true;
+        const uint8_t compat[4]{static_cast<uint8_t>(address[6] >> 8), static_cast<uint8_t>(address[6]),
+                                static_cast<uint8_t>(address[7] >> 8), static_cast<uint8_t>(address[7])};
+        return is_local_ipv4(compat);
+    }
     if (address[5] != 0xffffu) return false;
     const uint8_t mapped[4]{static_cast<uint8_t>(address[6] >> 8), static_cast<uint8_t>(address[6]),
                             static_cast<uint8_t>(address[7] >> 8), static_cast<uint8_t>(address[7])};
@@ -236,7 +263,7 @@ std::string normalize_prefix(std::string_view url) {
     return out;
 }
 
-static std::string extract_host_lowercase(std::string_view url) {
+std::string extract_host_lowercase(std::string_view url) {
     std::string_view rest = url;
     if (const size_t scheme = url.find("://"); scheme != std::string_view::npos) {
         rest = url.substr(scheme + 3);
@@ -356,6 +383,37 @@ std::optional<unsigned> parse_major_game_version(std::string_view game_version) 
 }
 
 
+bool is_private_or_loopback_host(std::string_view host) noexcept {
+    return is_private_or_loopback_host_impl(host);
+}
+
+bool is_valid_dynamic_url_syntax(std::string_view url, bool allow_private_or_http) noexcept {
+    if (url.empty() || url.size() > 16384) return false;
+    if (NetService::is_official_url(url)) return false;
+    const bool secure = url.starts_with("https://");
+    if (!secure && (!allow_private_or_http || !url.starts_with("http://"))) return false;
+    const auto without_scheme = url.substr(secure ? 8 : 7);
+    const size_t delim = without_scheme.find_first_of("/?#");
+    const auto authority = without_scheme.substr(0, delim);
+    std::string_view host;
+    std::string_view port;
+    if (!split_authority(authority, host, port)) return false;
+    if (!valid_host_token(host) || !valid_port(port)) return false;
+    const bool is_private = is_private_or_loopback_host_impl(host);
+    if (!allow_private_or_http && is_private) return false;
+    if (!secure && !is_private) return false;
+    if (delim == std::string_view::npos) return true;
+    if (without_scheme[delim] == '#') return false;
+    if (without_scheme[delim] == '?') {
+        const auto q = without_scheme.substr(delim);
+        for (const char ch : q) {
+            if (ch <= ' ' || ch > '~' || ch == '#' || ch == '\\') return false;
+        }
+        return true;
+    }
+    return valid_path(without_scheme.substr(delim), true);
+}
+
 } // namespace net_detail
 
 bool NetService::is_valid_base_url(std::string_view url) noexcept {
@@ -369,35 +427,14 @@ bool NetService::is_valid_base_url(std::string_view url) noexcept {
     std::string_view port;
     if (!split_authority(authority, host, port)) return false;
     if (!valid_host_token(host) || !valid_port(port)) return false;
-    if (!secure && !is_private_or_loopback_host(host)) return false;
+    if (!secure && !is_private_or_loopback_host_impl(host)) return false;
     if (path_start == std::string_view::npos) return true;
     if (url.find('?') != std::string_view::npos || url.find('#') != std::string_view::npos) return false;
     return valid_path(without_scheme.substr(path_start), false);
 }
 
 bool NetService::is_valid_dynamic_url(std::string_view url) noexcept {
-    if (url.empty() || url.size() > 16384) return false;
-    if (is_official_url(url)) return false;
-    const bool secure = url.starts_with("https://");
-    if (!secure && !url.starts_with("http://")) return false;
-    const auto without_scheme = url.substr(secure ? 8 : 7);
-    const size_t delim = without_scheme.find_first_of("/?#");
-    const auto authority = without_scheme.substr(0, delim);
-    std::string_view host;
-    std::string_view port;
-    if (!split_authority(authority, host, port)) return false;
-    if (!valid_host_token(host) || !valid_port(port)) return false;
-    if (!secure && !is_private_or_loopback_host(host)) return false;
-    if (delim == std::string_view::npos) return true;
-    if (without_scheme[delim] == '#') return false;
-    if (without_scheme[delim] == '?') {
-        const auto q = without_scheme.substr(delim);
-        for (const char ch : q) {
-            if (ch <= ' ' || ch > '~' || ch == '#' || ch == '\\') return false;
-        }
-        return true;
-    }
-    return valid_path(without_scheme.substr(delim), true);
+    return is_valid_dynamic_url_syntax(url, /*allow_private_or_http=*/false);
 }
 
 bool NetService::may_forward_header(std::string_view name) noexcept {
@@ -411,10 +448,12 @@ bool NetService::may_forward_header(std::string_view name) noexcept {
 }
 
 bool NetService::is_allowed_redirect(std::string_view initial_url, std::string_view next_url) noexcept {
-    if (!is_valid_dynamic_url(next_url)) return false;
+    if (is_official_url(next_url)) return false;
     if (initial_url.starts_with("https://") && !next_url.starts_with("https://")) return false;
-    return !is_private_or_loopback_host(extract_host_lowercase(next_url)) ||
-           is_private_or_loopback_host(extract_host_lowercase(initial_url));
+    const bool init_private = is_private_or_loopback_host_impl(net_detail::extract_host_lowercase(initial_url));
+    if (!is_valid_dynamic_url_syntax(next_url, /*allow_private_or_http=*/init_private)) return false;
+    const bool next_private = is_private_or_loopback_host_impl(net_detail::extract_host_lowercase(next_url));
+    return !next_private || init_private;
 }
 
 
@@ -645,9 +684,33 @@ bool NetService::clear_community_server(std::string_view owner) {
 }
 
 
+namespace {
+
+bool is_recognized_game_api_path(std::string_view url) noexcept {
+    const size_t scheme = url.find("://");
+    if (scheme == std::string_view::npos) return false;
+    const size_t slash = url.find('/', scheme + 3);
+    if (slash == std::string_view::npos) return false;
+    std::string_view path = url.substr(slash);
+    if (const size_t cut = path.find_first_of("?#"); cut != std::string_view::npos) {
+        path = path.substr(0, cut);
+    }
+    static constexpr std::string_view kApiSegments[] = {
+        "/compose", "/score/", "/user/", "/auth/", "/game/",
+        "/world/", "/pack/", "/friend/", "/purchase/", "/serve/",
+        "/oauth/", "/account/", "/aggregate",
+    };
+    for (std::string_view seg : kApiSegments) {
+        if (path.find(seg) != std::string_view::npos) return true;
+    }
+    return false;
+}
+
+} // namespace
+
 void NetService::observe_connected_server_url(std::string_view actual_url) {
     if (actual_url.empty()) return;
-    const std::string host = extract_host_lowercase(actual_url);
+    const std::string host = net_detail::extract_host_lowercase(actual_url);
     if (host.empty()) return;
 
     const bool detected_official = core::is_official_http_host(host);
@@ -662,6 +725,17 @@ void NetService::observe_connected_server_url(std::string_view actual_url) {
 
     {
         std::lock_guard lock(mutex_);
+        // Only recognize official *.lowiro.com endpoints, explicitly configured community
+        // origins/backend routes, or known game API paths. Random third-party HTTP calls
+        // must never passively flip OFFICIAL -> COMMUNITY or weaken OFFLINE isolation.
+        if (!detected_official) {
+            const bool known_game_endpoint =
+                matches_configured_community_origin_locked(actual_url) ||
+                is_recognized_game_api_path(actual_url);
+            if (!known_game_endpoint) {
+                return;
+            }
+        }
         const bool prev_official = server_is_official_.load(std::memory_order_acquire);
         const ArkNetworkMode prev_mode = network_mode_.load(std::memory_order_acquire);
         const bool url_changed = (connected_server_url_ != redacted);

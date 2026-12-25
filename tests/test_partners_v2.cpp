@@ -75,13 +75,14 @@ void test_online_sync_isolator_custom_partner_http_guard() {
     ARK_CHECK(!OnlineSyncIsolator::is_character_sync_http_request(0, favorite));
     ARK_CHECK(!OnlineSyncIsolator::is_character_sync_http_request(1, "user/me/setting/favorite_character_extra"));
     ARK_CHECK(!OnlineSyncIsolator::is_character_sync_http_request(1, "/user/me/profile?next=/user/me/setting/favorite_character"));
-    // The selector can favorite a preview before a selection change is published.
+    // The selector can favorite or switch to a custom slot before selection callback arms custom_partner_active_.
     ARK_CHECK(!iso.should_block_http_character_sync(favorite));
     iso.set_partner_catalog_active(true);
     ARK_CHECK(iso.should_block_http_character_sync(favorite));
-    ARK_CHECK(!iso.should_block_http_character_sync("https://arcapi-v4.lowiro.com/user/me/character"));
+    ARK_CHECK(iso.should_block_http_character_sync("https://arcapi-v4.lowiro.com/user/me/character"));
     iso.set_partner_catalog_active(false);
     ARK_CHECK(!iso.should_block_http_character_sync(favorite));
+    ARK_CHECK(!iso.should_block_http_character_sync("https://arcapi-v4.lowiro.com/user/me/character"));
 
     // 2. Disarmed by default -> neither character sync nor score upload blocked.
     ARK_CHECK(!iso.is_custom_partner_active());
@@ -420,6 +421,27 @@ void test_partners_v2_store_crud_and_scheme_a_native_catalog() {
         ARK_CHECK(!papi->set_partner_asset(created_id.c_str(), "spine_model", sample_spine_skel.string().c_str(), rel_buf, sizeof(rel_buf), err_buf, sizeof(err_buf)));
         ARK_CHECK(std::string_view(err_buf).find(".skel") != std::string_view::npos);
         ARK_CHECK(!papi->set_partner_asset(created_id.c_str(), "standing", sample_lua.string().c_str(), rel_buf, sizeof(rel_buf), err_buf, sizeof(err_buf)));
+
+        // P0-C3 regression: reject JSON asset path traversal, absolute paths, and executable extensions!
+        {
+            char bad_id[128]{};
+            int32_t bad_nid = 0;
+            ARK_CHECK(!papi->create_partner_json(R"({
+                "id": "custom.evil_rel", "name": "EvilRel",
+                "assets": { "standing": "../../outside.png" }
+            })", bad_id, sizeof(bad_id), &bad_nid, err_buf, sizeof(err_buf)));
+            ARK_CHECK(!papi->create_partner_json(R"({
+                "id": "custom.evil_abs", "name": "EvilAbs",
+                "assets": { "standing": "/etc/passwd" }
+            })", bad_id, sizeof(bad_id), &bad_nid, err_buf, sizeof(err_buf)));
+            ARK_CHECK(!papi->create_partner_json(R"({
+                "id": "custom.evil_exec", "name": "EvilExec",
+                "voices": { "tap": ["voices/payload.lua"] }
+            })", bad_id, sizeof(bad_id), &bad_nid, err_buf, sizeof(err_buf)));
+            ARK_CHECK(!papi->update_partner_json(created_id.c_str(), R"({
+                "dynamic_art": { "spine": { "model": "../escape.json" } }
+            })", err_buf, sizeof(err_buf)));
+        }
 
         // Duplicate gets fresh unique ID and distinct native_id
         char dup_id[128]{};

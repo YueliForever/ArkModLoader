@@ -62,6 +62,8 @@ public:
     static constexpr size_t kMaxInboxMessages = 512u;
     static constexpr size_t kMaxInboxBytes = 16u * 1024u * 1024u; /* 16 MiB total queued cap */
     static constexpr size_t kMaxUnauthInboxMessages = 8u;         /* per-client cap before auth */
+    static constexpr size_t kMaxClients = 32u;
+    static constexpr size_t kMaxClientTxBytes = 4u * 1024u * 1024u;
 
     explicit IpcBridgeService(core::ILogger* logger = nullptr,
                               MainThreadDispatcher* main_thread = nullptr);
@@ -160,6 +162,7 @@ private:
     std::atomic<bool> stop_requested_{false};
     std::atomic<uint16_t> bound_port_{0};
 
+    mutable std::mutex lifecycle_mutex_;
     mutable std::mutex state_mutex_;
     std::string owner_mod_id_;
     core::OwnerToken server_owner_;

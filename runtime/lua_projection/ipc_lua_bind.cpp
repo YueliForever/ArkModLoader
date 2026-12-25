@@ -135,6 +135,7 @@ int lua_ipc_register_rpc(lua_State* L) {
             LuaScriptHost::ScopedModExecution exec(host, mod_id, "lua.ipc.rpc", false);
             host->reset_watchdog();
             const bool called = lua_bind::protected_invoke(vm, [&](lua_State* state) {
+                luaL_checkstack(state, 4, "ipc rpc callback");
                 lua_rawgeti(state, LUA_REGISTRYINDEX, fn_ref->ref);
                 lua_bind::push_json(state, params, true);
                 lua_pushinteger(state, static_cast<lua_Integer>(client_id));

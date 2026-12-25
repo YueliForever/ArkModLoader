@@ -224,14 +224,15 @@ std::vector<uint8_t> serialize_binary(const ReplayData& data) {
     write_i32(payload, data.summary.effective_gauge_type);
     write_i32(payload, data.summary.gauge_visual);
 
-    if (data.summary.format_version >= 3) {
-        write_u8(payload, data.summary.not_saved ? 1u : 0u);
-        write_u32(payload, static_cast<uint32_t>(data.summary.modifier_config.size()));
-        for (const auto& item : data.summary.modifier_config) {
-            write_str(payload, item.modifier_id);
-            write_str(payload, item.key);
-            write_str(payload, item.value);
-        }
+    // Format v3 trailer: always written to match header kFormatVersion (v3).
+    write_u8(payload, data.summary.not_saved ? 1u : 0u);
+    const uint32_t cfg_cnt = static_cast<uint32_t>(std::min<size_t>(data.summary.modifier_config.size(), 256u));
+    write_u32(payload, cfg_cnt);
+    for (uint32_t i = 0; i < cfg_cnt; ++i) {
+        const auto& item = data.summary.modifier_config[i];
+        write_str(payload, item.modifier_id);
+        write_str(payload, item.key);
+        write_str(payload, item.value);
     }
 
     const uint32_t crc = crc32_compute(payload.data(), payload.size());

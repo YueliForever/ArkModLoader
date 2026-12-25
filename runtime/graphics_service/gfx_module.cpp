@@ -149,10 +149,49 @@ private:
             } else if (act.op == "clear_screen_shader") {
                 (void)gfx_service_->clear_screen_shader();
             } else if (act.op == "set_shader_uniform") {
-                for (const auto& [u, v] : act.floats)   (void)gfx_service_->set_screen_uniform_float(u, v);
-                for (const auto& [u, v] : act.vec2s)    (void)gfx_service_->set_screen_uniform_vec2(u, v[0], v[1]);
-                for (const auto& [u, v] : act.vec4s)    (void)gfx_service_->set_screen_uniform_vec4(u, v[0], v[1], v[2], v[3]);
-                for (const auto& [u, p] : act.textures) (void)gfx_service_->set_screen_uniform_texture(u, p);
+                const auto apply_uniforms = [&](ArkNodeHandle tgt) {
+                    const auto uit = act.strings.find("uniform");
+                    const bool has_shortcut = (uit != act.strings.end() && !uit->second.empty());
+                    const auto vit = has_shortcut ? act.floats.find("value") : act.floats.end();
+                    auto set_f = [&](std::string_view u, float v) {
+                        if (tgt == kInvalidNodeHandle) (void)gfx_service_->set_screen_uniform_float(u, v);
+                        else (void)gfx_service_->set_handle_uniform_float(tgt, u, v);
+                    };
+                    auto set_v2 = [&](std::string_view u, float x, float y) {
+                        if (tgt == kInvalidNodeHandle) (void)gfx_service_->set_screen_uniform_vec2(u, x, y);
+                        else (void)gfx_service_->set_handle_uniform_vec2(tgt, u, x, y);
+                    };
+                    auto set_v4 = [&](std::string_view u, float x, float y, float z, float w) {
+                        if (tgt == kInvalidNodeHandle) (void)gfx_service_->set_screen_uniform_vec4(u, x, y, z, w);
+                        else (void)gfx_service_->set_handle_uniform_vec4(tgt, u, x, y, z, w);
+                    };
+                    auto set_t = [&](std::string_view u, std::string_view p) {
+                        if (tgt == kInvalidNodeHandle) (void)gfx_service_->set_screen_uniform_texture(u, p);
+                        else (void)gfx_service_->set_handle_uniform_texture(tgt, u, p);
+                    };
+                    if (vit != act.floats.end()) {
+                        set_f(uit->second, vit->second);
+                    }
+                    for (const auto& [u, v] : act.floats) {
+                        if (has_shortcut && u == "value") continue;
+                        set_f(u, v);
+                    }
+                    for (const auto& [u, v] : act.vec2s)    set_v2(u, v[0], v[1]);
+                    for (const auto& [u, v] : act.vec4s)    set_v4(u, v[0], v[1], v[2], v[3]);
+                    for (const auto& [u, p] : act.textures) set_t(u, p);
+                };
+                if (act.target.empty() || act.target == "screen") {
+                    apply_uniforms(kInvalidNodeHandle);
+                } else if (gameplay_ctx_ && cocos_bridge_) {
+                    ArkNodeHandle tgt = kInvalidNodeHandle;
+                    if (act.target == "background") tgt = gameplay_ctx_->background_layer_handle();
+                    else if (act.target == "hud")   tgt = gameplay_ctx_->ui_layer_handle();
+                    else if (act.target == "track") tgt = gameplay_ctx_->track_layer_handle();
+                    else tgt = cocos_bridge_->find_child_recursive(gameplay_ctx_->scene_handle(), act.target);
+                    if (tgt != kInvalidNodeHandle) {
+                        apply_uniforms(tgt);
+                    }
+                }
             } else if (act.op == "play_video" && !act.file.empty()) {
                 (void)gfx_service_->play_video(act.file, act.offset_ms);
             }

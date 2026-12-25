@@ -109,10 +109,12 @@ void bind_ios_dialogs_and_ui_dispatch(runtime::PlatformBridgeService::JniDispatc
                                                          target->post_dialog_result(req_id, false, "");
                                                      }
                                                  }]];
+            __weak UIAlertController* weakAc = ac;
             [ac addAction:[UIAlertAction actionWithTitle:okTitle
                                                    style:UIAlertActionStyleDefault
                                                  handler:^(UIAlertAction*) {
-                                                     UITextField* tf = ac.textFields.firstObject;
+                                                     UIAlertController* strongAc = weakAc;
+                                                     UITextField* tf = strongAc ? strongAc.textFields.firstObject : nil;
                                                      if (auto target = PlatformBridgeService::acquire_callback_target()) {
                                                          target->post_dialog_result(req_id, true, from_ns(tf.text));
                                                      }
@@ -167,11 +169,13 @@ void bind_ios_dialogs_and_ui_dispatch(runtime::PlatformBridgeService::JniDispatc
                                                          target->post_dialog_result(req_id, false, "");
                                                      }
                                                  }]];
+            __weak UIAlertController* weakAc = ac;
             [ac addAction:[UIAlertAction actionWithTitle:okTitle
                                                    style:UIAlertActionStyleDefault
                                                  handler:^(UIAlertAction*) {
+                                                     UIAlertController* strongAc = weakAc;
                                                      core::json::JsonObject out;
-                                                     NSArray<UITextField*>* tfs = ac.textFields;
+                                                     NSArray<UITextField*>* tfs = strongAc ? strongAc.textFields : @[];
                                                      for (size_t i = 0; i < keys.size() && i < tfs.count; ++i) {
                                                          out.emplace_back(keys[i], core::json::JsonVal{from_ns(tfs[i].text)});
                                                      }
@@ -298,8 +302,21 @@ void bind_ios_dialogs_and_ui_dispatch(runtime::PlatformBridgeService::JniDispatc
                 return false;
             }
             if ([NSThread isMainThread]) {
-                // UIKit reports the outcome asynchronously on the main queue.
-                [[UIApplication sharedApplication] openURL:nsUrl options:@{} completionHandler:nil];
+                __block BOOL completed = NO;
+                __block BOOL opened = NO;
+                [[UIApplication sharedApplication] openURL:nsUrl options:@{} completionHandler:^(BOOL success) {
+                    opened = success;
+                    completed = YES;
+                }];
+                NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:2.0];
+                while (!completed && [deadline timeIntervalSinceNow] > 0) {
+                    [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                                             beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+                }
+                if (!completed || !opened) {
+                    err = "Failed opening URL (target app may not be installed)";
+                    return false;
+                }
                 return true;
             }
             dispatch_semaphore_t done = dispatch_semaphore_create(0);
@@ -621,7 +638,11 @@ void install_ios_open_url_swizzle() {
     Method orig = class_getInstanceMethod(cls, sel);
     if (orig) {
         g_orig_open_url_imp = reinterpret_cast<ArkIosOpenUrlImp>(method_getImplementation(orig));
-        method_setImplementation(orig, reinterpret_cast<IMP>(&ark_swizzled_app_open_url));
+        const char* types = method_getTypeEncoding(orig) ?: "B@:@@@";
+        // Prefer adding directly on the delegate subclass so we never mutate an inherited superclass Method.
+        if (!class_addMethod(cls, sel, reinterpret_cast<IMP>(&ark_swizzled_app_open_url), types)) {
+            method_setImplementation(orig, reinterpret_cast<IMP>(&ark_swizzled_app_open_url));
+        }
     } else {
         class_addMethod(cls, sel, reinterpret_cast<IMP>(&ark_swizzled_app_open_url), "B@:@@@");
     }

@@ -854,8 +854,10 @@ public:
     [[nodiscard]] size_t entry_stride() const noexcept { return gl().replay_queue_entry_stride; }
     [[nodiscard]] int32_t entry_time_ms(size_t index) const noexcept {
         const auto* b = vec_begin();
-        if (!b) return 0;
-        return detail::read_mem<int32_t>(b + index * entry_stride(), 0);
+        const auto* e = vec_end();
+        const size_t stride = entry_stride();
+        if (!b || !e || e <= b || stride == 0 || index >= static_cast<size_t>(e - b) / stride) return 0;
+        return detail::read_mem<int32_t>(b + index * stride, 0);
     }
 
 private:

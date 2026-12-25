@@ -45,9 +45,10 @@ struct BreadcrumbRegistry {
     std::array<ThreadBreadcrumbSlot, CrashBreadcrumb::kMaxThreads> slots{};
 };
 
+constinit BreadcrumbRegistry g_breadcrumb_registry{};
+
 BreadcrumbRegistry& registry() noexcept {
-    static BreadcrumbRegistry instance{};
-    return instance;
+    return g_breadcrumb_registry;
 }
 
 uint64_t current_thread_key() noexcept {

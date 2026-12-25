@@ -5,9 +5,11 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "cocos312/game_string.hpp"
 #include "game/resolved_bindings.hpp"
@@ -88,8 +90,14 @@ public:
 
     void set(std::shared_ptr<const ResolvedBindings> next) {
         if (!next) next = ResolvedBindings::baseline_shared();
+        std::lock_guard lock(mutex_);
+        if (owned_ == next) return;
+        auto prev = std::move(owned_);
         owned_ = std::move(next);
+        // Publish the new pointer before retiring the previous snapshot so lock-free
+        // readers via `get()` never observe a destroyed ResolvedBindings instance.
         ptr_.store(owned_.get(), std::memory_order_release);
+        if (prev) retired_.push_back(std::move(prev));
     }
 
     void set_from_image(const core::IBinaryImage& image) {
@@ -101,12 +109,15 @@ public:
         return p ? *p : ResolvedBindings::baseline();
     }
 
-    [[nodiscard]] std::shared_ptr<const ResolvedBindings> shared() const noexcept {
+    [[nodiscard]] std::shared_ptr<const ResolvedBindings> shared() const {
+        std::lock_guard lock(mutex_);
         return owned_;
     }
 
 private:
+    mutable std::mutex mutex_;
     std::shared_ptr<const ResolvedBindings> owned_;
+    std::vector<std::shared_ptr<const ResolvedBindings>> retired_;
     std::atomic<const ResolvedBindings*> ptr_{nullptr};
 };
 

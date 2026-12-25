@@ -4,23 +4,55 @@
 #include <cmath>
 #include <cstdio>
 
-extern "C" {
 #include "lauxlib.h"
 #include "lua.h"
-}
 
 namespace ark::runtime::lua_bind {
 namespace {
 
 constexpr char kArrayTag[] = "ark.json.array";
+constexpr int kMaxJsonDepth = 32;
+constexpr size_t kMaxLuaToJsonNodes = 65536u;
+constexpr size_t kMaxLuaToJsonStringBytes = 4u * 1024u * 1024u;
+constexpr size_t kMaxPushJsonNodes = 524288u;
+constexpr size_t kMaxPushJsonStringBytes = kMaxJsonBytes;
 char null_value;
+
+struct JsonWalkBudget {
+    size_t max_nodes = kMaxLuaToJsonNodes;
+    size_t max_string_bytes = kMaxLuaToJsonStringBytes;
+    size_t nodes = 0;
+    size_t string_bytes = 0;
+    bool exceeded = false;
+
+    bool consume_node() noexcept {
+        if (exceeded || nodes >= max_nodes) {
+            exceeded = true;
+            return false;
+        }
+        ++nodes;
+        return true;
+    }
+
+    bool consume_string(size_t len) noexcept {
+        if (exceeded || len > max_string_bytes || string_bytes > max_string_bytes - len) {
+            exceeded = true;
+            return false;
+        }
+        string_bytes += len;
+        return true;
+    }
+};
 
 void encode_string(std::string_view value, std::string& out) {
     core::json::serialize_string(value, out);
 }
 
-bool encode_value(lua_State* L, int value, std::string& out, unsigned depth) {
-    if (depth > 32 || out.size() >= kMaxJsonBytes) return false;
+bool encode_value(lua_State* L, int value, std::string& out, unsigned depth, JsonWalkBudget& budget) {
+    if (depth > static_cast<unsigned>(kMaxJsonDepth) || out.size() >= kMaxJsonBytes || !budget.consume_node()) {
+        return false;
+    }
+    if (!lua_checkstack(L, 8)) return false;
     const int index = lua_absindex(L, value);
     switch (lua_type(L, index)) {
         case LUA_TNIL: out += "null"; return true;
@@ -83,7 +115,7 @@ bool encode_value(lua_State* L, int value, std::string& out, unsigned depth) {
         for (lua_Integer i = 1; i <= length; ++i) {
             if (i > 1) out.push_back(',');
             lua_rawgeti(L, index, i);
-            if (!encode_value(L, -1, out, depth + 1)) return false;
+            if (!encode_value(L, -1, out, depth + 1, budget)) return false;
             lua_pop(L, 1);
         }
         out.push_back(']');
@@ -94,9 +126,9 @@ bool encode_value(lua_State* L, int value, std::string& out, unsigned depth) {
         while (lua_next(L, index)) {
             if (lua_type(L, -2) != LUA_TSTRING) return false;
             if (!first) out.push_back(',');
-            if (!encode_value(L, -2, out, depth + 1)) return false;
+            if (!encode_value(L, -2, out, depth + 1, budget)) return false;
             out.push_back(':');
-            if (!encode_value(L, -1, out, depth + 1)) return false;
+            if (!encode_value(L, -1, out, depth + 1, budget)) return false;
             lua_pop(L, 1);
             first = false;
         }
@@ -105,9 +137,13 @@ bool encode_value(lua_State* L, int value, std::string& out, unsigned depth) {
     return true;
 }
 
-} // namespace
-
-void push_json(lua_State* L, const core::json::JsonVal& value, bool null_as_nil) {
+void push_json_impl(lua_State* L, const core::json::JsonVal& value, bool null_as_nil,
+                    int depth, JsonWalkBudget& budget) {
+    if (depth > kMaxJsonDepth || !budget.consume_node() || !lua_checkstack(L, 16)) {
+        if (null_as_nil) lua_pushnil(L);
+        else lua_pushlightuserdata(L, &null_value);
+        return;
+    }
     if (value.is_bool()) {
         lua_pushboolean(L, std::get<bool>(value.v));
     } else if (value.is_num()) {
@@ -118,22 +154,31 @@ void push_json(lua_State* L, const core::json::JsonVal& value, bool null_as_nil)
             lua_pushnumber(L, std::get<double>(value.v));
         }
     } else if (const auto* s = std::get_if<std::string>(&value.v)) {
+        if (!budget.consume_string(s->size())) {
+            if (null_as_nil) lua_pushnil(L);
+            else lua_pushlightuserdata(L, &null_value);
+            return;
+        }
         lua_pushlstring(L, s->data(), s->size());
     } else if (const auto* arr = std::get_if<core::json::JsonArray>(&value.v)) {
-        lua_createtable(L, static_cast<int>(arr->size()), 0);
+        const size_t cap = std::min<size_t>(arr->size(), budget.max_nodes - budget.nodes);
+        lua_createtable(L, static_cast<int>(cap), 0);
         if (!null_as_nil) {
             luaL_getmetatable(L, kArrayTag);
             lua_setmetatable(L, -2);
         }
         for (size_t i = 0; i < arr->size(); ++i) {
-            push_json(L, (*arr)[i], null_as_nil);
+            if (budget.exceeded) break;
+            push_json_impl(L, (*arr)[i], null_as_nil, depth + 1, budget);
             lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
         }
     } else if (const auto* obj = std::get_if<core::json::JsonObject>(&value.v)) {
-        lua_createtable(L, 0, static_cast<int>(obj->size()));
+        const size_t cap = std::min<size_t>(obj->size(), budget.max_nodes - budget.nodes);
+        lua_createtable(L, 0, static_cast<int>(cap));
         for (const auto& [key, field] : *obj) {
+            if (budget.exceeded || !budget.consume_string(key.size())) break;
             lua_pushlstring(L, key.data(), key.size());
-            push_json(L, field, null_as_nil);
+            push_json_impl(L, field, null_as_nil, depth + 1, budget);
             lua_rawset(L, -3);
         }
     } else if (null_as_nil) {
@@ -143,8 +188,10 @@ void push_json(lua_State* L, const core::json::JsonVal& value, bool null_as_nil)
     }
 }
 
-core::json::JsonVal lua_to_json(lua_State* L, int index, int depth) {
-    if (depth > 16) return core::json::JsonVal{nullptr};
+core::json::JsonVal lua_to_json_impl(lua_State* L, int index, int depth, JsonWalkBudget& budget) {
+    if (depth > 16 || !budget.consume_node() || !lua_checkstack(L, 16)) {
+        return core::json::JsonVal{nullptr};
+    }
     const int abs_idx = lua_absindex(L, index);
     switch (lua_type(L, abs_idx)) {
         case LUA_TNIL:
@@ -159,7 +206,8 @@ core::json::JsonVal lua_to_json(lua_State* L, int index, int depth) {
         case LUA_TSTRING: {
             size_t len = 0;
             const char* s = lua_tolstring(L, abs_idx, &len);
-            return core::json::JsonVal{s ? std::string(s, len) : std::string{}};
+            if (!s || !budget.consume_string(len)) return core::json::JsonVal{nullptr};
+            return core::json::JsonVal{std::string(s, len)};
         }
         case LUA_TTABLE: {
             bool is_seq = true;
@@ -168,6 +216,11 @@ core::json::JsonVal lua_to_json(lua_State* L, int index, int depth) {
             lua_pushnil(L);
             while (lua_next(L, abs_idx) != 0) {
                 ++key_count;
+                if (key_count > budget.max_nodes) {
+                    budget.exceeded = true;
+                    lua_pop(L, 2);
+                    return core::json::JsonVal{nullptr};
+                }
                 if (lua_type(L, -2) == LUA_TNUMBER && lua_isinteger(L, -2)) {
                     const lua_Integer ki = lua_tointeger(L, -2);
                     if (ki < 1) is_seq = false;
@@ -179,10 +232,11 @@ core::json::JsonVal lua_to_json(lua_State* L, int index, int depth) {
             }
             if (is_seq && key_count > 0 && static_cast<size_t>(max_idx) == key_count) {
                 core::json::JsonArray arr;
-                arr.reserve(key_count);
+                arr.reserve(std::min<size_t>(key_count, budget.max_nodes - budget.nodes));
                 for (lua_Integer i = 1; i <= max_idx; ++i) {
+                    if (budget.exceeded) break;
                     lua_rawgeti(L, abs_idx, i);
-                    arr.push_back(lua_to_json(L, -1, depth + 1));
+                    arr.push_back(lua_to_json_impl(L, -1, depth + 1, budget));
                     lua_pop(L, 1);
                 }
                 return core::json::JsonVal{std::move(arr)};
@@ -190,14 +244,23 @@ core::json::JsonVal lua_to_json(lua_State* L, int index, int depth) {
             core::json::JsonObject obj;
             lua_pushnil(L);
             while (lua_next(L, abs_idx) != 0) {
+                if (budget.exceeded) {
+                    lua_pop(L, 2);
+                    break;
+                }
                 if (lua_type(L, -2) == LUA_TSTRING) {
                     size_t klen = 0;
                     const char* ks = lua_tolstring(L, -2, &klen);
-                    obj.emplace_back(ks ? std::string(ks, klen) : std::string{},
-                                     lua_to_json(L, -1, depth + 1));
+                    if (ks && budget.consume_string(klen)) {
+                        obj.emplace_back(std::string(ks, klen),
+                                         lua_to_json_impl(L, -1, depth + 1, budget));
+                    }
                 } else if (lua_type(L, -2) == LUA_TNUMBER && lua_isinteger(L, -2)) {
-                    obj.emplace_back(std::to_string(static_cast<long long>(lua_tointeger(L, -2))),
-                                     lua_to_json(L, -1, depth + 1));
+                    std::string k = std::to_string(static_cast<long long>(lua_tointeger(L, -2)));
+                    if (budget.consume_string(k.size())) {
+                        obj.emplace_back(std::move(k),
+                                         lua_to_json_impl(L, -1, depth + 1, budget));
+                    }
                 }
                 lua_pop(L, 1);
             }
@@ -208,9 +271,23 @@ core::json::JsonVal lua_to_json(lua_State* L, int index, int depth) {
     }
 }
 
+} // namespace
+
+void push_json(lua_State* L, const core::json::JsonVal& value, bool null_as_nil) {
+    JsonWalkBudget budget{kMaxPushJsonNodes, kMaxPushJsonStringBytes};
+    push_json_impl(L, value, null_as_nil, 0, budget);
+}
+
+core::json::JsonVal lua_to_json(lua_State* L, int index, int depth) {
+    JsonWalkBudget budget{kMaxLuaToJsonNodes, kMaxLuaToJsonStringBytes};
+    return lua_to_json_impl(L, index, depth, budget);
+}
+
 bool encode_json(lua_State* L, int index, std::string& output) {
     const int top = lua_gettop(L);
-    const bool ok = lua_checkstack(L, 72) && encode_value(L, index, output, 0) && output.size() <= kMaxJsonBytes;
+    JsonWalkBudget budget{kMaxPushJsonNodes, kMaxPushJsonStringBytes};
+    const bool ok = lua_checkstack(L, 72) && encode_value(L, index, output, 0, budget) &&
+                    !budget.exceeded && output.size() <= kMaxJsonBytes;
     lua_settop(L, top);
     return ok;
 }

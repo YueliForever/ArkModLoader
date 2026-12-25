@@ -6,6 +6,7 @@
 
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/ucontext.h>
 #include <unistd.h>
 
 #include <cstring>
@@ -36,6 +37,29 @@ struct sigaction g_ios_prev_sigbus{};
 struct sigaction g_ios_prev_sigfpe{};
 alignas(16) uint8_t g_ios_alt_stack[65536]{};
 
+#if defined(__aarch64__)
+void write_ios_crash_registers(int fd, const siginfo_t* info, const void* context) noexcept {
+    if (!context) return;
+    const auto* uc = static_cast<const ucontext_t*>(context);
+    if (!uc->uc_mcontext) return;
+    const auto& ss = uc->uc_mcontext->__ss;
+    char report[128];
+    char* next = report;
+    auto append_hex = [&](const char* key, uintptr_t value) {
+        while (*key) *next++ = *key++;
+        for (int shift = 60; shift >= 0; shift -= 4) {
+            *next++ = "0123456789abcdef"[(value >> shift) & 0xf];
+        }
+        *next++ = '\n';
+    };
+    if (info && info->si_code > 0) append_hex("address=0x", reinterpret_cast<uintptr_t>(info->si_addr));
+    append_hex("pc=0x", static_cast<uintptr_t>(ss.__pc));
+    append_hex("lr=0x", static_cast<uintptr_t>(ss.__lr));
+    append_hex("sp=0x", static_cast<uintptr_t>(ss.__sp));
+    (void)write(fd, report, static_cast<size_t>(next - report));
+}
+#endif
+
 void ark_ios_crash_signal_handler(int sig, siginfo_t* info, void* uctx) {
     if (g_ios_crash_marker_path[0] != '\0') {
         const int fd = open(g_ios_crash_marker_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -45,6 +69,9 @@ void ark_ios_crash_signal_handler(int sig, siginfo_t* info, void* uctx) {
             if (len > 0) {
                 (void)write(fd, report, len);
             }
+#if defined(__aarch64__)
+            write_ios_crash_registers(fd, info, uctx);
+#endif
             close(fd);
         }
     }
@@ -69,11 +96,14 @@ void install_ios_crash_guard(const std::string& marker_path) {
     if (marker_path.size() >= sizeof(g_ios_crash_marker_path)) return;
     std::memcpy(g_ios_crash_marker_path, marker_path.c_str(), marker_path.size() + 1);
 
-    stack_t ss{};
-    ss.ss_sp = g_ios_alt_stack;
-    ss.ss_size = sizeof(g_ios_alt_stack);
-    ss.ss_flags = 0;
-    sigaltstack(&ss, nullptr);
+    stack_t existing{};
+    if (sigaltstack(nullptr, &existing) != 0 || (existing.ss_flags & SS_DISABLE) != 0) {
+        stack_t ss{};
+        ss.ss_sp = g_ios_alt_stack;
+        ss.ss_size = sizeof(g_ios_alt_stack);
+        ss.ss_flags = 0;
+        sigaltstack(&ss, nullptr);
+    }
 
     struct sigaction sa{};
     sa.sa_sigaction = &ark_ios_crash_signal_handler;

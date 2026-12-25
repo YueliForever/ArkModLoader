@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "ark_sdk.hpp"
+#include "ark_extension_lifetime.hpp"
 #include "ark_gameplay_api.h"
 #include "ark_graphics_media_api.h"
 #include "ark_live_art_api.h"
@@ -180,6 +181,7 @@ struct ButtonAction {
 class StandaloneStoryExtension {
 public:
     bool init(const ArkModContext* ctx, const ArkHostAPI* host);
+    void detach_sources();
     void shutdown();
 
     [[nodiscard]] bool installed() const noexcept { return installed_; }
@@ -302,6 +304,8 @@ public:
     void on_native_vn_init(std::string_view entry_id, std::string_view script_name, void* scene = nullptr);
     void on_native_vn_script_loaded(std::string_view script_path);
     void dispatch_native_vn_command(NativeVnCommandInvocation& inv);
+    bool activate_say_override(void* vn_scene, void* say_cmd, std::string_view replacement_utf8);
+    void release_say_override_for_scene(void* vn_scene, bool restore_cmd);
 
     /* Shared helpers used by story_native_extensions.cpp & hooks */
     [[nodiscard]] const ArkHostAPI* host() const noexcept { return sdk_.host(); }
@@ -351,6 +355,12 @@ private:
     struct VnScriptOverrideEntry {
         std::string owner_mod_id;
         std::string replacement_vfs_path;
+    };
+    struct ActiveVnSayOverride {
+        void* say_cmd = nullptr;
+        size_t text_offset = 0;
+        alignas(8) uint8_t saved_original[24]{};
+        alignas(8) uint8_t owned_replacement[24]{};
     };
 
     bool install_tier1_vtables();
@@ -430,6 +440,7 @@ private:
     std::unordered_map<std::string, std::vector<DialogueOverrideEntry>> dialogue_overrides_;
     std::unordered_map<std::string, std::string> vars_;
     std::unordered_map<std::string, uint64_t> vn_live_art_handles_;
+    std::unordered_map<void*, ActiveVnSayOverride> active_say_overrides_;
     void* native_command_scene_ = nullptr;
     std::string native_entry_id_;
     int32_t native_cmd_counter_ = 0;
@@ -453,7 +464,7 @@ private:
     std::unordered_set<std::string> hide_locked_requesters_;
 };
 
-StandaloneStoryExtension* active_extension() noexcept;
+ark::sdk::ExtensionCallGate<StandaloneStoryExtension>::Lease active_extension() noexcept;
 
 /* Shared internal constants & helpers across story translation units */
 inline constexpr const char* kStoryProgressBucket = "ark.story_progress";

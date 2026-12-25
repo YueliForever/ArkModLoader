@@ -105,6 +105,7 @@ public final class ArkPlatformBridge {
     private static final String PERM_WRITE_STORAGE = "android.permission.WRITE_EXTERNAL_STORAGE";
     private static final int MAX_ENTRIES = 4096;
     private static final int MAX_DEPTH = 10;
+    private static final long MAX_TOTAL_EXTRACT_BYTES = 1024L * 1024L * 1024L; // 1 GiB total ZIP extraction cap
 
     private interface ExportCallback {
         void onComplete(boolean ok, String exportedLocation, String error);
@@ -817,7 +818,9 @@ public final class ArkPlatformBridge {
                 String msg = resObj instanceof String ? (String) resObj : "APK update ready";
                 safeUpdateResult(reqId, 1, outPath, msg);
             } catch (Throwable t) {
-                safeUpdateResult(reqId, 0, outPath, t.getMessage() == null ? "APK repackage failed" : t.getMessage());
+                Throwable cause = (t instanceof java.lang.reflect.InvocationTargetException && t.getCause() != null)
+                    ? t.getCause() : t;
+                safeUpdateResult(reqId, 0, outPath, cause.getMessage() == null ? "APK repackage failed" : cause.getMessage());
             }
         });
     }
@@ -1814,8 +1817,19 @@ public final class ArkPlatformBridge {
     }
 
     private static boolean hasBlockedBinaryMagic(byte[] buf, int len) {
-        if (len >= 4 && buf[0] == 0x7F && buf[1] == 'E' && buf[2] == 'L' && buf[3] == 'F') return true;
-        if (len >= 4 && buf[0] == 'd' && buf[1] == 'e' && buf[2] == 'x' && buf[3] == '\n') return true;
+        if (len < 4) return false;
+        // ELF
+        if (buf[0] == 0x7F && buf[1] == 'E' && buf[2] == 'L' && buf[3] == 'F') return true;
+        // DEX / VDEX
+        if (buf[0] == 'd' && buf[1] == 'e' && buf[2] == 'x' && buf[3] == '\n') return true;
+        if (buf[0] == 'v' && buf[1] == 'd' && buf[2] == 'e' && buf[3] == 'x') return true;
+        // WebAssembly
+        if (buf[0] == 0x00 && buf[1] == 'a' && buf[2] == 's' && buf[3] == 'm') return true;
+        // Mach-O (32/64/fat)
+        int be = ((buf[0] & 0xFF) << 24) | ((buf[1] & 0xFF) << 16) | ((buf[2] & 0xFF) << 8) | (buf[3] & 0xFF);
+        if (be == 0xFEEDFACE || be == 0xFEEDFACF || be == 0xCEFAEDFE || be == 0xCFFAEDFE || be == 0xCAFEBABE) {
+            return true;
+        }
         return false;
     }
 
@@ -1824,7 +1838,9 @@ public final class ArkPlatformBridge {
         try (ZipInputStream in = new ZipInputStream(new BufferedInputStream(new FileInputStream(archive)))) {
             ZipEntry entry;
             byte[] buffer = new byte[65536];
+            byte[] header = new byte[4];
             int entries = 0;
+            long totalBytes = 0L;
             while ((entry = in.getNextEntry()) != null) {
                 if (++entries > MAX_ENTRIES) throw new Exception("Too many ZIP entries");
                 String entryName = entry.getName();
@@ -1855,12 +1871,23 @@ public final class ArkPlatformBridge {
                 if (target.exists()) throw new Exception("Duplicate ZIP entry: " + entryName);
                 try (FileOutputStream out = new FileOutputStream(target)) {
                     int read;
-                    boolean firstChunk = true;
+                    int headerLen = 0;
+                    boolean magicChecked = false;
                     while ((read = in.read(buffer)) != -1) {
-                        if (firstChunk && read > 0) {
-                            firstChunk = false;
-                            if (hasBlockedBinaryMagic(buffer, read)) {
-                                throw new Exception("Blocked ELF/DEX binary payload: " + entryName);
+                        if (read == 0) continue;
+                        totalBytes += read;
+                        if (totalBytes > MAX_TOTAL_EXTRACT_BYTES) {
+                            throw new Exception("ZIP extracted size exceeds 1 GiB safety limit");
+                        }
+                        if (!magicChecked) {
+                            int take = Math.min(4 - headerLen, read);
+                            System.arraycopy(buffer, 0, header, headerLen, take);
+                            headerLen += take;
+                            if (headerLen == 4) {
+                                magicChecked = true;
+                                if (hasBlockedBinaryMagic(header, 4)) {
+                                    throw new Exception("Blocked ELF/DEX binary payload: " + entryName);
+                                }
                             }
                         }
                         out.write(buffer, 0, read);
@@ -1912,13 +1939,21 @@ public final class ArkPlatformBridge {
              FileOutputStream out = new FileOutputStream(target)) {
             if (in == null) throw new Exception("Cannot open input stream");
             byte[] buf = new byte[65536];
+            byte[] header = new byte[4];
+            int headerLen = 0;
+            boolean magicChecked = false;
             int read;
-            boolean firstChunk = true;
             while ((read = in.read(buf)) != -1) {
-                if (firstChunk && read > 0) {
-                    firstChunk = false;
-                    if (hasBlockedBinaryMagic(buf, read)) {
-                        throw new Exception("Blocked ELF/DEX binary payload");
+                if (read == 0) continue;
+                if (!magicChecked) {
+                    int take = Math.min(4 - headerLen, read);
+                    System.arraycopy(buf, 0, header, headerLen, take);
+                    headerLen += take;
+                    if (headerLen == 4) {
+                        magicChecked = true;
+                        if (hasBlockedBinaryMagic(header, 4)) {
+                            throw new Exception("Blocked ELF/DEX binary payload");
+                        }
                     }
                 }
                 out.write(buf, 0, read);
@@ -2001,7 +2036,29 @@ public final class ArkPlatformBridge {
     }
 
     public static final class PickerFragment extends Fragment {
+        private boolean resultDelivered = false;
+
         public PickerFragment() {}
+
+        @Override
+        public void onDestroy() {
+            super.onDestroy();
+            if (!resultDelivered) {
+                resultDelivered = true;
+                Bundle args = getArguments();
+                String mode = args != null ? args.getString("mode", "") : "";
+                if ("export_tree".equals(mode)) {
+                    ExportCallback cb = sActiveExportCallback;
+                    sActiveExportCallback = null;
+                    PICKER_BUSY.set(false);
+                    if (cb != null) cb.onComplete(false, "", "Cancelled");
+                } else {
+                    long reqId = args != null ? args.getLong("reqId", 0) : 0;
+                    PICKER_BUSY.set(false);
+                    if (reqId != 0) safePickerCallback(reqId, 0, "", "Cancelled");
+                }
+            }
+        }
 
         @Override
         public void onCreate(Bundle savedInstanceState) {
@@ -2029,6 +2086,7 @@ public final class ArkPlatformBridge {
                             startActivityForResult(createIntent, REQ_CREATE_DOC);
                             return;
                         } catch (Exception createErr) {
+                            resultDelivered = true;
                             ExportCallback cb = sActiveExportCallback;
                             sActiveExportCallback = null;
                             PICKER_BUSY.set(false);
@@ -2051,6 +2109,7 @@ public final class ArkPlatformBridge {
                 try {
                     startActivityForResult(intent, isDir ? REQ_PICK_TREE : REQ_PICK_FILE);
                 } catch (Exception e) {
+                    resultDelivered = true;
                     long reqId = args != null ? args.getLong("reqId", 0) : 0;
                     PICKER_BUSY.set(false);
                     safePickerCallback(reqId, 0, "", "Failed to launch SAF picker: " + e.getMessage());
@@ -2063,6 +2122,7 @@ public final class ArkPlatformBridge {
         public void onActivityResult(int requestCode, int resultCode, Intent data) {
             super.onActivityResult(requestCode, resultCode, data);
             if (requestCode == REQ_EXPORT_TO_TREE || requestCode == REQ_CREATE_DOC) {
+                resultDelivered = true;
                 Bundle args = getArguments();
                 final String srcPath = args != null ? args.getString("srcPath", "") : "";
                 final String fileName = args != null ? args.getString("fileName", "ark_export.dat") : "ark_export.dat";
@@ -2123,6 +2183,7 @@ public final class ArkPlatformBridge {
                 return;
             }
             if (requestCode != REQ_PICK_TREE && requestCode != REQ_PICK_FILE) return;
+            resultDelivered = true;
             Bundle args = getArguments();
             final long reqId = args != null ? args.getLong("reqId", 0) : 0;
             final boolean isDir = (requestCode == REQ_PICK_TREE);

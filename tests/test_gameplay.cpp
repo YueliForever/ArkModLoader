@@ -2364,6 +2364,41 @@ void test_practice_rate_survives_audio_channel_rebuild_and_out_of_order_relaunch
     owner->revoke();
 }
 
+void test_p0_a2_track_mesh_3d_refresh_no_deadlock() {
+    using namespace ark::runtime;
+    FullRewindFixture fx;
+    auto& ctx = fx.gctx;
+    auto* scene = fx.scene_buf.data();
+    ctx.attach_game_scene(scene, "track3d_song", 2);
+    ctx.mark_gameplay_entered(scene);
+
+    const ArkNodeHandle track_handle = ctx.track_layer_handle();
+    ARK_CHECK(track_handle != kInvalidNodeHandle);
+
+    // Identity VP matrix projects vertices at z=0 into screen space.
+    const std::array<float, 16> identity_vp{
+        1.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,
+        0.0f, 0.0f, 0.0f, 1.0f,
+    };
+    ctx.set_mock_camera_vp_for_test(identity_vp, false, false, 1, 900.0f);
+
+    const uint64_t mesh = ctx.register_track_mesh_3d(track_handle, "mod.track3d", "ribbon");
+    ARK_CHECK(mesh != 0);
+    const std::array<ArkTrackMesh3DVertex, 3> tri{{
+        {-0.5f, -0.5f, 0.0f, 255u, 51u, 77u, 230u},
+        { 0.5f, -0.5f, 0.0f, 51u, 255u, 77u, 230u},
+        { 0.0f,  0.5f, 0.0f, 51u, 77u, 255u, 230u},
+    }};
+    ARK_CHECK(ctx.set_track_mesh_3d("mod.track3d", mesh, tri));
+    // Must not self-deadlock on GameplayContext::mutex_ when calling frame_geometry_snapshot() (C-02).
+    ctx.refresh_track_lane_meshes();
+    ARK_CHECK(ctx.unregister_track_mesh_3d("mod.track3d", mesh));
+    ctx.detach_game_scene(scene);
+}
+
+ARK_REGISTER_TEST(gameplay_charts, test_p0_a2_track_mesh_3d_refresh_no_deadlock);
 ARK_REGISTER_TEST(gameplay_charts, test_practice_rate_survives_audio_channel_rebuild_and_out_of_order_relaunch);
 ARK_REGISTER_TEST(gameplay_charts, test_a11_playback_plan_fault_injection_and_recovery);
 ARK_REGISTER_TEST(gameplay_charts, test_a11_async_restart_confirmation_races_and_legacy_equivalence);

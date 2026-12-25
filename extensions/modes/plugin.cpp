@@ -251,6 +251,14 @@ ark::sdk::ExtensionCallGate<StandaloneModesExtension>::Lease active_extension() 
     return g_ext.acquire();
 }
 
+ark::sdk::ExtensionCallGate<StandaloneModesExtension>::Lease acquire_callback(void* token) noexcept {
+    return g_ext.acquire_callback(token);
+}
+
+void* callback_token() noexcept {
+    return g_ext.callback_token();
+}
+
 // ============================================================================
 // Static Helpers
 // ============================================================================
@@ -342,25 +350,25 @@ bool StandaloneModesExtension::init(const ArkModContext* ctx, const ArkHostAPI* 
     if (services_ && services_->hooks_set_default_fallback) {
         (void)services_->hooks_set_default_fallback(kPresentationPoint,
                                                     &StandaloneModesExtension::on_presentation_fallback_cb,
-                                                    this);
+                                                    g_ext.callback_token());
     }
 
     api_export_ = sdk_.export_api(ARK_MODES_API_NAME, ARK_MODES_API_VERSION, &kModesApi,
                                   static_cast<uint32_t>(sizeof(ArkModesAPI)));
 
-    subs_.add(sdk_.on_scene_enter(&StandaloneModesExtension::on_scene_enter_cb, this));
+    subs_.add(sdk_.on_scene_enter(&StandaloneModesExtension::on_scene_enter_cb, g_ext.callback_token()));
     subs_.add(sdk_.on_frame_tick([](float, void* data) {
-        static_cast<StandaloneModesExtension*>(data)->poll_course_entry();
-    }, this));
-    subs_.add(sdk_.on_scene_exit(&StandaloneModesExtension::on_scene_exit_cb, this));
+        if (auto self = g_ext.acquire_callback(data)) self->poll_course_entry();
+    }, g_ext.callback_token()));
+    subs_.add(sdk_.on_scene_exit(&StandaloneModesExtension::on_scene_exit_cb, g_ext.callback_token()));
     subs_.add(sdk_.on_binary_event(ARK_EVENT_TOPIC_SANDBOX_CHANGED,
-                                   &StandaloneModesExtension::on_sandbox_changed_cb, this));
+                                   &StandaloneModesExtension::on_sandbox_changed_cb, g_ext.callback_token()));
     subs_.add(sdk_.on_binary_event(ARK_EVENT_TOPIC_MOD_UNLOADED,
-                                   &StandaloneModesExtension::on_mod_unloaded_cb, this));
+                                   &StandaloneModesExtension::on_mod_unloaded_cb, g_ext.callback_token()));
     subs_.add(sdk_.on_binary_event(ARK_GAMEPLAY_TOPIC_CHART_READY,
-                                   &StandaloneModesExtension::on_chart_ready_cb, this));
+                                   &StandaloneModesExtension::on_chart_ready_cb, g_ext.callback_token()));
     subs_.add(sdk_.on_binary_event(ARK_GAMEPLAY_TOPIC_SETTLE,
-                                   &StandaloneModesExtension::on_settle_cb, this));
+                                   &StandaloneModesExtension::on_settle_cb, g_ext.callback_token()));
 
     (void)register_modes_lua_bridge(sdk_.ctx(), sdk_.lua(), this);
     return true;
@@ -418,7 +426,7 @@ void StandaloneModesExtension::shutdown() {
 }
 
 void StandaloneModesExtension::on_scene_enter_cb(const ArkSceneEventInfo* ev, void* ud) {
-    auto* self = static_cast<StandaloneModesExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || !ev->scene_name) return;
     const uint64_t handle = ev->root_node_handle;
     const std::string_view name(ev->scene_name);
@@ -432,7 +440,7 @@ void StandaloneModesExtension::on_scene_enter_cb(const ArkSceneEventInfo* ev, vo
 }
 
 void StandaloneModesExtension::on_scene_exit_cb(const ArkSceneEventInfo* ev, void* ud) {
-    auto* self = static_cast<StandaloneModesExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || !ev->scene_name) return;
     if (std::string_view(ev->scene_name) != "CourseSelectScene") return;
     const uint64_t handle = ev->root_node_handle;
@@ -450,7 +458,7 @@ void StandaloneModesExtension::on_scene_exit_cb(const ArkSceneEventInfo* ev, voi
 }
 
 void StandaloneModesExtension::on_sandbox_changed_cb(const ArkModBinaryEvent* ev, void* ud) {
-    auto* self = static_cast<StandaloneModesExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || ev->type_tag != ARK_EVENT_TAG_SANDBOX_CHANGED ||
         !ev->payload_data || ev->struct_size < sizeof(ArkSandboxChangedEvent)) return;
     const auto* payload = static_cast<const ArkSandboxChangedEvent*>(ev->payload_data);
@@ -458,7 +466,7 @@ void StandaloneModesExtension::on_sandbox_changed_cb(const ArkModBinaryEvent* ev
 }
 
 void StandaloneModesExtension::on_mod_unloaded_cb(const ArkModBinaryEvent* ev, void* ud) {
-    auto* self = static_cast<StandaloneModesExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || ev->type_tag != ARK_EVENT_TAG_MOD_UNLOADED ||
         !ev->payload_data || ev->struct_size < sizeof(ArkModUnloadedEvent)) return;
     const auto* payload = static_cast<const ArkModUnloadedEvent*>(ev->payload_data);
@@ -466,7 +474,7 @@ void StandaloneModesExtension::on_mod_unloaded_cb(const ArkModBinaryEvent* ev, v
 }
 
 void StandaloneModesExtension::on_chart_ready_cb(const ArkModBinaryEvent* ev, void* ud) {
-    auto* self = static_cast<StandaloneModesExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || ev->type_tag != ARK_GAMEPLAY_TAG_CHART_READY ||
         !ev->payload_data || ev->struct_size < sizeof(ArkGameplayChartReadyEvent)) return;
     const auto* payload = static_cast<const ArkGameplayChartReadyEvent*>(ev->payload_data);
@@ -476,7 +484,7 @@ void StandaloneModesExtension::on_chart_ready_cb(const ArkModBinaryEvent* ev, vo
 }
 
 void StandaloneModesExtension::on_settle_cb(const ArkModBinaryEvent* ev, void* ud) {
-    auto* self = static_cast<StandaloneModesExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || ev->type_tag != ARK_GAMEPLAY_TAG_SETTLE ||
         !ev->payload_data || ev->struct_size < sizeof(ArkGameplaySettleEvent)) return;
     const auto* payload = static_cast<const ArkGameplaySettleEvent*>(ev->payload_data);
@@ -501,7 +509,7 @@ void StandaloneModesExtension::on_settle_cb(const ArkModBinaryEvent* ev, void* u
 }
 
 void StandaloneModesExtension::on_presentation_fallback_cb(void* ud) {
-    if (auto* self = static_cast<StandaloneModesExtension*>(ud)) {
+    if (auto self = g_ext.acquire_callback(ud)) {
         self->clear_course_overlay();
         (void)self->set_native_course_ui_hidden(false);
     }

@@ -893,6 +893,56 @@ void test_parser_kit_stdlib_end_to_end() {
     )LUA", &err));
 }
 
+// -----------------------------------------------------------------------------
+// Test 6 (P0-C3 / C-14): AFF IR preserves Camera/SceneControl/Custom parameters
+// and derive_text_from_ir("aff") re-serializes modified IR into valid AFF text.
+// -----------------------------------------------------------------------------
+void test_p0c3_aff_ir_roundtrip_preserves_camera_scenecontrol_and_propagates_edits() {
+    ParserTestFixture fx;
+    const std::string aff_src =
+        "AudioOffset:-25\n"
+        "-\n"
+        "timing(0,180.00,4.00);\n"
+        "camera(1000,10.00,20.00,30.00,1.50,2.50,3.50,qi,500);\n"
+        "scenecontrol(2000,redline,1.00,2);\n"
+        "(3000,2);\n";
+
+    // Register an after_parse hook that modifies audio_offset in Unified IR
+    const uint64_t hid = fx.parser_ext.register_after_parse(
+        "mod.aff_ir_edit", "aff", 10,
+        [](std::string_view ir_in, const ParserSourceContext&, std::string*) -> std::optional<std::string> {
+            auto parsed = ark::core::json::parse(ir_in);
+            if (!parsed || !parsed->is_obj()) return std::nullopt;
+            auto& obj = std::get<ark::core::json::JsonObject>(parsed->v);
+            for (auto& [k, v] : obj) {
+                if (k == "fields" && v.is_obj()) {
+                    auto& fobj = std::get<ark::core::json::JsonObject>(v.v);
+                    for (auto& [fk, fv] : fobj) {
+                        if (fk == "audio_offset") fv = ark::core::json::JsonVal{77.0};
+                    }
+                }
+            }
+            std::string out;
+            ark::core::json::serialize(*parsed, out);
+            return out;
+        });
+    ARK_CHECK(hid != 0);
+
+    ParserSourceContext src_ctx{};
+    src_ctx.target = "aff";
+    src_ctx.origin = "direct_parse";
+    src_ctx.format = "aff";
+    src_ctx.record_id = "test_aff_rt";
+    const auto proc = fx.parser_ext.process_source("aff", aff_src, src_ctx);
+    ARK_CHECK(proc.ok && proc.modified);
+    ARK_CHECK(proc.text.find("AudioOffset:77") != std::string::npos);
+    ARK_CHECK(proc.text.find("camera(1000,") != std::string::npos);
+    ARK_CHECK(proc.text.find("qi,500") != std::string::npos);
+    ARK_CHECK(proc.text.find("scenecontrol(2000,redline,") != std::string::npos);
+    ARK_CHECK(proc.text.find("(3000,2);") != std::string::npos);
+    fx.parser_ext.unregister_mod("mod.aff_ir_edit");
+}
+
 } // namespace
 
 ARK_REGISTER_TEST(audio_catalog, test_parser_four_modes_delegation_guards_and_replace_bypass);
@@ -900,5 +950,6 @@ ARK_REGISTER_TEST(audio_catalog, test_parser_unknown_segments_grammars_aff_hooks
 ARK_REGISTER_TEST(audio_catalog, test_unified_ir_dual_formats_object_lifecycle_and_publish);
 ARK_REGISTER_TEST(audio_catalog, test_custom_field_end_to_end_migration_consumers_fallback_and_unload);
 ARK_REGISTER_TEST(audio_catalog, test_parser_kit_stdlib_end_to_end);
+ARK_REGISTER_TEST(audio_catalog, test_p0c3_aff_ir_roundtrip_preserves_camera_scenecontrol_and_propagates_edits);
 
 } // namespace ark::tests

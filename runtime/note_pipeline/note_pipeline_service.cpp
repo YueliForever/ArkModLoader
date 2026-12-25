@@ -224,25 +224,99 @@ void NotePipelineService::uninstall_render_hooks() {
     render_hooks_installed_ = false;
     render_hook_registry_ = nullptr;
     std::lock_guard lock(mutex_);
-    saved_render_baselines_.clear();
+    pending_rebases_.clear();
+    has_pending_rebases_.store(false, std::memory_order_release);
+    baseline_epoch_.fetch_add(1, std::memory_order_release);
 }
 
 void NotePipelineService::set_post_render_note_hook(PostRenderNoteHook cb) {
     std::lock_guard lock(mutex_);
     post_render_note_hook_ = std::move(cb);
+    bump_render_config_version_locked();
 }
 
 void NotePipelineService::set_pre_render_arc_hook(PreRenderArcHook cb) {
     std::lock_guard lock(mutex_);
     pre_render_arc_hook_ = std::move(cb);
+    bump_render_config_version_locked();
 }
 
 void NotePipelineService::rebase_render_state(void* render_note, bool visible, std::optional<uint8_t> opacity) {
+    if (!render_note) return;
     std::lock_guard lock(mutex_);
-    if (const auto it = saved_render_baselines_.find(render_note); it != saved_render_baselines_.end()) {
-        it->second.visible = visible;
-        if (opacity) it->second.opacity = *opacity;
+    pending_rebases_.push_back(PendingRenderRebase{render_note, visible, opacity});
+    has_pending_rebases_.store(true, std::memory_order_release);
+}
+
+void NotePipelineService::begin_frame_snapshot() {
+    ++frame_snap_.frame_seq;
+    sync_frame_snapshot_if_needed();
+    // Bounded cleanup of stale inactive baseline slots on long sessions.
+    if (frame_snap_.baselines.size() > 8192u) {
+        for (auto it = frame_snap_.baselines.begin(); it != frame_snap_.baselines.end();) {
+            if (!it->second.active) it = frame_snap_.baselines.erase(it);
+            else ++it;
+        }
     }
+}
+
+void NotePipelineService::sync_frame_snapshot_if_needed() {
+    const uint64_t cfg_ver = render_config_version_.load(std::memory_order_acquire);
+    const uint64_t base_ep = baseline_epoch_.load(std::memory_order_acquire);
+    const bool need_rebase = has_pending_rebases_.load(std::memory_order_acquire);
+    if (cfg_ver == frame_snap_.synced_config_version &&
+        base_ep == frame_snap_.synced_baseline_epoch &&
+        !need_rebase) {
+        return;
+    }
+
+    if (base_ep != frame_snap_.synced_baseline_epoch) {
+        frame_snap_.baselines.clear();
+        frame_snap_.synced_baseline_epoch = base_ep;
+    }
+
+    std::lock_guard lock(mutex_);
+    const uint64_t locked_cfg_ver = render_config_version_.load(std::memory_order_relaxed);
+    if (locked_cfg_ver != frame_snap_.synced_config_version) {
+        frame_snap_.pre_render_arc_hook = pre_render_arc_hook_;
+        frame_snap_.post_render_note_hook = post_render_note_hook_;
+        frame_snap_.transforms.clear();
+        if (frame_snap_.transforms.capacity() < transforms_.size()) {
+            frame_snap_.transforms.reserve(transforms_.size());
+        }
+        for (const auto& t : transforms_) {
+            frame_snap_.transforms.push_back(t.handler);
+        }
+
+        frame_snap_.custom_render_notes.clear();
+        if (!side_table_.empty()) {
+            for (const auto& [ptr, meta] : side_table_) {
+                const auto* type = type_for_note_locked(meta);
+                RenderTransformHandler render_fn = type ? type->definition.render : RenderTransformHandler{};
+                frame_snap_.custom_render_notes.emplace(ptr, CustomRenderEntry{meta, std::move(render_fn)});
+            }
+        }
+        frame_snap_.has_custom_render_notes = !frame_snap_.custom_render_notes.empty();
+
+        frame_snap_.synthetic_arcs.clear();
+        for (const auto& [ptr, _] : synthetic_carrier_arcs_) {
+            frame_snap_.synthetic_arcs.insert(ptr);
+        }
+        frame_snap_.has_synthetic_arcs = !frame_snap_.synthetic_arcs.empty();
+        frame_snap_.synced_config_version = locked_cfg_ver;
+    }
+
+    if (!pending_rebases_.empty()) {
+        for (const auto& rb : pending_rebases_) {
+            if (auto it = frame_snap_.baselines.find(rb.render_note);
+                it != frame_snap_.baselines.end() && it->second.active) {
+                it->second.baseline.visible = rb.visible;
+                if (rb.opacity) it->second.baseline.opacity = *rb.opacity;
+            }
+        }
+        pending_rebases_.clear();
+    }
+    has_pending_rebases_.store(false, std::memory_order_release);
 }
 
 void NotePipelineService::handle_native_render_update(StockNoteKind kind,
@@ -263,6 +337,10 @@ void NotePipelineService::handle_native_render_update(StockNoteKind kind,
         if (orig) orig(render_note, time_ms);
         return;
     }
+    if (t_render_hook_depth == 0) {
+        sync_frame_snapshot_if_needed();
+    }
+
     void* const prev_active_note = t_active_render_note;
     const int32_t prev_active_time = t_active_render_time_ms;
     t_active_render_note = render_note;
@@ -278,67 +356,88 @@ void NotePipelineService::handle_native_render_update(StockNoteKind kind,
         }
     } guard{prev_active_note, prev_active_time};
 
-    // 1. Restore any previous-frame scale/rotation/visibility overrides before native update runs
-    std::optional<SavedRenderBaseline> prev;
-    PreRenderArcHook pre_arc;
-    {
-        std::lock_guard lock(mutex_);
-        if (kind == StockNoteKind::Arc) pre_arc = pre_render_arc_hook_;
-        if (auto it = saved_render_baselines_.find(render_note); it != saved_render_baselines_.end()) {
-            prev = it->second;
-            saved_render_baselines_.erase(it);
-        }
-    }
-    if (prev) {
-        rview.set_scale_x(prev->scale_x);
-        rview.set_scale_y(prev->scale_y);
-        rview.set_scale_z(prev->scale_z);
-        rview.set_rotation_3d(bindings::RawVec3{prev->rot_x, prev->rot_y, prev->rot_z});
-        rview.set_opacity(prev->opacity);
-        rview.set_visible(prev->visible);
-        if (kind == StockNoteKind::ArcTap) {
-            if (prev->arc_tap_model_opacity) {
-                if (const auto model = rview.arctap_model()) model.set_opacity(*prev->arc_tap_model_opacity);
-            }
-            if (prev->arc_tap_shadow_visible) {
-                if (const auto shadow = rview.arctap_ground_shadow()) shadow.set_visible(true);
+    // 1. Restore any previous-frame overrides lock-free from GL-thread-private baseline slot
+    BaselineSlot* baseline_slot = nullptr;
+    if (!frame_snap_.baselines.empty()) {
+        if (auto it = frame_snap_.baselines.find(render_note); it != frame_snap_.baselines.end()) {
+            baseline_slot = &it->second;
+            if (baseline_slot->active) {
+                const auto& prev = baseline_slot->baseline;
+                rview.set_scale_x(prev.scale_x);
+                rview.set_scale_y(prev.scale_y);
+                rview.set_scale_z(prev.scale_z);
+                rview.set_rotation_3d(bindings::RawVec3{prev.rot_x, prev.rot_y, prev.rot_z});
+                rview.set_opacity(prev.opacity);
+                rview.set_visible(prev.visible);
+                if (kind == StockNoteKind::Arc) {
+                    for (uint8_t ci = 0; ci < prev.inline_mesh_child_count; ++ci) {
+                        const auto& cb = prev.inline_mesh_children[ci];
+                        if (cb.node) bindings::CocosNodeView(cb.node, b).set_opacity(cb.opacity);
+                    }
+                    for (const auto& cb : prev.overflow_mesh_children) {
+                        if (cb.node) bindings::CocosNodeView(cb.node, b).set_opacity(cb.opacity);
+                    }
+                    if (prev.arc_head_opacity) {
+                        if (const auto head = rview.arc_head_node()) head.set_opacity(*prev.arc_head_opacity);
+                    }
+                    if (prev.arc_cap_opacity) {
+                        if (const auto cap = rview.arc_cap_sprite()) cap.set_opacity(*prev.arc_cap_opacity);
+                    }
+                } else if (kind == StockNoteKind::ArcTap) {
+                    if (prev.arc_tap_model_opacity) {
+                        if (const auto model = rview.arctap_model()) model.set_opacity(*prev.arc_tap_model_opacity);
+                    }
+                    if (prev.arc_tap_shadow_visible) {
+                        if (const auto shadow = rview.arctap_ground_shadow()) shadow.set_visible(true);
+                    }
+                }
+                baseline_slot->active = false;
+                baseline_slot->baseline.inline_mesh_child_count = 0;
+                baseline_slot->baseline.overflow_mesh_children.clear();
             }
         }
     }
 
     // 2. Run native RenderNote::update(timeMs)
-    if (pre_arc) pre_arc(render_note);
+    if (kind == StockNoteKind::Arc && frame_snap_.pre_render_arc_hook) {
+        frame_snap_.pre_render_arc_hook(render_note);
+    }
     if (orig) orig(render_note, time_ms);
 
-    // 3. Fast path: skip transform snapshot if no global transforms and note has no custom metadata
+    // 3. Fast path: lock-free check against frame snapshot
     void* logic_note = rview.logic_note();
     // Keep the parent active so native positioning and judgement for its ArcTap still run.
-    if (kind == StockNoteKind::Arc && is_synthetic_carrier_arc(logic_note)) {
+    if (kind == StockNoteKind::Arc && frame_snap_.has_synthetic_arcs && logic_note &&
+        frame_snap_.synthetic_arcs.contains(logic_note)) {
         if (const auto body = rview.arc_body_node()) body.set_visible(false);
         if (const auto head = rview.arc_head_node()) head.set_visible(false);
         if (const auto cap = rview.arc_cap_sprite()) cap.set_visible(false);
     }
-    PostRenderNoteHook post_cb;
-    {
-        std::lock_guard lock(mutex_);
-        post_cb = post_render_note_hook_;
+
+    const CustomRenderEntry* custom_entry = nullptr;
+    if (frame_snap_.has_custom_render_notes && logic_note) {
+        if (auto it = frame_snap_.custom_render_notes.find(logic_note);
+            it != frame_snap_.custom_render_notes.end()) {
+            custom_entry = &it->second;
+        }
     }
-    if (!has_render_work(logic_note)) {
-        if (post_cb && logic_note) post_cb(render_note, logic_note, kind);
+
+    const bool has_work = !frame_snap_.transforms.empty() ||
+                          (custom_entry && static_cast<bool>(custom_entry->render_fn));
+    if (!has_work) {
+        if (frame_snap_.post_render_note_hook && logic_note) {
+            frame_snap_.post_render_note_hook(render_note, logic_note, kind);
+        }
         return;
     }
 
-    // 4. Snapshot post-native baseline & invoke transform chain
-    SavedRenderBaseline base{};
-    base.scale_x = rview.scale_x();
-    base.scale_y = rview.scale_y();
-    base.scale_z = rview.scale_z();
+    // 4. Snapshot post-native baseline & invoke transform chain (zero heap allocations)
+    const float base_sx = rview.scale_x();
+    const float base_sy = rview.scale_y();
+    const float base_sz = rview.scale_z();
     const auto base_rot = rview.rotation_3d();
-    base.rot_x = base_rot.x;
-    base.rot_y = base_rot.y;
-    base.rot_z = base_rot.z;
-    base.opacity = rview.opacity();
-    base.visible = rview.visible();
+    const uint8_t base_op = rview.opacity();
+    const bool base_vis = rview.visible();
 
     const auto base_pos = rview.position();
     const float base_px = base_pos.x;
@@ -350,20 +449,27 @@ void NotePipelineService::handle_native_render_update(StockNoteKind kind,
     ctx.logic_note = logic_note;
     ctx.kind = kind;
     ctx.time_ms = time_ms;
+    ctx.custom_meta = custom_entry ? &custom_entry->meta : nullptr;
     ctx.pos_x = base_px;
     ctx.pos_y = base_py;
     ctx.pos_z = base_pz;
-    ctx.rot_x = base.rot_x;
-    ctx.rot_y = base.rot_y;
-    ctx.rot_z = base.rot_z;
+    ctx.rot_x = base_rot.x;
+    ctx.rot_y = base_rot.y;
+    ctx.rot_z = base_rot.z;
     ctx.scale_x = 1.0f;
     ctx.scale_y = 1.0f;
     ctx.scale_z = 1.0f;
-    ctx.alpha = static_cast<float>(base.opacity) / 255.0f;
+    ctx.alpha = static_cast<float>(base_op) / 255.0f;
     ctx.flipped_sky = false;
-    ctx.hidden = !base.visible;
+    ctx.hidden = !base_vis;
 
-    dispatch_render_updated(ctx);
+    if (custom_entry && custom_entry->render_fn) {
+        custom_entry->render_fn(ctx);
+    }
+    for (const auto& fn : frame_snap_.transforms) {
+        fn(ctx);
+    }
+    ctx.custom_meta = nullptr;
 
     float final_px = (std::isfinite(ctx.pos_x) ? ctx.pos_x : base_px) +
                      (std::isfinite(ctx.offset_x) ? ctx.offset_x : 0.0f);
@@ -375,21 +481,21 @@ void NotePipelineService::handle_native_render_update(StockNoteKind kind,
         final_py = 550.0f - final_py;
     }
 
-    const float final_rx = std::isfinite(ctx.rot_x) ? ctx.rot_x : base.rot_x;
-    const float final_ry = std::isfinite(ctx.rot_y) ? ctx.rot_y : base.rot_y;
-    const float final_rz = std::isfinite(ctx.rot_z) ? ctx.rot_z : base.rot_z;
-    const float final_sx = base.scale_x * (std::isfinite(ctx.scale_x) ? ctx.scale_x : 1.0f);
-    const float final_sy = base.scale_y * (std::isfinite(ctx.scale_y) ? ctx.scale_y : 1.0f);
-    const float final_sz = base.scale_z * (std::isfinite(ctx.scale_z) ? ctx.scale_z : 1.0f);
+    const float final_rx = std::isfinite(ctx.rot_x) ? ctx.rot_x : base_rot.x;
+    const float final_ry = std::isfinite(ctx.rot_y) ? ctx.rot_y : base_rot.y;
+    const float final_rz = std::isfinite(ctx.rot_z) ? ctx.rot_z : base_rot.z;
+    const float final_sx = base_sx * (std::isfinite(ctx.scale_x) ? ctx.scale_x : 1.0f);
+    const float final_sy = base_sy * (std::isfinite(ctx.scale_y) ? ctx.scale_y : 1.0f);
+    const float final_sz = base_sz * (std::isfinite(ctx.scale_z) ? ctx.scale_z : 1.0f);
     const float clamped_alpha = std::clamp(std::isfinite(ctx.alpha) ? ctx.alpha : 1.0f, 0.0f, 1.0f);
     const auto final_opacity = static_cast<uint8_t>(std::lround(clamped_alpha * 255.0f));
     const bool final_visible = !ctx.hidden;
 
     const bool pos_changed = (final_px != base_px || final_py != base_py || final_pz != base_pz);
-    const bool rot_changed = (final_rx != base.rot_x || final_ry != base.rot_y || final_rz != base.rot_z);
-    const bool scale_changed = (final_sx != base.scale_x || final_sy != base.scale_y || final_sz != base.scale_z);
-    const bool opacity_changed = (final_opacity != base.opacity);
-    const bool vis_changed = (final_visible != base.visible);
+    const bool rot_changed = (final_rx != base_rot.x || final_ry != base_rot.y || final_rz != base_rot.z);
+    const bool scale_changed = (final_sx != base_sx || final_sy != base_sy || final_sz != base_sz);
+    const bool opacity_changed = (final_opacity != base_op);
+    const bool vis_changed = (final_visible != base_vis);
 
     if (pos_changed) {
         rview.set_position_3d(bindings::RawVec3{final_px, final_py, final_pz});
@@ -409,17 +515,97 @@ void NotePipelineService::handle_native_render_update(StockNoteKind kind,
         rview.set_visible(final_visible);
     }
 
-    // Mirror the native ArcTap hide path for its model and floor shadow.
-    // Simultaneous ground-note links are stored separately on LogicTapNote.
-    if (kind == StockNoteKind::ArcTap && !final_visible) {
-        if (const auto model = rview.arctap_model()) {
-            base.arc_tap_model_opacity = model.opacity();
-            model.set_opacity(0);
+    const bool need_baseline_save =
+        rot_changed || scale_changed || opacity_changed || vis_changed ||
+        (kind == StockNoteKind::ArcTap && !final_visible);
+
+    if (need_baseline_save) {
+        if (!baseline_slot) {
+            baseline_slot = &frame_snap_.baselines[render_note];
         }
-        if (const auto shadow = rview.arctap_ground_shadow()) {
-            base.arc_tap_shadow_visible = shadow.visible();
-            shadow.set_visible(false);
+        auto& base = baseline_slot->baseline;
+        base.scale_x = base_sx;
+        base.scale_y = base_sy;
+        base.scale_z = base_sz;
+        base.rot_x = base_rot.x;
+        base.rot_y = base_rot.y;
+        base.rot_z = base_rot.z;
+        base.opacity = base_op;
+        base.visible = base_vis;
+        base.arc_tap_model_opacity.reset();
+        base.arc_tap_shadow_visible = false;
+        base.arc_head_opacity.reset();
+        base.arc_cap_opacity.reset();
+        base.inline_mesh_child_count = 0;
+        base.overflow_mesh_children.clear();
+
+        const float op_scale = (base_op > 0)
+            ? (static_cast<float>(final_opacity) / static_cast<float>(base_op))
+            : clamped_alpha;
+
+        // Propagate Arc opacity changes to arc_mesh_child(), arc_head_node(), and arc_cap_sprite()
+        if (kind == StockNoteKind::Arc && opacity_changed) {
+            struct RawPtrVec { void** begin; void** end; void** cap; };
+            if (const auto mesh = rview.arc_mesh_child()) {
+                const auto* children = static_cast<const RawPtrVec*>(mesh.get_children_vector());
+                if (children && children->begin && children->end >= children->begin) {
+                    const size_t n = static_cast<size_t>(children->end - children->begin);
+                    if (n <= 4096u) {
+                        for (size_t i = 0; i < n; ++i) {
+                            void* child = children->begin[i];
+                            if (!child) continue;
+                            const bindings::CocosNodeView cview(child, b);
+                            const uint8_t orig_c = cview.opacity();
+                            if (base.inline_mesh_child_count < base.inline_mesh_children.size()) {
+                                base.inline_mesh_children[base.inline_mesh_child_count++] = {child, orig_c};
+                            } else {
+                                base.overflow_mesh_children.push_back({child, orig_c});
+                            }
+                            const auto scaled_c = static_cast<uint8_t>(
+                                std::clamp(std::lround(static_cast<float>(orig_c) * op_scale), 0l, 255l));
+                            cview.set_opacity(scaled_c);
+                        }
+                    }
+                }
+            }
+            if (const auto head = rview.arc_head_node()) {
+                const uint8_t orig_h = head.opacity();
+                base.arc_head_opacity = orig_h;
+                const auto scaled_h = static_cast<uint8_t>(
+                    std::clamp(std::lround(static_cast<float>(orig_h) * op_scale), 0l, 255l));
+                head.set_opacity(scaled_h);
+            }
+            if (const auto cap = rview.arc_cap_sprite()) {
+                const uint8_t orig_cap = cap.opacity();
+                base.arc_cap_opacity = orig_cap;
+                const auto scaled_cap = static_cast<uint8_t>(
+                    std::clamp(std::lround(static_cast<float>(orig_cap) * op_scale), 0l, 255l));
+                cap.set_opacity(scaled_cap);
+            }
         }
+
+        // Mirror ArcTap opacity and hide path onto its 3D model and floor shadow.
+        // Simultaneous ground-note links are stored separately on LogicTapNote.
+        if (kind == StockNoteKind::ArcTap && (!final_visible || opacity_changed)) {
+            if (const auto model = rview.arctap_model()) {
+                const uint8_t orig_m = model.opacity();
+                base.arc_tap_model_opacity = orig_m;
+                const uint8_t target_m = !final_visible
+                    ? uint8_t{0}
+                    : static_cast<uint8_t>(
+                          std::clamp(std::lround(static_cast<float>(orig_m) * op_scale), 0l, 255l));
+                model.set_opacity(target_m);
+            }
+            if (!final_visible) {
+                if (const auto shadow = rview.arctap_ground_shadow()) {
+                    base.arc_tap_shadow_visible = shadow.visible();
+                    shadow.set_visible(false);
+                }
+            }
+        }
+
+        baseline_slot->active = true;
+        baseline_slot->last_frame = frame_snap_.frame_seq;
     }
 
     if (ctx.judge_x && std::isfinite(*ctx.judge_x)) {
@@ -429,13 +615,8 @@ void NotePipelineService::handle_native_render_update(StockNoteKind kind,
         rview.set_judge_y(static_cast<int32_t>(std::lround(*ctx.judge_y)));
     }
 
-    if (rot_changed || scale_changed || opacity_changed || vis_changed ||
-        base.arc_tap_model_opacity || base.arc_tap_shadow_visible) {
-        std::lock_guard lock(mutex_);
-        saved_render_baselines_[render_note] = base;
-    }
-    if (post_cb && logic_note) {
-        post_cb(render_note, logic_note, kind);
+    if (frame_snap_.post_render_note_hook && logic_note) {
+        frame_snap_.post_render_note_hook(render_note, logic_note, kind);
     }
 }
 
@@ -658,7 +839,9 @@ bool NotePipelineService::register_aff_keyword(std::string mod_id,
     definition.aff_keyword = keyword;
     definition.parse = core::owned_callback(std::move(handler));
     std::lock_guard lock(mutex_);
-    return aff_handlers_.emplace(std::move(keyword), TypeEntry{std::move(mod_id), std::move(definition), false}).second;
+    const bool ok = aff_handlers_.emplace(std::move(keyword), TypeEntry{std::move(mod_id), std::move(definition), false}).second;
+    if (ok) bump_render_config_version_locked();
+    return ok;
 }
 
 bool NotePipelineService::register_type(std::string mod_id, NoteTypeDefinition definition) {
@@ -674,7 +857,9 @@ bool NotePipelineService::register_type(std::string mod_id, NoteTypeDefinition d
     definition.render = core::owned_callback(std::move(definition.render));
     definition.judge = core::owned_callback(std::move(definition.judge));
     std::string keyword = definition.aff_keyword;
-    return aff_handlers_.emplace(std::move(keyword), TypeEntry{std::move(mod_id), std::move(definition), true}).second;
+    const bool ok = aff_handlers_.emplace(std::move(keyword), TypeEntry{std::move(mod_id), std::move(definition), true}).second;
+    if (ok) bump_render_config_version_locked();
+    return ok;
 }
 
 bool NotePipelineService::has_aff_keyword(std::string_view keyword) const {
@@ -727,12 +912,14 @@ void NotePipelineService::attach_logic_note(void* logic_note_ptr, CustomNoteMeta
     if (!logic_note_ptr) return;
     std::lock_guard lock(mutex_);
     side_table_.insert_or_assign(logic_note_ptr, std::move(meta));
+    bump_render_config_version_locked();
 }
 
 void NotePipelineService::mark_synthetic_carrier_arc(void* logic_arc_ptr, const void* owner_chart) {
     if (!logic_arc_ptr) return;
     std::lock_guard lock(mutex_);
     synthetic_carrier_arcs_.insert_or_assign(logic_arc_ptr, owner_chart);
+    bump_render_config_version_locked();
 }
 
 bool NotePipelineService::is_synthetic_carrier_arc(const void* logic_arc_ptr) const {
@@ -751,8 +938,9 @@ std::optional<CustomNoteMetadata> NotePipelineService::find_logic_note(const voi
 
 void NotePipelineService::forget_logic_note(const void* logic_note_ptr) {
     std::lock_guard lock(mutex_);
-    side_table_.erase(logic_note_ptr);
-    synthetic_carrier_arcs_.erase(logic_note_ptr);
+    const bool erased_side = side_table_.erase(logic_note_ptr) > 0;
+    const bool erased_synth = synthetic_carrier_arcs_.erase(logic_note_ptr) > 0;
+    if (erased_side || erased_synth) bump_render_config_version_locked();
     auto live = live_notes_.find(logic_note_ptr);
     if (live != live_notes_.end()) {
         note_handles_.erase(live->second.handle);
@@ -776,10 +964,13 @@ size_t NotePipelineService::forget_chart(const void* logic_chart_ptr) {
             ++it;
         }
     }
-    std::erase_if(synthetic_carrier_arcs_, [logic_chart_ptr](const auto& kv) {
+    const size_t removed_synth = std::erase_if(synthetic_carrier_arcs_, [logic_chart_ptr](const auto& kv) {
         return kv.second == logic_chart_ptr;
     });
-    saved_render_baselines_.clear();
+    if (removed > 0 || removed_synth > 0) bump_render_config_version_locked();
+    pending_rebases_.clear();
+    has_pending_rebases_.store(false, std::memory_order_release);
+    baseline_epoch_.fetch_add(1, std::memory_order_release);
     return removed;
 }
 
@@ -803,7 +994,7 @@ NotePipelineService::LiveNoteEntry& NotePipelineService::track_note_locked(const
     if (live.scene == scene) return live;
     if (live.handle != 0) {
         note_handles_.erase(live.handle);
-        side_table_.erase(note);
+        if (side_table_.erase(note) > 0) bump_render_config_version_locked();
     }
     live = {scene, next_note_handle_++, std::nullopt};
     note_handles_.emplace(live.handle, note);
@@ -897,13 +1088,17 @@ bool NotePipelineService::set_custom_hitbox(const void* note, std::string_view o
 
 void NotePipelineService::forget_scene_notes(const void* scene) {
     std::lock_guard lock(mutex_);
-    std::erase_if(live_notes_, [this, scene](const auto& entry) {
+    bool side_changed = false;
+    std::erase_if(live_notes_, [this, scene, &side_changed](const auto& entry) {
         if (entry.second.scene != scene) return false;
         note_handles_.erase(entry.second.handle);
-        side_table_.erase(entry.first);
+        if (side_table_.erase(entry.first) > 0) side_changed = true;
         return true;
     });
-    saved_render_baselines_.clear();
+    if (side_changed) bump_render_config_version_locked();
+    pending_rebases_.clear();
+    has_pending_rebases_.store(false, std::memory_order_release);
+    baseline_epoch_.fetch_add(1, std::memory_order_release);
 }
 
 uint64_t NotePipelineService::add_render_transform(std::string mod_id,
@@ -918,6 +1113,7 @@ uint64_t NotePipelineService::add_render_transform(std::string mod_id,
                      [](const TransformEntry& a, const TransformEntry& b) {
                          return a.priority < b.priority;
                      });
+    bump_render_config_version_locked();
     return id;
 }
 
@@ -930,6 +1126,7 @@ bool NotePipelineService::remove_render_transform(std::string_view mod_id, uint6
             if (it->id == transform_id && core::same_owner(it->activation) && it->mod_id == mod_id) {
                 removed = std::move(it->handler);
                 transforms_.erase(it);
+                bump_render_config_version_locked();
                 return true;
             }
         }
@@ -959,6 +1156,7 @@ void NotePipelineService::remove_render_transforms_for_mod(std::string_view mod_
                 ++it;
             }
         }
+        if (!removed.empty()) bump_render_config_version_locked();
     }
 }
 
@@ -974,7 +1172,8 @@ void NotePipelineService::remove_types_for_mod(std::string_view mod_id) {
                 ++it;
             }
         }
-        std::erase_if(side_table_, [mod_id](const auto& entry) { return entry.second.activation == core::current_owner() && entry.second.owner_mod_id == mod_id; });
+        const size_t removed_side = std::erase_if(side_table_, [mod_id](const auto& entry) { return entry.second.activation == core::current_owner() && entry.second.owner_mod_id == mod_id; });
+        if (!removed.empty() || removed_side > 0) bump_render_config_version_locked();
     }
 }
 

@@ -47,7 +47,7 @@ public:
                        std::string_view owner_mod_id = {}) override;
     void unregister_song(std::string_view song_id) override;
     size_t unregister_mod(std::string_view owner_mod_id) override;
-    [[nodiscard]] const SpecialSceneSpec* find_scene(std::string_view song_id) const override;
+    [[nodiscard]] std::optional<SpecialSceneSpec> find_scene(std::string_view song_id) const override;
 
     void set_action_dispatcher(SpecialSceneActionDispatcher dispatcher);
 

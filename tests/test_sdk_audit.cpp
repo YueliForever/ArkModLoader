@@ -338,7 +338,22 @@ void test_tier2_hot_reload_zero_leak_audit() {
     ev0.actions.push_back(act_ev);
     sm.events.push_back(std::move(ev0));
     ARK_CHECK(specialscene.register_scene(sm));
-    ARK_CHECK(specialscene.find_scene("audit_song") != nullptr);
+    {
+        // P0-E1: find_scene returns by-value optional and top-level uniform+value parses under uniform key.
+        const auto copy = specialscene.find_scene("audit_song");
+        ARK_CHECK(copy.has_value() && copy->song_id == "audit_song");
+        SpecialSceneSpec parsed_u{};
+        std::string perr;
+        ARK_CHECK(SpecialSceneTimelineEngine::parse_specialscene_json(
+            "audit_u",
+            R"({"version":1,"events":[{"at_ms":50,"op":"set_shader_uniform","target":"background","uniform":"u_intensity","value":0.75}]})",
+            parsed_u, &perr));
+        ARK_CHECK(parsed_u.events.size() == 1 && parsed_u.events[0].actions.size() == 1);
+        const auto& uact = parsed_u.events[0].actions[0];
+        ARK_CHECK(uact.target == "background");
+        ARK_CHECK(uact.floats.count("u_intensity") == 1 && std::fabs(uact.floats.at("u_intensity") - 0.75f) < 1e-4f);
+        ARK_CHECK(uact.floats.count("value") == 0);
+    }
 
     const uint64_t sfx_h = audio.add_sfx_path_resolver(
         mod_id, [](std::string_view) -> std::optional<std::string> { return std::string("/tmp/x.ogg"); }, 10);
@@ -373,7 +388,7 @@ void test_tier2_hot_reload_zero_leak_audit() {
     ARK_CHECK(!ui.is_valid(box));
     ARK_CHECK(!touch.has_active_modal()); // Modal popped cleanly!
     ARK_CHECK(audio.resolve_sfx_path("file:///android_asset/songs/a/b.ogg") == "file:///android_asset/songs/a/b.ogg");
-    ARK_CHECK(specialscene.find_scene("audit_song") == nullptr);
+    ARK_CHECK(!specialscene.find_scene("audit_song").has_value());
     ARK_CHECK(!i18n.lookup("audit.key").has_value());
     ARK_CHECK(!native_menu.remove_pause_button(pause_btn_h)); // Already removed by unregister_mod!
 

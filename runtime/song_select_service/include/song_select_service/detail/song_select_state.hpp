@@ -140,6 +140,9 @@ struct SongSelectRuntimeState {
     std::atomic<void* const*> next_diff_changed{nullptr};
     std::atomic<void* const*> next_song_selected{nullptr};
     std::atomic<void* const*> next_select_song{nullptr};
+    std::atomic<bool> scene_active{false};
+    std::atomic<bool> has_pending_launch{false};
+    std::atomic<bool> has_queued_launch{false};
 
     mutable std::mutex mutex;
     SelectionModel model;

@@ -572,7 +572,7 @@ bool SettingsRegistry::save_persisted() const {
         path = persistence_path_;
     }
     if (path.empty()) return true;
-    return save_to_file(path);
+    return save_to_file_impl(path, /*allow_when_paused=*/true);
 }
 
 bool SettingsRegistry::reload_from_disk() {
@@ -580,22 +580,9 @@ bool SettingsRegistry::reload_from_disk() {
     {
         std::lock_guard lock(mutex_);
         path = persistence_path_;
-        if (path.empty()) return false;
-        auto reset_store = [](DomainStore& st) {
-            st.persisted_options.clear();
-            st.persisted_floats.clear();
-            st.persisted_texts.clear();
-            for (auto& item : st.items) {
-                const int32_t max_idx = std::max<int32_t>(0, static_cast<int32_t>(item.spec.options.size()) - 1);
-                item.cur_option = std::clamp(item.spec.default_option, 0, max_idx);
-                item.cur_float = normalize_slider_value(item.spec, item.spec.default_float);
-                item.cur_text = item.spec.default_text;
-            }
-        };
-        reset_store(global_store_);
-        reset_store(mod_store_);
     }
-    return load_from_file(path);
+    if (path.empty()) return false;
+    return load_from_file_impl(path, /*reset_before_apply=*/true);
 }
 
 bool SettingsRegistry::set_option(std::string_view item_id, int32_t option_index) {
@@ -622,10 +609,14 @@ bool SettingsRegistry::set_option(std::string_view item_id, int32_t option_index
             }
         }
     }
-    if (!persist_path.empty()) save_to_file(persist_path);
+    bool persisted = true;
+    if (!persist_path.empty()) {
+        persisted = save_to_file(persist_path);
+        if (!persisted) save_failures_.fetch_add(1, std::memory_order_relaxed);
+    }
     if (cb) cb(clamped);
     for (const auto& l : listeners) l(item_id, clamped, cur_f);
-    return true;
+    return persisted;
 }
 
 std::optional<int32_t> SettingsRegistry::get_option(std::string_view item_id) const {
@@ -659,10 +650,14 @@ bool SettingsRegistry::set_float(std::string_view item_id, float value) {
             }
         }
     }
-    if (!persist_path.empty()) save_to_file(persist_path);
+    bool persisted = true;
+    if (!persist_path.empty()) {
+        persisted = save_to_file(persist_path);
+        if (!persisted) save_failures_.fetch_add(1, std::memory_order_relaxed);
+    }
     if (cb) cb(clamped);
     for (const auto& l : listeners) l(item_id, cur_opt, clamped);
-    return true;
+    return persisted;
 }
 
 std::optional<float> SettingsRegistry::get_float(std::string_view item_id) const {
@@ -698,10 +693,14 @@ bool SettingsRegistry::set_text(std::string_view item_id, std::string_view value
             }
         }
     }
-    if (!persist_path.empty()) save_to_file(persist_path);
+    bool persisted = true;
+    if (!persist_path.empty()) {
+        persisted = save_to_file(persist_path);
+        if (!persisted) save_failures_.fetch_add(1, std::memory_order_relaxed);
+    }
     if (cb) cb(val_copy);
     for (const auto& l : listeners) l(item_id, cur_opt, cur_f);
-    return true;
+    return persisted;
 }
 
 std::optional<std::string> SettingsRegistry::get_text(std::string_view item_id) const {
@@ -848,10 +847,14 @@ bool SettingsRegistry::set_mod_option(std::string_view mod_id, std::string_view 
             }
         }
     }
-    if (!persist_path.empty()) save_to_file(persist_path);
+    bool persisted = true;
+    if (!persist_path.empty()) {
+        persisted = save_to_file(persist_path);
+        if (!persisted) save_failures_.fetch_add(1, std::memory_order_relaxed);
+    }
     if (cb) cb(clamped);
     for (const auto& l : listeners) l(item_id, clamped, cur_f);
-    return true;
+    return persisted;
 }
 
 std::optional<int32_t> SettingsRegistry::get_mod_option(std::string_view mod_id, std::string_view item_id) const {
@@ -887,10 +890,14 @@ bool SettingsRegistry::set_mod_float(std::string_view mod_id, std::string_view i
             }
         }
     }
-    if (!persist_path.empty()) save_to_file(persist_path);
+    bool persisted = true;
+    if (!persist_path.empty()) {
+        persisted = save_to_file(persist_path);
+        if (!persisted) save_failures_.fetch_add(1, std::memory_order_relaxed);
+    }
     if (cb) cb(clamped);
     for (const auto& l : listeners) l(item_id, cur_opt, clamped);
-    return true;
+    return persisted;
 }
 
 std::optional<float> SettingsRegistry::get_mod_float(std::string_view mod_id, std::string_view item_id) const {
@@ -927,10 +934,14 @@ bool SettingsRegistry::set_mod_text(std::string_view mod_id, std::string_view it
             }
         }
     }
-    if (!persist_path.empty()) save_to_file(persist_path);
+    bool persisted = true;
+    if (!persist_path.empty()) {
+        persisted = save_to_file(persist_path);
+        if (!persisted) save_failures_.fetch_add(1, std::memory_order_relaxed);
+    }
     if (cb) cb(val_copy);
     for (const auto& l : listeners) l(item_id, cur_opt, cur_f);
-    return true;
+    return persisted;
 }
 
 std::optional<std::string> SettingsRegistry::get_mod_text(std::string_view mod_id, std::string_view item_id) const {
@@ -962,9 +973,13 @@ size_t SettingsRegistry::mod_item_count(std::string_view mod_id) const {
 }
 
 bool SettingsRegistry::save_to_file(std::string_view path) const {
-    if (path.empty() || writes_paused_.load(std::memory_order_acquire)) return false;
+    return save_to_file_impl(path, /*allow_when_paused=*/false);
+}
+
+bool SettingsRegistry::save_to_file_impl(std::string_view path, bool allow_when_paused) const {
+    if (path.empty() || (!allow_when_paused && writes_paused_.load(std::memory_order_acquire))) return false;
     std::lock_guard file_lock(file_mutex_);
-    if (writes_paused_.load(std::memory_order_acquire)) return false;
+    if (!allow_when_paused && writes_paused_.load(std::memory_order_acquire)) return false;
     core::json::JsonObject root;
     {
         std::lock_guard lock(mutex_);
@@ -1046,6 +1061,10 @@ bool SettingsRegistry::save_to_file(std::string_view path) const {
 }
 
 bool SettingsRegistry::load_from_file(std::string_view path) {
+    return load_from_file_impl(path, /*reset_before_apply=*/false);
+}
+
+bool SettingsRegistry::load_from_file_impl(std::string_view path, bool reset_before_apply) {
     if (path.empty()) return false;
     std::lock_guard file_lock(file_mutex_);
     auto doc = data::load_versioned_document(
@@ -1056,26 +1075,58 @@ bool SettingsRegistry::load_from_file(std::string_view path) {
         return false;
     }
     if (doc.payload.is_obj()) {
-        std::lock_guard lock(mutex_);
-        auto load_domain = [&](DomainStore& st, const char* o_key, const char* f_key, const char* t_key) {
+        struct LoadedDomain {
+            std::vector<std::pair<std::string, int32_t>> options;
+            std::vector<std::pair<std::string, float>> floats;
+            std::vector<std::pair<std::string, std::string>> texts;
+        };
+        auto parse_domain = [&](const char* o_key, const char* f_key, const char* t_key) {
+            LoadedDomain out;
             if (const auto* o = doc.payload.find(o_key); o && o->is_obj()) {
                 for (const auto& [k, v] : *o->as_obj()) {
-                    if (!data::device_private_setting(k) && v.is_num()) st.apply_persisted_option(k, static_cast<int32_t>(v.as_int()));
+                    if (!data::device_private_setting(k) && v.is_num()) {
+                        out.options.emplace_back(k, static_cast<int32_t>(v.as_int()));
+                    }
                 }
             }
             if (const auto* f = doc.payload.find(f_key); f && f->is_obj()) {
                 for (const auto& [k, v] : *f->as_obj()) {
-                    if (!data::device_private_setting(k) && v.is_num()) st.apply_persisted_float(k, static_cast<float>(v.as_num()));
+                    if (!data::device_private_setting(k) && v.is_num()) {
+                        out.floats.emplace_back(k, static_cast<float>(v.as_num()));
+                    }
                 }
             }
             if (const auto* t = doc.payload.find(t_key); t && t->is_obj()) {
                 for (const auto& [k, v] : *t->as_obj()) {
-                    if (!data::device_private_setting(k) && v.is_str()) st.apply_persisted_text(k, v.as_str());
+                    if (!data::device_private_setting(k) && v.is_str()) {
+                        out.texts.emplace_back(k, v.as_str());
+                    }
                 }
             }
+            return out;
         };
-        load_domain(global_store_, "options", "floats", "texts");
-        load_domain(mod_store_, "mod_options", "mod_floats", "mod_texts");
+        const LoadedDomain global_loaded = parse_domain("options", "floats", "texts");
+        const LoadedDomain mod_loaded = parse_domain("mod_options", "mod_floats", "mod_texts");
+
+        std::lock_guard lock(mutex_);
+        auto reset_and_apply = [&](DomainStore& st, const LoadedDomain& ld) {
+            if (reset_before_apply) {
+                st.persisted_options.clear();
+                st.persisted_floats.clear();
+                st.persisted_texts.clear();
+                for (auto& item : st.items) {
+                    const int32_t max_idx = std::max<int32_t>(0, static_cast<int32_t>(item.spec.options.size()) - 1);
+                    item.cur_option = std::clamp(item.spec.default_option, 0, max_idx);
+                    item.cur_float = normalize_slider_value(item.spec, item.spec.default_float);
+                    item.cur_text = item.spec.default_text;
+                }
+            }
+            for (const auto& [k, v] : ld.options) st.apply_persisted_option(k, v);
+            for (const auto& [k, v] : ld.floats) st.apply_persisted_float(k, v);
+            for (const auto& [k, v] : ld.texts) st.apply_persisted_text(k, v);
+        };
+        reset_and_apply(global_store_, global_loaded);
+        reset_and_apply(mod_store_, mod_loaded);
         return true;
     }
     return false;
@@ -1107,7 +1158,7 @@ bool SettingsRegistry::install_inline_hooks(const core::IBinaryImage& /*image*/,
     if (!registry.hook_inline_verified("ark:settings_registry",
                                        bindings::CocosFactorySignatures::kSettingsTabContent,
                                        reinterpret_cast<void*>(&hooked_settings_tab_create),
-                                       100, &res)) {
+                                       100, &res, &st.next_tab_create)) {
         st.instance.store(nullptr, std::memory_order_release);
         if (logger) {
             logger->log(ARK_LOG_WARN, "SettingsRegistry",
@@ -1116,7 +1167,6 @@ bool SettingsRegistry::install_inline_hooks(const core::IBinaryImage& /*image*/,
         return false;
     }
 
-    st.next_tab_create.store(res.next_fn_slot, std::memory_order_release);
     registry_ = &registry;
     registry_hook_handle_ = res.handle;
     inline_installed_ = true;

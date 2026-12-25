@@ -20,9 +20,11 @@ std::string resolve_ios_documents_dir() {
     @autoreleasepool {
         NSArray<NSString*>* paths =
             NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
-        NSString* docs = paths.firstObject ?: @"";
-        const char* utf8 = docs.UTF8String;
-        return std::string(utf8 ? utf8 : "") + "/ArkModLoader";
+        NSString* docs = paths.firstObject;
+        if (!docs || !docs.UTF8String || docs.UTF8String[0] == '\0') {
+            return {};
+        }
+        return std::string(docs.UTF8String) + "/ArkModLoader";
     }
 }
 

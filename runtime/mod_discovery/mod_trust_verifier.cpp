@@ -371,7 +371,12 @@ bool HotReloadManager::revoke_mod_permissions(std::string_view mod_id, bool auto
     // Existing subscriptions and queued work may rely on the withdrawn grant.
     // Even when auto-reload is off, freeze every backend and retire its resources.
     if (retire) retire_user_tree({id}, "Dependency permissions withdrawn: ");
-    if (stop_native && active_native_mods_.contains(id)) {
+    bool native_still_active = false;
+    if (stop_native) {
+        std::lock_guard lock(mutex_);
+        native_still_active = active_native_mods_.contains(id);
+    }
+    if (native_still_active) {
         if (!error.empty()) error += ". ";
         error += "Restart required to stop the native Mod";
     }

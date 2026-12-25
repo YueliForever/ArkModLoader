@@ -305,6 +305,14 @@ public:
             subs_.subscribe<SandboxChangedEvent>(*ctx.events, [this](const SandboxChangedEvent& ev) {
                 if (gameplay_ctx_) gameplay_ctx_->set_sandbox_mode(ev.mode);
             }, event_priority::kSandboxModule);
+            // Invalidate the per-frame cached ScoreState snapshot immediately when a note is judged
+            // so all downstream NoteJudgedBusEvent listeners read updated post-judge score/combo/hp.
+            subs_.subscribe<NoteJudgedBusEvent>(*ctx.events, [this](const NoteJudgedBusEvent&) {
+                if (gameplay_ctx_) {
+                    gameplay_ctx_->invalidate_frame_sample();
+                    (void)gameplay_ctx_->read_state();
+                }
+            }, event_priority::kSandboxModule);
         }
 
         return true;

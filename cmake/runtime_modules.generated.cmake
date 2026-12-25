@@ -159,21 +159,6 @@ function(ark_define_kernel_modules)
     )
 
     ark_add_runtime_module(
-        ID audio
-        KIND KERNEL
-        INCLUDES runtime/audio_service/include
-        SOURCES
-            runtime/audio_service/fmod_audio_service.cpp
-            runtime/audio_service/audio_playback_control.cpp
-            runtime/audio_service/audio_waveform.cpp
-            runtime/audio_service/audio_overrides.cpp
-            runtime/audio_service/audio_c_abi.cpp
-            runtime/audio_service/audio_module.cpp
-        DEPENDS isolation
-        PUBLIC_LINKS ark_arcaea_bindings
-    )
-
-    ark_add_runtime_module(
         ID lifecycle_hooks
         KIND KERNEL
         INCLUDES runtime/lifecycle/lifecycle_hooks/include
@@ -278,6 +263,21 @@ function(ark_define_kernel_modules)
             runtime/ui_service/node_fields_store.cpp
             runtime/ui_service/tween_engine.cpp
             runtime/ui_service/ui_bridge_module.cpp
+        PUBLIC_LINKS ark_arcaea_bindings
+    )
+
+    ark_add_runtime_module(
+        ID audio
+        KIND KERNEL
+        INCLUDES runtime/audio_service/include
+        SOURCES
+            runtime/audio_service/fmod_audio_service.cpp
+            runtime/audio_service/audio_playback_control.cpp
+            runtime/audio_service/audio_waveform.cpp
+            runtime/audio_service/audio_overrides.cpp
+            runtime/audio_service/audio_c_abi.cpp
+            runtime/audio_service/audio_module.cpp
+        DEPENDS isolation ui_bridge
         PUBLIC_LINKS ark_arcaea_bindings
     )
 

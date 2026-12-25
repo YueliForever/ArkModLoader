@@ -66,6 +66,7 @@ public:
 
     void bind_main_thread(MainThreadDispatcher* main_thread);
     void bind_backend(WebViewBackend backend);
+    void set_mod_data_root_dir(std::string dir);
     void set_vfs_facet(core::IVfsFacet* vfs) noexcept;
     void set_safe_mode(bool safe_mode) noexcept;
     void set_max_concurrent(uint32_t max_concurrent) noexcept;
@@ -179,6 +180,7 @@ private:
         uint64_t revision = 1;
         std::string document;
         std::string retired_document;
+        uint64_t min_document_epoch = 0;
         uint64_t newest_id = 0;
         std::bitset<MainThreadDispatcher::kTasksPerInstance> seen;
         Invocations invocations;
@@ -235,6 +237,7 @@ private:
                                    std::string& out_err);
 
     std::string mods_root_dir_;
+    std::string mod_data_root_dir_;
     core::ILogger* logger_ = nullptr;
     std::unique_ptr<MainThreadDispatcher> owned_dispatcher_;
     MainThreadDispatcher* main_thread_ = nullptr;
@@ -246,6 +249,7 @@ private:
     ArkNodeHandle gameplay_root_ = 0;
     uint64_t gameplay_generation_ = 0;
     std::atomic<bool> in_gameplay_{false};
+    std::atomic<size_t> open_view_count_{0};
     std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
     std::atomic<uint32_t> max_concurrent_{kDefaultMaxConcurrent};
 

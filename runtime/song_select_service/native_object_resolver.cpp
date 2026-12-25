@@ -57,6 +57,7 @@ void SongSelectService::attach_scene(void* scene_ptr, ArkNodeHandle root_handle,
             st.native.last_validated_song_ptr = nullptr;
         }
         st.native.active_scene = scene_ptr;
+        st.scene_active.store(scene_ptr != nullptr, std::memory_order_release);
         st.native.root_handle = root_handle;
         if (generation) st.native.scene_generation = generation;
         st.native.scene_initialized |= initialized;
@@ -77,6 +78,7 @@ void SongSelectService::detach_scene(void* scene_ptr, uint64_t generation) {
         st.native.scene_generation = 0;
         st.native.song_ptr_cache.clear();
         st.native.active_scene = nullptr;
+        st.scene_active.store(false, std::memory_order_release);
         st.native.scene_initialized = false;
         st.native.root_handle = kInvalidNodeHandle;
         st.native.last_validated_song_ptr = nullptr;
@@ -92,8 +94,7 @@ void SongSelectService::detach_scene(void* scene_ptr, uint64_t generation) {
 }
 
 bool SongSelectService::is_scene_active() const {
-    std::lock_guard lock(state_->mutex);
-    return state_->native.active_scene != nullptr;
+    return state_->scene_active.load(std::memory_order_acquire);
 }
 
 ArkNodeHandle SongSelectService::get_layer_handle(std::string_view layer_name) const {

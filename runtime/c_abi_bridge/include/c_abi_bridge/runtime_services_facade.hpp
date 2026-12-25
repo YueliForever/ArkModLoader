@@ -1,5 +1,7 @@
 #pragma once
 
+#include <shared_mutex>
+
 #include "ark/core/core_facets.hpp"
 #include "ark/core/mod_bus.hpp"
 #include "ark/core/trampoline_slot_pool.hpp"
@@ -41,18 +43,54 @@ public:
 
     [[nodiscard]] const ArkRuntimeServicesAPI& api() const noexcept { return services_api_; }
     [[nodiscard]] core::ICodePatchFacet* code_patch() const noexcept { return code_patch_; }
-    [[nodiscard]] const RuntimeServicesStorageOps& storage_ops() const noexcept { return storage_ops_; }
-    [[nodiscard]] const RuntimeServicesSettingsOps& settings_ops() const noexcept { return settings_ops_; }
-    [[nodiscard]] const RuntimeServicesRegistryOps& registry_ops() const noexcept { return registry_ops_; }
-    [[nodiscard]] const RuntimeServicesHooksOps& hooks_ops() const noexcept { return hooks_ops_; }
-    [[nodiscard]] const RuntimeServicesCatalogOps& catalog_ops() const noexcept { return catalog_ops_; }
-    [[nodiscard]] const RuntimeServicesAudioOps& audio_ops() const noexcept { return audio_ops_; }
-    [[nodiscard]] const RuntimeServicesVfsOps& vfs_ops() const noexcept { return vfs_ops_; }
-    [[nodiscard]] const RuntimeServicesLifecycleOps& lifecycle_ops() const noexcept { return lifecycle_ops_; }
-    [[nodiscard]] const RuntimeServicesManagerOps& manager_ops() const noexcept { return manager_ops_; }
-    [[nodiscard]] const RuntimeServicesSettingsUiOps& settings_ui_ops() const noexcept { return settings_ui_ops_; }
-    [[nodiscard]] const RuntimeServicesDiagnosticsOps& diagnostics_ops() const noexcept { return diagnostics_ops_; }
-    [[nodiscard]] const RuntimeServicesIsolationOps& isolation_ops() const noexcept { return isolation_ops_; }
+    [[nodiscard]] RuntimeServicesStorageOps storage_ops() const noexcept {
+        std::shared_lock lock(ops_mutex_);
+        return storage_ops_;
+    }
+    [[nodiscard]] RuntimeServicesSettingsOps settings_ops() const noexcept {
+        std::shared_lock lock(ops_mutex_);
+        return settings_ops_;
+    }
+    [[nodiscard]] RuntimeServicesRegistryOps registry_ops() const noexcept {
+        std::shared_lock lock(ops_mutex_);
+        return registry_ops_;
+    }
+    [[nodiscard]] RuntimeServicesHooksOps hooks_ops() const noexcept {
+        std::shared_lock lock(ops_mutex_);
+        return hooks_ops_;
+    }
+    [[nodiscard]] RuntimeServicesCatalogOps catalog_ops() const noexcept {
+        std::shared_lock lock(ops_mutex_);
+        return catalog_ops_;
+    }
+    [[nodiscard]] RuntimeServicesAudioOps audio_ops() const noexcept {
+        std::shared_lock lock(ops_mutex_);
+        return audio_ops_;
+    }
+    [[nodiscard]] RuntimeServicesVfsOps vfs_ops() const noexcept {
+        std::shared_lock lock(ops_mutex_);
+        return vfs_ops_;
+    }
+    [[nodiscard]] RuntimeServicesLifecycleOps lifecycle_ops() const noexcept {
+        std::shared_lock lock(ops_mutex_);
+        return lifecycle_ops_;
+    }
+    [[nodiscard]] RuntimeServicesManagerOps manager_ops() const noexcept {
+        std::shared_lock lock(ops_mutex_);
+        return manager_ops_;
+    }
+    [[nodiscard]] RuntimeServicesSettingsUiOps settings_ui_ops() const noexcept {
+        std::shared_lock lock(ops_mutex_);
+        return settings_ui_ops_;
+    }
+    [[nodiscard]] RuntimeServicesDiagnosticsOps diagnostics_ops() const noexcept {
+        std::shared_lock lock(ops_mutex_);
+        return diagnostics_ops_;
+    }
+    [[nodiscard]] RuntimeServicesIsolationOps isolation_ops() const noexcept {
+        std::shared_lock lock(ops_mutex_);
+        return isolation_ops_;
+    }
 
 private:
     void reset_to_defaults() noexcept;
@@ -60,6 +98,7 @@ private:
     core::ICodePatchFacet* code_patch_ = nullptr;
     core::ModBus* bus_ = nullptr;
     bool exported_ = false;
+    mutable std::shared_mutex ops_mutex_;
     RuntimeServicesStorageOps storage_ops_{};
     RuntimeServicesSettingsOps settings_ops_{};
     RuntimeServicesRegistryOps registry_ops_{};

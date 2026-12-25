@@ -221,7 +221,12 @@ bool GameplayTimingService::install(const core::IBinaryImage& image, core::Nativ
 }
 
 void GameplayTimingService::uninstall() {
-    if (controller_) reset_controls();
+    bool has_controller = false;
+    {
+        std::lock_guard lock(mutex_);
+        has_controller = static_cast<bool>(controller_);
+    }
+    if (has_controller) reset_controls();
     if (restart_pending()) {
         restart_.finish(RequestPhase::Unconfirmed, "shutdown");
         on_restart_request_terminal(RequestPhase::Unconfirmed, "shutdown");
@@ -273,7 +278,12 @@ void GameplayTimingService::attach_scene(void* scene) {
     const auto previous = active_scene_.exchange(scene);
     if (previous == scene) return;
     const bool relaunching_now = is_relaunching();
-    if (previous && controller_ && !relaunching_now) reset_controls();
+    bool has_controller = false;
+    {
+        std::lock_guard lock(mutex_);
+        has_controller = static_cast<bool>(controller_);
+    }
+    if (previous && has_controller && !relaunching_now) reset_controls();
     run_id_ = 0;
     {
         std::lock_guard lock(mutex_);
@@ -768,7 +778,14 @@ void GameplayTimingService::handle_clock_update_post(void* clock_obj) {
 
     const bindings::GameTimelineView tl(chart_clk, b);
     const bool offline = sandbox_mode_.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE;
-    if (controller_ && (!controller_->active() || !controller_->permits(ARK_CAP_TIMELINE_CONTROL))) {
+    bool controller_stale = false;
+    {
+        std::lock_guard lock(mutex_);
+        if (controller_ && (!controller_->active() || !controller_->permits(ARK_CAP_TIMELINE_CONTROL))) {
+            controller_stale = true;
+        }
+    }
+    if (controller_stale) {
         reset_controls();
     }
     const float rate = offline ? clock_rate() : 1.0f;
@@ -791,26 +808,42 @@ void GameplayTimingService::handle_clock_update_post(void* clock_obj) {
             tl.set_clock_offset(desired_offset);
             last_applied_offset_ms_ = desired_offset;
         }
+    } else if (captured_base_offset_ && last_applied_offset_ms_ != base_total_offset_ms_) {
+        tl.set_clock_offset(base_total_offset_ms_);
+        last_applied_offset_ms_ = base_total_offset_ms_;
     }
+
+    const int64_t offset_shift =
+        static_cast<int64_t>(last_applied_offset_ms_) - static_cast<int64_t>(base_total_offset_ms_);
+    const int32_t sync_origin_ms = static_cast<int32_t>(std::clamp<int64_t>(
+        static_cast<int64_t>(tl.audio_start_chart_ms()) - offset_shift,
+        static_cast<int64_t>(INT32_MIN), static_cast<int64_t>(INT32_MAX)));
 
     const bool polling = offline && arrived && !frozen && (rate != 1.0f || policy.sample_at_unity);
     if (polling) {
         const int64_t now_ms = monotonic_ms();
         const int64_t prev_ms = last_real_ms_.exchange(now_ms, std::memory_order_relaxed);
-        const int64_t elapsed = prev_ms > 0 ? std::min<int64_t>(now_ms - prev_ms, 100) : 0;
+        const int64_t raw_elapsed = (prev_ms > 0 && now_ms > prev_ms) ? (now_ms - prev_ms) : 0;
+        // Avoid permanent rate-clock lag across >100ms GC/render stutters while bounding suspend jumps.
+        const int64_t elapsed = std::min<int64_t>(raw_elapsed, 5000);
         if (elapsed > 0) {
             seek_remainder_ += static_cast<double>(elapsed) * (static_cast<double>(rate) - 1.0);
-            const int32_t whole = static_cast<int32_t>(seek_remainder_);
+            const int64_t whole = static_cast<int64_t>(seek_remainder_);
             if (whole != 0) {
                 seek_remainder_ -= static_cast<double>(whole);
-                tl.set_clock_origin(tl.clock_origin() - whole);
+                const int64_t next_origin = std::clamp<int64_t>(
+                    static_cast<int64_t>(tl.clock_origin()) - whole,
+                    static_cast<int64_t>(INT32_MIN), static_cast<int64_t>(INT32_MAX));
+                tl.set_clock_origin(static_cast<int32_t>(next_origin));
             }
         }
         const auto correction = audio_ ? sync_.poll(*audio_, now_ms, read_chart_time_ms(chart_clk),
-                                                     tl.audio_start_chart_ms(), rate != 1.0f, run) : 0;
+                                                     sync_origin_ms, rate != 1.0f, run) : 0;
         if (scene != active_scene_ || run != run_id_) return;
         if (correction) {
-            const auto origin = static_cast<uint32_t>(tl.clock_origin()) - static_cast<uint32_t>(correction);
+            const int64_t origin = std::clamp<int64_t>(
+                static_cast<int64_t>(tl.clock_origin()) - static_cast<int64_t>(correction),
+                static_cast<int64_t>(INT32_MIN), static_cast<int64_t>(INT32_MAX));
             tl.set_clock_origin(static_cast<int32_t>(origin));
         }
     } else if (last_real_ms_.load(std::memory_order_relaxed) != 0) {
@@ -854,7 +887,7 @@ void GameplayTimingService::handle_clock_update_post(void* clock_obj) {
         // A fresh chart tick is valid during pre-roll, even before BGM starts.
         const bool audio_required = chart_time >= 0 && audio_ && audio_->provider_ready();
         if (audio_required) {
-            if (!polling) (void)sync_.poll(*audio_, monotonic_ms(), chart_time, tl.audio_start_chart_ms(), false, run);
+            if (!polling) (void)sync_.poll(*audio_, monotonic_ms(), chart_time, sync_origin_ms, false, run);
             const auto sample = observation();
             if (sample.run_id != run || sample.status != ClockStatus::Valid) return;
         }

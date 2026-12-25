@@ -64,9 +64,16 @@ struct Clone {
 };
 
 struct ManagerIndex {
+    struct RoRange {
+        std::atomic<uintptr_t> lo{0};
+        std::atomic<uintptr_t> hi{0};
+    };
+
     std::recursive_mutex mutex;
     std::unordered_map<void*, ShadowVTableManager*> owners;
     std::atomic<size_t> tracked_count{0};
+    std::array<RoRange, 8> ro_ranges{};
+    std::atomic<size_t> ro_range_count{0};
     std::array<std::vector<std::shared_ptr<Clone>>, 3> retired;
     size_t epoch = 0;
 
@@ -79,15 +86,6 @@ ManagerIndex& index() {
     static auto* value = new ManagerIndex;
     return *value;
 }
-
-// Rebuild immutably so instances sharing a table never observe one another's changes.
-struct Instance {
-    ShadowVTableManager::Target target;
-    ShadowVTableManager::OnDestroy on_destroy;
-    std::shared_ptr<Clone> table;
-    uint64_t generation;
-    std::shared_ptr<std::atomic_bool> destroyed;
-};
 
 struct Hook {
     uint64_t id;
@@ -104,6 +102,38 @@ struct Hook {
     [[nodiscard]] bool matches(void* ptr, void** table) const {
         return instance ? instance == ptr : original == table;
     }
+};
+
+struct RoutePlan {
+    std::vector<std::shared_ptr<Hook>> hooks;
+    bool has_around = false;
+};
+
+struct SlotRoute {
+    size_t slot = 0;
+    std::shared_ptr<const RoutePlan> plan;
+};
+
+struct ClassSlotKey {
+    void** original = nullptr;
+    size_t slot = 0;
+    bool operator==(const ClassSlotKey&) const = default;
+};
+
+struct ClassSlotKeyHash {
+    size_t operator()(const ClassSlotKey& k) const noexcept {
+        return std::hash<void*>{}(k.original) ^ (std::hash<size_t>{}(k.slot) * 0x9e3779b97f4a7c15ull);
+    }
+};
+
+// Rebuild immutably so instances sharing a table never observe one another's changes.
+struct Instance {
+    ShadowVTableManager::Target target;
+    ShadowVTableManager::OnDestroy on_destroy;
+    std::shared_ptr<Clone> table;
+    uint64_t generation;
+    std::shared_ptr<std::atomic_bool> destroyed;
+    std::vector<SlotRoute> slot_routes;
 };
 
 struct VCallChain {
@@ -160,21 +190,70 @@ struct ShadowVTableManager::State {
     std::unordered_map<void*, Instance> instances;
     std::vector<std::shared_ptr<Hook>> hooks;
     std::vector<std::weak_ptr<Clone>> clones;
+    std::unordered_map<ClassSlotKey, std::shared_ptr<const RoutePlan>, ClassSlotKeyHash> class_plans;
+
+    std::shared_ptr<const RoutePlan> get_or_build_class_plan(void** original, size_t slot) {
+        const ClassSlotKey key{original, slot};
+        if (auto it = class_plans.find(key); it != class_plans.end()) return it->second;
+        auto plan = std::make_shared<RoutePlan>();
+        for (const auto& hook : hooks) {
+            if (!hook->instance && hook->original == original && hook->slot == slot) {
+                if (hook->around) plan->has_around = true;
+                plan->hooks.push_back(hook);
+            }
+        }
+        class_plans.emplace(key, plan);
+        return plan;
+    }
 
     void refresh(void* ptr, Instance& entry) {
         std::vector<Patch> patches;
+        std::vector<size_t> hooked_slots;
         for (const auto& hook : hooks) {
             if (hook->matches(ptr, entry.target.vtable)) {
                 patches.push_back({hook->slot, vcall_thunk(hook->slot, hook->signature)});
+                hooked_slots.push_back(hook->slot);
             }
         }
-        if (entry.target.virtual_destructor && (entry.on_destroy || !patches.empty())) {
+        // Keep destructor_thunk installed whenever a virtual-destructor instance stays
+        // tracked so deleting it after unhooking still detaches it cleanly and prevents
+        // later class hooks from writing a shadow vptr into freed memory.
+        if (entry.target.virtual_destructor) {
             for (size_t slot = 0; slot < kDestructorSlots; ++slot) {
                 patches.push_back({slot, destructor_thunk(slot)});
             }
         }
         std::sort(patches.begin(), patches.end(), [](const Patch& a, const Patch& b) { return a.slot < b.slot; });
         patches.erase(std::unique(patches.begin(), patches.end()), patches.end());
+
+        std::sort(hooked_slots.begin(), hooked_slots.end());
+        hooked_slots.erase(std::unique(hooked_slots.begin(), hooked_slots.end()), hooked_slots.end());
+        entry.slot_routes.clear();
+        entry.slot_routes.reserve(hooked_slots.size());
+        for (size_t slot : hooked_slots) {
+            bool has_instance_hook = false;
+            for (const auto& hook : hooks) {
+                if (hook->slot == slot && hook->instance == ptr) {
+                    has_instance_hook = true;
+                    break;
+                }
+            }
+            if (!has_instance_hook) {
+                entry.slot_routes.push_back({slot, get_or_build_class_plan(entry.target.vtable, slot)});
+            } else {
+                auto plan = std::make_shared<RoutePlan>();
+                for (const auto& hook : hooks) {
+                    if (hook->slot == slot && hook->matches(ptr, entry.target.vtable)) {
+                        if (hook->around) plan->has_around = true;
+                        plan->hooks.push_back(hook);
+                    }
+                }
+                entry.slot_routes.push_back({slot, std::move(plan)});
+            }
+        }
+        if (!entry.slot_routes.empty() && !entry.destroyed) {
+            entry.destroyed = std::make_shared<std::atomic_bool>(false);
+        }
 
         std::shared_ptr<Clone> table;
         if (!patches.empty()) {
@@ -205,6 +284,26 @@ struct ShadowVTableManager::State {
         entry.table = std::move(table);
     }
 
+    bool has_matching_hook(void* ptr, void** original) const {
+        return std::any_of(hooks.begin(), hooks.end(),
+                           [ptr, original](const auto& hook) { return hook->matches(ptr, original); });
+    }
+
+    void refresh_or_detach_unused(ShadowVTableManager& manager, void* instance, void** original) {
+        std::vector<void*> to_detach;
+        for (auto& [ptr, entry] : instances) {
+            if (instance ? ptr != instance : original != entry.target.vtable) continue;
+            if (!entry.on_destroy && !has_matching_hook(ptr, entry.target.vtable)) {
+                to_detach.push_back(ptr);
+            } else {
+                refresh(ptr, entry);
+            }
+        }
+        for (void* ptr : to_detach) {
+            (void)manager.detach(ptr);
+        }
+    }
+
     void refresh_hooks(void* instance, void** original) {
         for (auto& [ptr, entry] : instances) {
             if (instance ? ptr == instance : original == entry.target.vtable) refresh(ptr, entry);
@@ -224,6 +323,7 @@ struct ShadowVTableManager::State {
         const auto pos = std::upper_bound(hooks.begin(), hooks.end(), priority,
                                          [](int32_t p, const auto& h) { return p > h->priority; });
         hooks.insert(pos, hook);
+        if (!instance) class_plans.erase(ClassSlotKey{target.vtable, slot});
         refresh_hooks(instance, target.vtable);
         return hook->id;
     }
@@ -286,18 +386,54 @@ void** ShadowVTableManager::original_vtable(void* instance) const {
     return it == state_->instances.end() ? load_vptr(instance) : it->second.target.vtable;
 }
 
+void ShadowVTableManager::register_ro_vtable_range(uintptr_t lo, uintptr_t hi) noexcept {
+    if (lo == 0 || hi <= lo || (hi - lo) > (256ull * 1024ull * 1024ull)) return;
+    auto& registry = index();
+    std::lock_guard lock(registry.mutex);
+    const size_t count = registry.ro_range_count.load(std::memory_order_relaxed);
+    for (size_t i = 0; i < count; ++i) {
+        if (registry.ro_ranges[i].lo.load(std::memory_order_relaxed) == lo &&
+            registry.ro_ranges[i].hi.load(std::memory_order_relaxed) == hi) {
+            return;
+        }
+    }
+    if (count >= registry.ro_ranges.size()) return;
+    registry.ro_ranges[count].lo.store(lo, std::memory_order_relaxed);
+    registry.ro_ranges[count].hi.store(hi, std::memory_order_relaxed);
+    registry.ro_range_count.store(count + 1, std::memory_order_release);
+}
+
+void ShadowVTableManager::clear_ro_vtable_ranges() noexcept {
+    auto& registry = index();
+    std::lock_guard lock(registry.mutex);
+    registry.ro_range_count.store(0, std::memory_order_release);
+}
+
 void** ShadowVTableManager::canonical_vtable(const void* instance) {
     if (!instance) return nullptr;
     auto* raw = const_cast<void*>(instance);
+    void** vptr = load_vptr(raw);
     auto& registry = index();
     if (registry.tracked_count.load(std::memory_order_acquire) == 0) {
-        return load_vptr(raw);
+        return vptr;
+    }
+    // Lock-free fast path (~2 ns): any vptr inside a registered read-only binary section
+    // (.data.rel.ro / __DATA_CONST) cannot be a heap-allocated shadow vtable clone, so
+    // it is already the canonical original vtable.
+    const uintptr_t addr = reinterpret_cast<uintptr_t>(vptr);
+    const size_t n = registry.ro_range_count.load(std::memory_order_acquire);
+    for (size_t i = 0; i < n; ++i) {
+        const uintptr_t lo = registry.ro_ranges[i].lo.load(std::memory_order_relaxed);
+        const uintptr_t hi = registry.ro_ranges[i].hi.load(std::memory_order_relaxed);
+        if (addr >= lo && addr < hi) {
+            return vptr;
+        }
     }
     std::lock_guard lock(registry.mutex);
     const auto owner = registry.owners.find(raw);
-    if (owner == registry.owners.end()) return load_vptr(raw);
+    if (owner == registry.owners.end()) return vptr;
     const auto inst = owner->second->state_->instances.find(raw);
-    return inst == owner->second->state_->instances.end() ? load_vptr(raw) : inst->second.target.vtable;
+    return inst == owner->second->state_->instances.end() ? vptr : inst->second.target.vtable;
 }
 
 bool ShadowVTableManager::is_tracked(void* instance) const {
@@ -359,7 +495,8 @@ bool ShadowVTableManager::unhook(uint64_t handle, std::string_view owner) {
     const auto hook = *it;
     hook->active.store(false, std::memory_order_release);
     state_->hooks.erase(it);
-    state_->refresh_hooks(hook->instance, hook->original);
+    if (!hook->instance) state_->class_plans.erase(ClassSlotKey{hook->original, hook->slot});
+    state_->refresh_or_detach_unused(*this, hook->instance, hook->original);
     return true;
 }
 
@@ -371,7 +508,18 @@ size_t ShadowVTableManager::unregister_mod(std::string_view owner) {
         return true;
     });
     if (removed) {
-        for (auto& [ptr, entry] : state_->instances) state_->refresh(ptr, entry);
+        state_->class_plans.clear();
+        std::vector<void*> to_detach;
+        for (auto& [ptr, entry] : state_->instances) {
+            if (!entry.on_destroy && !state_->has_matching_hook(ptr, entry.target.vtable)) {
+                to_detach.push_back(ptr);
+            } else {
+                state_->refresh(ptr, entry);
+            }
+        }
+        for (void* ptr : to_detach) {
+            (void)detach(ptr);
+        }
     }
     return removed;
 }
@@ -382,6 +530,7 @@ void ShadowVTableManager::clear() {
     for (const auto& hook : state_->hooks) hook->active.store(false, std::memory_order_release);
     state_->hooks.clear();
     state_->clones.clear();
+    state_->class_plans.clear();
 }
 
 void ShadowVTableManager::advance_frame() {
@@ -393,42 +542,42 @@ void ShadowVTableManager::advance_frame() {
 
 void* ShadowVTableManager::route(void* instance, size_t slot, ArkVCallFrame& frame, InvokeOriginal invoke) {
     auto& registry = index();
-    std::vector<std::shared_ptr<Hook>> callbacks;
-    ShadowVTableManager* manager = nullptr;
-    uint64_t generation = 0;
+    std::shared_ptr<const RoutePlan> plan;
     void* original = nullptr;
     std::shared_ptr<std::atomic_bool> destroyed;
     {
         std::lock_guard lock(registry.mutex);
         const auto it = registry.owners.find(instance);
         if (it == registry.owners.end()) return load_vptr(instance)[slot];
-        manager = it->second;
-        auto& state = *manager->state_;
+        auto& state = *it->second->state_;
         auto& entry = state.instances.at(instance);
         if (slot >= entry.target.slots) return nullptr;
-        generation = entry.generation;
         original = entry.target.vtable[slot];
-        for (const auto& hook : state.hooks) {
-            if (hook->slot == slot && hook->matches(instance, entry.target.vtable)) callbacks.push_back(hook);
+        for (const auto& sr : entry.slot_routes) {
+            if (sr.slot == slot) {
+                plan = sr.plan;
+                break;
+            }
         }
-        if (invoke && std::any_of(callbacks.begin(), callbacks.end(), [](const auto& hook) { return bool(hook->around); })) {
-            if (!entry.destroyed) entry.destroyed = std::make_shared<std::atomic_bool>(false);
+        if (plan && !plan->hooks.empty()) {
             destroyed = entry.destroyed;
         }
     }
-    if (destroyed) {
-        VCallChain{frame, callbacks, original, invoke, std::move(destroyed)}.run();
+    if (!plan || plan->hooks.empty()) {
+        return original;
+    }
+    if (invoke && plan->has_around) {
+        VCallChain{frame, plan->hooks, original, invoke, std::move(destroyed)}.run();
         return nullptr;
     }
     EventDelivery delivery;
-    for (const auto& hook : callbacks) {
+    for (const auto& hook : plan->hooks) {
+        if (destroyed && destroyed->load(std::memory_order_acquire)) break;
         if (hook->active.load(std::memory_order_acquire) && !delivery.add(hook->callback(frame))) break;
     }
     if (!delivery.allows_default()) return nullptr;
-    std::lock_guard lock(registry.mutex);
-    const auto owner = registry.owners.find(instance);
-    if (owner == registry.owners.end() || owner->second != manager) return nullptr;
-    return manager->state_->instances.at(instance).generation == generation ? original : nullptr;
+    if (destroyed && destroyed->load(std::memory_order_acquire)) return nullptr;
+    return original;
 }
 
 void* ShadowVTableManager::before_destroy(void* instance, size_t slot) {

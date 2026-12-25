@@ -94,6 +94,8 @@ bool parse_paren_args(std::string_view src,
     if (open_paren >= src.size() || src[open_paren] != '(') return false;
     size_t i = open_paren + 1;
     int depth = 1;
+    char quote = '\0';
+    bool escaped = false;
     size_t tok_start = i;
     auto flush_arg = [&](size_t end_pos) {
         size_t s = tok_start;
@@ -104,7 +106,20 @@ bool parse_paren_args(std::string_view src,
     };
     while (i < src.size()) {
         const char c = src[i];
-        if (c == '(') {
+        if (quote != '\0') {
+            if (escaped) {
+                escaped = false;
+            } else if (c == '\\') {
+                escaped = true;
+            } else if (c == quote) {
+                quote = '\0';
+            }
+            ++i;
+            continue;
+        }
+        if (c == '\'' || c == '"') {
+            quote = c;
+        } else if (c == '(') {
             ++depth;
         } else if (c == ')') {
             --depth;
@@ -411,7 +426,7 @@ bool StandaloneModesExtension::chart_aff_preprocess_cb(const char* aff_text,
                                                        ArkAffWriteFn write_out,
                                                        void* write_ctx,
                                                        void* ud) {
-    auto* self = static_cast<StandaloneModesExtension*>(ud);
+    auto self = acquire_callback(ud);
     if (!self || !aff_text || aff_len == 0 || !write_out) return false;
     if (self->sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) return false;
 
@@ -437,7 +452,7 @@ size_t StandaloneModesExtension::chart_sky_flip_ranges_cb(const char* /*song_id*
                                                           ArkChartTimeRange* out_ranges,
                                                           size_t max_ranges,
                                                           void* ud) {
-    auto* self = static_cast<StandaloneModesExtension*>(ud);
+    auto self = acquire_callback(ud);
     if (!self || !out_ranges || max_ranges == 0) return 0;
     if (self->sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) return 0;
     std::lock_guard lock(self->mutex_);
@@ -466,7 +481,7 @@ void StandaloneModesExtension::sync_chart_compile_modifiers() {
         ARK_API_HAS_FIELD(chart_pipeline_, ArkChartPipelineAPI, register_aff_preprocessor) &&
         chart_pipeline_->register_aff_preprocessor) {
         const uint64_t h = chart_pipeline_->register_aff_preprocessor(
-            kCallbackOwnerId, 100, &StandaloneModesExtension::chart_aff_preprocess_cb, this);
+            kCallbackOwnerId, 100, &StandaloneModesExtension::chart_aff_preprocess_cb, callback_token());
         std::lock_guard lock(mutex_);
         aff_preprocessor_handle_ = h;
     } else if (!want_aff && cur_aff != 0 && chart_pipeline_->unregister_callback) {
@@ -479,7 +494,7 @@ void StandaloneModesExtension::sync_chart_compile_modifiers() {
         ARK_API_HAS_FIELD(chart_pipeline_, ArkChartPipelineAPI, register_sky_ranges) &&
         chart_pipeline_->register_sky_ranges) {
         const uint64_t h = chart_pipeline_->register_sky_ranges(
-            kCallbackOwnerId, &StandaloneModesExtension::chart_sky_flip_ranges_cb, this);
+            kCallbackOwnerId, &StandaloneModesExtension::chart_sky_flip_ranges_cb, callback_token());
         std::lock_guard lock(mutex_);
         sky_ranges_handle_ = h;
     } else if (!want_sky && cur_sky != 0 && chart_pipeline_->unregister_callback) {

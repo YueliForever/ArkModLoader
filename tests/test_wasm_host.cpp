@@ -436,8 +436,50 @@ void test_wasm_dev_transaction() {
     ARK_EXPECT(wasm.call_i32("sync.wasm", "run", {}, value, trapped, error) && value == 43);
 }
 
+void test_wasm_start_section_and_implicit_init_exports_rejected() {
+    WasmHostService host(1000);
+    std::string error;
+
+    // 1. Module containing Section 8 (start section) MUST be rejected before instantiation.
+    auto with_start = wasm_header;
+    with_start.insert(with_start.end(), {
+        1, 4, 1, 0x60, 0, 0,        // Type 0: () -> ()
+        3, 2, 1, 0,                 // Func 0: type 0
+        8, 1, 0,                    // Start section: func 0
+        10, 4, 1, 2, 0, 0x0b        // Code: end
+    });
+    ARK_EXPECT(!host.load_bytes("has_start", with_start, 1, error));
+    ARK_EXPECT(error.find("start") != std::string::npos);
+
+    // 2. Modules exporting __post_instantiate / __wasm_call_ctors / _initialize MUST be rejected.
+    for (std::string_view banned : {"__post_instantiate", "__wasm_call_ctors", "_initialize"}) {
+        auto bytes = wasm_header;
+        bytes.insert(bytes.end(), {
+            1, 4, 1, 0x60, 0, 0,
+            3, 2, 1, 0,
+            7, static_cast<uint8_t>(4 + banned.size()), 1, static_cast<uint8_t>(banned.size())
+        });
+        bytes.insert(bytes.end(), banned.begin(), banned.end());
+        bytes.insert(bytes.end(), {0, 0, 10, 4, 1, 2, 0, 0x0b});
+        error.clear();
+        ARK_EXPECT(!host.load_bytes("banned_exp", bytes, 1, error));
+        ARK_EXPECT(!error.empty());
+    }
+
+    // 3. Independent WasmHostService instances maintain isolated linear memory pools
+    //    (each reserves half of the global budget without interfering via a shared static counter).
+    WasmHostService host_a;
+    WasmHostService host_b;
+    const uint32_t half_mib = std::max<uint32_t>(1u, IWasmHostPort::kMaxMemoryMiB / 2u);
+    ARK_CHECK(host_a.load_bytes("a", wasm_header, half_mib, error));
+    ARK_CHECK(host_b.load_bytes("b", wasm_header, half_mib, error));
+    host_a.unload("a");
+    host_b.unload("b");
+}
+
 } // namespace
 
+ARK_REGISTER_TEST(wasm_host, test_wasm_start_section_and_implicit_init_exports_rejected);
 ARK_REGISTER_TEST(wasm_host, test_wasm_fuel_and_traps);
 ARK_REGISTER_TEST(wasm_host, test_wasm_reentrant_retirement);
 ARK_REGISTER_TEST(wasm_host, test_generated_wasm_imports);

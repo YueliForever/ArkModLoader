@@ -268,8 +268,13 @@ function M.open(fallback_open_cocos)
                 local id = tonumber(payload and payload.id)
                 local action = id and toolbox_actions()[id]
                 if not action then return nil, common.tr("未知工具", "Unknown tool") end
+                local prev_status = common.state.status_text
                 action.run()
-                return { ok = true, message = common.t(common.state.status_text or "") }
+                local cur_status = common.state.status_text
+                if cur_status == prev_status then
+                    return { ok = true, pending = true, message = "" }
+                end
+                return { ok = true, message = common.t(cur_status or "") }
             elseif method == "import_mod" then
                 common.import_packages(function()
                     if M.is_open() then ark.webview.post_message(active_handle, "manager:refresh", {}) end

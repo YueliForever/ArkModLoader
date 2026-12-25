@@ -96,7 +96,7 @@ inline constexpr std::array<Field, 20> kFields1{{
 inline constexpr std::array<const char*, 2> kBases2{"N7cocos2d4NodeE", "N7cocos2d3RefE"};
 inline constexpr std::array<VirtualSlot, 3> kSlots2{{
     {119, core::VCallSignature::Void_This_Float, Access::ReadWriteOffline, "update", "void(float)", "GameplaySeams.GameSceneUpdateSlot"},
-    {162, core::VCallSignature::Void_This_Bool, Access::ReadWriteOffline, "setPaused", "void(bool)", "GameplaySeams.GameSceneSetPausedSlot"},
+    {162, core::VCallSignature::Void_This_Bool_Bool, Access::ReadWriteOffline, "setPaused", "void(bool, bool)", "GameplaySeams.GameSceneSetPausedSlot"},
     {164, core::VCallSignature::Bool_This, Access::ReadOnly, "isFinished", "bool()", "GameplaySeams.GameSceneIsFinishedSlot"},
 }};
 inline constexpr std::array<Field, 9> kFields2{{

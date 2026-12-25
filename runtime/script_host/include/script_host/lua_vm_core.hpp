@@ -79,6 +79,7 @@ public:
     [[nodiscard]] bool consume_watchdog_budget(int step) noexcept;
     [[nodiscard]] bool watchdog_tripped() const noexcept { return watchdog_tripped_; }
     [[nodiscard]] int watchdog_remaining() const noexcept { return watchdog_remaining_; }
+    [[nodiscard]] bool allow_print_log_locked() noexcept;
 
     /* Allocator / memory limits */
     void set_memory_limit_bytes(size_t max_bytes) noexcept;
@@ -114,9 +115,17 @@ private:
         std::shared_ptr<MemoryBudget> budget;
     };
 
+    struct StringViewHash {
+        using is_transparent = void;
+        size_t operator()(std::string_view sv) const noexcept { return std::hash<std::string_view>{}(sv); }
+        size_t operator()(const std::string& s) const noexcept { return std::hash<std::string_view>{}(s); }
+    };
+
     struct ActiveExecFrame {
-        std::string mod_id;
-        std::string phase;
+        char mod_id[96]{};
+        char phase[64]{};
+        uint8_t mod_id_len = 0;
+        uint8_t phase_len = 0;
         bool is_frame = false;
         std::chrono::steady_clock::time_point seg_start{};
         uint64_t seg_alloc = 0;
@@ -124,6 +133,9 @@ private:
         uint64_t acc_ns = 0;
         uint64_t acc_alloc = 0;
         uint64_t acc_freed = 0;
+
+        [[nodiscard]] std::string_view mod_id_view() const noexcept { return {mod_id, mod_id_len}; }
+        [[nodiscard]] std::string_view phase_view() const noexcept { return {phase, phase_len}; }
     };
 
     static void* bounded_alloc(void* ud, void* ptr, size_t osize, size_t nsize);
@@ -134,7 +146,9 @@ private:
     mutable std::recursive_mutex mutex_;
     int watchdog_remaining_ = 0;
     bool watchdog_tripped_ = false;
-    std::unordered_map<std::string, ModResourceMetrics> mod_metrics_;
+    std::chrono::steady_clock::time_point print_window_start_{};
+    uint32_t print_window_count_ = 0;
+    std::unordered_map<std::string, ModResourceMetrics, StringViewHash, std::equal_to<>> mod_metrics_;
     std::vector<ActiveExecFrame> exec_stack_;
 };
 

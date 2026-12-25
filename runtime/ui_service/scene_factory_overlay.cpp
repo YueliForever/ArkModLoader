@@ -159,6 +159,7 @@ ArkNodeHandle SceneLifecycleService::create_custom_scene_detached(std::string_vi
                 scene_ptr, SceneLifecycleState::SceneRoot{root, true, true, std::string(scene_id), 0});
             state_->custom_scenes.insert_or_assign(
                 scene_ptr, SceneLifecycleState::CustomSceneRecord{root, std::string(scene_id)});
+            state_->has_custom_scenes.store(true, std::memory_order_release);
         }
         if (out_native_scene) *out_native_scene = scene_ptr;
         return root;
@@ -252,6 +253,7 @@ bool SceneLifecycleService::present_custom_scene_detached(ArkNodeHandle root,
             auto& fsm = state_->transition_fsm;
             if (actually_shuttered) {
                 fsm.state.active = true;
+                state_->transition_active.store(true, std::memory_order_release);
                 fsm.state.phase = NativeTransitionPhase::Closing;
                 fsm.state.from_scene = state_->presentation.view.name;
                 fsm.state.to_scene = std::string(scene_id);
@@ -327,6 +329,7 @@ bool SceneLifecycleService::dismiss_custom_scene(ArkNodeHandle root, bool was_pu
         std::lock_guard lock(state_->mutex);
         state_->active_roots.erase(scene_ptr);
         state_->custom_scenes.erase(scene_ptr);
+        state_->has_custom_scenes.store(!state_->custom_scenes.empty(), std::memory_order_release);
         for (const auto& s : state_->exit_subs) exit_cbs.push_back(s.cb);
     }
     for (const auto& cb : exit_cbs) {
@@ -549,8 +552,9 @@ ArkNodeHandle SceneLifecycleService::persistent_overlay_root() {
             native_ref_release_(mem);
             return kInvalidNodeHandle;
         }
-        // Keep strong ref for Director::_notificationNode and enter it so children/tweens run every frame.
-        native_ref_retain_(mem);
+        // cocos2d::Scene::Scene() initializes _referenceCount = 1 (without autorelease),
+        // which is the single owning reference for Director::_notificationNode (released in
+        // cleanup_persistent_overlay). Do not retain a second time or mem will leak.
         const size_t enter_slot = b.cocos_node.on_enter_slot;
         if (vptr && vptr[enter_slot]) {
             reinterpret_cast<LifecycleFn>(vptr[enter_slot])(mem);

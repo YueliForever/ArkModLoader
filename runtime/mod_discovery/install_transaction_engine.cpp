@@ -790,6 +790,7 @@ PersistenceResult HotReloadManager::save_install_state(const InstallTransaction&
 
 bool HotReloadManager::can_replace_files(const std::vector<std::string>& ids) const {
     if (b_.scripts_drained && !b_.scripts_drained()) return false;
+    std::lock_guard lock(mutex_);
     for (const auto& id : ids) {
         if (active_native_mods_.contains(id)) return false;
         if (auto it = activations_.find(id); it != activations_.end()) {
@@ -862,6 +863,7 @@ SingleReloadResult HotReloadManager::commit_package_change(InstallTransaction& t
     if (!on_main([&] {
         change = prepare_change(ids, std::move(disk), false, tx.operation == "install", false, tx.operation == "delete");
         borrowed = !can_replace_files(change.reload.stop);
+        std::lock_guard lock(mutex_);
         replacing_live = std::ranges::any_of(ids, [&](const auto& id) { return activations_.contains(id); });
     })) return reject(result.error);
     auto& plan = change.reload;
@@ -1297,8 +1299,13 @@ bool HotReloadManager::clear_mod_data(std::string_view mod_id, std::string* out_
         return fail("Invalid or protected storage namespace");
     const auto states = list_mods();
     const auto state = std::ranges::find(states, id, &ModRuntimeState::id);
+    bool is_live_or_native = false;
+    {
+        std::lock_guard lock(mutex_);
+        is_live_or_native = active_native_mods_.contains(id) || activations_.contains(id);
+    }
     if (state == states.end() || state->enabled || state->protected_mod || state->requires_restart ||
-        state->loaded || active_native_mods_.contains(id) || activations_.contains(id) ||
+        state->loaded || is_live_or_native ||
         !recover_interrupted_installs_gated()) return fail("Disable the installed package before clearing its data");
     if (b_.on_backup_prepare && !b_.on_backup_prepare()) return fail("Cannot flush user data");
     const auto root = core::path_from_utf8(b_.base_files_dir) / "mod_data";

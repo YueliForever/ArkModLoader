@@ -238,6 +238,15 @@ bool IpcJsonRpcRouter::is_client_authenticated(uint64_t client_id) const {
     return authenticated_clients_.find(client_id) != authenticated_clients_.end();
 }
 
+bool IpcJsonRpcRouter::client_authorized_for_mod(uint64_t client_id, std::string_view mod_id) const {
+    std::lock_guard lock(mutex_);
+    const auto it = authenticated_clients_.find(client_id);
+    if (it == authenticated_clients_.end()) return false;
+    if (mod_id.empty()) return true;
+    if (mod_id == kProtectedSystemModId) return false;
+    return it->second.mod_scopes.count(std::string(mod_id)) > 0u;
+}
+
 size_t IpcJsonRpcRouter::authenticated_client_count() const {
     std::lock_guard lock(mutex_);
     return authenticated_clients_.size();
@@ -589,6 +598,8 @@ IpcJsonRpcRouter::RpcCallResult IpcJsonRpcRouter::dispatch_builtin(uint64_t clie
         JsonArray mods_arr;
         mods_arr.reserve(metrics.size());
         for (const auto& m : metrics) {
+            if (m.mod_id == kProtectedSystemModId) continue;
+            if (!session_scopes.empty() && session_scopes.count(m.mod_id) == 0u) continue;
             JsonObject mo;
             mo.emplace_back("mod_id", JsonVal{m.mod_id});
             mo.emplace_back("callback_count", JsonVal{static_cast<double>(m.callback_count)});

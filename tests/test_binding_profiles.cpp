@@ -376,6 +376,7 @@ void test_runtime_binding_profile_loader() {
         const auto loaded = BindingProfileLoader::load_for_image(
             img, "android-arm64", "arm64-v8a", prof_dir.generic_string());
         ARK_CHECK(loaded.exact_build_match && loaded.loaded_from_external && loaded.profile != nullptr);
+        ARK_CHECK(BindingProfileLoader::has_verified_profile(loaded.profile.get(), img.build_id()));
         ARK_CHECK(loaded.profile->profile_id == "android-arm64-deadbeef-hotfix");
         ARK_CHECK(loaded.profile->rtti_name("file_utils", "") == "N7cocos2d14FileUtilsAppleE");
         ARK_CHECK(loaded.profile->vtable_slot("GameplaySeams.GameSceneFinishSlot", 168) == 170);
@@ -431,6 +432,7 @@ void test_runtime_binding_profile_loader() {
         cfg.base_files_dir = tmp.generic_string();
         cfg.profiles_dir = prof_dir.generic_string();
         cfg.auto_provision_builtin_manager = false;
+        cfg.enforce_binding_coverage = true;
         cfg.image = std::make_unique<DummyBinaryImage>(
             "deadbeef99887766554433221100aabbccddeeff", "libhost_m710.so");
         const IBinaryImage* raw_img = cfg.image.get();

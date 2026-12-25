@@ -471,7 +471,7 @@ static bool lua_partners_import_partner_archive(ArkLuaCallContext* call, const c
 static bool lua_partners_register_override(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     ArkLuaTableHandle arg1_tbl = ARK_INVALID_LUA_TABLE_HANDLE;
@@ -493,7 +493,7 @@ static bool lua_partners_register_override(ArkLuaCallContext* call, const char* 
 static bool lua_partners_unregister_override(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const std::string_view arg1 = idl_bridge::mod_id_sv(caller_mod);
@@ -506,7 +506,7 @@ static bool lua_partners_unregister_override(ArkLuaCallContext* call, const char
 static bool lua_partners_register_custom(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     ArkLuaTableHandle arg1_tbl = ARK_INVALID_LUA_TABLE_HANDLE;
@@ -534,7 +534,7 @@ static bool lua_partners_register_custom(ArkLuaCallContext* call, const char* ca
 static bool lua_partners_unregister_custom(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const std::string_view arg1 = idl_bridge::mod_id_sv(caller_mod);
@@ -547,7 +547,7 @@ static bool lua_partners_unregister_custom(ArkLuaCallContext* call, const char* 
 static bool lua_partners_list_custom(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const auto value = ext->list_custom_partners();
@@ -563,7 +563,7 @@ static bool lua_partners_list_custom(ArkLuaCallContext* call, const char* caller
 static bool lua_partners_get_custom(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     std::string_view arg1;
@@ -577,7 +577,7 @@ static bool lua_partners_get_custom(ArkLuaCallContext* call, const char* caller_
 static bool lua_partners_select_custom(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     std::string_view arg1;
@@ -589,7 +589,7 @@ static bool lua_partners_select_custom(ArkLuaCallContext* call, const char* call
 static bool lua_partners_get_selected_custom(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const auto value = ext->selected_custom_partner_id();
@@ -601,7 +601,7 @@ static bool lua_partners_get_selected_custom(ArkLuaCallContext* call, const char
 static bool lua_partners_register_skill(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge() || !ext->ctx()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     ArkLuaTableHandle arg1_tbl = ARK_INVALID_LUA_TABLE_HANDLE;
@@ -697,7 +697,7 @@ static bool lua_partners_register_skill(ArkLuaCallContext* call, const char* cal
 static bool lua_partners_unregister_skill(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const std::string_view arg1 = idl_bridge::mod_id_sv(caller_mod);
@@ -710,7 +710,7 @@ static bool lua_partners_unregister_skill(ArkLuaCallContext* call, const char* c
 static bool lua_partners_list_skills(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const auto value = ext->list_skills();
@@ -740,7 +740,7 @@ static bool lua_partners_list_skills(ArkLuaCallContext* call, const char* caller
 static bool lua_partners_set_active_skill(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     std::string_view arg1;
@@ -752,7 +752,7 @@ static bool lua_partners_set_active_skill(ArkLuaCallContext* call, const char* c
 static bool lua_partners_get_active_skill(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const auto value = ext->active_skill_id();
@@ -764,7 +764,7 @@ static bool lua_partners_get_active_skill(ArkLuaCallContext* call, const char* c
 static bool lua_partners_trigger_cutin(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     ArkLuaTableHandle req_tbl_1 = ARK_INVALID_LUA_TABLE_HANDLE;
@@ -780,7 +780,7 @@ static bool lua_partners_trigger_cutin(ArkLuaCallContext* call, const char* call
 static bool lua_partners_status(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const auto value = ext->status();
@@ -802,7 +802,7 @@ static bool lua_partners_status(ArkLuaCallContext* call, const char* caller_mod,
 static bool lua_partners_get_world_step_multiplier(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     idl_bridge::push_num(lua, call, static_cast<double>(ext->active_world_step_multiplier()));
@@ -812,7 +812,7 @@ static bool lua_partners_get_world_step_multiplier(ArkLuaCallContext* call, cons
 static bool lua_partners_get_active_display(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     int32_t arg1 = -1;
@@ -826,7 +826,7 @@ static bool lua_partners_get_active_display(ArkLuaCallContext* call, const char*
 static bool lua_partners_apply_native_display(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     int64_t arg1_raw = 0;
@@ -842,7 +842,7 @@ static bool lua_partners_apply_native_display(ArkLuaCallContext* call, const cha
 static bool lua_partners_restore_native_display(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const auto value = ext->restore_native_display();
@@ -853,7 +853,7 @@ static bool lua_partners_restore_native_display(ArkLuaCallContext* call, const c
 static bool lua_partners_reload_native_catalog(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     idl_bridge::push_bool(lua, call, static_cast<bool>(ext->reload_native_catalog()));
@@ -863,7 +863,7 @@ static bool lua_partners_reload_native_catalog(ArkLuaCallContext* call, const ch
 static bool lua_partners_trigger_interaction(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     std::string_view arg1;
@@ -879,7 +879,7 @@ static bool lua_partners_trigger_interaction(ArkLuaCallContext* call, const char
 static bool lua_partners_play_voice(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     std::string_view arg1;
@@ -893,7 +893,7 @@ static bool lua_partners_play_voice(ArkLuaCallContext* call, const char* caller_
 static bool lua_partners_stop_voice(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext) return true;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     (void)lua;
@@ -904,7 +904,7 @@ static bool lua_partners_stop_voice(ArkLuaCallContext* call, const char* caller_
 static bool lua_partners_begin_drag_calibration(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     std::string_view arg1;
@@ -918,7 +918,7 @@ static bool lua_partners_begin_drag_calibration(ArkLuaCallContext* call, const c
 static bool lua_partners_end_drag_calibration(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const bool arg1 = idl_bridge::arg_to_bool(args, argc, 0, true);
@@ -929,7 +929,7 @@ static bool lua_partners_end_drag_calibration(ArkLuaCallContext* call, const cha
 static bool lua_partners_request_manager_consent(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     std::string_view arg1;

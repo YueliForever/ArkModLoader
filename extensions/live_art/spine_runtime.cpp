@@ -26,6 +26,7 @@ using SpineSetAnimationFn = void* (*)(void*, int32_t, const void*, bool);
 using SpineAddAnimationFn = void* (*)(void*, int32_t, const void*, bool, float);
 using SpineSetSkinFn = bool (*)(void*, const void*);
 using SpineSetTwoColorTintFn = void (*)(void*, bool);
+using SpineSetTimeScaleFn = void (*)(void*, float);
 
 bool ends_with_ci(std::string_view s, std::string_view suffix) noexcept {
     if (s.size() < suffix.size()) return false;
@@ -119,11 +120,23 @@ uint64_t StandaloneLiveArtExtension::bind_partner_spine(std::string_view mod_id,
     return bind_background_character(mod_id, partner_id, hide_static_art, spec_from_c_spine(c_spec));
 }
 
+void StandaloneLiveArtExtension::apply_spine_time_scale_locked(const LiveArtInstance& inst) const {
+    if (inst.spec.backend != LiveArtBackendKind::Spine || !inst.spine_raw || !spine_set_time_scale_addr_) {
+        return;
+    }
+    if (inst.spine_handle == kInvalidNodeHandle || !ui_tree_ || !ui_tree_->is_handle_valid ||
+        !ui_tree_->is_handle_valid(inst.spine_handle)) {
+        return;
+    }
+    const float effective_scale = inst.spec.paused ? 0.0f : std::clamp(inst.spec.speed, 0.0f, 10.0f);
+    reinterpret_cast<SpineSetTimeScaleFn>(spine_set_time_scale_addr_)(inst.spine_raw, effective_scale);
+}
+
 bool StandaloneLiveArtExtension::spine_set_animation(uint64_t art_handle,
                                                      int32_t track_index,
                                                      std::string_view anim_name,
                                                      bool loop) {
-    if (art_handle == 0 || anim_name.empty() || !spine_set_anim_addr_ ||
+    if (art_handle == 0 || track_index < 0 || anim_name.empty() || !spine_set_anim_addr_ ||
         !services_ || !services_->init_game_std_string || !services_->destroy_game_std_string) {
         return false;
     }
@@ -139,14 +152,15 @@ bool StandaloneLiveArtExtension::spine_set_animation(uint64_t art_handle,
             }
         }
     }
-    if (!spine_raw || (ui_tree_ && ui_tree_->is_handle_valid && spine_h != kInvalidNodeHandle && !ui_tree_->is_handle_valid(spine_h))) {
+    if (!spine_raw || spine_h == kInvalidNodeHandle ||
+        !ui_tree_ || !ui_tree_->is_handle_valid || !ui_tree_->is_handle_valid(spine_h)) {
         return false;
     }
     alignas(8) uint8_t gs_anim[24]{};
     if (!services_->init_game_std_string(gs_anim, anim_name.data(), anim_name.size())) return false;
-    (void)reinterpret_cast<SpineSetAnimationFn>(spine_set_anim_addr_)(spine_raw, track_index, gs_anim, loop);
+    void* entry = reinterpret_cast<SpineSetAnimationFn>(spine_set_anim_addr_)(spine_raw, track_index, gs_anim, loop);
     (void)services_->destroy_game_std_string(gs_anim);
-    return true;
+    return entry != nullptr;
 }
 
 bool StandaloneLiveArtExtension::spine_add_animation(uint64_t art_handle,
@@ -154,7 +168,7 @@ bool StandaloneLiveArtExtension::spine_add_animation(uint64_t art_handle,
                                                      std::string_view anim_name,
                                                      bool loop,
                                                      float delay_sec) {
-    if (art_handle == 0 || anim_name.empty() || !spine_add_anim_addr_ ||
+    if (art_handle == 0 || track_index < 0 || anim_name.empty() || !spine_add_anim_addr_ ||
         !services_ || !services_->init_game_std_string || !services_->destroy_game_std_string) {
         return false;
     }
@@ -170,15 +184,16 @@ bool StandaloneLiveArtExtension::spine_add_animation(uint64_t art_handle,
             }
         }
     }
-    if (!spine_raw || (ui_tree_ && ui_tree_->is_handle_valid && spine_h != kInvalidNodeHandle && !ui_tree_->is_handle_valid(spine_h))) {
+    if (!spine_raw || spine_h == kInvalidNodeHandle ||
+        !ui_tree_ || !ui_tree_->is_handle_valid || !ui_tree_->is_handle_valid(spine_h)) {
         return false;
     }
     alignas(8) uint8_t gs_anim[24]{};
     if (!services_->init_game_std_string(gs_anim, anim_name.data(), anim_name.size())) return false;
     const float delay = std::isfinite(delay_sec) ? delay_sec : 0.0f;
-    (void)reinterpret_cast<SpineAddAnimationFn>(spine_add_anim_addr_)(spine_raw, track_index, gs_anim, loop, delay);
+    void* entry = reinterpret_cast<SpineAddAnimationFn>(spine_add_anim_addr_)(spine_raw, track_index, gs_anim, loop, delay);
     (void)services_->destroy_game_std_string(gs_anim);
-    return true;
+    return entry != nullptr;
 }
 
 bool StandaloneLiveArtExtension::spine_set_skin(uint64_t art_handle, std::string_view skin_name) {
@@ -198,7 +213,8 @@ bool StandaloneLiveArtExtension::spine_set_skin(uint64_t art_handle, std::string
             }
         }
     }
-    if (!spine_raw || (ui_tree_ && ui_tree_->is_handle_valid && spine_h != kInvalidNodeHandle && !ui_tree_->is_handle_valid(spine_h))) {
+    if (!spine_raw || spine_h == kInvalidNodeHandle ||
+        !ui_tree_ || !ui_tree_->is_handle_valid || !ui_tree_->is_handle_valid(spine_h)) {
         return false;
     }
     alignas(8) uint8_t gs_skin[24]{};
@@ -222,7 +238,8 @@ bool StandaloneLiveArtExtension::spine_set_two_color_tint(uint64_t art_handle, b
             }
         }
     }
-    if (!spine_raw || (ui_tree_ && ui_tree_->is_handle_valid && spine_h != kInvalidNodeHandle && !ui_tree_->is_handle_valid(spine_h))) {
+    if (!spine_raw || spine_h == kInvalidNodeHandle ||
+        !ui_tree_ || !ui_tree_->is_handle_valid || !ui_tree_->is_handle_valid(spine_h)) {
         return false;
     }
     reinterpret_cast<SpineSetTwoColorTintFn>(spine_set_two_color_addr_)(spine_raw, enabled);

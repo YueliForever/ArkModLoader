@@ -11,6 +11,7 @@ else:
     import aot_bridge_emitter as emitter
 
 ARM64_PAGE_SIZE = emitter.ARM64_PAGE_SIZE
+MIN_ELF_PAGE_ALIGN = 0x1000
 
 ELF_HEADER = struct.Struct("<16sHHIQQQIHHHHHH")
 PROGRAM_HEADER = struct.Struct("<II6Q")
@@ -84,11 +85,11 @@ def inspect_elf(data: bytes) -> ElfImage:
     build_id = b""
     bridge = None
     for ph in loads:
-        if (ph.align < ARM64_PAGE_SIZE or ph.align & (ph.align - 1) or
+        if (ph.align < MIN_ELF_PAGE_ALIGN or ph.align & (ph.align - 1) or
                 (ph.offset - ph.vaddr) % ph.align or ph.memsz < ph.filesz or
                 ph.vaddr < previous_end or ph.offset + ph.filesz > len(data) or
                 ph.flags & (PF_W | PF_X) == (PF_W | PF_X)):
-            raise ValueError("Invalid, overlapping or non-16KB-aligned ELF PT_LOAD")
+            raise ValueError("Invalid, overlapping or non-page-aligned ELF PT_LOAD")
         previous_end = ph.vaddr + ph.memsz
     for ph in headers:
         if ph.kind != PT_NOTE:

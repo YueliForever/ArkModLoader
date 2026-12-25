@@ -674,10 +674,12 @@ bool NativeLuaBridgeAdapter::register_namespace(LuaScriptHost& host,
     }
 
     host.for_each_vm_state_locked([&](lua_State* L) {
-        const int ref = host.sandbox().ark_template_ref(L);
-        if (replacing) remove_namespace_from_template_locked(L, ref, path);
-        apply_namespace_to_template_locked(L, ref, *existing_it);
-        host.sandbox().invalidate_mod_ark_cache_locked(L, top_seg);
+        (void)lua_bind::protected_invoke(L, [&](lua_State* vm) {
+            const int ref = host.sandbox().ark_template_ref(vm);
+            if (replacing) remove_namespace_from_template_locked(vm, ref, path);
+            apply_namespace_to_template_locked(vm, ref, *existing_it);
+            host.sandbox().invalidate_mod_ark_cache_locked(vm, top_seg);
+        });
     });
     return true;
 }
@@ -697,8 +699,10 @@ bool NativeLuaBridgeAdapter::unregister_namespace(LuaScriptHost& host,
     const std::string path_copy = it->path;
     native_lua_namespaces_.erase(it);
     host.for_each_vm_state_locked([&](lua_State* L) {
-        remove_namespace_from_template_locked(L, host.sandbox().ark_template_ref(L), path_copy);
-        host.sandbox().invalidate_mod_ark_cache_locked(L, first_namespace_segment(path_copy));
+        (void)lua_bind::protected_invoke(L, [&](lua_State* vm) {
+            remove_namespace_from_template_locked(vm, host.sandbox().ark_template_ref(vm), path_copy);
+            host.sandbox().invalidate_mod_ark_cache_locked(vm, first_namespace_segment(path_copy));
+        });
     });
     return true;
 }
@@ -717,10 +721,12 @@ void NativeLuaBridgeAdapter::unregister_owner(LuaScriptHost& host, const core::O
         }
     }
     host.for_each_vm_state_locked([&](lua_State* L) {
-        for (const auto& path : removed_paths) {
-            remove_namespace_from_template_locked(L, host.sandbox().ark_template_ref(L), path);
-            host.sandbox().invalidate_mod_ark_cache_locked(L, first_namespace_segment(path));
-        }
+        (void)lua_bind::protected_invoke(L, [&](lua_State* vm) {
+            for (const auto& path : removed_paths) {
+                remove_namespace_from_template_locked(vm, host.sandbox().ark_template_ref(vm), path);
+                host.sandbox().invalidate_mod_ark_cache_locked(vm, first_namespace_segment(path));
+            }
+        });
     });
 
     for (auto it = native_lua_callbacks_.begin(); it != native_lua_callbacks_.end();) {

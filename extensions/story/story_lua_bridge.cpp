@@ -53,11 +53,12 @@ static ArkLuaTableHandle encode_story_entry(const ArkHostLuaBridgeAPI* lua, ArkL
 static bool lua_story_register_command(ArkLuaCallContext* call, const char* caller_mod_id,
                                        const ArkValue* args, size_t argc, void* ud) {
     auto* st = static_cast<BridgeState*>(ud);
+    auto ext = active_extension();
     std::string_view name;
     ArkLuaCallbackRef transient = ARK_INVALID_LUA_CALLBACK_REF;
     if (!idl_bridge::check_string_arg(st->lua, call, args, argc, 0, name)) return false;
     if (!idl_bridge::check_fn_arg(st->lua, call, args, argc, 1, transient)) return false;
-    if (!st->ext) { idl_bridge::push_mutation_status(st->lua, call, false, "StoryService unavailable"); return true; }
+    if (!ext) { idl_bridge::push_mutation_status(st->lua, call, false, "StoryService unavailable"); return true; }
 
     const ArkLuaCallbackRef retained = st->lua->lua_retain_callback(st->ctx, call, transient);
     if (retained == ARK_INVALID_LUA_CALLBACK_REF) {
@@ -65,7 +66,7 @@ static bool lua_story_register_command(ArkLuaCallContext* call, const char* call
         return true;
     }
     std::string err;
-    const bool ok = st->ext->register_lua_command(
+    const bool ok = ext->register_lua_command(
         caller_mod_id ? caller_mod_id : "", std::string(name), retained, &err);
     if (!ok && st->lua->lua_release_callback) st->lua->lua_release_callback(st->ctx, retained);
     idl_bridge::push_mutation_status(st->lua, call, ok, err);
@@ -74,17 +75,19 @@ static bool lua_story_register_command(ArkLuaCallContext* call, const char* call
 
 static bool lua_story_advance(ArkLuaCallContext* call, const char*, const ArkValue*, size_t, void* ud) {
     auto* st = static_cast<BridgeState*>(ud);
+    auto ext = active_extension();
     std::string err;
-    const bool ok = st->ext && st->ext->advance_segment(&err);
+    const bool ok = ext && ext->advance_segment(&err);
     idl_bridge::push_bool(st->lua, call, ok);
     if (!ok) idl_bridge::push_str(st->lua, call, err);
-    else idl_bridge::push_table(st->lua, call, encode_story_playback(st->lua, call, st->ext->playback_state()));
+    else idl_bridge::push_table(st->lua, call, encode_story_playback(st->lua, call, ext->playback_state()));
     return true;
 }
 
 static bool lua_story_on_native_vn_command(ArkLuaCallContext* call, const char* caller_mod_id,
                                            const ArkValue* args, size_t argc, void* ud) {
     auto* st = static_cast<BridgeState*>(ud);
+    auto ext = active_extension();
     std::string_view filter = "*";
     size_t fn_idx = 0;
     if (args && argc >= 1 && args[0].type == ARK_VAL_STRING && args[0].str_val.data) {
@@ -93,11 +96,11 @@ static bool lua_story_on_native_vn_command(ArkLuaCallContext* call, const char* 
     }
     ArkLuaCallbackRef transient = ARK_INVALID_LUA_CALLBACK_REF;
     if (!idl_bridge::check_fn_arg(st->lua, call, args, argc, fn_idx, transient)) return false;
-    if (!st->ext) { idl_bridge::push_int(st->lua, call, 0); return true; }
+    if (!ext) { idl_bridge::push_int(st->lua, call, 0); return true; }
 
     const ArkLuaCallbackRef retained = st->lua->lua_retain_callback(st->ctx, call, transient);
     if (retained == ARK_INVALID_LUA_CALLBACK_REF) { idl_bridge::push_int(st->lua, call, 0); return true; }
-    const uint64_t h = st->ext->register_native_vn_command_interceptor_lua(
+    const uint64_t h = ext->register_native_vn_command_interceptor_lua(
         caller_mod_id ? caller_mod_id : "", std::string(filter), retained);
     if (h == 0 && st->lua->lua_release_callback) st->lua->lua_release_callback(st->ctx, retained);
     idl_bridge::push_int(st->lua, call, static_cast<int64_t>(h));

@@ -97,7 +97,10 @@ uint64_t ShadowVTableRegistration::register_hook(const ArkModContext* ctx, uint6
             : shadow.hook_instance_vslot(owner->resource_key, raw, slot->second, sig, priority, std::move(handler));
     }
     if (handle) {
-        if (!loader_.track_native_hooks(owner)) return 0;
+        if (!loader_.track_native_hooks(owner)) {
+            (void)shadow.unhook(handle, owner->resource_key);
+            return 0;
+        }
         if (whole_class) ui->track_existing_class_nodes();
         isolation_->mark_session_modified("shadow_vtable");
     }

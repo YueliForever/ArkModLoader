@@ -2,6 +2,7 @@
 #include "jni_utf8_string.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
@@ -9,6 +10,7 @@
 #include <fstream>
 #include <string>
 #include <string_view>
+#include <unistd.h>
 
 #include "ark/core/crypto.hpp"
 
@@ -60,13 +62,10 @@ private:
     jmethodID close_;
 };
 
+std::atomic<uint64_t> g_download_tmp_seq{1};
+
 std::string jstring_to_utf8(JNIEnv* env, jstring js) {
-    if (!env || !js) return {};
-    const char* chars = env->GetStringUTFChars(js, nullptr);
-    if (!chars) return {};
-    std::string out(chars);
-    env->ReleaseStringUTFChars(js, chars);
-    return out;
+    return jstring_to_std_utf8(env, js);
 }
 
 bool equals_ascii_ci(std::string_view a, std::string_view b) noexcept {
@@ -361,7 +360,10 @@ runtime::NetResponse send_http(JavaVM* vm, const std::string& initial_url, const
                 return response;
             }
             dst_path = std::filesystem::path(request.download_path);
-            tmp_path = std::filesystem::path(request.download_path + ".ark_tmp");
+            const uint64_t seq = g_download_tmp_seq.fetch_add(1, std::memory_order_relaxed);
+            tmp_path = std::filesystem::path(
+                request.download_path + ".ark_tmp." + std::to_string(static_cast<long long>(getpid())) +
+                "." + std::to_string(seq));
             std::error_code ec;
             if (dst_path.has_parent_path()) {
                 std::filesystem::create_directories(dst_path.parent_path(), ec);
@@ -389,13 +391,21 @@ runtime::NetResponse send_http(JavaVM* vm, const std::string& initial_url, const
             }
         };
 
+        auto abort_connection = [&]() {
+            if (env->ExceptionCheck()) env->ExceptionClear();
+            env->CallVoidMethod(connection, disconnect);
+            if (env->ExceptionCheck()) env->ExceptionClear();
+        };
+
         for (;;) {
             if (is_cancelled(request)) {
+                abort_connection();
                 cleanup_tmp();
                 response.error = "HTTP request cancelled";
                 return response;
             }
             if (std::chrono::steady_clock::now() >= deadline) {
+                abort_connection();
                 cleanup_tmp();
                 response.error = "HTTP response timed out";
                 return response;
@@ -471,8 +481,7 @@ runtime::NetResponse send_http(JavaVM* vm, const std::string& initial_url, const
                 return response;
             }
             std::error_code ec;
-            std::filesystem::remove(dst_path, ec);
-            ec.clear();
+            // POSIX rename(2) atomically replaces an existing destination file without a gap.
             std::filesystem::rename(tmp_path, dst_path, ec);
             if (ec) {
                 cleanup_tmp();

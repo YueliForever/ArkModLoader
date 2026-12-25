@@ -1359,6 +1359,134 @@ void test_webview_hidden_prewarm_capture_and_snapshot_lifecycle() {
     ARK_CHECK(svc.status().active_count == 0);
 }
 
+void test_webview_p0b1_capi_privilege_confinement_and_reload_capture() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+    files::ScopedTempDir tmp("ark_wv_p0b1");
+    const fs::path mods_root = tmp / "mods";
+    const fs::path mod_data_root = tmp / "mod_data";
+    const fs::path evil_root = mods_root / "evil.mod";
+    const fs::path victim_root = mods_root / "victim.mod";
+    const fs::path evil_files = mod_data_root / "evil.mod" / "files";
+    const fs::path victim_files = mod_data_root / "victim.mod" / "files";
+    files::write_text_file(evil_root / "index.html", "<!-- <head> --><header>h</header><head><title>x</title></head><body>ok</body>");
+    files::write_text_file(victim_root / "secret.html", "<h1>VICTIM</h1>");
+    files::write_text_file(evil_files / "mine.json", "{\"mine\":1}");
+    files::write_text_file(victim_files / "secret.json", "{\"secret\":1}");
+
+    MainThreadDispatcher mt;
+    mt.bind_current_thread_as_main();
+    ModBus bus;
+    MockWebViewRecorder rec;
+    WebViewService svc(mods_root.string(), false, nullptr, &mt);
+    svc.set_mod_data_root_dir(mod_data_root.string());
+    svc.bind_backend(rec.make_backend());
+
+    ARK_CHECK(svc.export_to_mod_bus(bus));
+    ArkModApiExport exp{};
+    ARK_CHECK(bus.import_native_api(ARK_WEBVIEW_API_MOD_ID, ARK_WEBVIEW_API_NAME,
+                                    ARK_WEBVIEW_API_VERSION, &exp));
+    const auto* api = static_cast<const ArkWebViewAPI*>(exp.api_table);
+    ARK_CHECK(api != nullptr);
+
+    // Host opens a host-owned WebView first.
+    WebViewOpenSpec host_spec{};
+    host_spec.owner_mod_id = "ark.host";
+    host_spec.inline_html = "<p>host</p>";
+    const auto host_opened = svc.open(host_spec, {});
+    ARK_CHECK(host_opened.handle != 0);
+
+    // Issue a non-privileged native owner token for "evil.mod".
+    ModManifest evil_manifest{};
+    evil_manifest.id = "evil.mod";
+    evil_manifest.manifest_version = 2;
+    evil_manifest.capabilities = ARK_CAP_PLATFORM_UI;
+    const auto evil_owner = issue_owner(evil_manifest, Backend::Native);
+    ARK_CHECK(evil_owner != nullptr);
+
+    {
+        OwnerScope scope(evil_owner);
+        ARK_CHECK(scope.entered());
+        char err_buf[256]{};
+
+        // 1. Escaping mod_root_dir / mod_files_root via open_v2 MUST be rejected or strictly confined.
+        ArkWebViewOpenSpecV2 esc{};
+        esc.struct_size = sizeof(ArkWebViewOpenSpecV2);
+        esc.mode = ARK_WEBVIEW_MODE_MODAL;
+        esc.owner_mod_id = "evil.mod";
+        const std::string victim_root_s = victim_root.string();
+        const std::string victim_files_s = victim_files.string();
+        esc.mod_root_dir = victim_root_s.c_str();
+        esc.mod_files_root = victim_files_s.c_str();
+        esc.entry_path = "secret.html";
+        ARK_CHECK(api->open_v2(&esc, nullptr, err_buf, sizeof(err_buf)) == 0);
+
+        // 2. Spoofing another owner_mod_id in open_v2 / close_all_for_mod / unregister_mod MUST be rejected.
+        ArkWebViewOpenSpecV2 spoof{};
+        spoof.struct_size = sizeof(ArkWebViewOpenSpecV2);
+        spoof.mode = ARK_WEBVIEW_MODE_MODAL;
+        spoof.owner_mod_id = "ark.host";
+        spoof.inline_html = "<p>spoof</p>";
+        ARK_CHECK(api->open_v2(&spoof, nullptr, err_buf, sizeof(err_buf)) == 0);
+
+        // 3. Malicious mod cannot close or unregister host WebView (and host handle is invisible to evil_owner).
+        ARK_CHECK(api->close_all_for_mod("ark.host", "pwn") == 0);
+        api->unregister_mod("ark.host");
+        ARK_CHECK(!svc.is_open(host_opened.handle));
+
+        // 4. Legitimate confined open_v2 succeeds; verify CSP hardening & HTML comment-safe bootstrap injection.
+        ArkWebViewOpenSpecV2 ok_spec{};
+        ok_spec.struct_size = sizeof(ArkWebViewOpenSpecV2);
+        ok_spec.mode = ARK_WEBVIEW_MODE_MODAL;
+        ok_spec.owner_mod_id = "evil.mod";
+        const std::string evil_root_s = evil_root.string();
+        const std::string evil_files_s = evil_files.string();
+        ok_spec.mod_root_dir = evil_root_s.c_str();
+        ok_spec.mod_files_root = evil_files_s.c_str();
+        ok_spec.entry_path = "index.html";
+        const uint64_t ok_h = api->open_v2(&ok_spec, nullptr, err_buf, sizeof(err_buf));
+        ARK_CHECK(ok_h != 0);
+
+        const auto html = svc.resolve_asset(ok_h, "ark-mod://evil.mod/index.html");
+        ARK_CHECK(html.status_code == 200);
+        ARK_CHECK(html.csp_header.find("frame-src 'none'") != std::string::npos);
+        ARK_CHECK(html.csp_header.find("child-src 'none'") != std::string::npos);
+        ARK_CHECK(html.csp_header.find("worker-src 'none'") != std::string::npos);
+        // Bootstrap script must be injected after the real <head>, NOT inside <!-- <head> --> or <header>.
+        const size_t comment_end = html.body.find("-->");
+        const size_t script_pos = html.body.find("<script>");
+        ARK_CHECK(comment_end != std::string::npos && script_pos != std::string::npos && script_pos > comment_end);
+        const size_t header_end = html.body.find("</header>");
+        ARK_CHECK(header_end != std::string::npos && script_pos > header_end);
+
+        // Cross-mod directory read remains 403.
+        ARK_CHECK(svc.resolve_asset(ok_h, "ark-mod://victim.mod/secret.html").status_code == 403);
+        ARK_CHECK(svc.resolve_asset(ok_h, "ark-mod://evil.mod/_data/mine.json").status_code == 200);
+
+        // 5. Pending capture fails cleanly when reload() runs.
+        bool cap_called = false;
+        bool cap_ok = true;
+        std::string cap_err;
+        std::string req_err;
+        ARK_CHECK(svc.capture_snapshot(
+            ok_h, WebViewCaptureOptions{},
+            [&](bool ok, const std::string& path_or_err, int32_t, int32_t) {
+                cap_called = true;
+                cap_ok = ok;
+                cap_err = path_or_err;
+            },
+            &req_err));
+        ARK_CHECK(svc.reload(ok_h));
+        ARK_CHECK(cap_called && !cap_ok && cap_err == "webview_reloaded");
+        ARK_CHECK(api->close(ok_h, "done"));
+    }
+
+    ARK_CHECK(svc.is_open(host_opened.handle));
+    ARK_CHECK(svc.close(host_opened.handle, "done"));
+    svc.shutdown();
+}
+
+ARK_REGISTER_TEST(webview, test_webview_p0b1_capi_privilege_confinement_and_reload_capture);
 ARK_REGISTER_TEST(webview, test_webview_document_request_retirement_and_reentrancy);
 ARK_REGISTER_TEST(webview, test_activation_platform_network_and_webview_delivery);
 ARK_REGISTER_TEST(webview, test_webview_offline_asset_sandbox_and_csp);

@@ -76,6 +76,7 @@ uint64_t SongSelectService::request_launch(LaunchSpec spec, std::string& error) 
             return id;
         }
         coordinator.queued = std::move(record);
+        state_->has_queued_launch.store(true, std::memory_order_release);
     }
     return id;
 }
@@ -87,11 +88,13 @@ void SongSelectService::discard_queued(std::string_view reason, bool owner_only)
         auto& work = state_->launch.queued;
         if (!work || (owner_only && work->ticket.owner() != core::current_owner())) return;
         dropped = std::exchange(work, std::nullopt);
+        state_->has_queued_launch.store(false, std::memory_order_release);
     }
     dropped->ticket.finish(RequestPhase::Cancelled, std::string(reason), target_of(*dropped));
 }
 
 void SongSelectService::advance_launch() {
+    if (!state_->has_queued_launch.load(std::memory_order_acquire)) return;
     if (!dispatcher_->is_main_thread()) return;
     AsyncRequest ticket;
     {
@@ -118,6 +121,7 @@ void SongSelectService::advance_launch() {
             return;
         work = std::move(*queued);
         queued.reset();
+        state_->has_queued_launch.store(false, std::memory_order_release);
     }
     if (obsolete) {
         ticket.finish(RequestPhase::Cancelled, "superseded", target_of(work));
@@ -141,7 +145,10 @@ RequestCancel SongSelectService::cancel_launch(uint64_t id) {
         std::optional<LaunchRecord> dropped;
         std::lock_guard lock(state_->mutex);
         auto& queued = state_->launch.queued;
-        if (queued && queued->ticket.id() == id) dropped = std::exchange(queued, std::nullopt);
+        if (queued && queued->ticket.id() == id) {
+            dropped = std::exchange(queued, std::nullopt);
+            state_->has_queued_launch.store(false, std::memory_order_release);
+        }
     }
     return response;
 }

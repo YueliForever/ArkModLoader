@@ -386,6 +386,11 @@ bool GraphicsMediaService::compile_shader_file(std::string_view key, std::string
     AssetReader reader;
     {
         std::lock_guard lock(mutex_);
+        const std::string key_str(key);
+        if (compiled_programs_.contains(key_str) ||
+            ((!shader_create_addr_ || !shader_cache_inst_addr_) && shader_sources_.contains(key_str))) {
+            return true;
+        }
         reader = asset_reader_;
     }
     if (!reader) return false;
@@ -704,7 +709,10 @@ bool GraphicsMediaService::set_jacket_visible(bool visible) {
     if (!ui_ || !gameplay_ || !gameplay_->is_active()) return false;
     const ArkNodeHandle hud = gameplay_->ui_layer_handle();
     if (hud == kInvalidNodeHandle) return false;
-    const ArkNodeHandle jacket = ui_->find_child_recursive(hud, "jacket");
+    ArkNodeHandle jacket = ui_->find_child_recursive(hud, "jacketImage");
+    if (jacket == kInvalidNodeHandle) {
+        jacket = ui_->find_child_recursive(hud, "jacket");
+    }
     return jacket != kInvalidNodeHandle && ui_->set_visible(jacket, visible);
 }
 
@@ -777,8 +785,15 @@ void GraphicsMediaService::dispatch_render_passes(ArkRenderPassStage stage, floa
 }
 
 void GraphicsMediaService::on_gameplay_exit() {
-    std::lock_guard lock(mutex_);
-    active_screen_shader_key_.clear();
+    bool had_screen_shader = false;
+    {
+        std::lock_guard lock(mutex_);
+        had_screen_shader = !active_screen_shader_key_.empty();
+        active_screen_shader_key_.clear();
+    }
+    if (had_screen_shader) {
+        (void)clear_screen_shader();
+    }
 }
 
 } // namespace ark::runtime

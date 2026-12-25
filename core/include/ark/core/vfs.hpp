@@ -250,6 +250,7 @@ private:
     VfsApkAssetLister apk_asset_lister_;
 
     mutable std::shared_mutex cache_mutex_;
+    mutable uint64_t dir_index_mount_gen_ = 0;
     mutable std::unordered_map<std::string, DirIndexEntry> dir_index_current_;
     mutable std::unordered_map<std::string, DirIndexEntry> dir_index_prev_;
     mutable TwoGenResolveCache resolve_cache_rewrites_;

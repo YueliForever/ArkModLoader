@@ -100,6 +100,7 @@ void hooked_shutter_on_enter(void* self) {
         auto& fsm = st.transition_fsm;
         fsm.active_shutter = self;
         fsm.state.active = true;
+        st.transition_active.store(true, std::memory_order_release);
         fsm.state.phase = NativeTransitionPhase::Closing;
         fsm.state.used_shutter = true;
         fsm.state.from_scene = from_name;
@@ -131,57 +132,105 @@ void hooked_shutter_on_enter(void* self) {
         }
     }
 
-    if (matched && svc && old_target && !matched->spec.target_scene.empty()) {
+    if (matched && svc && old_target) {
         struct BypassGuard {
             bool prev;
             BypassGuard() : prev(replace_scene_bypass_flag()) { replace_scene_bypass_flag() = true; }
             ~BypassGuard() { replace_scene_bypass_flag() = prev; }
         } guard;
 
-        void* new_scene = nullptr;
-        ArkNodeHandle new_root = kInvalidNodeHandle;
-        std::string redirected_name = matched->spec.target_scene;
-
-        if (is_supported_native_scene_target(matched->spec.target_scene)) {
-            std::string err;
-            // TransitionShutter invokes _inScene->init() at shutter midpoint; keep uninitialized now.
-            new_scene = svc->construct_native_scene_object(matched->spec.target_scene, /*call_init_now=*/false, &err);
-            if (!new_scene && log) {
-                log->log(ARK_LOG_WARN, "SceneLifecycle",
-                         "Return route #" + std::to_string(matched->id) + " shutter-swap native target failed: " + err);
-            }
-        } else if (resolver) {
-            RedirectSceneResult res = resolver(*matched, to_name);
-            if (res.native_scene != nullptr) {
-                new_scene = res.native_scene;
-                new_root = res.root;
-                if (!res.scene_name.empty()) redirected_name = res.scene_name;
+        if (matched->spec.defer_redirect && matched->spec.on_intercept) {
+            const bool handled = matched->spec.on_intercept(*matched, to_name, from_name);
+            if (handled) {
+                {
+                    std::lock_guard lock(st.mutex);
+                    st.transition_fsm.state.redirected = true;
+                }
+                if (log) {
+                    log->log(ARK_LOG_INFO, "SceneLifecycle",
+                             "Return route #" + std::to_string(matched->id) + " deferred " + to_name +
+                             " (from " + from_name + ") to owner '" + matched->owner_mod_id +
+                             "' (TransitionShutter fallback)");
+                }
+                return;
             }
         }
 
-        if (new_scene != nullptr) {
-            // Swap TransitionShutter::_inScene before orig(self) runs so the original target
-            // scene (e.g. SongSelectScene) is released uninitialized and never flashes on screen.
-            ref_retain(new_scene);
-            std::memcpy(static_cast<uint8_t*>(self) + in_off, &new_scene, sizeof(new_scene));
-            ref_release(old_target);
-            {
+        if (!matched->spec.target_scene.empty()) {
+            void* new_scene = nullptr;
+            ArkNodeHandle new_root = kInvalidNodeHandle;
+            std::string redirected_name = matched->spec.target_scene;
+            bool is_custom_target = false;
+
+            if (is_supported_native_scene_target(matched->spec.target_scene)) {
+                std::string err;
+                // TransitionShutter invokes _inScene->init() at shutter midpoint; keep uninitialized now.
+                new_scene = svc->construct_native_scene_object(matched->spec.target_scene, /*call_init_now=*/false, &err);
+                if (!new_scene && log) {
+                    log->log(ARK_LOG_WARN, "SceneLifecycle",
+                             "Return route #" + std::to_string(matched->id) + " shutter-swap native target failed: " + err);
+                }
+            } else if (resolver) {
+                RedirectSceneResult res = resolver(*matched, to_name);
+                if (res.native_scene != nullptr) {
+                    new_scene = res.native_scene;
+                    new_root = res.root;
+                    is_custom_target = true;
+                    if (!res.scene_name.empty()) redirected_name = res.scene_name;
+                }
+            }
+
+            if (new_scene != nullptr) {
+                if (is_custom_target) {
+                    // Custom scenes are already initialized by create_custom_scene_detached();
+                    // present them directly via Director::replaceScene instead of letting
+                    // TransitionShutter invoke _inScene->init() a second time at shutter midpoint.
+                    CustomScenePresentOptions popts{};
+                    popts.push_mode = false;
+                    popts.use_shutter = false;
+                    popts.allow_during_transition = true;
+                    std::string perr;
+                    if (svc->present_custom_scene_detached(new_root, redirected_name, popts, &perr)) {
+                        {
+                            std::lock_guard lock(st.mutex);
+                            st.transition_fsm.active_shutter = nullptr;
+                            st.transition_fsm.state.active = false;
+                            st.transition_active.store(false, std::memory_order_release);
+                            st.transition_fsm.state.phase = NativeTransitionPhase::Idle;
+                            st.transition_fsm.state.to_scene = redirected_name;
+                            st.transition_fsm.state.redirected = true;
+                        }
+                        if (log) {
+                            log->log(ARK_LOG_INFO, "SceneLifecycle",
+                                     "Return route #" + std::to_string(matched->id) + " redirected " + to_name +
+                                     " -> " + redirected_name + " (direct custom handoff from TransitionShutter)");
+                        }
+                        return;
+                    }
+                }
+                // Native uninitialized target: swap TransitionShutter::_inScene before orig(self) runs
+                // so the original target scene is released uninitialized and never flashes on screen.
+                ref_retain(new_scene);
+                std::memcpy(static_cast<uint8_t*>(self) + in_off, &new_scene, sizeof(new_scene));
+                ref_release(old_target);
+                {
+                    std::lock_guard lock(st.mutex);
+                    st.transition_fsm.state.to_scene = redirected_name;
+                    st.transition_fsm.state.redirected = true;
+                }
+                if (log) {
+                    log->log(ARK_LOG_INFO, "SceneLifecycle",
+                             "Return route #" + std::to_string(matched->id) + " redirected " + to_name +
+                             " -> " + redirected_name + " (TransitionShutter VTable swap)");
+                }
+                if (new_root != kInvalidNodeHandle) {
+                    (void)svc->notify_custom_scene_enter(redirected_name, new_root);
+                }
+            } else {
                 std::lock_guard lock(st.mutex);
-                st.transition_fsm.state.to_scene = redirected_name;
-                st.transition_fsm.state.redirected = true;
+                st.transition_fsm.state.to_scene = to_name;
+                st.transition_fsm.state.redirected = false;
             }
-            if (log) {
-                log->log(ARK_LOG_INFO, "SceneLifecycle",
-                         "Return route #" + std::to_string(matched->id) + " redirected " + to_name +
-                         " -> " + redirected_name + " (TransitionShutter VTable swap)");
-            }
-            if (new_root != kInvalidNodeHandle) {
-                (void)svc->notify_custom_scene_enter(redirected_name, new_root);
-            }
-        } else {
-            std::lock_guard lock(st.mutex);
-            st.transition_fsm.state.to_scene = to_name;
-            st.transition_fsm.state.redirected = false;
         }
     }
 
@@ -207,6 +256,7 @@ void hooked_shutter_on_exit(void* self) {
             fsm.active_shutter = nullptr;
             if (!fsm.state.custom_owned) {
                 fsm.state.active = false;
+                st.transition_active.store(false, std::memory_order_release);
                 fsm.state.phase = NativeTransitionPhase::Idle;
                 fsm.state.redirected = false;
             }
@@ -319,6 +369,7 @@ void hooked_director_replace_scene(void* director, void* incoming_scene) {
         prev_fsm_state = st.transition_fsm.state;
         if (want_shutter && st.shutter_create != nullptr) {
             st.transition_fsm.state.active = true;
+            st.transition_active.store(true, std::memory_order_release);
             st.transition_fsm.state.phase = NativeTransitionPhase::Closing;
             st.transition_fsm.state.from_scene = st.presentation.view.name;
             st.transition_fsm.state.to_scene = redirected_name;
@@ -526,6 +577,7 @@ bool SceneLifecycleService::is_transitioning() const {
                 if (fsm.active_shutter == shutter_ptr && !fsm.state.custom_owned) {
                     fsm.active_shutter = nullptr;
                     fsm.state.active = false;
+                    state_->transition_active.store(false, std::memory_order_release);
                     fsm.state.phase = NativeTransitionPhase::Idle;
                     return false;
                 }
@@ -556,6 +608,7 @@ uint64_t SceneLifecycleService::begin_custom_transition(std::string_view owner_m
     fsm.custom_token = tok;
     fsm.custom_owner = core::current_owner();
     fsm.state.active = true;
+    state_->transition_active.store(true, std::memory_order_release);
     fsm.state.phase = NativeTransitionPhase::Custom;
     fsm.state.from_scene = state_->presentation.view.name;
     fsm.state.to_scene = std::string(to_scene);
@@ -585,6 +638,7 @@ bool SceneLifecycleService::end_custom_transition(uint64_t token, std::string_vi
     fsm.state.custom_owner_mod.clear();
     if (!fsm.active_shutter) {
         fsm.state.active = false;
+        state_->transition_active.store(false, std::memory_order_release);
         fsm.state.phase = NativeTransitionPhase::Idle;
     }
     return true;

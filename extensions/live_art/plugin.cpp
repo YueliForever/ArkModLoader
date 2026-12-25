@@ -19,132 +19,142 @@ namespace {
 using AccelOnSensorFn = void (*)(void*, void*, float, float, float, int64_t);
 using BgCharInitFn = bool (*)(void*, int32_t, void*, void*);
 
-std::atomic<StandaloneLiveArtExtension*> g_ext{nullptr};
+ark::sdk::ExtensionCallGate<StandaloneLiveArtExtension> g_ext;
 std::unique_ptr<StandaloneLiveArtExtension> g_owned_ext;
+std::atomic<void* const*> g_next_accel_fn{nullptr};
+std::atomic<void* const*> g_next_bg_char_fn{nullptr};
+
+template <typename Fn>
+Fn load_chained_fn(const std::atomic<void* const*>& slot_atomic) noexcept {
+    void* const* slot = slot_atomic.load(std::memory_order_acquire);
+    if (!slot) return nullptr;
+    return reinterpret_cast<Fn>(
+        reinterpret_cast<const std::atomic<void*>*>(slot)->load(std::memory_order_acquire));
+}
 
 // ============================================================================
 // C-ABI ModBus Trampolines ("ark:live_art" v1.1)
 // ============================================================================
 
 bool capi_is_ready(void) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc && svc->is_ready();
 }
 
 void capi_get_tilt(ArkLiveArtTilt* out) {
     if (!out) return;
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     *out = svc ? svc->current_tilt() : ArkLiveArtTilt{0.0f, 0.0f, 0.0f};
 }
 
 void capi_set_synthetic_tilt(float x, float y, float z, bool en) {
-    if (auto* svc = g_ext.load(std::memory_order_acquire)) {
+    if (auto svc = g_ext.acquire()) {
         svc->set_synthetic_tilt(x, y, z, en);
     }
 }
 
 void* capi_create_sprite_3d(const char* path) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return (svc && path) ? svc->create_sprite_3d_raw(path) : nullptr;
 }
 
 bool capi_register_backend(const char* mod, const ArkLiveArtBackendDriver* drv) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc && mod && drv && svc->register_external_backend(mod, *drv);
 }
 
 bool capi_unregister_backend(const char* mod, const char* name) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc && mod && name && svc->unregister_external_backend(mod, name);
 }
 
 void capi_unregister_mod(const char* mod) {
-    if (auto* svc = g_ext.load(std::memory_order_acquire); svc && mod) {
+    if (auto svc = g_ext.acquire(); svc && mod) {
         (void)svc->unregister_mod(mod);
     }
 }
 
 uint64_t capi_spawn_layered(const char* owner_mod_id, uint64_t parent_handle,
                             const ArkLiveArtSimpleSpawnSpec* spec) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !owner_mod_id || !spec) return 0;
     return svc->spawn_simple_layered(owner_mod_id, parent_handle, *spec);
 }
 
 bool capi_destroy_instance(const char* owner_mod_id, uint64_t art_handle) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc && svc->destroy(owner_mod_id ? owner_mod_id : "", art_handle);
 }
 
 bool capi_set_expression(uint64_t art_handle, const char* expression_name) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc && expression_name && svc->set_expression(art_handle, expression_name);
 }
 
 bool capi_trigger_motion(uint64_t art_handle, const char* motion_name, float intensity) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc && motion_name && svc->trigger_motion(art_handle, motion_name, intensity);
 }
 
 bool capi_is_spine_ready(void) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc && svc->is_spine_ready();
 }
 
 uint64_t capi_spawn_spine(const char* owner_mod_id, uint64_t parent_handle,
                           const ArkLiveArtSpineSpec* spec) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return (svc && owner_mod_id && spec) ? svc->spawn_spine(owner_mod_id, parent_handle, *spec) : 0;
 }
 
 bool capi_spine_set_animation(uint64_t art_handle, int32_t track_index,
                               const char* anim_name, bool loop) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc && anim_name && svc->spine_set_animation(art_handle, track_index, anim_name, loop);
 }
 
 bool capi_spine_add_animation(uint64_t art_handle, int32_t track_index,
                               const char* anim_name, bool loop, float delay_sec) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc && anim_name && svc->spine_add_animation(art_handle, track_index, anim_name, loop, delay_sec);
 }
 
 bool capi_spine_set_skin(uint64_t art_handle, const char* skin_name) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc && skin_name && svc->spine_set_skin(art_handle, skin_name);
 }
 
 bool capi_spine_set_two_color_tint(uint64_t art_handle, bool enabled) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc && svc->spine_set_two_color_tint(art_handle, enabled);
 }
 
 bool capi_set_instance_transform(uint64_t art_handle, float x, float y,
                                  float scale_x, float scale_y, float rotation) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc && svc->set_transform(art_handle, x, y, scale_x, scale_y, rotation);
 }
 
 uint64_t capi_bind_partner_spine(const char* owner_mod_id, int32_t partner_id,
                                  bool hide_static_art, const ArkLiveArtSpineSpec* spec) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return (svc && owner_mod_id && spec)
                ? svc->bind_partner_spine(owner_mod_id, partner_id, hide_static_art, *spec)
                : 0;
 }
 
 bool capi_unbind_partner_binding(const char* owner_mod_id, uint64_t binding_id) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc && svc->unbind_background_character(owner_mod_id ? owner_mod_id : "", binding_id);
 }
 
 uint64_t capi_get_partner_instance_handle(int32_t partner_id, const char* scene_name_or_null) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc ? svc->get_partner_instance_handle(partner_id, scene_name_or_null ? scene_name_or_null : "") : 0;
 }
 
 uint64_t capi_get_instance_art_node(uint64_t handle) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc ? svc->art_node_of(handle) : 0;
 }
 
@@ -185,9 +195,8 @@ constexpr ArkModMetadata kMetadata{
 
 } // namespace
 
-StandaloneLiveArtExtension* active_extension() noexcept {
-    return g_ext.load(std::memory_order_acquire);
-
+ark::sdk::ExtensionCallGate<StandaloneLiveArtExtension>::Lease active_extension() noexcept {
+    return g_ext.acquire();
 }
 
 void StandaloneLiveArtExtension::log(ArkLogLevel level, std::string_view msg) const {
@@ -239,6 +248,11 @@ bool StandaloneLiveArtExtension::init(const ArkModContext* ctx, const ArkHostAPI
         if (sdk_.binding()->query_symbol(sdk_.ctx(), "spine::SkeletonRenderer::setTwoColorTint", &sym) && sym.verified) {
             spine_set_two_color_addr_ = sym.resolved_addr;
         }
+        sym = {};
+        if ((sdk_.binding()->query_symbol(sdk_.ctx(), "spine::SkeletonRenderer::setTimeScale", &sym) && sym.verified) ||
+            (sdk_.binding()->query_symbol(sdk_.ctx(), "spine::SkeletonAnimation::setTimeScale", &sym) && sym.verified)) {
+            spine_set_time_scale_addr_ = sym.resolved_addr;
+        }
     }
 
     bound_ = true;
@@ -264,7 +278,7 @@ bool StandaloneLiveArtExtension::init(const ArkModContext* ctx, const ArkHostAPI
                 accel_detour,
                 100);
             if (gyro_hook_) {
-                next_accel_fn_.store(gyro_hook_.next_fn_slot(), std::memory_order_release);
+                g_next_accel_fn.store(gyro_hook_.next_fn_slot(), std::memory_order_release);
                 gyro_hook_installed_ = true;
                 log(ARK_LOG_INFO, "Installed hardware tilt/gyroscope sensor hook");
             }
@@ -284,7 +298,7 @@ bool StandaloneLiveArtExtension::init(const ArkModContext* ctx, const ArkHostAPI
             bg_char_hook_ = sdk_.hook_vtable(
                 slot_va, reinterpret_cast<void*>(&StandaloneLiveArtExtension::hook_bg_char_init), 20);
             if (bg_char_hook_) {
-                next_bg_char_fn_.store(bg_char_hook_.next_fn_slot(), std::memory_order_release);
+                g_next_bg_char_fn.store(bg_char_hook_.next_fn_slot(), std::memory_order_release);
                 bg_char_hook_installed_ = true;
                 log(ARK_LOG_INFO, "Installed BackgroundCharacter::initWithCharacter VTable hook");
             }
@@ -304,12 +318,12 @@ bool StandaloneLiveArtExtension::init(const ArkModContext* ctx, const ArkHostAPI
     api_export_ = sdk_.export_api(ARK_LIVE_ART_API_NAME, ARK_LIVE_ART_API_VERSION,
                                   &kLiveArtApi, static_cast<uint32_t>(sizeof(ArkLiveArtAPI)));
 
-    subs_.add(sdk_.on_scene_init(&StandaloneLiveArtExtension::on_scene_enter_cb, this));
-    subs_.add(sdk_.on_scene_enter(&StandaloneLiveArtExtension::on_scene_enter_cb, this));
-    subs_.add(sdk_.on_scene_exit(&StandaloneLiveArtExtension::on_scene_exit_cb, this));
-    subs_.add(sdk_.on_frame_tick(&StandaloneLiveArtExtension::on_frame_tick_cb, this));
+    subs_.add(sdk_.on_scene_init(&StandaloneLiveArtExtension::on_scene_enter_cb, g_ext.callback_token()));
+    subs_.add(sdk_.on_scene_enter(&StandaloneLiveArtExtension::on_scene_enter_cb, g_ext.callback_token()));
+    subs_.add(sdk_.on_scene_exit(&StandaloneLiveArtExtension::on_scene_exit_cb, g_ext.callback_token()));
+    subs_.add(sdk_.on_frame_tick(&StandaloneLiveArtExtension::on_frame_tick_cb, g_ext.callback_token()));
     subs_.add(sdk_.on_binary_event(ARK_EVENT_TOPIC_MOD_UNLOADED,
-                                   &StandaloneLiveArtExtension::on_mod_unloaded_cb, this));
+                                   &StandaloneLiveArtExtension::on_mod_unloaded_cb, g_ext.callback_token()));
 
     (void)register_live_art_lua_bridge(sdk_.ctx(), sdk_.lua());
     load_persisted_config();
@@ -350,19 +364,19 @@ void StandaloneLiveArtExtension::register_mod_settings() {
         "开启后动态搭档立绘随设备倾斜产生重力/陀螺仪视差反馈。",
         kToggleOpts, 2, gyro_parallax_enabled_.load(std::memory_order_acquire) ? 1 : 0, nullptr,
         [](int32_t opt, void* ud) {
-            auto* self = static_cast<StandaloneLiveArtExtension*>(ud);
+            auto self = g_ext.acquire_callback(ud);
             if (!self) return;
             self->gyro_parallax_enabled_.store(opt != 0, std::memory_order_release);
             self->save_persisted_config();
         },
-        this);
+        g_ext.callback_token());
 
     services_->settings_mod_register_action(
         "ark.live_art", "view_status", "live_art", "动态立绘状态",
         "查看 Sprite3D 支持、陀螺仪钩子及当前活跃动态立绘实例数量。",
         "查看", nullptr,
         [](void* ud) {
-            auto* self = static_cast<StandaloneLiveArtExtension*>(ud);
+            auto self = g_ext.acquire_callback(ud);
             if (!self || !self->platform_ || !self->platform_->show_alert) return;
             const auto st = self->status();
             const std::string body =
@@ -374,10 +388,10 @@ void StandaloneLiveArtExtension::register_mod_settings() {
                 "外部渲染后端: " + std::to_string(st.registered_external_backends);
             self->platform_->show_alert("ark.live_art", "动态立绘状态", body.c_str(), "确定", nullptr, nullptr);
         },
-        this);
+        g_ext.callback_token());
 }
 
-void StandaloneLiveArtExtension::shutdown() {
+void StandaloneLiveArtExtension::detach_sources() {
     if (services_ && ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, settings_mod_clear_items) &&
         services_->settings_mod_clear_items) {
         (void)services_->settings_mod_clear_items("ark.live_art", nullptr, nullptr);
@@ -388,11 +402,13 @@ void StandaloneLiveArtExtension::shutdown() {
     subs_.clear();
     gyro_hook_.reset();
     gyro_hook_installed_ = false;
-    next_accel_fn_.store(nullptr, std::memory_order_release);
     bg_char_hook_.reset();
     bg_char_hook_installed_ = false;
-    next_bg_char_fn_.store(nullptr, std::memory_order_release);
     api_export_.reset();
+}
+
+void StandaloneLiveArtExtension::shutdown() {
+    detach_sources();
 
     std::vector<LiveArtInstance> old;
     {
@@ -418,7 +434,7 @@ void StandaloneLiveArtExtension::shutdown() {
 }
 
 void StandaloneLiveArtExtension::on_scene_enter_cb(const ArkSceneEventInfo* ev, void* ud) {
-    auto* self = static_cast<StandaloneLiveArtExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || !ev->scene_name) return;
     const int32_t partner_id = (self->gameplay_ && self->gameplay_->get_selected_partner)
         ? self->gameplay_->get_selected_partner()
@@ -427,20 +443,20 @@ void StandaloneLiveArtExtension::on_scene_enter_cb(const ArkSceneEventInfo* ev, 
 }
 
 void StandaloneLiveArtExtension::on_scene_exit_cb(const ArkSceneEventInfo* ev, void* ud) {
-    auto* self = static_cast<StandaloneLiveArtExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev) return;
     void* raw = (self->ui_tree_ && self->ui_tree_->raw_node_of) ? self->ui_tree_->raw_node_of(ev->root_node_handle) : nullptr;
     if (raw) self->on_scene_exit(raw);
 }
 
 void StandaloneLiveArtExtension::on_frame_tick_cb(float dt, void* ud) {
-    if (auto* self = static_cast<StandaloneLiveArtExtension*>(ud)) {
+    if (auto self = g_ext.acquire_callback(ud)) {
         self->tick(dt);
     }
 }
 
 void StandaloneLiveArtExtension::on_mod_unloaded_cb(const ArkModBinaryEvent* ev, void* ud) {
-    auto* self = static_cast<StandaloneLiveArtExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || ev->type_tag != ARK_EVENT_TAG_MOD_UNLOADED ||
         !ev->payload_data || ev->struct_size < sizeof(ArkModUnloadedEvent)) return;
     const auto* payload = static_cast<const ArkModUnloadedEvent*>(ev->payload_data);
@@ -576,15 +592,15 @@ size_t StandaloneLiveArtExtension::unregister_mod(std::string_view mod_id) {
 }
 
 bool StandaloneLiveArtExtension::hook_bg_char_init(void* self, int32_t partner_id, void* a2, void* a3) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
-    void* const* next_slot = svc ? svc->next_bg_char_fn_.load(std::memory_order_acquire) : nullptr;
-    void* next_fn = next_slot ? *next_slot : nullptr;
+    auto next_fn = load_chained_fn<BgCharInitFn>(g_next_bg_char_fn);
     bool ok = true;
     if (next_fn) {
-        ok = reinterpret_cast<BgCharInitFn>(next_fn)(self, partner_id, a2, a3);
+        ok = next_fn(self, partner_id, a2, a3);
     }
-    if (ok && svc && self) {
-        svc->on_bg_char_initialized(self, partner_id);
+    if (ok && self) {
+        if (auto svc = g_ext.acquire()) {
+            svc->on_bg_char_initialized(self, partner_id);
+        }
     }
     return ok;
 }
@@ -592,34 +608,32 @@ bool StandaloneLiveArtExtension::hook_bg_char_init(void* self, int32_t partner_i
 void StandaloneLiveArtExtension::hook_accelerometer_on_sensor_changed(void* env, void* thiz,
                                                                       float x, float y, float z,
                                                                       int64_t timestamp) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
-    if (svc) svc->feed_sensor_accel(x, y, z);
-    void* const* next_slot = svc ? svc->next_accel_fn_.load(std::memory_order_acquire) : nullptr;
-    void* next_fn = next_slot ? *next_slot : nullptr;
-    if (next_fn) {
-        reinterpret_cast<AccelOnSensorFn>(next_fn)(env, thiz, x, y, z, timestamp);
+    if (auto svc = g_ext.acquire()) {
+        svc->feed_sensor_accel(x, y, z);
+    }
+    if (auto next_fn = load_chained_fn<AccelOnSensorFn>(g_next_accel_fn)) {
+        next_fn(env, thiz, x, y, z, timestamp);
     }
 }
 
 void* StandaloneLiveArtExtension::hook_apple_event_acceleration_ctor(void* self, const void* acceleration) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
-    if (svc && acceleration) {
-        // cocos2d::Acceleration layout on iOS ARM64: vptr(+0x0), Ref fields(+0x8),
-        // double x(+0x10), double y(+0x18), double z(+0x20), double timestamp(+0x28) in g units.
-        double ax = 0.0, ay = 0.0, az = 0.0;
-        const auto* base = static_cast<const uint8_t*>(acceleration);
-        std::memcpy(&ax, base + 0x10, sizeof(double));
-        std::memcpy(&ay, base + 0x18, sizeof(double));
-        std::memcpy(&az, base + 0x20, sizeof(double));
-        svc->feed_sensor_accel(static_cast<float>(ax * 9.81),
-                               static_cast<float>(ay * 9.81),
-                               static_cast<float>(az * 9.81));
+    if (acceleration) {
+        if (auto svc = g_ext.acquire()) {
+            // cocos2d::Acceleration layout on iOS ARM64: vptr(+0x0), Ref fields(+0x8),
+            // double x(+0x10), double y(+0x18), double z(+0x20), double timestamp(+0x28) in g units.
+            double ax = 0.0, ay = 0.0, az = 0.0;
+            const auto* base = static_cast<const uint8_t*>(acceleration);
+            std::memcpy(&ax, base + 0x10, sizeof(double));
+            std::memcpy(&ay, base + 0x18, sizeof(double));
+            std::memcpy(&az, base + 0x20, sizeof(double));
+            svc->feed_sensor_accel(static_cast<float>(ax * 9.81),
+                                   static_cast<float>(ay * 9.81),
+                                   static_cast<float>(az * 9.81));
+        }
     }
-    void* const* next_slot = svc ? svc->next_accel_fn_.load(std::memory_order_acquire) : nullptr;
-    void* next_fn = next_slot ? *next_slot : nullptr;
-    if (next_fn) {
-        using AppleAccelCtorFn = void* (*)(void*, const void*);
-        return reinterpret_cast<AppleAccelCtorFn>(next_fn)(self, acceleration);
+    using AppleAccelCtorFn = void* (*)(void*, const void*);
+    if (auto next_fn = load_chained_fn<AppleAccelCtorFn>(g_next_accel_fn)) {
+        return next_fn(self, acceleration);
     }
     return self;
 }
@@ -640,9 +654,11 @@ ARK_SDK_PLUGIN_EXPORT bool ark_mod_init(const ArkModContext* ctx,
     }
 
     auto inst = std::make_unique<ark_live_art_ext::StandaloneLiveArtExtension>();
-    ark_live_art_ext::g_ext.store(inst.get(), std::memory_order_release);
+    ark_live_art_ext::g_ext.publish(inst.get());
     if (!inst->init(ctx, host)) {
-        ark_live_art_ext::g_ext.store(nullptr, std::memory_order_release);
+        inst->detach_sources();
+        ark_live_art_ext::g_ext.close_and_wait();
+        inst->shutdown();
         return false;
     }
     ark_live_art_ext::g_owned_ext = std::move(inst);
@@ -652,7 +668,10 @@ ARK_SDK_PLUGIN_EXPORT bool ark_mod_init(const ArkModContext* ctx,
 
 ARK_SDK_PLUGIN_EXPORT void ark_mod_shutdown(void) {
     auto inst = std::move(ark_live_art_ext::g_owned_ext);
-    ark_live_art_ext::g_ext.store(nullptr, std::memory_order_release);
+    if (inst) {
+        inst->detach_sources();
+    }
+    ark_live_art_ext::g_ext.close_and_wait();
     if (inst) {
         inst->shutdown();
     }

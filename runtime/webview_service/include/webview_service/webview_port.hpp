@@ -79,6 +79,7 @@ struct WebViewOpenSpec {
     // Host-rendered settings pages stay private to the renderer but close with the requester.
     core::OwnerToken requester;
     bool host_rendered = false;
+    bool untrusted_caller_paths = false; // Set on C-ABI open/open_v2 so raw caller paths are strictly confined.
 
     // A14 session ownership convergence: scene-generation binding & JS message allowlists.
     uint64_t scene_generation = 0;       /* Optional explicit scene generation (0 = adopt current active scene) */

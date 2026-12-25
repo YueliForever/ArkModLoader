@@ -98,7 +98,7 @@ bool is_privileged_store_caller(std::string_view m, std::string_view ns) noexcep
 }
 bool is_confined_import_path(LuaScriptHost* host, const PlatformBridgeService* b, std::string_view m,
                              std::string_view p, bool allow_store, bool strict_sub) {
-    if (!b) return true;
+    if (!b) return false;
     const std::string root = (host && platform_ports(host).mod_storage) ? platform_ports(host).mod_storage->mod_files_root(m) : "";
     return b->is_confined_import_path(m, p, root, allow_store, strict_sub);
 }

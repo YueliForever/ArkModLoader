@@ -141,10 +141,16 @@ private:
     VerifiedReleaseManifest candidate_{};
     std::string pending_manifest_raw_;
     uint64_t active_net_req_ = 0;
+    uint64_t net_req_epoch_ = 0;
+    uint64_t active_net_epoch_ = 0;
     size_t download_cursor_ = 0;
     size_t install_cursor_ = 0;
     uint64_t active_package_ = 0;
+    uint64_t package_epoch_ = 0;
+    uint64_t active_package_epoch_ = 0;
     uint64_t active_repack_ = 0;
+    uint64_t repack_epoch_ = 0;
+    uint64_t active_repack_epoch_ = 0;
     uint32_t committed_packages_ = 0;
     bool restart_required_ = false;
     bool allow_downgrade_active_ = false;

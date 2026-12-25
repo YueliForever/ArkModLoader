@@ -45,8 +45,11 @@ struct HostStringPtrPair {
     GameStdString key{};
     void* value = nullptr;
 
+    HostStringPtrPair();
     HostStringPtrPair(std::string_view k, void* v);
     ~HostStringPtrPair();
+
+    bool init(std::string_view k, void* v);
 
     HostStringPtrPair(const HostStringPtrPair&) = delete;
     HostStringPtrPair& operator=(const HostStringPtrPair&) = delete;

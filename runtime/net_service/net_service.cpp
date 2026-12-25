@@ -267,6 +267,16 @@ void NetService::set_allowed_download_roots(std::vector<std::string> roots) {
     allowed_download_roots_ = std::move(roots);
 }
 
+void NetService::set_user_mod_data_root(std::string mod_data_root) {
+    std::lock_guard lock(mutex_);
+    user_mod_data_root_ = std::move(mod_data_root);
+}
+
+void NetService::set_writes_paused_checker(std::function<bool()> checker) {
+    std::lock_guard lock(mutex_);
+    writes_paused_checker_ = std::move(checker);
+}
+
 bool NetService::ensure_workers_started_locked(bool credential) {
     if (stopping_) return false;
     // Count delayed retries as queued work, but never allocate one thread per

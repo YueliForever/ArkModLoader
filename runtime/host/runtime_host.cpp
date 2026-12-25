@@ -59,6 +59,7 @@ HotReloadConfig hot_reload_paths(const std::string& base, const std::string& mod
 RuntimeHost::RuntimeHost() = default;
 
 RuntimeHost::~RuntimeHost() {
+    destroying_ = true;
     shutdown();
 }
 
@@ -398,13 +399,15 @@ void RuntimeHost::shutdown() {
     struct Reset { std::atomic_flag& flag; ~Reset() { flag.clear(); } } reset{advancing_stop_};
     const auto state = state_.load();
     if (state == State::Stopped) return;
-    if (state == State::Starting && std::this_thread::get_id() != assembly_thread_) return;
+    if (!destroying_ && state == State::Starting && std::this_thread::get_id() != assembly_thread_) return;
     if (main_thread_ && !main_thread_->is_event_thread()) {
         // Platform callers can close admission but must not tear down GL resources.
+        // During final destruction (~RuntimeHost), fall through so active hooks/modules
+        // are torn down before member destructors run.
         main_thread_->stop_accepting();
-        return;
+        if (!destroying_) return;
     }
-    if (modules_.request_stop_if_transitioning() || assembling_) return;
+    if (!destroying_ && (modules_.request_stop_if_transitioning() || assembling_)) return;
     const bool first_stop = state_ != State::Stopping;
     if (first_stop) {
         state_ = State::Stopping;

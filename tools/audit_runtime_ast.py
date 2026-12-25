@@ -152,10 +152,28 @@ def descendants(node: dict):
         yield from descendants(child)
 
 
+STL_DSO_TYPE = re.compile(
+    r"\bstd::(?:__\w+::)?(?:basic_string|basic_string_view|vector|deque|list|map|multimap|"
+    r"set|multiset|unordered_\w+|array|span|forward_list)\s*<"
+)
+
+
 def check_extension_expressions(record: dict) -> set[str]:
     errors = set()
     for node in descendants(record):
         kind = node["kind"]
+        if kind in ("FunctionDecl", "CXXMethodDecl"):
+            fname = node.get("name", "")
+            storage = node.get("storageClass", "")
+            is_c_abi = (
+                fname.startswith(("ark_mod_", "capi_", "detour_", "hook_"))
+                or any(a.get("kind") == "VisibilityAttr" for a in node.get("inner", []))
+                or storage == "extern"
+            )
+            if is_c_abi:
+                ftype = type_of(node)
+                if STL_DSO_TYPE.search(ftype):
+                    errors.add(f"cross-DSO C-ABI/detour function '{fname}' uses STL container/string in signature")
         if kind in ("CallExpr", "CXXMemberCallExpr"):
             callee, *args = node.get("inner", [{}])
             if any(
@@ -167,11 +185,11 @@ def check_extension_expressions(record: dict) -> set[str]:
                 for expr in args for arg in descendants(expr)
             ):
                 errors.add("C++ symbol passed to find_module_symbol")
-        if kind == "CXXReinterpretCastExpr" and re.search(
-            r"\bstd::(?:__\w+::)?(?:basic_string|basic_string_view|vector|deque|list|map|multimap|"
-            r"set|multiset|unordered_\w+|array|span|forward_list)\s*<",
-            type_of(node),
-        ):
+            # Detect raw game function pointer calls crossing DSO boundary with std::string/std::vector args
+            callee_type = type_of(callee)
+            if "(" in callee_type and "(*)" in callee_type and STL_DSO_TYPE.search(callee_type):
+                errors.add("function pointer invocation crosses DSO boundary with STL container/string")
+        if kind == "CXXReinterpretCastExpr" and STL_DSO_TYPE.search(type_of(node)):
             if any(
                 sub.get("kind") == "ArraySubscriptExpr"
                 or (sub.get("kind") == "BinaryOperator" and sub.get("opcode") in ("+", "-"))
@@ -732,6 +750,20 @@ def run_self_test() -> int:
     assert check_extension_expressions(symbol_lookup) == {"C++ symbol passed to find_module_symbol"}
     symbol_lookup["inner"][1]["value"] = '"FMOD_System_Create"'
     assert check_extension_expressions(symbol_lookup) == set()
+    bad_dso_detour = {
+        "kind": "FunctionDecl",
+        "name": "detour_ability_get_description",
+        "type": {"qualType": "std::__ndk1::basic_string<char> (void *)"},
+        "inner": [],
+    }
+    assert any("cross-DSO" in e for e in check_extension_expressions(bad_dso_detour))
+    bad_dso_call = {
+        "kind": "CallExpr",
+        "inner": [
+            {"kind": "ImplicitCastExpr", "type": {"qualType": "void (*)(void *, const std::vector<int> &)"}},
+        ],
+    }
+    assert any("crosses DSO boundary" in e for e in check_extension_expressions(bad_dso_call))
     assert has_json_scanner({
         "kind": "FunctionDecl",
         "inner": [

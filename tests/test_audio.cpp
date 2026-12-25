@@ -700,12 +700,13 @@ void test_static_ios_audio_bindings_and_hooks() {
     ARK_CHECK(backend.hooks.contains(reinterpret_cast<void*>(&st_ap_set_paused)));
     ARK_CHECK(backend.hooks.contains(reinterpret_cast<void*>(&st_ap_set_vol)));
 
-    // Native iOS playBGM argument order is (self, loop, channel, delay_ms).
+    // Native iOS playBGM starts with delay=0 and seeks to start_ms via set_bgm_position.
     ARK_CHECK(audio.play_bgm(true, 250, 0));
     ARK_CHECK(state.play_bgm_calls == 1);
     ARK_CHECK(state.last_loop == true);
     ARK_CHECK(state.last_arg2_channel == 0);
-    ARK_CHECK(state.last_arg3_delay == 250);
+    ARK_CHECK(state.last_arg3_delay == 0);
+    ARK_CHECK(state.bgm_ch.pos_ms == 250);
 
     // Hooked loadBGM + playBGM with non-zero delay_ms must still re-apply desired_song_rate_.
     auto load_detour = reinterpret_cast<void (*)(void*, const char*, int)>(

@@ -36,6 +36,7 @@ struct IosBridgeState {
     std::mutex mutex;
     UIView* input_blocker = nil;
     ArkIosDocumentPickerDelegate* active_picker_delegate = nil;
+    bool picker_busy = false;
     ArkIosMetricSubscriber* metric_subscriber = nil;
     NSDate* last_unified_date = nil;
     runtime::SafeAreaInsets cached_safe_area_norm{};

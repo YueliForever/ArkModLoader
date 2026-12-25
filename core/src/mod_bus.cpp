@@ -12,24 +12,74 @@ namespace {
 
 thread_local ModBus::DispatchIdentity dispatch_identity;
 
-std::vector<std::string>& tls_active_binary_mods() {
-    thread_local std::vector<std::string> active;
+struct ActiveBinaryFrame {
+    const void* node = nullptr;
+    const std::string* mod_key = nullptr;
+};
+
+std::vector<ActiveBinaryFrame>& tls_active_binary_frames() {
+    thread_local std::vector<ActiveBinaryFrame> active;
     return active;
 }
 
-bool current_thread_in_binary_mod(std::string_view mod_id) noexcept {
-    const auto& active = tls_active_binary_mods();
+bool current_thread_in_binary_node(const void* node) noexcept {
+    const auto& active = tls_active_binary_frames();
     return std::any_of(active.begin(), active.end(),
-                       [&](const std::string& id) { return id == mod_id; });
+                       [node](const ActiveBinaryFrame& f) { return f.node == node; });
+}
+
+bool current_thread_in_binary_mod(std::string_view mod_key) noexcept {
+    const auto& active = tls_active_binary_frames();
+    return std::any_of(active.begin(), active.end(),
+                       [mod_key](const ActiveBinaryFrame& f) { return f.mod_key && *f.mod_key == mod_key; });
 }
 
 bool current_thread_in_any_binary_mod() noexcept {
-    return !tls_active_binary_mods().empty();
+    return !tls_active_binary_frames().empty();
 }
 
 } // namespace
 
 ModBus::ModBus(ILogger* logger) : logger_(logger) {}
+
+ModBus::~ModBus() {
+    clear();
+    const BinaryTopicIndex* cur = binary_index_.exchange(nullptr, std::memory_order_seq_cst);
+    delete cur;
+    retired_binary_indices_.clear();
+}
+
+const char* ModBus::intern_api_string_locked(std::string_view s) {
+    auto [it, _] = interned_api_strings_.emplace(s);
+    return it->c_str();
+}
+
+void ModBus::reclaim_retired_binary_indices_locked() {
+    if (!retired_binary_indices_.empty() &&
+        binary_publish_readers_.load(std::memory_order_seq_cst) == 0u) {
+        retired_binary_indices_.clear();
+    }
+}
+
+void ModBus::publish_binary_index_locked() {
+    std::unique_ptr<BinaryTopicIndex> next;
+    if (!binary_subscriptions_.empty()) {
+        next = std::make_unique<BinaryTopicIndex>();
+        for (const auto& sub : binary_subscriptions_) {
+            if (!sub) continue;
+            if (sub->topic == "*") {
+                next->wildcards.push_back(sub);
+            } else {
+                next->by_topic[sub->topic].push_back(sub);
+            }
+        }
+    }
+    const BinaryTopicIndex* old = binary_index_.exchange(next.release(), std::memory_order_seq_cst);
+    if (old) {
+        retired_binary_indices_.emplace_back(old);
+    }
+    reclaim_retired_binary_indices_locked();
+}
 
 bool ModBus::track_locked(std::string_view owner) {
     return ownership_.track(owner, [this](std::string_view id) { unregister_mod(id); },
@@ -81,6 +131,8 @@ bool ModBus::export_native_api(std::string_view owner_mod_id,
     if (!track_locked(eff_registrant)) return false;
     auto rec = std::make_unique<StoredApi>();
     rec->activation = current_owner();
+    rec->owner_mod_id_cstr = intern_api_string_locked(owner_mod_id);
+    rec->api_name_cstr = intern_api_string_locked(api_name);
     rec->owner_mod_id = std::string(owner_mod_id);
     rec->api_name = std::string(api_name);
     rec->api_version = api_version;
@@ -125,8 +177,8 @@ bool ModBus::import_native_api(std::string_view owner_mod_id,
             return false;
         }
     }
-    out_export->owner_mod_id = rec.owner_mod_id.c_str();
-    out_export->api_name = rec.api_name.c_str();
+    out_export->owner_mod_id = rec.owner_mod_id_cstr ? rec.owner_mod_id_cstr : rec.owner_mod_id.c_str();
+    out_export->api_name = rec.api_name_cstr ? rec.api_name_cstr : rec.api_name.c_str();
     out_export->api_version = rec.api_version;
     out_export->struct_size = rec.struct_size;
     out_export->api_table = rec.api_table;
@@ -212,13 +264,20 @@ uint64_t ModBus::subscribe_c(std::string_view subscriber_mod_id,
 
 bool ModBus::unsubscribe(uint64_t handle, std::string_view requester_mod_id) {
     if (handle == 0) return false;
-    std::lock_guard lock(mutex_);
-    const auto before = subscriptions_.size();
-    std::erase_if(subscriptions_, [&](const Subscription& s) {
-        if (s.handle != handle || !same_owner(s.activation)) return false;
-        return requester_mod_id.empty() || s.subscriber_mod_id == requester_mod_id;
-    });
-    return subscriptions_.size() != before;
+    std::vector<Subscription> retired_subs;
+    {
+        std::lock_guard lock(mutex_);
+        for (auto it = subscriptions_.begin(); it != subscriptions_.end();) {
+            if (it->handle == handle && same_owner(it->activation) &&
+                (requester_mod_id.empty() || it->subscriber_mod_id == requester_mod_id)) {
+                retired_subs.push_back(std::move(*it));
+                it = subscriptions_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    return !retired_subs.empty();
 }
 
 size_t ModBus::publish(std::string_view sender_mod_id,
@@ -260,8 +319,11 @@ EventDelivery ModBus::publish_v2(std::string_view sender, std::string_view topic
 }
 
 void ModBus::set_dispatch_thread_check(std::function<bool()> can_call) {
-    std::lock_guard lock(mutex_);
-    dispatch_thread_check_ = std::move(can_call);
+    std::function<bool()> old;
+    {
+        std::lock_guard lock(mutex_);
+        old = std::exchange(dispatch_thread_check_, std::move(can_call));
+    }
 }
 
 std::vector<ModBus::EventListenerInfo> ModBus::event_listeners(std::string_view owner,
@@ -350,13 +412,19 @@ ArkDispatchStatus ModBus::call_dispatch(std::string_view channel, uint32_t signa
 uint64_t ModBus::subscribe_binary(std::string_view subscriber_mod_id,
                                   std::string_view topic,
                                   BinaryEventCallback callback) {
-    if (subscriber_mod_id.empty() || !is_valid_name(topic) || !callback) return 0;
+    if (subscriber_mod_id.empty() || (topic != "*" && !is_valid_name(topic)) || !callback) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t handle = next_sub_handle_++;
     if (!track_locked(subscriber_mod_id)) return 0;
-    binary_subscriptions_.push_back(BinarySubscription{
-        handle, std::string(subscriber_mod_id), std::string(topic),
-        nullptr, nullptr, std::move(callback), current_owner()});
+    auto sub = std::make_shared<BinarySubscription>();
+    sub->handle = handle;
+    sub->subscriber_mod_id = std::string(subscriber_mod_id);
+    sub->subscriber_key = resource_key(subscriber_mod_id);
+    sub->topic = std::string(topic);
+    sub->cpp_cb = std::move(callback);
+    sub->activation = current_owner();
+    binary_subscriptions_.push_back(std::move(sub));
+    publish_binary_index_locked();
     return handle;
 }
 
@@ -364,36 +432,52 @@ uint64_t ModBus::subscribe_binary_c(std::string_view subscriber_mod_id,
                                     std::string_view topic,
                                     ArkModBinaryEventCallback cb,
                                     void* user_data) {
-    if (subscriber_mod_id.empty() || !is_valid_name(topic) || !cb) return 0;
+    if (subscriber_mod_id.empty() || (topic != "*" && !is_valid_name(topic)) || !cb) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t handle = next_sub_handle_++;
     if (!track_locked(subscriber_mod_id)) return 0;
-    binary_subscriptions_.push_back(BinarySubscription{
-        handle, std::string(subscriber_mod_id), std::string(topic),
-        cb, user_data, {}, current_owner()});
+    auto sub = std::make_shared<BinarySubscription>();
+    sub->handle = handle;
+    sub->subscriber_mod_id = std::string(subscriber_mod_id);
+    sub->subscriber_key = resource_key(subscriber_mod_id);
+    sub->topic = std::string(topic);
+    sub->c_cb = cb;
+    sub->c_user_data = user_data;
+    sub->activation = current_owner();
+    binary_subscriptions_.push_back(std::move(sub));
+    publish_binary_index_locked();
     return handle;
 }
 
 bool ModBus::unsubscribe_binary(uint64_t handle, std::string_view requester_mod_id) {
     if (handle == 0) return false;
-    std::string removed_mod;
-    std::unique_lock lock(mutex_);
-    const auto before = binary_subscriptions_.size();
-    std::erase_if(binary_subscriptions_, [&](const BinarySubscription& s) {
-        if (s.handle != handle || !same_owner(s.activation)) return false;
-        if (!requester_mod_id.empty() && s.subscriber_mod_id != requester_mod_id) return false;
-        removed_mod = resource_key(s.subscriber_mod_id);
-        return true;
-    });
-    const bool erased = (binary_subscriptions_.size() != before);
-    if (erased && !removed_mod.empty() && (!current_owner() || current_owner()->active()) &&
-        !current_thread_in_binary_mod(removed_mod)) {
-        dispatch_cv_.wait(lock, [&]() {
-            auto it = in_flight_binary_dispatches_.find(removed_mod);
-            return it == in_flight_binary_dispatches_.end() || it->second == 0u;
-        });
+    std::vector<std::shared_ptr<BinarySubscription>> retired;
+    {
+        std::unique_lock lock(mutex_);
+        for (auto it = binary_subscriptions_.begin(); it != binary_subscriptions_.end();) {
+            const auto& s = *it;
+            if (s && s->handle == handle && same_owner(s->activation) &&
+                (requester_mod_id.empty() || s->subscriber_mod_id == requester_mod_id)) {
+                s->active.store(false, std::memory_order_seq_cst);
+                retired.push_back(s);
+                it = binary_subscriptions_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        if (retired.empty()) return false;
+        publish_binary_index_locked();
+        if (!current_owner() || current_owner()->active()) {
+            for (const auto& s : retired) {
+                if (!current_thread_in_binary_node(s.get())) {
+                    dispatch_cv_.wait(lock, [&]() {
+                        return s->in_flight.load(std::memory_order_acquire) == 0u;
+                    });
+                }
+            }
+        }
     }
-    return erased;
+    return true;
 }
 
 size_t ModBus::publish_binary(std::string_view sender_mod_id,
@@ -405,25 +489,24 @@ size_t ModBus::publish_binary(std::string_view sender_mod_id,
     if (struct_size > 0 && !payload_data) return 0;
     if (current_owner() && !current_owner()->active()) return 0;
 
-    struct Match {
-        uint64_t handle = 0;
-        std::string subscriber_mod_id;
-        ArkModBinaryEventCallback c_cb = nullptr;
-        void* c_user_data = nullptr;
-        BinaryEventCallback cpp_cb;
-        OwnerToken activation;
-    };
-    std::vector<Match> matched;
-    {
-        std::lock_guard lock(mutex_);
-        if (binary_subscriptions_.empty()) return 0;
-        for (const auto& s : binary_subscriptions_) {
-            if (s.topic == topic || s.topic == "*") {
-                matched.push_back(Match{s.handle, s.subscriber_mod_id, s.c_cb, s.c_user_data, s.cpp_cb, s.activation});
-            }
+    // Fast path: check index before incrementing reader count if empty.
+    if (!binary_index_.load(std::memory_order_acquire)) return 0;
+
+    binary_publish_readers_.fetch_add(1, std::memory_order_seq_cst);
+    struct ReaderGuard {
+        std::atomic<uint32_t>& readers;
+        ~ReaderGuard() noexcept {
+            readers.fetch_sub(1, std::memory_order_release);
         }
-    }
-    if (matched.empty()) return 0;
+    } reader_guard{binary_publish_readers_};
+
+    const BinaryTopicIndex* idx = binary_index_.load(std::memory_order_acquire);
+    if (!idx) return 0;
+
+    const auto exact_it = idx->by_topic.find(topic);
+    const bool has_exact = (exact_it != idx->by_topic.end() && !exact_it->second.empty());
+    const bool has_wild = !idx->wildcards.empty();
+    if (!has_exact && !has_wild) return 0;
 
     std::array<char, 136> topic_buf{};
     std::array<char, 136> sender_buf{};
@@ -442,101 +525,136 @@ size_t ModBus::publish_binary(std::string_view sender_mod_id,
     ev.payload_data = payload_data;
 
     size_t delivered = 0;
-    for (const auto& m : matched) {
-        OwnerScope scope(m.activation);
-        if (!scope.entered()) continue;
-        const auto key = resource_key(m.subscriber_mod_id);
-        {
-            std::lock_guard lock(mutex_);
-            const bool still_registered = std::any_of(
-                binary_subscriptions_.begin(), binary_subscriptions_.end(),
-                [&](const BinarySubscription& cur) { return cur.handle == m.handle; });
-            if (!still_registered || (m.activation && !m.activation->active())) continue;
-            ++in_flight_binary_dispatches_[key];
-        }
-        struct InFlightGuard {
-            const ModBus* bus;
-            std::string mod_id;
-            InFlightGuard(const ModBus* b, std::string id) : bus(b), mod_id(std::move(id)) {
-                tls_active_binary_mods().push_back(mod_id);
+    auto dispatch_list = [&](const std::vector<std::shared_ptr<BinarySubscription>>& list) {
+        for (const auto& sub : list) {
+            if (!sub || !sub->active.load(std::memory_order_acquire)) continue;
+            OwnerScope scope(sub->activation);
+            if (!scope.entered()) continue;
+            sub->in_flight.fetch_add(1, std::memory_order_seq_cst);
+            if (!sub->active.load(std::memory_order_seq_cst) ||
+                (sub->activation && !sub->activation->active())) {
+                if (sub->in_flight.fetch_sub(1, std::memory_order_acq_rel) == 1u) {
+                    std::lock_guard lock(mutex_);
+                    dispatch_cv_.notify_all();
+                }
+                continue;
             }
-            ~InFlightGuard() {
-                if (!tls_active_binary_mods().empty()) tls_active_binary_mods().pop_back();
-                std::lock_guard lock(bus->mutex_);
-                auto it = bus->in_flight_binary_dispatches_.find(mod_id);
-                if (it != bus->in_flight_binary_dispatches_.end()) {
-                    if (--it->second == 0u) {
-                        bus->in_flight_binary_dispatches_.erase(it);
+            struct NodeInFlightGuard {
+                const ModBus* bus;
+                BinarySubscription* node;
+                NodeInFlightGuard(const ModBus* b, BinarySubscription* n) : bus(b), node(n) {
+                    tls_active_binary_frames().push_back(ActiveBinaryFrame{n, &n->subscriber_key});
+                }
+                ~NodeInFlightGuard() {
+                    if (!tls_active_binary_frames().empty()) tls_active_binary_frames().pop_back();
+                    if (node->in_flight.fetch_sub(1, std::memory_order_acq_rel) == 1u &&
+                        !node->active.load(std::memory_order_acquire)) {
+                        std::lock_guard lock(bus->mutex_);
+                        bus->dispatch_cv_.notify_all();
                     }
                 }
-                bus->dispatch_cv_.notify_all();
-            }
-        } in_flight_guard(this, key);
+            } in_flight_guard(this, sub.get());
 
-        CrashBreadcrumb::Scope bc(m.subscriber_mod_id, "modbus.binary_event");
-        if (m.c_cb) {
-            m.c_cb(&ev, m.c_user_data);
-        } else if (m.cpp_cb) {
-            m.cpp_cb(ev);
+            CrashBreadcrumb::Scope bc(sub->subscriber_mod_id, "modbus.binary_event");
+            if (sub->c_cb) {
+                sub->c_cb(&ev, sub->c_user_data);
+            } else if (sub->cpp_cb) {
+                sub->cpp_cb(ev);
+            }
+            ++delivered;
         }
-        ++delivered;
-    }
+    };
+
+    if (has_exact) dispatch_list(exact_it->second);
+    if (has_wild) dispatch_list(idx->wildcards);
     return delivered;
 }
 
 size_t ModBus::unregister_mod(std::string_view mod_id) {
     if (mod_id.empty()) return 0;
-    decltype(dispatch_) retired;
-    std::unique_lock lock(mutex_);
-    for (auto it = dispatch_.begin(); it != dispatch_.end();) {
-        auto current = it++;
-        if (current->second->activation == current_owner() && current->second->owner == mod_id) {
-            retired.insert(dispatch_.extract(current));
+    decltype(dispatch_) retired_dispatch;
+    std::vector<Subscription> retired_subs;
+    std::vector<std::shared_ptr<BinarySubscription>> retired_bins;
+    size_t removed = 0;
+    {
+        std::unique_lock lock(mutex_);
+        for (auto it = dispatch_.begin(); it != dispatch_.end();) {
+            auto current = it++;
+            if (current->second->activation == current_owner() && current->second->owner == mod_id) {
+                retired_dispatch.insert(dispatch_.extract(current));
+            }
         }
-    }
-    size_t removed = retired.size();
-    for (auto it = native_apis_.begin(); it != native_apis_.end();) {
-        if (it->second && it->second->activation == current_owner() &&
-            (it->second->registrant_mod_id == mod_id || it->second->owner_mod_id == mod_id)) {
-            it = native_apis_.erase(it);
-            ++removed;
-        } else {
-            ++it;
+        removed += retired_dispatch.size();
+        for (auto it = native_apis_.begin(); it != native_apis_.end();) {
+            if (it->second && it->second->activation == current_owner() &&
+                (it->second->registrant_mod_id == mod_id || it->second->owner_mod_id == mod_id)) {
+                it = native_apis_.erase(it);
+                ++removed;
+            } else {
+                ++it;
+            }
         }
-    }
-    const auto before_subs = subscriptions_.size();
-    std::erase_if(subscriptions_, [&](const Subscription& s) {
-        return s.activation == current_owner() && s.subscriber_mod_id == mod_id;
-    });
-    removed += (before_subs - subscriptions_.size());
+        for (auto it = subscriptions_.begin(); it != subscriptions_.end();) {
+            if (it->activation == current_owner() && it->subscriber_mod_id == mod_id) {
+                retired_subs.push_back(std::move(*it));
+                it = subscriptions_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        removed += retired_subs.size();
 
-    const auto before_bin = binary_subscriptions_.size();
-    std::erase_if(binary_subscriptions_, [&](const BinarySubscription& s) {
-        return s.activation == current_owner() && s.subscriber_mod_id == mod_id;
-    });
-    removed += (before_bin - binary_subscriptions_.size());
+        for (auto it = binary_subscriptions_.begin(); it != binary_subscriptions_.end();) {
+            const auto& s = *it;
+            if (s && s->activation == current_owner() && s->subscriber_mod_id == mod_id) {
+                s->active.store(false, std::memory_order_seq_cst);
+                retired_bins.push_back(s);
+                it = binary_subscriptions_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        removed += retired_bins.size();
+        if (!retired_bins.empty()) {
+            publish_binary_index_locked();
+        }
 
-    const auto mod_key = resource_key(mod_id);
-    // Managed retirement polls the owner count. Only a live explicit
-    // unsubscribe or an unmanaged caller needs the synchronous barrier.
-    if ((!current_owner() || current_owner()->active()) && !current_thread_in_binary_mod(mod_key)) {
-        dispatch_cv_.wait(lock, [&]() {
-            auto it = in_flight_binary_dispatches_.find(mod_key);
-            return it == in_flight_binary_dispatches_.end() || it->second == 0u;
-        });
+        const auto mod_key = resource_key(mod_id);
+        // Managed retirement polls the owner count. Only a live explicit
+        // unsubscribe or an unmanaged caller needs the synchronous barrier.
+        if ((!current_owner() || current_owner()->active()) && !current_thread_in_binary_mod(mod_key)) {
+            for (const auto& s : retired_bins) {
+                dispatch_cv_.wait(lock, [&]() {
+                    return s->in_flight.load(std::memory_order_acquire) == 0u;
+                });
+            }
+        }
     }
     return removed;
 }
 
 void ModBus::clear() {
-    decltype(dispatch_) retired;
-    std::unique_lock lock(mutex_);
-    retired.swap(dispatch_);
-    native_apis_.clear();
-    subscriptions_.clear();
-    binary_subscriptions_.clear();
-    if (!current_thread_in_any_binary_mod()) {
-        dispatch_cv_.wait(lock, [&]() { return in_flight_binary_dispatches_.empty(); });
+    decltype(dispatch_) retired_dispatch;
+    std::vector<Subscription> retired_subs;
+    std::vector<std::shared_ptr<BinarySubscription>> retired_bins;
+    {
+        std::unique_lock lock(mutex_);
+        retired_dispatch.swap(dispatch_);
+        native_apis_.clear();
+        retired_subs.swap(subscriptions_);
+        for (const auto& s : binary_subscriptions_) {
+            if (s) s->active.store(false, std::memory_order_seq_cst);
+        }
+        retired_bins.swap(binary_subscriptions_);
+        publish_binary_index_locked();
+        if (!current_thread_in_any_binary_mod()) {
+            for (const auto& s : retired_bins) {
+                if (!s) continue;
+                dispatch_cv_.wait(lock, [&]() {
+                    return s->in_flight.load(std::memory_order_acquire) == 0u;
+                });
+            }
+        }
     }
 }
 

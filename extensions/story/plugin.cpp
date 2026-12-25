@@ -21,7 +21,7 @@
 namespace ark_story_ext {
 namespace {
 
-std::atomic<StandaloneStoryExtension*> g_ext{nullptr};
+ark::sdk::ExtensionCallGate<StandaloneStoryExtension> g_ext;
 std::unique_ptr<StandaloneStoryExtension> g_owned_ext;
 ArkStoryVnAPI g_exported_story_api{};
 
@@ -37,38 +37,38 @@ uint64_t capi_register_vn_interceptor(const char* mod_id,
                                       const char* command_filter,
                                       ArkNativeVnCommandFn cb,
                                       void* user_data) {
-    auto* owner = g_ext.load(std::memory_order_acquire);
+    auto owner = g_ext.acquire();
     if (!owner || !mod_id || !cb) return 0;
     return owner->register_native_vn_command_interceptor_c(
         mod_id, command_filter ? command_filter : "*", cb, user_data);
 }
 
 bool capi_unregister_vn_interceptor(uint64_t handle) {
-    auto* owner = g_ext.load(std::memory_order_acquire);
+    auto owner = g_ext.acquire();
     return owner ? owner->unregister_native_vn_command_interceptor(handle) : false;
 }
 
 bool capi_register_dialogue_override(const char* mod_id,
                                      const char* match_key,
                                      const char* replacement_utf8) {
-    auto* owner = g_ext.load(std::memory_order_acquire);
+    auto owner = g_ext.acquire();
     if (!owner || !mod_id || !match_key || !replacement_utf8) return false;
     return owner->register_dialogue_override(mod_id, match_key, replacement_utf8);
 }
 
 void capi_clear_mod_extensions(const char* mod_id) {
-    auto* owner = g_ext.load(std::memory_order_acquire);
+    auto owner = g_ext.acquire();
     if (owner && mod_id) owner->unregister_mod(mod_id);
 }
 
 bool capi_set_var(const char* key, const char* value) {
-    auto* owner = g_ext.load(std::memory_order_acquire);
+    auto owner = g_ext.acquire();
     if (!owner || !key || !value) return false;
     return owner->set_var(key, value);
 }
 
 bool capi_get_var(const char* key, char* out_buf, size_t out_cap) {
-    auto* owner = g_ext.load(std::memory_order_acquire);
+    auto owner = g_ext.acquire();
     if (!owner || !key || !out_buf || out_cap == 0) return false;
     const auto val = owner->get_var(key);
     if (!val.has_value()) return false;
@@ -79,19 +79,19 @@ bool capi_get_var(const char* key, char* out_buf, size_t out_cap) {
 }
 
 bool capi_set_post_game_return(const char* entry_id, int32_t segment_index) {
-    auto* owner = g_ext.load(std::memory_order_acquire);
+    auto owner = g_ext.acquire();
     if (!owner || !entry_id) return false;
     return owner->set_post_game_return(entry_id, segment_index);
 }
 
 void capi_clear_post_game_return(void) {
-    if (auto* owner = g_ext.load(std::memory_order_acquire)) {
+    if (auto owner = g_ext.acquire()) {
         owner->clear_post_game_return();
     }
 }
 
 bool capi_get_status(ArkStoryVnStatus* out_status) {
-    auto* owner = g_ext.load(std::memory_order_acquire);
+    auto owner = g_ext.acquire();
     if (!owner || !out_status) return false;
     *out_status = owner->native_vn_status();
     return true;
@@ -99,21 +99,21 @@ bool capi_get_status(ArkStoryVnStatus* out_status) {
 
 bool capi_mount_vn_asset(const char* mod_id, const char* asset_name,
                          const char* host_file_path, int32_t priority) {
-    auto* owner = g_ext.load(std::memory_order_acquire);
+    auto owner = g_ext.acquire();
     if (!owner || !mod_id || !asset_name || !host_file_path) return false;
     return owner->mount_native_vn_asset(mod_id, asset_name, host_file_path, priority);
 }
 
 bool capi_mount_vn_script(const char* mod_id, const char* script_name,
                           const char* host_file_path, int32_t priority) {
-    auto* owner = g_ext.load(std::memory_order_acquire);
+    auto owner = g_ext.acquire();
     if (!owner || !mod_id || !script_name || !host_file_path) return false;
     return owner->mount_native_vn_script(mod_id, script_name, host_file_path, priority);
 }
 
 bool capi_register_vn_script_override(const char* mod_id, const char* target_script_name,
                                       const char* replacement_vfs_path) {
-    auto* owner = g_ext.load(std::memory_order_acquire);
+    auto owner = g_ext.acquire();
     if (!owner || !mod_id || !target_script_name || !replacement_vfs_path) return false;
     return owner->register_native_vn_script_override(mod_id, target_script_name, replacement_vfs_path);
 }
@@ -145,8 +145,8 @@ std::optional<int32_t> parse_story_index(std::string_view text) {
 }
 
 
-StandaloneStoryExtension* active_extension() noexcept {
-    return g_ext.load(std::memory_order_acquire);
+ark::sdk::ExtensionCallGate<StandaloneStoryExtension>::Lease active_extension() noexcept {
+    return g_ext.acquire();
 }
 
 void StandaloneStoryExtension::log(ArkLogLevel level, std::string_view msg) const {
@@ -166,10 +166,10 @@ void* StandaloneStoryExtension::scene_key_for_handle(uint64_t root_handle) const
 }
 
 const ArkLiveArtAPI* StandaloneStoryExtension::live_art_api() {
-    if (live_art_) return live_art_;
-    live_art_ = sdk_.import_api<ArkLiveArtAPI>(ARK_LIVE_ART_API_MOD_ID, ARK_LIVE_ART_API_NAME,
-                                               ARK_LIVE_ART_API_VERSION);
-    return live_art_;
+    if (!sdk_.bound()) return nullptr;
+    // Query live from ModBus so hot-reloading or unloading `ark.live_art` never leaves a dangling pointer.
+    return sdk_.import_api<ArkLiveArtAPI>(ARK_LIVE_ART_API_MOD_ID, ARK_LIVE_ART_API_NAME,
+                                          ARK_LIVE_ART_API_VERSION);
 }
 
 std::optional<std::string> StandaloneStoryExtension::storage_get_str(std::string_view bucket,
@@ -230,7 +230,6 @@ bool StandaloneStoryExtension::init(const ArkModContext* ctx, const ArkHostAPI* 
     }
 
     set_vn_shadow_vtable(sdk_.shadow_vtable());
-    g_ext.store(this, std::memory_order_release);
 
     if (sdk_.hook() && sdk_.hook()->get_rtti_class_count && sdk_.hook()->get_rtti_class_count(sdk_.ctx()) > 0) {
         installed_ = install_tier1_vtables();
@@ -272,32 +271,44 @@ bool StandaloneStoryExtension::init(const ArkModContext* ctx, const ArkHostAPI* 
     api_export_ = sdk_.export_api(ARK_STORY_VN_API_NAME, ARK_STORY_VN_API_VERSION,
                                   &g_exported_story_api, sizeof(ArkStoryVnAPI));
 
-    subs_.add(sdk_.on_scene_enter(&StandaloneStoryExtension::on_scene_enter_cb, this));
-    subs_.add(sdk_.on_scene_exit(&StandaloneStoryExtension::on_scene_exit_cb, this));
+    subs_.add(sdk_.on_scene_enter(&StandaloneStoryExtension::on_scene_enter_cb, g_ext.callback_token()));
+    subs_.add(sdk_.on_scene_exit(&StandaloneStoryExtension::on_scene_exit_cb, g_ext.callback_token()));
     subs_.add(sdk_.on_binary_event(ARK_EVENT_TOPIC_MOD_UNLOADED,
-                                   &StandaloneStoryExtension::on_mod_unloaded_cb, this));
+                                   &StandaloneStoryExtension::on_mod_unloaded_cb, g_ext.callback_token()));
     subs_.add(sdk_.on_binary_event(ARK_GAMEPLAY_TOPIC_CHART_READY,
-                                   &StandaloneStoryExtension::on_chart_ready_cb, this));
+                                   &StandaloneStoryExtension::on_chart_ready_cb, g_ext.callback_token()));
     subs_.add(sdk_.on_binary_event(ARK_GAMEPLAY_TOPIC_EXIT,
-                                   &StandaloneStoryExtension::on_gameplay_exit_cb, this));
+                                   &StandaloneStoryExtension::on_gameplay_exit_cb, g_ext.callback_token()));
 
     if (!register_story_lua_bridge(sdk_.ctx(), sdk_.lua(), this)) {
-        shutdown();
         return false;
     }
     return true;
 }
 
+void StandaloneStoryExtension::detach_sources() {
+    uninstall_hooks();
+    if (sdk_.bound()) {
+        unregister_story_lua_bridge(sdk_.ctx(), sdk_.lua());
+    }
+    subs_.clear();
+    api_export_.reset();
+}
+
 void StandaloneStoryExtension::shutdown() {
+    detach_sources();
     clear_browser_custom_overlay();
     clear_native_extensions();
     clear_playback_overlay();
     clear_playback_media();
-    uninstall_hooks();
 
+    std::unordered_map<void*, ActiveVnSayOverride> pending_say_overrides;
+    void* live_vn = nullptr;
     std::vector<ArkLuaCallbackRef> to_release;
     {
         std::lock_guard lock(mutex_);
+        live_vn = active_vn_;
+        pending_say_overrides.swap(active_say_overrides_);
         for (const auto& [_, cmd] : commands_) {
             if (cmd.cb_ref != ARK_INVALID_LUA_CALLBACK_REF) to_release.push_back(cmd.cb_ref);
         }
@@ -330,19 +341,24 @@ void StandaloneStoryExtension::shutdown() {
         seg_subs_.clear();
     }
 
+    if (services_ && services_->destroy_game_std_string) {
+        for (auto& [scene, ov] : pending_say_overrides) {
+            if (scene && scene == live_vn && ov.say_cmd) {
+                std::memcpy(static_cast<uint8_t*>(ov.say_cmd) + ov.text_offset,
+                            ov.saved_original, sizeof(ov.saved_original));
+            }
+            services_->destroy_game_std_string(ov.owned_replacement);
+        }
+    }
+
     if (sdk_.bound()) {
         if (sdk_.lua() && sdk_.lua()->lua_release_callback) {
             for (const auto ref : to_release) {
                 sdk_.lua()->lua_release_callback(sdk_.ctx(), ref);
             }
         }
-        unregister_story_lua_bridge(sdk_.ctx(), sdk_.lua());
     }
-    subs_.clear();
-    api_export_.reset();
 
-    StandaloneStoryExtension* expected = this;
-    g_ext.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
     gameplay_ = nullptr;
     ui_tree_ = nullptr;
     gfx_ = nullptr;
@@ -352,7 +368,7 @@ void StandaloneStoryExtension::shutdown() {
 }
 
 void StandaloneStoryExtension::on_scene_enter_cb(const ArkSceneEventInfo* ev, void* ud) {
-    auto* self = static_cast<StandaloneStoryExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || !ev->scene_name) return;
     const uint64_t handle = ev->root_node_handle;
     const std::string_view name(ev->scene_name);
@@ -365,7 +381,7 @@ void StandaloneStoryExtension::on_scene_enter_cb(const ArkSceneEventInfo* ev, vo
 }
 
 void StandaloneStoryExtension::on_scene_exit_cb(const ArkSceneEventInfo* ev, void* ud) {
-    auto* self = static_cast<StandaloneStoryExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || !ev->scene_name) return;
     const uint64_t handle = ev->root_node_handle;
     const std::string_view name(ev->scene_name);
@@ -390,7 +406,7 @@ void StandaloneStoryExtension::on_scene_exit_cb(const ArkSceneEventInfo* ev, voi
 }
 
 void StandaloneStoryExtension::on_mod_unloaded_cb(const ArkModBinaryEvent* ev, void* ud) {
-    auto* self = static_cast<StandaloneStoryExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || !ev->payload_data || ev->type_tag != ARK_EVENT_TAG_MOD_UNLOADED ||
         ev->struct_size < sizeof(ArkModUnloadedEvent)) return;
     const auto* payload = static_cast<const ArkModUnloadedEvent*>(ev->payload_data);
@@ -399,7 +415,7 @@ void StandaloneStoryExtension::on_mod_unloaded_cb(const ArkModBinaryEvent* ev, v
 }
 
 void StandaloneStoryExtension::on_chart_ready_cb(const ArkModBinaryEvent* ev, void* ud) {
-    auto* self = static_cast<StandaloneStoryExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || !ev->payload_data || ev->type_tag != ARK_GAMEPLAY_TAG_CHART_READY ||
         ev->struct_size < sizeof(ArkGameplayChartReadyEvent)) return;
     const auto* payload = static_cast<const ArkGameplayChartReadyEvent*>(ev->payload_data);
@@ -411,7 +427,7 @@ void StandaloneStoryExtension::on_chart_ready_cb(const ArkModBinaryEvent* ev, vo
 }
 
 void StandaloneStoryExtension::on_gameplay_exit_cb(const ArkModBinaryEvent* ev, void* ud) {
-    auto* self = static_cast<StandaloneStoryExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || !ev->payload_data || ev->type_tag != ARK_GAMEPLAY_TAG_EXIT ||
         ev->struct_size < sizeof(ArkGameplayExitEvent)) return;
     const auto* payload = static_cast<const ArkGameplayExitEvent*>(ev->payload_data);
@@ -475,14 +491,67 @@ void StandaloneStoryExtension::attach_vn_scene(void* scene_ptr, uint64_t root_ha
 }
 
 void StandaloneStoryExtension::detach_vn_scene(void* scene_ptr) {
+    void* target_scene = scene_ptr;
+    {
+        std::lock_guard lock(mutex_);
+        if (scene_ptr && active_vn_ != scene_ptr) return;
+        if (!target_scene) target_scene = active_vn_;
+        active_vn_ = nullptr;
+        vn_root_ = kInvalidNodeHandle;
+        playback_.native_vn_active = false;
+        if (!scene_ptr || native_command_scene_ == scene_ptr) {
+            native_command_scene_ = nullptr;
+            native_entry_id_.clear();
+        }
+    }
+    if (target_scene) {
+        release_say_override_for_scene(target_scene, /*restore_cmd=*/true);
+    }
+}
+
+bool StandaloneStoryExtension::activate_say_override(void* vn_scene,
+                                                     void* say_cmd,
+                                                     std::string_view replacement_utf8) {
+    if (!vn_scene || !say_cmd || !services_ ||
+        !services_->init_game_std_string || !services_->destroy_game_std_string) {
+        return false;
+    }
+    // Restore and destroy any prior say override on this VNScene before replacing.
+    release_say_override_for_scene(vn_scene, /*restore_cmd=*/true);
+
+    ActiveVnSayOverride entry{};
+    entry.say_cmd = say_cmd;
+    entry.text_offset = vn_say_text_offset_;
+    const char* data = replacement_utf8.empty() ? "" : replacement_utf8.data();
+    if (!services_->init_game_std_string(entry.owned_replacement, data, replacement_utf8.size())) {
+        return false;
+    }
+    auto* field = static_cast<uint8_t*>(say_cmd) + entry.text_offset;
+    std::memcpy(entry.saved_original, field, sizeof(entry.saved_original));
+    std::memcpy(field, entry.owned_replacement, sizeof(entry.owned_replacement));
+
     std::lock_guard lock(mutex_);
-    if (scene_ptr && active_vn_ != scene_ptr) return;
-    active_vn_ = nullptr;
-    vn_root_ = kInvalidNodeHandle;
-    playback_.native_vn_active = false;
-    if (!scene_ptr || native_command_scene_ == scene_ptr) {
-        native_command_scene_ = nullptr;
-        native_entry_id_.clear();
+    active_say_overrides_[vn_scene] = entry;
+    return true;
+}
+
+void StandaloneStoryExtension::release_say_override_for_scene(void* vn_scene, bool restore_cmd) {
+    if (!vn_scene) return;
+    std::optional<ActiveVnSayOverride> old;
+    {
+        std::lock_guard lock(mutex_);
+        if (auto it = active_say_overrides_.find(vn_scene); it != active_say_overrides_.end()) {
+            old = it->second;
+            active_say_overrides_.erase(it);
+        }
+    }
+    if (!old) return;
+    if (restore_cmd && old->say_cmd) {
+        std::memcpy(static_cast<uint8_t*>(old->say_cmd) + old->text_offset,
+                    old->saved_original, sizeof(old->saved_original));
+    }
+    if (services_ && services_->destroy_game_std_string) {
+        services_->destroy_game_std_string(old->owned_replacement);
     }
 }
 
@@ -681,17 +750,33 @@ void StandaloneStoryExtension::unregister_mod(std::string_view mod_id) {
     if (mod_id.empty()) return;
     bool stopped = false;
     std::vector<ArkLuaCallbackRef> to_release;
+    std::vector<std::string> removed_route_reg_ids;
+    std::vector<std::string> removed_entry_reg_ids;
+    auto make_reg_id = [](const std::string& owner, const std::string& id) {
+        return id.find(':') != std::string::npos ? id : (owner + ":" + id);
+    };
     {
         std::lock_guard lock(mutex_);
-        auto erase_map = [&](auto& m) {
-            for (auto it = m.begin(); it != m.end();) {
-                if (it->second.owner_mod_id == mod_id) it = m.erase(it);
-                else ++it;
+        for (auto it = routes_.begin(); it != routes_.end();) {
+            if (it->second.owner_mod_id == mod_id) {
+                removed_route_reg_ids.push_back(make_reg_id(it->second.owner_mod_id, it->second.id));
+                it = routes_.erase(it);
+            } else {
+                ++it;
             }
-        };
-        erase_map(routes_);
-        erase_map(acts_);
-        erase_map(entries_);
+        }
+        for (auto it = acts_.begin(); it != acts_.end();) {
+            if (it->second.owner_mod_id == mod_id) it = acts_.erase(it);
+            else ++it;
+        }
+        for (auto it = entries_.begin(); it != entries_.end();) {
+            if (it->second.owner_mod_id == mod_id) {
+                removed_entry_reg_ids.push_back(make_reg_id(it->second.owner_mod_id, it->second.id));
+                it = entries_.erase(it);
+            } else {
+                ++it;
+            }
+        }
         for (auto it = commands_.begin(); it != commands_.end();) {
             if (it->second.mod_id == mod_id) {
                 if (it->second.cb_ref != ARK_INVALID_LUA_CALLBACK_REF) to_release.push_back(it->second.cb_ref);
@@ -725,6 +810,15 @@ void StandaloneStoryExtension::unregister_mod(std::string_view mod_id) {
             game_return_.reset();
         }
     }
+    if (services_ && services_->registry_unregister_descriptor) {
+        const std::string owner_str(mod_id);
+        for (const auto& id : removed_route_reg_ids) {
+            (void)services_->registry_unregister_descriptor("story_route", id.c_str(), owner_str.c_str());
+        }
+        for (const auto& id : removed_entry_reg_ids) {
+            (void)services_->registry_unregister_descriptor("story_entry", id.c_str(), owner_str.c_str());
+        }
+    }
     if (sdk_.bound() && sdk_.lua() && sdk_.lua()->lua_release_callback) {
         for (const auto ref : to_release) sdk_.lua()->lua_release_callback(sdk_.ctx(), ref);
     }
@@ -745,14 +839,24 @@ ARK_SDK_PLUGIN_EXPORT bool ark_mod_init(const ArkModContext* ctx,
     if (!ctx || !host || !out_meta) return false;
     *out_meta = &ark_story_ext::kMetadata;
     auto ext = std::make_unique<ark_story_ext::StandaloneStoryExtension>();
-    if (!ext->init(ctx, host)) return false;
+    ark_story_ext::g_ext.publish(ext.get());
+    if (!ext->init(ctx, host)) {
+        ext->detach_sources();
+        ark_story_ext::g_ext.close_and_wait();
+        ext->shutdown();
+        return false;
+    }
     ark_story_ext::g_owned_ext = std::move(ext);
     return true;
 }
 
 ARK_SDK_PLUGIN_EXPORT void ark_mod_shutdown(void) {
-    if (ark_story_ext::g_owned_ext) {
-        ark_story_ext::g_owned_ext->shutdown();
-        ark_story_ext::g_owned_ext.reset();
+    auto inst = std::move(ark_story_ext::g_owned_ext);
+    if (inst) {
+        inst->detach_sources();
+    }
+    ark_story_ext::g_ext.close_and_wait();
+    if (inst) {
+        inst->shutdown();
     }
 }

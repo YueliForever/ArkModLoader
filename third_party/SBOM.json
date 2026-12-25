@@ -231,8 +231,8 @@
         },
         {
           "path": "third_party/lua54/lstrlib.c",
-          "bytes": 58864,
-          "sha256": "668cf7c38233a1c2f00c0c4e4ec178dd062b7251f63c2ff1e49340fe64c3e88f"
+          "bytes": 58862,
+          "sha256": "91d7a9fca9d3c499fc2db18b012053012af955e774430f73b64bdf5d0123e490"
         },
         {
           "path": "third_party/lua54/ltable.c",

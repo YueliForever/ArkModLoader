@@ -271,27 +271,27 @@ void record_note_judged(JudgementSource source, void* game_scene, void* logic_no
 }
 
 void hooked_game_scene_note_judged(void* game_scene, void* logic_note, int judge_type, int early_late) {
-    record_note_judged(JudgementSource::Scene, game_scene, logic_note, judge_type, early_late);
     if (auto orig = core::load_chained_next<GameNoteJudgedFn>(state().next_note_judged)) {
         orig(game_scene, logic_note, judge_type, early_late);
     }
+    record_note_judged(JudgementSource::Scene, game_scene, logic_note, judge_type, early_late);
 }
 
 void hooked_model_delegate_note_judged(void* delegate, void* logic_note, int judge_type, int early_late) {
     auto* scene = static_cast<uint8_t*>(delegate) - active_bindings().gameplay.game_model_delegate_offset;
-    record_note_judged(JudgementSource::Delegate, scene, logic_note, judge_type, early_late);
     if (auto orig = core::load_chained_next<GameNoteJudgedFn>(state().next_delegate_judge)) {
         orig(delegate, logic_note, judge_type, early_late);
     }
+    record_note_judged(JudgementSource::Delegate, scene, logic_note, judge_type, early_late);
 }
 
 void hooked_model_delegate_note_missed(void* delegate, void* logic_note) {
     using C = bindings::GameplayConstants;
     auto* scene = static_cast<uint8_t*>(delegate) - active_bindings().gameplay.game_model_delegate_offset;
-    record_note_judged(JudgementSource::Delegate, scene, logic_note, C::kJudgeLost, C::kEarlyLateNone);
     if (auto orig = core::load_chained_next<GameNoteMissedFn>(state().next_delegate_miss)) {
         orig(delegate, logic_note);
     }
+    record_note_judged(JudgementSource::Delegate, scene, logic_note, C::kJudgeLost, C::kEarlyLateNone);
 }
 
 void hooked_game_scene_finish(void* game_scene, bool is_early_or_lost) {
@@ -470,6 +470,8 @@ bool GameplayTelemetryService::install_on_vtable(void** vtable_base, size_t slot
 }
 
 void GameplayTelemetryService::uninstall() {
+    auto& st = state();
+    st.bindings.store(&bindings::ResolvedBindings::baseline(), std::memory_order_release);
     if (!installed_) return;
     if (update_handle_ != 0) { hook_registry_.unhook(update_handle_, kHookOwner); update_handle_ = 0; }
     if (pause_handle_ != 0)  { hook_registry_.unhook(pause_handle_, kHookOwner);  pause_handle_ = 0; }
@@ -478,7 +480,6 @@ void GameplayTelemetryService::uninstall() {
     if (delegate_miss_handle_ != 0)  { hook_registry_.unhook(delegate_miss_handle_, kHookOwner);  delegate_miss_handle_ = 0; }
     if (finish_handle_ != 0) { hook_registry_.unhook(finish_handle_, kHookOwner); finish_handle_ = 0; }
 
-    auto& st = state();
     st.next_update.store(nullptr, std::memory_order_release);
     st.next_set_paused.store(nullptr, std::memory_order_release);
     st.next_note_judged.store(nullptr, std::memory_order_release);

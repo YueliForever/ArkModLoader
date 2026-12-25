@@ -47,6 +47,10 @@ ScopedGameString::~ScopedGameString() {
     GameStdStringBridge::destroy(&value);
 }
 
+HostStringPtrPair::HostStringPtrPair() {
+    std::memset(&key, 0, sizeof(key));
+}
+
 HostStringPtrPair::HostStringPtrPair(std::string_view k, void* v) : value(v) {
     std::memset(&key, 0, sizeof(key));
     GameStdStringBridge::init_from_view(&key, k);
@@ -54,6 +58,13 @@ HostStringPtrPair::HostStringPtrPair(std::string_view k, void* v) : value(v) {
 
 HostStringPtrPair::~HostStringPtrPair() {
     GameStdStringBridge::destroy(&key);
+}
+
+bool HostStringPtrPair::init(std::string_view k, void* v) {
+    GameStdStringBridge::destroy(&key);
+    std::memset(&key, 0, sizeof(key));
+    value = v;
+    return GameStdStringBridge::init_from_view(&key, k);
 }
 
 size_t CatalogTreeAdapter::position_pack(std::span<void*> order, size_t index,
@@ -92,9 +103,14 @@ size_t CatalogTreeAdapter::position_pack(std::span<void*> order, size_t index,
 bool CatalogTreeAdapter::read_host_string(const void* raw, std::string* out) {
     if (!raw || !out) return false;
     const auto* gs = reinterpret_cast<const GameStdString*>(raw);
-    const std::string_view sv = gs->view();
-    if (sv.size() > 4096) return false;
-    out->assign(sv.data(), sv.size());
+    if (!gs->is_long()) {
+        const size_t sz = gs->size();
+        if (sz > GameStdString::kMaxShortLen) return false;
+        out->assign(gs->s.chars, sz);
+        return true;
+    }
+    if (!gs->l.ptr || gs->l.size > 4096u) return false;
+    out->assign(gs->l.ptr, static_cast<size_t>(gs->l.size));
     return true;
 }
 
@@ -223,21 +239,61 @@ bool CatalogTreeAdapter::build_song_indices(const std::vector<void*>& songs,
                                             bool reject_corrupt_or_duplicate,
                                             CatalogSongIndexBundle& out_bundle,
                                             std::string* out_error) {
+    if (!song_id_insert) {
+        if (out_error) *out_error = "Missing song_id_insert callback during index build";
+        return false;
+    }
+
+    auto free_host_mem = [&](void* p) {
+        if (!p) return;
+        if (alloc_fn) {
+            if (auto del = GameStdStringBridge::bound_delete_fn()) del(p);
+        } else {
+            ::operator delete(p);
+        }
+    };
+    auto free_int_tree = [&](HostRbTree& tree) {
+        std::vector<void*> stack;
+        if (tree.root) stack.push_back(tree.root);
+        while (!stack.empty()) {
+            void* cur = stack.back();
+            stack.pop_back();
+            if (void* l = field_at<void*>(cur, kRbNodeLeftOffset)) stack.push_back(l);
+            if (void* r = field_at<void*>(cur, kRbNodeRightOffset)) stack.push_back(r);
+            free_host_mem(cur);
+        }
+        tree.root = nullptr;
+        tree.begin = &tree.root;
+        tree.size = 0;
+    };
+    auto cleanup_partial = [&]() {
+        free_host_mem(out_bundle.order.begin);
+        out_bundle.order = {};
+        free_int_tree(out_bundle.numbers);
+    };
+
     out_bundle.order = alloc_pointer_vector(songs, alloc_fn);
     for (void* s : songs) {
         std::string sid;
         if (!read_host_string(s, &sid)) {
             if (reject_corrupt_or_duplicate) {
+                cleanup_partial();
                 if (out_error) *out_error = "Corrupt song id encountered during index build";
                 return false;
             }
             continue;
         }
         if (reject_corrupt_or_duplicate && rbtree_find_string(out_bundle.ids, sid) != nullptr) {
+            cleanup_partial();
             if (out_error) *out_error = "Duplicate song id during index build: " + sid;
             return false;
         }
-        HostStringPtrPair spair(sid, s);
+        HostStringPtrPair spair;
+        if (!spair.init(sid, s)) {
+            cleanup_partial();
+            if (out_error) *out_error = "Failed to initialize host string key during index build";
+            return false;
+        }
         song_id_insert(&out_bundle.ids, &spair, &spair);
 
         const int32_t idx = SongView(s, bindings).idx();

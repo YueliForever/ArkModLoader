@@ -195,7 +195,7 @@ public:
     std::string image_name() const override { return image_name_; }
     std::string build_id() const override { return uuid_; }
     uintptr_t base_address() const override { return base_addr_; }
-    bool supports_native_game_abi() const noexcept override { return base_addr_ != 0; }
+    bool supports_native_game_abi() const noexcept override { return base_addr_ != 0 && !invalid_bridge_; }
 
     std::optional<core::SectionView> text_section() const override {
         return text_.valid() ? std::optional<core::SectionView>(text_) : std::nullopt;
@@ -345,11 +345,23 @@ private:
         } else if (uint8_t* p2 = getsectiondata(header, "__DATA", "__const", &sz); p2 && sz > 0) {
             relro_ = core::SectionView{"__DATA,__const", reinterpret_cast<uintptr_t>(p2), p2, sz};
         }
+
+        // Fail-closed if an __ARK_DATA,__ark_bridge section is present in the binary
+        // but failed StaticBridgeTable or segment validation (matches AndroidElfBinaryImage).
+        unsigned long bridge_sz = 0;
+        if (getsectiondata(header, "__ARK_DATA", "__ark_bridge", &bridge_sz) != nullptr &&
+            (!static_bridge_ || !static_bridge_->valid())) {
+            invalid_bridge_ = true;
+            os_log_error(OS_LOG_DEFAULT,
+                         "[ArkModLoader/iOS] Invalid AOT bridge section detected (%lu B); failing closed",
+                         bridge_sz);
+        }
     }
 
     std::string image_name_;
     std::string uuid_;
     uintptr_t base_addr_ = 0;
+    bool invalid_bridge_ = false;
     core::SectionView text_;
     core::SectionView stubs_;
     core::SectionView rodata_;
@@ -874,19 +886,27 @@ public:
         if (log_path_.empty()) return;
         std::lock_guard lock(file_mutex_);
         if (bytes_written_ >= kMaxLogBytes) {
+            if (log_stream_.is_open()) log_stream_.close();
             rotate_if_oversized();
             bytes_written_ = 0;
         }
-        std::ofstream ofs(log_path_, std::ios::app);
-        if (!ofs.is_open()) return;
+        if (!log_stream_.is_open()) {
+            log_stream_.open(log_path_, std::ios::app);
+            if (!log_stream_.is_open()) return;
+        }
 
         std::time_t now = std::time(nullptr);
         std::tm tm_buf{};
         localtime_r(&now, &tm_buf);
         char ts[32]{};
         std::snprintf(ts, sizeof(ts), "%02d:%02d:%02d", tm_buf.tm_hour, tm_buf.tm_min, tm_buf.tm_sec);
-        ofs << ts << " [" << level_label(level) << "/" << tag << "] " << msg << '\n';
+        log_stream_ << ts << " [" << level_label(level) << "/" << tag << "] " << msg << '\n';
         bytes_written_ += tag.size() + msg.size() + 16u;
+        ++lines_since_flush_;
+        if (level >= ARK_LOG_WARN || lines_since_flush_ >= 16u) {
+            log_stream_.flush();
+            lines_since_flush_ = 0u;
+        }
     }
 
 private:
@@ -908,7 +928,9 @@ private:
     std::string log_path_;
     os_log_t os_log_handle_ = nullptr;
     std::mutex file_mutex_;
+    std::ofstream log_stream_;
     size_t bytes_written_ = 0;
+    uint32_t lines_since_flush_ = 0;
 };
 
 class IosStorageProvider final : public core::IStorageProvider {

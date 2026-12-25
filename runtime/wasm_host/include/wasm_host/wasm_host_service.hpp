@@ -37,6 +37,7 @@ private:
                            bool& trapped, std::string& error, bool frame = false);
     mutable std::mutex mutex_;
     std::atomic<size_t> borrows_{0};
+    std::shared_ptr<std::atomic<uint32_t>> reserved_memory_mib_{std::make_shared<std::atomic<uint32_t>>(0)};
     WasmImportBindings bindings_;
     std::map<std::string, std::shared_ptr<Instance>, std::less<>> instances_;
     uint32_t fuel_;

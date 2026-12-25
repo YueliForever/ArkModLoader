@@ -21,23 +21,44 @@ bool is_reserved_system_mod_id(std::string_view id) noexcept {
 } // namespace hot_reload_detail
 
 bool HotReloadManager::load_script_entries(const core::ModManifest& mod, std::string& error) {
-    auto& activation = activations_.at(mod.id);
+    core::OwnerToken package_owner;
+    {
+        std::lock_guard lock(mutex_);
+        const auto it = activations_.find(mod.id);
+        if (it == activations_.end()) {
+            error = "Missing activation entry for " + mod.id;
+            return false;
+        }
+        package_owner = it->second.package;
+    }
     if (!mod.wasm_entry.empty()) {
         if (!b_.wasm_host) {
             error = "WebAssembly host is unavailable";
             return false;
         }
-        activation.wasm = core::issue_owner(mod, core::Backend::Wasm, 0, activation.package);
-        if (!activation.wasm) { error = "WASM activation differs from the resident package"; return false; }
-        core::OwnerScope scope(activation.wasm);
+        core::OwnerToken wasm_owner = core::issue_owner(mod, core::Backend::Wasm, 0, package_owner);
+        if (!wasm_owner) { error = "WASM activation differs from the resident package"; return false; }
+        {
+            std::lock_guard lock(mutex_);
+            if (auto it = activations_.find(mod.id); it != activations_.end()) {
+                it->second.wasm = wasm_owner;
+            }
+        }
+        core::OwnerScope scope(wasm_owner);
         if (!b_.wasm_host->load(mod.id, core::path_from_utf8(derive_mod_dir(mod)), mod.wasm_entry,
                                mod.wasm_memory_limit_mib, mod.capabilities, error)) return false;
     }
     if (!b_.script_engine || !mod.has_lua_entry()) return true;
 
-    activation.lua = core::issue_owner(mod, core::Backend::Lua, 0, activation.package);
-    if (!activation.lua) { error = "Lua activation differs from the resident package"; return false; }
-    core::OwnerScope scope(activation.lua);
+    core::OwnerToken lua_owner = core::issue_owner(mod, core::Backend::Lua, 0, package_owner);
+    if (!lua_owner) { error = "Lua activation differs from the resident package"; return false; }
+    {
+        std::lock_guard lock(mutex_);
+        if (auto it = activations_.find(mod.id); it != activations_.end()) {
+            it->second.lua = lua_owner;
+        }
+    }
+    core::OwnerScope scope(lua_owner);
     b_.script_engine->set_mod_capabilities(mod.id, mod.capabilities);
     b_.script_engine->set_mod_capability_ids(mod.id, mod.effective_capability_ids());
     b_.script_engine->set_mod_experimental_apis(mod.id, mod.allows_experimental_apis());

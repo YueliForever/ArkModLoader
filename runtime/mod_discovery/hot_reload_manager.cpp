@@ -302,7 +302,12 @@ ReloadSummary HotReloadManager::reload_all_mods() {
 }
 
 HotReloadManager::~HotReloadManager() {
-    if (!activations_.empty()) release_activations();
+    bool has_activations = false;
+    {
+        std::lock_guard lock(mutex_);
+        has_activations = !activations_.empty();
+    }
+    if (has_activations) release_activations();
     for (const auto& [id, token] : providers_) b_.published_capabilities->withdraw(id, token);
 }
 
@@ -365,11 +370,19 @@ HotReloadManager::ChangePlan HotReloadManager::prepare_change(
     RunningMods running;
     std::unordered_map<std::string, std::string> known;
     std::unordered_set<std::string> system, staged;
+    std::unordered_map<std::string, bool> toggles_snap;
+    std::unordered_map<std::string, uint32_t> consents_snap;
+    std::unordered_map<std::string, std::string> recovery_notes_snap;
+    std::unordered_map<std::string, core::ModManifest> active_native_snap;
     {
         std::lock_guard lock(mutex_);
         next.official = server_is_official_;
         for (const auto& [id, _] : high_risk_edit_mods_) next.high_risk_edits.insert(id);
         running = snapshot_running(mounted_user_mod_ids_, live_manifests_, active_native_mods_);
+        toggles_snap = toggle_overrides_;
+        consents_snap = granted_consents_;
+        recovery_notes_snap = recovery_notes_;
+        active_native_snap = active_native_mods_;
         for (const auto& state : mods_) {
             if (state.protected_mod) system.insert(state.id);
             else known.emplace(state.id, state.mod_dir);
@@ -396,10 +409,10 @@ HotReloadManager::ChangePlan HotReloadManager::prepare_change(
         st.capabilities = m.capabilities;
         st.is_native_binary = m.is_native_entry();
         const bool replacing = installing && requested.contains(id);
-        const auto toggle = toggle_overrides_.find(id);
-        st.enabled = replacing || (toggle == toggle_overrides_.end() ? m.default_enabled : toggle->second);
-        const auto consent = granted_consents_.find(id);
-        evaluate_manifest_gate(m, replacing || consent == granted_consents_.end() ? 0 : consent->second, false, st);
+        const auto toggle = toggles_snap.find(id);
+        st.enabled = replacing || (toggle == toggles_snap.end() ? m.default_enabled : toggle->second);
+        const auto consent = consents_snap.find(id);
+        evaluate_manifest_gate(m, replacing || consent == consents_snap.end() ? 0 : consent->second, false, st);
         // A replacement loses its previous grants. Retire the old instance, but
         // keep the new revision unavailable to the resolver until explicitly granted.
         if (replacing && st.awaiting_consent && !state_unreadable_ && !change.safe) {
@@ -412,9 +425,9 @@ HotReloadManager::ChangePlan HotReloadManager::prepare_change(
                 st.last_error = "Quarantined: " + q->reason;
             }
         }
-        if (!replacing && recovery_notes_.contains(id)) {
+        if (!replacing && recovery_notes_snap.contains(id)) {
             st.blocked_stage = "unconfirmed";
-            st.last_error = recovery_notes_.at(id);
+            st.last_error = recovery_notes_snap.at(id);
         }
         // Boot-native preflight also publishes the precise degraded A03 node.
         if (st.last_error.empty() && !(startup && m.is_native_entry()) && !m.required_binding_keys.empty() &&
@@ -423,7 +436,7 @@ HotReloadManager::ChangePlan HotReloadManager::prepare_change(
         }
         if (st.last_error.empty() && !m.wasm_entry.empty() && !b_.wasm_host)
             st.last_error = "WebAssembly host is unavailable";
-        if (const auto resident = active_native_mods_.find(id); resident != active_native_mods_.end()) {
+        if (const auto resident = active_native_snap.find(id); resident != active_native_snap.end()) {
             const auto& old = resident->second;
             if (!running.instances.contains(id) || old.source_sha256 != m.source_sha256 ||
                 old.mod_directory != m.mod_directory || replacing) {
@@ -468,7 +481,7 @@ HotReloadManager::ChangePlan HotReloadManager::prepare_change(
             std::error_code ec;
             if (fs::exists(core::path_from_utf8(known.at(id)) / "mod.json", ec) || ec)
                 plan.error = "Cannot read a valid manifest for: " + id;
-            if (active_native_mods_.contains(id)) {
+            if (active_native_snap.contains(id)) {
                 plan.requires_restart = true;
                 plan.error = "Native mod removed on disk. Restart required: " + id;
             }
@@ -478,7 +491,7 @@ HotReloadManager::ChangePlan HotReloadManager::prepare_change(
             if (!change.retiring && !restoring && !change.safe && running.instances.contains(id) &&
                 !change.pending_consent.contains(id)) {
                 plan.error = id + ": " + it->second;
-                if (active_native_mods_.contains(id)) plan.requires_restart = true;
+                if (active_native_snap.contains(id)) plan.requires_restart = true;
             }
         }
     }
@@ -621,7 +634,12 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
     ReloadSummary summary{};
     const bool recovered = recover_interrupted_installs_gated();
     if (include_protected_system_mods && !system_mods_loaded_) {
-        if (b_.script_engine && activations_.empty()) b_.script_engine->reset_vm();
+        bool activations_empty = false;
+        {
+            std::lock_guard lock(mutex_);
+            activations_empty = activations_.empty();
+        }
+        if (b_.script_engine && activations_empty) b_.script_engine->reset_vm();
         std::vector<core::ModManifest> system;
         if (b_.embedded_manager) system.push_back(*b_.embedded_manager);
         else if (!b_.system_mods_root_dir.empty()) {
@@ -649,9 +667,10 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
             st.entry_script = m.entry_script;
             st.capabilities = m.capabilities;
             evaluate_manifest_gate(m, 0xFFFFFFFFu, true, st);
-            st.loaded = activation_stage(m.id) == InstanceStage::Ready;
+            const auto act_it = activations_.find(m.id);
+            st.loaded = (act_it != activations_.end() && act_it->second.stage == InstanceStage::Ready);
             if (st.loaded) {
-                st.instance_id = activations_.at(m.id).package->instance_id;
+                st.instance_id = act_it->second.package->instance_id;
                 st.running_version = st.version;
             } else st.last_error = outcome.failures[m.id];
             mods_.push_back(std::move(st));
@@ -708,7 +727,12 @@ bool HotReloadManager::apply_saved_change_gated(const std::string& id, bool enab
     if (result.ok && (!enabling || activated)) return true;
     // A resident dependent or a malformed manifest can block a normal reload.
     // Once disabled, the previous activation must still lose its authority.
-    if (!enabling && !pending_ && activations_.contains(id)) {
+    bool still_activated = false;
+    if (!enabling && !pending_) {
+        std::lock_guard lock(mutex_);
+        still_activated = activations_.contains(id);
+    }
+    if (still_activated) {
         retire_user_tree({id}, "Dependency disabled: ");
         if (!pending_) return true;
     }
@@ -796,7 +820,11 @@ bool HotReloadManager::rollback_and_quarantine(std::string_view mod_id, std::str
     }
 
     retire_user_tree({id}, "Dependency quarantined: ");
-    const bool native_still_active = active_native_mods_.contains(id);
+    bool native_still_active = false;
+    {
+        std::lock_guard lock(mutex_);
+        native_still_active = active_native_mods_.contains(id);
+    }
     if (native_still_active) {
         effective_reason.insert(0, "Quarantined while native plugin remains active (restart required): ");
     }

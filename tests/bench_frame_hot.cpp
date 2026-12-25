@@ -10,12 +10,16 @@
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <new>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "ark/core/mod_bus.hpp"
+#include "ark/core/shadow_vtable_manager.hpp"
 #include "ark/core/trace_marker.hpp"
+#include "chart_pipeline/chart_compilation_service.hpp"
+#include "note_pipeline/note_pipeline_service.hpp"
 #include "extensions/first_party_extensions.hpp"
 #include "host/generated/ark_events.generated.hpp"
 #include "host/runtime_host.hpp"
@@ -37,6 +41,53 @@
 #include "gameplay_service/gameplay_events.hpp"
 #include "song_select_service/song_select_service.hpp"
 #include "ui_service/scene_lifecycle_service.hpp"
+
+namespace {
+
+thread_local bool t_count_heap_allocs = false;
+thread_local uint64_t t_heap_alloc_count = 0;
+
+struct HeapAllocCounterScope {
+    bool prev_enabled;
+    uint64_t start_count;
+    HeapAllocCounterScope() noexcept
+        : prev_enabled(t_count_heap_allocs), start_count(t_heap_alloc_count) {
+        t_heap_alloc_count = 0;
+        t_count_heap_allocs = true;
+    }
+    [[nodiscard]] uint64_t count() const noexcept { return t_heap_alloc_count; }
+    ~HeapAllocCounterScope() noexcept {
+        t_count_heap_allocs = prev_enabled;
+        t_heap_alloc_count = start_count;
+    }
+};
+
+} // namespace
+
+void* operator new(std::size_t size) {
+    if (t_count_heap_allocs) ++t_heap_alloc_count;
+    if (void* p = std::malloc(size == 0 ? 1 : size)) return p;
+    throw std::bad_alloc();
+}
+void* operator new[](std::size_t size) {
+    if (t_count_heap_allocs) ++t_heap_alloc_count;
+    if (void* p = std::malloc(size == 0 ? 1 : size)) return p;
+    throw std::bad_alloc();
+}
+void* operator new(std::size_t size, const std::nothrow_t&) noexcept {
+    if (t_count_heap_allocs) ++t_heap_alloc_count;
+    return std::malloc(size == 0 ? 1 : size);
+}
+void* operator new[](std::size_t size, const std::nothrow_t&) noexcept {
+    if (t_count_heap_allocs) ++t_heap_alloc_count;
+    return std::malloc(size == 0 ? 1 : size);
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+void operator delete(void* p, const std::nothrow_t&) noexcept { std::free(p); }
+void operator delete[](void* p, const std::nothrow_t&) noexcept { std::free(p); }
 
 namespace {
 
@@ -471,6 +522,204 @@ int main(int argc, char** argv) {
         }));
         host.shutdown();
         fs::remove_all(tmp, ec);
+    }
+
+    // 6. Phase 0 120Hz Composite Gameplay Hot-Path Benchmark:
+    //    300 visible notes (NotePipeline + ChartCompilation opacity) +
+    //    100 canonical_vtable queries + 20 ShadowVTable::route calls +
+    //    4 ModBus::publish_binary (4 subs) + LuaScriptHost::dispatch_frame (2 mods)
+    {
+        using namespace ark::core;
+        using namespace ark::runtime;
+        using G = ark::bindings::GameplaySeams;
+        using Slots = ark::bindings::CocosNodeSlots;
+        using Offs = ark::bindings::CocosNodeOffsets;
+
+        // 300 visible RenderNotes + LogicNotes
+        constexpr size_t kNotes = 300;
+        std::array<void*, 192> note_vt_storage{};
+        void** note_vt = note_vt_storage.data() + 2;
+        note_vt[Slots::kSetVisible] = reinterpret_cast<void*>(+[](void* n, bool v) {
+            static_cast<uint8_t*>(n)[Offs::kVisible] = v ? 1u : 0u;
+        });
+        note_vt[Slots::kSetOpacity] = reinterpret_cast<void*>(+[](void* n, uint8_t o) {
+            static_cast<uint8_t*>(n)[Offs::kRealOpacity] = o;
+        });
+        note_vt[Slots::kSetScaleX] = reinterpret_cast<void*>(+[](void* n, float v) {
+            std::memcpy(static_cast<uint8_t*>(n) + Offs::kScaleX, &v, sizeof(v));
+        });
+        note_vt[Slots::kSetScaleY] = reinterpret_cast<void*>(+[](void* n, float v) {
+            std::memcpy(static_cast<uint8_t*>(n) + Offs::kScaleY, &v, sizeof(v));
+        });
+        note_vt[Slots::kSetScaleZ] = reinterpret_cast<void*>(+[](void* n, float v) {
+            std::memcpy(static_cast<uint8_t*>(n) + Offs::kScaleZ, &v, sizeof(v));
+        });
+        note_vt[Slots::kSetPosition3D] = reinterpret_cast<void*>(+[](void* n, const ark::bindings::RawVec3* p) {
+            if (!p) return;
+            std::memcpy(static_cast<uint8_t*>(n) + Offs::kPosition, &p->x, sizeof(float));
+            std::memcpy(static_cast<uint8_t*>(n) + Offs::kPosition + 4u, &p->y, sizeof(float));
+            std::memcpy(static_cast<uint8_t*>(n) + Offs::kPositionZ, &p->z, sizeof(float));
+        });
+        note_vt[Slots::kSetRotation3D] = reinterpret_cast<void*>(+[](void* n, const ark::bindings::RawVec3* r) {
+            if (!r) return;
+            std::memcpy(static_cast<uint8_t*>(n) + Offs::kRotation3D, r, sizeof(ark::bindings::RawVec3));
+        });
+
+        struct MockNotePair {
+            alignas(16) std::array<uint8_t, 0x300> render{};
+            alignas(16) std::array<uint8_t, 0x180> logic{};
+        };
+        std::vector<MockNotePair> mock_notes(kNotes);
+        for (size_t i = 0; i < kNotes; ++i) {
+            auto& p = mock_notes[i];
+            std::memcpy(p.render.data(), &note_vt, sizeof(note_vt));
+            void* ln = p.logic.data();
+            std::memcpy(p.render.data() + G::kRenderNoteLogicNoteOffset, &ln, sizeof(ln));
+            const float one = 1.0f;
+            std::memcpy(p.render.data() + Offs::kScaleX, &one, sizeof(one));
+            std::memcpy(p.render.data() + Offs::kScaleY, &one, sizeof(one));
+            std::memcpy(p.render.data() + Offs::kScaleZ, &one, sizeof(one));
+            p.render[Offs::kVisible] = 1u;
+            p.render[Offs::kRealOpacity] = 255u;
+        }
+
+        NotePipelineService note_pipeline;
+        ChartCompilationService chart_comp;
+        chart_comp.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+        (void)chart_comp.register_native_note_opacity_hook(
+            "bench.p0d",
+            +[](void*, int32_t, uint8_t, void*) -> float { return 0.85f; },
+            nullptr);
+        (void)note_pipeline.add_render_transform("bench.p0d", 10, [](RenderTransformContext& ctx) {
+            ctx.alpha *= 0.9f;
+            ctx.offset_y += 2.0f;
+        });
+        note_pipeline.set_post_render_note_hook(
+            [&chart_comp](void* rn, void* ln, StockNoteKind k) {
+                chart_comp.apply_render_note_effects(rn, ln, static_cast<uint8_t>(k));
+            });
+
+        // 100 unhooked native nodes + 1 tracked hooked object for ShadowVTableManager
+        std::array<void*, 16> ro_vtable{};
+        for (size_t i = 0; i < ro_vtable.size(); ++i) {
+            ro_vtable[i] = reinterpret_cast<void*>(static_cast<uintptr_t>(0x1000u + i * 8u));
+        }
+        const uintptr_t ro_lo = reinterpret_cast<uintptr_t>(ro_vtable.data());
+        const uintptr_t ro_hi = ro_lo + ro_vtable.size() * sizeof(void*);
+        ShadowVTableManager::register_ro_vtable_range(ro_lo, ro_hi);
+        struct ClearRoGuard {
+            ~ClearRoGuard() { ShadowVTableManager::clear_ro_vtable_ranges(); }
+        } clear_ro_guard;
+        struct PlainNode { void** vptr; uint64_t tag; };
+        std::array<PlainNode, 100> unhooked_nodes{};
+        for (size_t i = 0; i < unhooked_nodes.size(); ++i) {
+            unhooked_nodes[i].vptr = ro_vtable.data() + 2;
+            unhooked_nodes[i].tag = i;
+        }
+        PlainNode hooked_node{ro_vtable.data() + 2, 999};
+        ShadowVTableManager shadow;
+        ShadowVTableManager::Target tgt{};
+        tgt.vtable = ro_vtable.data() + 2;
+        tgt.slots = 8;
+        tgt.virtual_destructor = false;
+        tgt.prefix_slots = 2;
+        (void)shadow.track(&hooked_node, tgt);
+        (void)shadow.hook_instance_vslot(
+            "bench.p0d", &hooked_node, 3, VCallSignature::Void_This, 10,
+            [](ArkVCallFrame&) { return ARK_EVENT_PROPAGATE; });
+
+        // 4 binary event subscribers on ModBus
+        volatile uint64_t bin_sink = 0;
+        ModBus mod_bus;
+        auto bin_cb = [](const ArkModBinaryEvent* ev, void* ud) {
+            auto* acc = static_cast<volatile uint64_t*>(ud);
+            *acc = *acc + (ev ? ev->struct_size : 0u);
+        };
+        for (int s = 0; s < 4; ++s) {
+            mod_bus.subscribe_binary_c("bench.bin." + std::to_string(s), "ark.bench.p0d",
+                                       bin_cb, const_cast<uint64_t*>(&bin_sink));
+        }
+        DummyBinaryFramePayload bin_payload{};
+
+        // 2 lightweight Lua frame mods
+        SilentLogger lua_logger;
+        ScriptHostConfig lua_cfg;
+        lua_cfg.logger = &lua_logger;
+        LuaScriptHost lua_host(std::move(lua_cfg));
+        lua_bind::register_root(lua_host);
+        lua_bind::register_events(lua_host);
+        for (int m = 0; m < 2; ++m) {
+            std::string err;
+            (void)lua_host.execute_script(
+                "bench.p0d_lua_" + std::to_string(m), 0,
+                "local s = 0\nark.events.on_frame(function(dt, st) s = s + dt if st and st.paused then s = 0 end end)\n",
+                &err);
+        }
+
+        auto noop_orig = +[](void*, int32_t) {};
+        volatile uintptr_t vt_sink = 0;
+        ArkVCallFrame vframe{};
+        vframe.gpr[0] = reinterpret_cast<uint64_t>(&hooked_node);
+
+        auto run_one_composite_frame = [&]() {
+            note_pipeline.begin_frame_snapshot();
+            chart_comp.begin_frame_snapshot();
+            for (size_t i = 0; i < kNotes; ++i) {
+                note_pipeline.handle_native_render_update(
+                    StockNoteKind::Tap, mock_notes[i].render.data(), 12000, noop_orig);
+            }
+            for (const auto& n : unhooked_nodes) {
+                vt_sink = vt_sink ^ reinterpret_cast<uintptr_t>(ShadowVTableManager::canonical_vtable(&n));
+            }
+            for (int r = 0; r < 20; ++r) {
+                (void)ShadowVTableManager::route(&hooked_node, 3, vframe, nullptr);
+            }
+            for (int e = 0; e < 4; ++e) {
+                ++bin_payload.seq;
+                (void)mod_bus.publish_binary("bench.sender", "ark.bench.p0d", 0x50304431u,
+                                             &bin_payload, sizeof(bin_payload));
+            }
+            lua_host.dispatch_frame(1.0f / 120.0f);
+        };
+
+        // Warmup so persistent tables/capacities reach steady state
+        for (int w = 0; w < 10; ++w) run_one_composite_frame();
+
+        constexpr size_t kAllocSampleFrames = 100;
+        uint64_t total_frame_allocs = 0;
+        {
+            HeapAllocCounterScope alloc_counter;
+            for (size_t f = 0; f < kAllocSampleFrames; ++f) run_one_composite_frame();
+            total_frame_allocs = alloc_counter.count();
+        }
+        const double allocs_per_frame = static_cast<double>(total_frame_allocs) / static_cast<double>(kAllocSampleFrames);
+
+        results.push_back(run_bench("P0-D NotePipeline (300 notes/frame)", 20, 400, [&]() {
+            for (size_t i = 0; i < kNotes; ++i) {
+                note_pipeline.handle_native_render_update(
+                    StockNoteKind::Tap, mock_notes[i].render.data(), 12000, noop_orig);
+            }
+        }));
+        results.push_back(run_bench("P0-D ShadowVTable::canonical_vtable (100x)", 200, 10000, [&]() {
+            for (const auto& n : unhooked_nodes) {
+                vt_sink = vt_sink ^ reinterpret_cast<uintptr_t>(ShadowVTableManager::canonical_vtable(&n));
+            }
+        }));
+        results.push_back(run_bench("P0-D ShadowVTable::route (20x)", 200, 10000, [&]() {
+            for (int r = 0; r < 20; ++r) {
+                (void)ShadowVTableManager::route(&hooked_node, 3, vframe, nullptr);
+            }
+        }));
+        const auto composite_stats = run_bench(
+            "P0-D Composite 120Hz Host Frame (300n+100vt+20r+4bin+2lua)", 20, 400, run_one_composite_frame);
+        results.push_back(composite_stats);
+
+        std::cout << std::fixed << std::setprecision(3)
+                  << "=== P0-D 120Hz Composite Hot-Path Report ===\n"
+                  << "  mean_frame_ms=" << (composite_stats.mean_ns / 1e6)
+                  << " | p95_frame_ms=" << (composite_stats.p95_ns / 1e6)
+                  << " | p99_frame_ms=" << (composite_stats.p99_ns / 1e6)
+                  << " | heap_allocs_per_frame=" << std::setprecision(1) << allocs_per_frame << "\n\n";
     }
 
     {

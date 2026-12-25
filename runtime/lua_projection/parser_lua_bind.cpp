@@ -30,10 +30,26 @@ std::string effective_owner(lua_State* L) {
     return id.empty() ? std::string("unknown") : id;
 }
 
+uint64_t read_u64_field(lua_State* L, int idx, const char* key) {
+    if (!lua_istable(L, idx)) return 0;
+    const int abs_idx = lua_absindex(L, idx);
+    lua_getfield(L, abs_idx, key);
+    uint64_t out = 0;
+    if (lua_isinteger(L, -1)) {
+        const lua_Integer v = lua_tointeger(L, -1);
+        if (v > 0) out = static_cast<uint64_t>(v);
+    } else if (lua_isnumber(L, -1)) {
+        const lua_Number n = lua_tonumber(L, -1);
+        if (n > 0.0 && n < 9007199254740992.0) out = static_cast<uint64_t>(n);
+    }
+    lua_pop(L, 1);
+    return out;
+}
+
 uint64_t read_pass_id_arg(lua_State* L, int idx) {
     if (lua_isinteger(L, idx)) return static_cast<uint64_t>(std::max<lua_Integer>(0, lua_tointeger(L, idx)));
     if (lua_istable(L, idx)) {
-        return static_cast<uint64_t>(std::max<int32_t>(0, lua_bind::int_field(L, idx, "pass_id", 0)));
+        return read_u64_field(L, idx, "pass_id");
     }
     return 0;
 }
@@ -48,8 +64,8 @@ ParserSourceContext read_source_context_opt(lua_State* L, int idx, std::string_v
         if (auto v = lua_bind::string_field(L, idx, "format"); !v.empty()) ctx.format = std::move(v);
         if (auto v = lua_bind::string_field(L, idx, "record_id"); !v.empty()) ctx.record_id = std::move(v);
         ctx.difficulty = lua_bind::int_field(L, idx, "difficulty", -1);
-        ctx.scene_generation = static_cast<uint64_t>(std::max<int32_t>(0, lua_bind::int_field(L, idx, "scene_generation", 0)));
-        ctx.revision = static_cast<uint64_t>(std::max<int32_t>(0, lua_bind::int_field(L, idx, "revision", 0)));
+        ctx.scene_generation = read_u64_field(L, idx, "scene_generation");
+        ctx.revision = read_u64_field(L, idx, "revision");
     }
     return ctx;
 }

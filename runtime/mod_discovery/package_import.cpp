@@ -199,6 +199,24 @@ ArchiveImportResult HotReloadManager::import_archive_gated(std::string_view zip_
         }
     }
 
+    uint32_t cumulative_files = 0;
+    uint64_t cumulative_bytes = 0;
+    constexpr size_t kMaxNestedZips = 16;
+    constexpr uint32_t kMaxTotalExtractedFiles = 8192u;
+    constexpr uint64_t kMaxTotalExtractedBytes = 256ull * 1024ull * 1024ull;
+    {
+        // Account outer archive extraction toward aggregate nested budget.
+        std::error_code c_ec;
+        for (auto it = fs::recursive_directory_iterator(outer_dir, fs::directory_options::none, c_ec);
+             !c_ec && it != fs::recursive_directory_iterator(); it.increment(c_ec)) {
+            std::error_code s_ec;
+            if (it->is_regular_file(s_ec)) {
+                ++cumulative_files;
+                cumulative_bytes += fs::file_size(it->path(), s_ec);
+            }
+        }
+    }
+
     std::vector<InstallSource> discovered;
     std::unordered_set<std::string> seen_ids;
     size_t nested_zip_count = 0;
@@ -268,15 +286,33 @@ ArchiveImportResult HotReloadManager::import_archive_gated(std::string_view zip_
 
         if (zip_depth < kMaxZipDepth) {
             for (const auto& zf : zip_files) {
+                if (nested_zip_count >= kMaxNestedZips) {
+                    if (first_err.empty()) {
+                        first_err = "Nested ZIP count limit exceeded (max 16)";
+                    }
+                    break;
+                }
+                if (cumulative_files >= kMaxTotalExtractedFiles || cumulative_bytes >= kMaxTotalExtractedBytes) {
+                    if (first_err.empty()) {
+                        first_err = "Nested ZIP aggregate file/byte budget exceeded";
+                    }
+                    break;
+                }
                 ++nested_zip_count;
                 const fs::path inner_dir = stage_root / ("inner_" + std::to_string(++nested_extract_seq));
-                const auto inner_res = SecureZipExtractor::extract(core::path_to_utf8(zf), core::path_to_utf8(inner_dir));
+                ZipExtractOptions inner_opts{};
+                inner_opts.max_entries = kMaxTotalExtractedFiles - cumulative_files;
+                inner_opts.max_total_bytes = kMaxTotalExtractedBytes - cumulative_bytes;
+                const auto inner_res = SecureZipExtractor::extract(
+                    core::path_to_utf8(zf), core::path_to_utf8(inner_dir), inner_opts);
                 if (!inner_res.ok) {
                     if (first_err.empty()) {
                         first_err = "Nested ZIP error (" + core::path_to_utf8(zf.filename()) + "): " + inner_res.error;
                     }
                     continue;
                 }
+                cumulative_files += inner_res.file_count;
+                cumulative_bytes += inner_res.total_bytes;
                 self(self, inner_dir, 0, zip_depth + 1);
             }
         }
@@ -333,6 +369,9 @@ AsyncRequest HotReloadManager::submit_install(Job job, AsyncRequest::Listener ob
                 result = job(*self, ticket);
             } catch (const std::exception& ex) {
                 result.error = ex.what();
+                result.unconfirmed = ticket.phase() == RequestPhase::Committed;
+            } catch (...) {
+                result.error = "Unexpected non-standard exception during package install";
                 result.unconfirmed = ticket.phase() == RequestPhase::Committed;
             }
             gate.reset();

@@ -111,6 +111,10 @@ bool validate_wasm_sections(std::span<const uint8_t> bytes, std::string& error) 
     uint64_t module_locals = 0;
     while (pos < bytes.size()) {
         const uint8_t section_id = bytes[pos++];
+        if (section_id == 8u) {
+            error = "WebAssembly start section is disallowed in sandbox";
+            return false;
+        }
         if (section_id > 12u) {
             error = "Invalid WebAssembly section id";
             return false;
@@ -254,8 +258,8 @@ bool WasmModule::instantiate(uint32_t max_pages, WasmImportContext& context, std
     }
     if (!validate_wasm_sections(bytes_, error)) return false;
 
-    static const Interpreter interpreter;
-    if (!interpreter.initialized) {
+    static const Interpreter* const interpreter = new Interpreter();
+    if (!interpreter->initialized) {
         error = "Cannot initialize WebAssembly interpreter";
         return false;
     }
@@ -266,6 +270,19 @@ bool WasmModule::instantiate(uint32_t max_pages, WasmImportContext& context, std
     if (!module_) {
         error = detail.data();
         return false;
+    }
+    const auto export_count = wasm_runtime_get_export_count(module_);
+    for (int32_t idx = 0; idx < export_count; ++idx) {
+        wasm_export_t exp{};
+        wasm_runtime_get_export_type(module_, idx, &exp);
+        if (!exp.name) continue;
+        const std::string_view name(exp.name);
+        if (name == "__post_instantiate" || name == "__wasm_call_ctors" || name == "_initialize") {
+            wasm_runtime_unload(module_);
+            module_ = nullptr;
+            error = "WebAssembly implicit initialization export is disallowed in sandbox";
+            return false;
+        }
     }
     const auto import_count = wasm_runtime_get_import_count(module_);
     for (int32_t idx = 0; idx < import_count; ++idx) {

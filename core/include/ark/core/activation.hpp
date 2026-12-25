@@ -4,11 +4,13 @@
 #include "ark/core/resource_budget.hpp"
 
 #include <atomic>
+#include <condition_variable>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace ark::core {
@@ -130,7 +132,10 @@ private:
     mutable std::atomic<ResourceBudgetLedger*> budget_fast_{nullptr};
     mutable std::shared_ptr<ResourceBudgetLedger> budget_ledger_;
     mutable std::mutex mutex_;
+    std::condition_variable cleanup_cv_;
     bool cleaning_ = false;
+    bool revoke_requested_ = false;
+    std::thread::id cleaning_thread_{};
     std::vector<Registration> registrations_;
 };
 
@@ -177,7 +182,7 @@ public:
         try {
             return owner->track(life_.get(), order, thread,
                 [weak = std::weak_ptr(life_), cleanup = std::move(cleanup)] {
-                    if (weak.lock()) cleanup(current_owner()->mod_id);
+                    if (auto pin = weak.lock()) cleanup(current_owner()->mod_id);
                 });
         } catch (...) {
             return false;

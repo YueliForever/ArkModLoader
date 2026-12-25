@@ -89,6 +89,10 @@ set(LUA54_SOURCES
     third_party/lua54/lzio.c
 )
 
+# Compile Lua 5.4.7 as C++ so Lua errors/OOM unwind C++ stack frames via
+# C++ exceptions instead of setjmp/longjmp across C++ RAII locals (P0-B4).
+set_source_files_properties(${LUA54_SOURCES} PROPERTIES LANGUAGE CXX)
+
 add_library(lua54 STATIC ${LUA54_SOURCES})
 target_include_directories(lua54 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/lua54)
 if (IOS)
@@ -749,6 +753,7 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
     )
     target_sources(ark_test_extensions PRIVATE
         extensions/partners/partner_store.cpp
+        extensions/partners/live_partner_catalog.cpp
         extensions/partners/partner_interaction.cpp
     )
     ark_add_test_suite(ark_test_sdk_audit

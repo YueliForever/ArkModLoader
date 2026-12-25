@@ -108,6 +108,7 @@ void* vcall_thunk(size_t slot, VCallSignature signature) noexcept {
         case VCallSignature::Int_This: return static_thunk<int32_t>(slot);
         case VCallSignature::Float_This: return static_thunk<float>(slot);
         case VCallSignature::Void_This_Bool: return static_thunk<void, bool>(slot);
+        case VCallSignature::Void_This_Bool_Bool: return static_thunk<void, bool, bool>(slot);
         case VCallSignature::Void_This_Int: return static_thunk<void, int32_t>(slot);
         case VCallSignature::Uint8_This: return static_thunk<uint8_t>(slot);
         case VCallSignature::Void_This_Uint8: return static_thunk<void, uint8_t>(slot);

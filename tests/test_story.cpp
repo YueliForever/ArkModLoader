@@ -578,11 +578,20 @@ void test_story_choices_native_overrides_and_gameplay_return() {
     ARK_CHECK(run_say(nullptr) == "Original");
     ARK_CHECK(run_say(vn) == "Indexed");
     ARK_CHECK(run_say(vn) == "Second");
+    // C-11 regression: heap-allocated (>22 byte) dialogue override must stay alive in say_cmd.text
+    // after VNScriptSay::execute returns for VNScene's async typewriter, and restore on next command / exit!
+    const std::string long_override =
+        "This is a heap-allocated replacement dialogue string exceeding SSO capacity!";
+    ARK_CHECK(api->register_dialogue_override("story.beta", "Original", long_override.c_str()));
+    ARK_CHECK(run_say(vn) == long_override);
+    ARK_CHECK(say_cmd.text.view() == long_override);
     modules.notify_mod_unload("story.beta");
     const auto vn_root = ui->register_scene_root(vn, "VNScene");
     modules.events().publish(SceneEnterEvent{RuntimeSceneEvent{"VNScene", vn, vn_root, false}});
     ARK_CHECK(run_say(vn) == "First");
+    ARK_CHECK(say_cmd.text.view() == "First");
     modules.events().publish(SceneExitEvent{RuntimeSceneEvent{"VNScene", vn, vn_root, false}});
+    ARK_CHECK(say_cmd.text.view() == "Original");
     ARK_CHECK(run_say(vn) == "Original");
     GameStdStringBridge::destroy(&say_cmd.text);
     GameStdStringBridge::destroy(&native_entry.id);

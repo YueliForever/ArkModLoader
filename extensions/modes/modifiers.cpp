@@ -186,7 +186,7 @@ void StandaloneModesExtension::register_mod_settings() {
             "调整 Sudden+（上隐）与 Hidden+（下隐）的轨道遮挡比例（0.15 - 0.80）。",
             0.15f, 0.80f, saved_ratio, nullptr,
             [](float v, void* ud) {
-                auto* self = static_cast<StandaloneModesExtension*>(ud);
+                auto self = acquire_callback(ud);
                 if (!self) return;
                 const float clamped = std::clamp(v, 0.15f, 0.80f);
                 const std::string s = format_aff_float(clamped);
@@ -199,7 +199,7 @@ void StandaloneModesExtension::register_mod_settings() {
                     }
                 }
             },
-            this);
+            callback_token());
         if (!has_stored_ratio &&
             ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, settings_mod_get_float) &&
             services_->settings_mod_get_float) {
@@ -219,7 +219,7 @@ void StandaloneModesExtension::register_mod_settings() {
         "显示当前处于启用状态的玩法修改器与沙盒状态。",
         "查看", nullptr,
         [](void* ud) {
-            auto* self = static_cast<StandaloneModesExtension*>(ud);
+            auto self = acquire_callback(ud);
             if (!self || !self->platform_ || !self->platform_->show_alert) return;
             const auto active = self->active_modifier_ids();
             std::ostringstream oss;
@@ -236,14 +236,14 @@ void StandaloneModesExtension::register_mod_settings() {
             }
             self->platform_->show_alert(kCallbackOwnerId, "修改器状态", oss.str().c_str(), "确定", nullptr, nullptr);
         },
-        this);
+        callback_token());
 
     services_->settings_mod_register_action(
         kCallbackOwnerId, "reset_all_modifiers", "modifiers", "关闭全部修改器",
         "一键关闭当前所有已启用的内置与扩展玩法修改器。",
         "全部关闭", nullptr,
         [](void* ud) {
-            auto* self = static_cast<StandaloneModesExtension*>(ud);
+            auto self = acquire_callback(ud);
             if (!self) return;
             const auto active = self->active_modifier_ids();
             // set_modifier_enabled owns persistence and projects resolved conflicts.
@@ -260,7 +260,7 @@ void StandaloneModesExtension::register_mod_settings() {
                 self->platform_->show_toast(msg.c_str(), 0);
             }
         },
-        this);
+        callback_token());
 }
 
 bool StandaloneModesExtension::modifiers_conflict_locked(const ModifierSpec& a, const ModifierSpec& b) const {

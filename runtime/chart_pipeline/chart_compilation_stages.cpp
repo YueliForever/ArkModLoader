@@ -514,8 +514,10 @@ void ChartCompilationService::dispatch_logic_post_build(void* logic_chart,
                         }
                     }
                 }
+                render_effects_version_.fetch_add(1, std::memory_order_release);
                 has_render_note_effects_.store(
-                    !note_lower_hidden_rules_.empty() || !opacity_hooks_.empty() || !saved_opacity_baselines_.empty(),
+                    !note_lower_hidden_rules_.empty() || !opacity_hooks_.empty() ||
+                        has_saved_opacity_baselines_.load(std::memory_order_acquire),
                     std::memory_order_release);
                 has_maya_hidden_.store(!note_maya_hidden_.empty(), std::memory_order_release);
             }
@@ -606,15 +608,84 @@ void ChartCompilationService::forget_chart_locked(void* logic_chart) {
         }
         chart_owned_notes_.erase(it);
     }
-    saved_opacity_baselines_.clear();
+    render_effects_version_.fetch_add(1, std::memory_order_release);
+    opacity_baseline_epoch_.fetch_add(1, std::memory_order_release);
+    has_saved_opacity_baselines_.store(false, std::memory_order_release);
     has_note_props_.store(!note_props_.empty(), std::memory_order_release);
     has_maya_hidden_.store(!note_maya_hidden_.empty(), std::memory_order_release);
     has_arctap_scale_x_.store(!note_arctap_scale_x_.empty(), std::memory_order_release);
     has_authored_arctap_widths_.store(!authored_arctap_widths_.empty(), std::memory_order_release);
     has_arctap_visual_types_.store(!note_arctap_visual_types_.empty(), std::memory_order_release);
     has_render_note_effects_.store(
-        !note_lower_hidden_rules_.empty() || !opacity_hooks_.empty() || !saved_opacity_baselines_.empty(),
+        !note_lower_hidden_rules_.empty() || !opacity_hooks_.empty(),
         std::memory_order_release);
+}
+
+void ChartCompilationService::begin_frame_snapshot() {
+    ++render_effects_cache_.frame_seq;
+    sync_render_effects_cache_if_needed();
+    // Bounded LRU eviction instead of crude 16,384-entry wipe:
+    // drop inactive entries first, then oldest-frame entries if above cap.
+    constexpr size_t kMaxCachedOpacitySlots = 8192u;
+    auto& map = render_effects_cache_.saved_baselines;
+    if (map.size() > kMaxCachedOpacitySlots) {
+        for (auto it = map.begin(); it != map.end();) {
+            if (!it->second.active) {
+                it = map.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        if (map.size() > kMaxCachedOpacitySlots) {
+            const uint64_t cutoff = render_effects_cache_.frame_seq > 120u
+                ? (render_effects_cache_.frame_seq - 120u) : 0u;
+            for (auto it = map.begin(); it != map.end() && map.size() > kMaxCachedOpacitySlots / 2u;) {
+                if (it->second.last_frame <= cutoff) {
+                    if (it->second.active && render_effects_cache_.active_baseline_count > 0) {
+                        --render_effects_cache_.active_baseline_count;
+                    }
+                    it = map.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            if (render_effects_cache_.active_baseline_count == 0) {
+                has_saved_opacity_baselines_.store(false, std::memory_order_release);
+            }
+        }
+    }
+}
+
+void ChartCompilationService::on_scene_exit() {
+    opacity_baseline_epoch_.fetch_add(1, std::memory_order_release);
+    has_saved_opacity_baselines_.store(false, std::memory_order_release);
+    std::lock_guard lock(mutex_);
+    has_render_note_effects_.store(
+        !note_lower_hidden_rules_.empty() || !opacity_hooks_.empty(),
+        std::memory_order_release);
+}
+
+void ChartCompilationService::sync_render_effects_cache_if_needed() {
+    const uint64_t ver = render_effects_version_.load(std::memory_order_acquire);
+    const uint64_t ep = opacity_baseline_epoch_.load(std::memory_order_acquire);
+    if (ver == render_effects_cache_.synced_version && ep == render_effects_cache_.synced_epoch) {
+        return;
+    }
+    if (ep != render_effects_cache_.synced_epoch) {
+        render_effects_cache_.saved_baselines.clear();
+        render_effects_cache_.active_baseline_count = 0;
+        has_saved_opacity_baselines_.store(false, std::memory_order_release);
+        render_effects_cache_.synced_epoch = ep;
+    }
+    if (ver != render_effects_cache_.synced_version) {
+        std::lock_guard lock(mutex_);
+        render_effects_cache_.opacity_hooks.assign(opacity_hooks_.begin(), opacity_hooks_.end());
+        render_effects_cache_.lower_hidden_rules.clear();
+        if (!note_lower_hidden_rules_.empty()) {
+            render_effects_cache_.lower_hidden_rules = note_lower_hidden_rules_;
+        }
+        render_effects_cache_.synced_version = render_effects_version_.load(std::memory_order_relaxed);
+    }
 }
 
 void ChartCompilationService::apply_node_opacity_tracked(void* node,
@@ -626,52 +697,49 @@ void ChartCompilationService::apply_node_opacity_tracked(void* node,
     const uint8_t cur_op = nview.get_opacity();
     const bool cur_vis = nview.visible();
 
+    auto& map = render_effects_cache_.saved_baselines;
     if (factor >= 0.999f) {
-        std::optional<SavedOpacityState> saved;
-        {
-            std::lock_guard lock(mutex_);
-            if (auto it = saved_opacity_baselines_.find(node); it != saved_opacity_baselines_.end()) {
-                saved = it->second;
-                saved_opacity_baselines_.erase(it);
+        if (auto it = map.find(node); it != map.end() && it->second.active) {
+            const SavedOpacityState saved = it->second.state;
+            it->second.active = false;
+            if (render_effects_cache_.active_baseline_count > 0) {
+                --render_effects_cache_.active_baseline_count;
+                if (render_effects_cache_.active_baseline_count == 0) {
+                    has_saved_opacity_baselines_.store(false, std::memory_order_release);
+                }
             }
-        }
-        if (saved) {
-            if (cur_op == saved->last_written_opacity) {
-                nview.set_opacity(saved->original_opacity);
+            if (cur_op == saved.last_written_opacity) {
+                nview.set_opacity(saved.original_opacity);
             }
-            if (control_visibility && cur_vis == saved->last_written_visible) {
-                nview.set_visible(saved->original_visible);
+            if (control_visibility && cur_vis == saved.last_written_visible) {
+                nview.set_visible(saved.original_visible);
             }
         }
         return;
     }
 
-    SavedOpacityState st{};
-    {
-        std::lock_guard lock(mutex_);
-        if (saved_opacity_baselines_.size() > 16384u) {
-            saved_opacity_baselines_.clear();
+    auto& slot = map[node];
+    if (!slot.active) {
+        slot.state.original_opacity = cur_op;
+        slot.state.original_visible = cur_vis;
+        slot.active = true;
+        if (render_effects_cache_.active_baseline_count++ == 0) {
+            has_saved_opacity_baselines_.store(true, std::memory_order_release);
         }
-        auto it = saved_opacity_baselines_.find(node);
-        if (it == saved_opacity_baselines_.end()) {
-            st.original_opacity = cur_op;
-            st.original_visible = cur_vis;
-        } else {
-            st = it->second;
-            if (cur_op != st.last_written_opacity) st.original_opacity = cur_op;
-            if (control_visibility && cur_vis != st.last_written_visible) st.original_visible = cur_vis;
-        }
-        const float scaled = std::clamp(static_cast<float>(st.original_opacity) * factor, 0.0f, 255.0f);
-        const auto next_op = static_cast<uint8_t>(std::lround(scaled));
-        const bool next_vis = control_visibility ? (st.original_visible && next_op > 1u) : cur_vis;
-        st.last_written_opacity = next_op;
-        st.last_written_visible = next_vis;
-        saved_opacity_baselines_[node] = st;
+    } else {
+        if (cur_op != slot.state.last_written_opacity) slot.state.original_opacity = cur_op;
+        if (control_visibility && cur_vis != slot.state.last_written_visible) slot.state.original_visible = cur_vis;
     }
+    const float scaled = std::clamp(static_cast<float>(slot.state.original_opacity) * factor, 0.0f, 255.0f);
+    const auto next_op = static_cast<uint8_t>(std::lround(scaled));
+    const bool next_vis = control_visibility ? (slot.state.original_visible && next_op > 1u) : cur_vis;
+    slot.state.last_written_opacity = next_op;
+    slot.state.last_written_visible = next_vis;
+    slot.last_frame = render_effects_cache_.frame_seq;
 
-    nview.set_opacity(st.last_written_opacity);
+    nview.set_opacity(next_op);
     if (control_visibility) {
-        nview.set_visible(st.last_written_visible);
+        nview.set_visible(next_vis);
     }
 }
 
@@ -799,17 +867,17 @@ void ChartCompilationService::apply_render_note_effects(void* render_note,
                                                         uint8_t note_kind) {
     if (!render_note || !logic_note || !has_render_note_effects_.load(std::memory_order_acquire)) return;
 
+    sync_render_effects_cache_if_needed();
+
     ChartLowerHiddenRule rule{};
-    std::vector<OpacityHookEntry> snap;
-    bool has_saved = false;
-    {
-        std::lock_guard lock(mutex_);
-        if (auto it = note_lower_hidden_rules_.find(logic_note); it != note_lower_hidden_rules_.end()) {
+    if (!render_effects_cache_.lower_hidden_rules.empty()) {
+        if (auto it = render_effects_cache_.lower_hidden_rules.find(logic_note);
+            it != render_effects_cache_.lower_hidden_rules.end()) {
             rule = it->second;
         }
-        snap = opacity_hooks_;
-        has_saved = !saved_opacity_baselines_.empty();
     }
+    const auto& snap = render_effects_cache_.opacity_hooks;
+    const bool has_saved = (render_effects_cache_.active_baseline_count > 0);
     if (!rule.enabled && snap.empty() && !has_saved) return;
     const bool offline_sandbox = (sandbox_mode_.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE);
     if (!offline_sandbox && !has_saved) return;

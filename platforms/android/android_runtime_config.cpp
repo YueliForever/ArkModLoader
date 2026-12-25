@@ -1,5 +1,6 @@
 #include "android_runtime_config.hpp"
 
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/stat.h>
@@ -40,6 +41,17 @@ struct sigaction g_prev_sigabrt{};
 struct sigaction g_prev_sigbus{};
 struct sigaction g_prev_sigfpe{};
 uint8_t g_alt_stack[SIGSTKSZ]{};
+std::atomic<bool> g_crash_handler_active{false};
+std::atomic<bool> g_crash_marker_written{false};
+
+struct ArkSigchainAction {
+    bool (*sc_sigaction)(int, siginfo_t*, void*);
+    sigset_t sc_mask;
+    uint64_t sc_flags;
+};
+using SigactionFn = int (*)(int, const struct sigaction*, struct sigaction*);
+using EnsureFrontOfChainFn = void (*)(int);
+using AddSpecialSignalHandlerFn = void (*)(int, ArkSigchainAction*);
 
 #if defined(__aarch64__)
 void write_crash_registers(int fd, const siginfo_t* info, const void* context) noexcept {
@@ -62,21 +74,43 @@ void write_crash_registers(int fd, const siginfo_t* info, const void* context) n
 }
 #endif
 
-void ark_crash_signal_handler(int sig, siginfo_t* info, void* uctx) {
-    if (g_crash_marker_path[0] != '\0') {
-        int fd = open(g_crash_marker_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (fd >= 0) {
-            char report[256]{};
-            const size_t len = ark::core::CrashBreadcrumb::format_crash_report(sig, report, sizeof(report));
-            if (len > 0) {
-                (void)write(fd, report, len);
-            }
-#if defined(__aarch64__)
-            write_crash_registers(fd, info, uctx);
-#endif
-            close(fd);
+void write_crash_marker_once(int sig, const siginfo_t* info, const void* uctx) noexcept {
+    if (g_crash_marker_path[0] == '\0') return;
+    if (g_crash_marker_written.exchange(true, std::memory_order_acq_rel)) return;
+    int fd = open(g_crash_marker_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) {
+        char report[256]{};
+        const size_t len = ark::core::CrashBreadcrumb::format_crash_report(sig, report, sizeof(report));
+        if (len > 0) {
+            (void)write(fd, report, len);
         }
+#if defined(__aarch64__)
+        write_crash_registers(fd, info, uctx);
+#else
+        (void)info;
+        (void)uctx;
+#endif
+        close(fd);
     }
+}
+
+bool ark_sigchain_special_segv_handler(int sig, siginfo_t* info, void* uctx) {
+    // Invoked after ART's own special SIGSEGV handler has declined to handle the fault.
+    write_crash_marker_once(sig, info, uctx);
+    return false;
+}
+
+void ark_crash_signal_handler(int sig, siginfo_t* info, void* uctx) {
+    if (g_crash_handler_active.exchange(true, std::memory_order_acq_rel)) {
+        struct sigaction dfl{};
+        dfl.sa_handler = SIG_DFL;
+        sigemptyset(&dfl.sa_mask);
+        sigaction(sig, &dfl, nullptr);
+        raise(sig);
+        return;
+    }
+
+    write_crash_marker_once(sig, info, uctx);
 
     const struct sigaction* prev = nullptr;
     if (sig == SIGSEGV) prev = &g_prev_sigsegv;
@@ -86,10 +120,16 @@ void ark_crash_signal_handler(int sig, siginfo_t* info, void* uctx) {
 
     if (prev && (prev->sa_flags & SA_SIGINFO) && prev->sa_sigaction) {
         prev->sa_sigaction(sig, info, uctx);
+        g_crash_handler_active.store(false, std::memory_order_release);
     } else if (prev && prev->sa_handler != SIG_DFL && prev->sa_handler != SIG_IGN) {
         prev->sa_handler(sig);
+        g_crash_handler_active.store(false, std::memory_order_release);
     } else {
-        signal(sig, SIG_DFL);
+        struct sigaction dfl{};
+        dfl.sa_handler = SIG_DFL;
+        sigemptyset(&dfl.sa_mask);
+        sigaction(sig, &dfl, nullptr);
+        g_crash_handler_active.store(false, std::memory_order_release);
         raise(sig);
     }
 }
@@ -97,21 +137,64 @@ void ark_crash_signal_handler(int sig, siginfo_t* info, void* uctx) {
 void install_posix_crash_guard(const std::string& marker_path) {
     if (marker_path.size() >= sizeof(g_crash_marker_path)) return;
     std::memcpy(g_crash_marker_path, marker_path.c_str(), marker_path.size() + 1);
+    g_crash_marker_written.store(false, std::memory_order_release);
+    g_crash_handler_active.store(false, std::memory_order_release);
 
-    stack_t ss{};
-    ss.ss_sp = g_alt_stack;
-    ss.ss_size = sizeof(g_alt_stack);
-    ss.ss_flags = 0;
-    sigaltstack(&ss, nullptr);
+    // Do not clobber ART's existing alternate signal stack if already configured on this thread.
+    bool have_alt_stack = false;
+    stack_t existing{};
+    if (sigaltstack(nullptr, &existing) == 0 && (existing.ss_flags & SS_DISABLE) == 0 &&
+        existing.ss_sp != nullptr && existing.ss_size >= MINSIGSTKSZ) {
+        have_alt_stack = true;
+    } else {
+        stack_t ss{};
+        ss.ss_sp = g_alt_stack;
+        ss.ss_size = sizeof(g_alt_stack);
+        ss.ss_flags = 0;
+        have_alt_stack = (sigaltstack(&ss, nullptr) == 0);
+    }
 
-    struct sigaction sa{};
-    sa.sa_sigaction = &ark_crash_signal_handler;
-    sigemptyset(&sa.sa_mask);
-    sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND;
-    sigaction(SIGSEGV, &sa, &g_prev_sigsegv);
-    sigaction(SIGABRT, &sa, &g_prev_sigabrt);
-    sigaction(SIGBUS, &sa, &g_prev_sigbus);
-    sigaction(SIGFPE, &sa, &g_prev_sigfpe);
+    const int onstack_flag = have_alt_stack ? SA_ONSTACK : 0;
+
+    // For SIGSEGV: never set SA_RESETHAND (ART relies on SIGSEGV for benign NPE/suspend/GC checks).
+    // Route through libsigchain.so when loaded so ART's special handler filters benign faults first,
+    // and our crash handler only executes on genuine non-ART fatal crashes.
+    struct sigaction sa_segv{};
+    sa_segv.sa_sigaction = &ark_crash_signal_handler;
+    sigemptyset(&sa_segv.sa_mask);
+    sa_segv.sa_flags = SA_SIGINFO | onstack_flag;
+
+    bool segv_installed = false;
+    if (void* sigchain = dlopen("libsigchain.so", RTLD_NOLOAD | RTLD_NOW)) {
+        auto sigchain_sigaction = reinterpret_cast<SigactionFn>(dlsym(sigchain, "sigaction"));
+        auto ensure_front = reinterpret_cast<EnsureFrontOfChainFn>(dlsym(sigchain, "EnsureFrontOfChain"));
+        if (sigchain_sigaction) {
+            if (sigchain_sigaction(SIGSEGV, &sa_segv, &g_prev_sigsegv) == 0) {
+                segv_installed = true;
+                if (ensure_front) ensure_front(SIGSEGV);
+            }
+        } else if (auto add_special = reinterpret_cast<AddSpecialSignalHandlerFn>(
+                       dlsym(sigchain, "AddSpecialSignalHandlerFn"))) {
+            ArkSigchainAction sc{};
+            sc.sc_sigaction = &ark_sigchain_special_segv_handler;
+            sigemptyset(&sc.sc_mask);
+            sc.sc_flags = static_cast<uint64_t>(SA_SIGINFO | onstack_flag);
+            add_special(SIGSEGV, &sc);
+            segv_installed = true;
+        }
+        dlclose(sigchain);
+    }
+    if (!segv_installed) {
+        sigaction(SIGSEGV, &sa_segv, &g_prev_sigsegv);
+    }
+
+    struct sigaction sa_fatal{};
+    sa_fatal.sa_sigaction = &ark_crash_signal_handler;
+    sigemptyset(&sa_fatal.sa_mask);
+    sa_fatal.sa_flags = SA_SIGINFO | onstack_flag | SA_RESETHAND;
+    sigaction(SIGABRT, &sa_fatal, &g_prev_sigabrt);
+    sigaction(SIGBUS, &sa_fatal, &g_prev_sigbus);
+    sigaction(SIGFPE, &sa_fatal, &g_prev_sigfpe);
 }
 
 bool is_running_under_native_bridge() {

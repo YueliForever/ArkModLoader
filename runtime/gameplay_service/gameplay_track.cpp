@@ -885,7 +885,7 @@ bool GameplayContext::set_track_lane_mesh(std::string_view mod, uint64_t lane,
 }
 
 void GameplayContext::refresh_track_lane_meshes() {
-    std::lock_guard lock(mutex_);
+    std::unique_lock lock(mutex_);
     if (!active_scene_ || gameplay_thread_ != std::this_thread::get_id()) return;
     const bool has_planar = std::any_of(track_lanes_.begin(), track_lanes_.end(),
                                         [](const TrackLane& lane) { return lane.mesh != kInvalidNodeHandle; });
@@ -905,7 +905,10 @@ void GameplayContext::refresh_track_lane_meshes() {
         }
     }
     if (has_3d && cocos_) {
+        lock.unlock();
         const FrameGeometrySnapshot geom = frame_geometry_snapshot();
+        lock.lock();
+        if (!active_scene_ || gameplay_thread_ != std::this_thread::get_id() || !cocos_) return;
         const bool has_vp = geom.camera_valid;
         const Vec2f win = has_vp ? Vec2f{geom.design_width, geom.design_height} : Vec2f{};
         for (auto& mesh : track_meshes_3d_) {

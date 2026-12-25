@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "ark_sdk.hpp"
+#include "ark_extension_lifetime.hpp"
 #include "ark_gameplay_api.h"
 #include "ark_partner_api.h"
 #include "ark_platform_bridge_api.h"
@@ -155,6 +156,7 @@ struct PartnerDisplayInfo {
 class StandalonePartnersExtension {
 public:
     bool init(const ArkModContext* ctx, const ArkHostAPI* host);
+    void detach_sources();
     void shutdown();
 
     void set_sandbox_mode(ArkSandboxMode mode) noexcept;
@@ -258,6 +260,7 @@ public:
     std::optional<float> query_native_extra_lost_damage() const;
     std::optional<float> query_native_drain_interval_sec() const;
     std::optional<std::string> query_native_ability_description(const void* ability_ptr) const;
+    bool init_game_std_string(void* raw_24b, std::string_view value) const noexcept;
     void on_native_skill_banner_shown();
     std::string resolve_partner_skill_description(const StoredPartnerRecord& rec) const;
 
@@ -387,7 +390,7 @@ private:
     std::string patched_display_owner_mod_;
 };
 
-StandalonePartnersExtension* active_extension() noexcept;
+ark::sdk::ExtensionCallGate<StandalonePartnersExtension>::Lease active_extension() noexcept;
 void push_skill_tick_state_arg(ArkLuaCallContext* call, const ArkHostLuaBridgeAPI* lua, const ArkSkillTickState& st);
 void push_skill_event_context_arg(ArkLuaCallContext* call,
                                   const ArkHostLuaBridgeAPI* lua,

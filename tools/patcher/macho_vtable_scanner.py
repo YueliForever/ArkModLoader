@@ -35,6 +35,10 @@ _SCENE_LIFECYCLE_CLASSES: Tuple[str, ...] = (
     "CourseGameResultScene",
     "WorldGameResultScene",
     "ParallelGameResultScene",
+    "BeyondGameResultScene",
+    "BreachedGameResultScene",
+    "LinkPlayGameResultScene",
+    "ParallelLinkPlayGameResultScene",
     "HiddenSongIntroLayer",
     "FinaleSongIntroLayer",
     "StorySceneV2",
@@ -172,6 +176,7 @@ def _parse_macho_layout(data: bytes) -> Optional[Dict[str, Any]]:
     sections: Dict[Tuple[str, str], Dict[str, Any]] = {}
     base_vmaddr: Optional[int] = None
     dyld_info: Optional[Tuple[int, ...]] = None
+    chained_fixups: Optional[Tuple[int, int]] = None
     has_chained_fixups = False
 
     pos = 32
@@ -218,8 +223,9 @@ def _parse_macho_layout(data: bytes) -> Optional[Dict[str, Any]]:
                 spos += 80
         elif cmd in (_LC_DYLD_INFO, _LC_DYLD_INFO_ONLY) and cmdsize >= 48:
             dyld_info = struct.unpack_from("<10I", data, pos + 8)
-        elif cmd == _LC_DYLD_CHAINED_FIXUPS:
+        elif cmd == _LC_DYLD_CHAINED_FIXUPS and cmdsize >= 16:
             has_chained_fixups = True
+            chained_fixups = struct.unpack_from("<II", data, pos + 8)
         pos += cmdsize
 
     if base_vmaddr is None:
@@ -230,6 +236,7 @@ def _parse_macho_layout(data: bytes) -> Optional[Dict[str, Any]]:
         "segments": segments,
         "sections": sections,
         "dyld_info": dyld_info,
+        "chained_fixups": chained_fixups,
         "has_chained_fixups": has_chained_fixups,
     }
 
@@ -369,6 +376,248 @@ def _parse_dyld_info_tables(
         _parse_bind_stream(lazy_bind_off, lazy_bind_size, stop_on_done=False)
 
     return rebased, bound
+
+
+# dyld chained fixups pointer formats (<mach-o/fixup-chains.h>)
+_DYLD_CHAINED_PTR_ARM64E = 1
+_DYLD_CHAINED_PTR_64 = 2
+_DYLD_CHAINED_PTR_64_OFFSET = 6
+_DYLD_CHAINED_PTR_ARM64E_USERLAND = 7
+_DYLD_CHAINED_PTR_ARM64E_USERLAND24 = 12
+_DYLD_CHAINED_IMPORT = 1
+_DYLD_CHAINED_IMPORT_ADDEND = 2
+_DYLD_CHAINED_IMPORT_ADDEND64 = 3
+_DYLD_CHAINED_PTR_START_NONE = 0xFFFF
+_DYLD_CHAINED_PTR_START_MULTI = 0x8000
+
+
+def _parse_chained_fixups_tables(
+    data: bytes,
+    base_vmaddr: int,
+    segments: List[Dict[str, Any]],
+    chained_fixups: Tuple[int, int],
+) -> Tuple[Dict[int, int], Dict[int, str], Dict[int, int]]:
+    """Parse LC_DYLD_CHAINED_FIXUPS into (rebased, bound, slot_ptr_formats)."""
+    dataoff, datasize = chained_fixups
+    rebased: Dict[int, int] = {}
+    bound: Dict[int, str] = {}
+    slot_formats: Dict[int, int] = {}
+    if dataoff <= 0 or datasize < 28 or dataoff + datasize > len(data):
+        return rebased, bound, slot_formats
+
+    (
+        fixups_version,
+        starts_offset,
+        imports_offset,
+        symbols_offset,
+        imports_count,
+        imports_format,
+        _symbols_format,
+    ) = struct.unpack_from("<7I", data, dataoff)
+    if fixups_version != 0:
+        return rebased, bound, slot_formats
+
+    # 1. Decode import symbol names
+    import_names: List[str] = []
+    sym_base = dataoff + symbols_offset
+    imp_pos = dataoff + imports_offset
+    end_fixups = dataoff + datasize
+    if imports_count > 0 and sym_base <= end_fixups:
+        for _ in range(imports_count):
+            name_off = -1
+            if imports_format == _DYLD_CHAINED_IMPORT:
+                if imp_pos + 4 > end_fixups:
+                    break
+                word = struct.unpack_from("<I", data, imp_pos)[0]
+                imp_pos += 4
+                name_off = (word >> 9) & 0x7FFFFF
+            elif imports_format == _DYLD_CHAINED_IMPORT_ADDEND:
+                if imp_pos + 8 > end_fixups:
+                    break
+                word, _addend = struct.unpack_from("<Ii", data, imp_pos)
+                imp_pos += 8
+                name_off = (word >> 9) & 0x7FFFFF
+            elif imports_format == _DYLD_CHAINED_IMPORT_ADDEND64:
+                if imp_pos + 16 > end_fixups:
+                    break
+                qword, _addend = struct.unpack_from("<Qq", data, imp_pos)
+                imp_pos += 16
+                name_off = (qword >> 32) & 0xFFFFFFFF
+            else:
+                break
+            sp = sym_base + name_off
+            if 0 <= sp < end_fixups:
+                nul = data.find(b"\x00", sp, end_fixups)
+                if nul < 0:
+                    nul = end_fixups
+                import_names.append(data[sp:nul].decode("ascii", errors="replace"))
+            else:
+                import_names.append("")
+
+    # 2. Walk dyld_chained_starts_in_image -> dyld_chained_starts_in_segment
+    starts_base = dataoff + starts_offset
+    if starts_base + 4 > end_fixups:
+        return rebased, bound, slot_formats
+    seg_count = struct.unpack_from("<I", data, starts_base)[0]
+    if starts_base + 4 + seg_count * 4 > end_fixups:
+        return rebased, bound, slot_formats
+
+    for seg_idx in range(min(seg_count, len(segments))):
+        seg_info_rel = struct.unpack_from("<I", data, starts_base + 4 + seg_idx * 4)[0]
+        if seg_info_rel == 0:
+            continue
+        seg_info_off = starts_base + seg_info_rel
+        if seg_info_off + 22 > end_fixups:
+            continue
+        _info_size, page_size, ptr_fmt, seg_file_off, _max_ptr, page_count = struct.unpack_from(
+            "<IHHQIH", data, seg_info_off
+        )
+        if page_size == 0 or seg_info_off + 22 + page_count * 2 > end_fixups:
+            continue
+
+        if ptr_fmt in (_DYLD_CHAINED_PTR_64, _DYLD_CHAINED_PTR_64_OFFSET):
+            stride = 4
+        elif ptr_fmt == _DYLD_CHAINED_PTR_ARM64E:
+            stride = 8
+        elif ptr_fmt in (_DYLD_CHAINED_PTR_ARM64E_USERLAND, _DYLD_CHAINED_PTR_ARM64E_USERLAND24):
+            stride = 4
+        else:
+            continue
+
+        seg = segments[seg_idx]
+        seg_vmaddr = seg["vmaddr"]
+        seg_fo = seg["fileoff"]
+        seg_fsz = seg["filesize"]
+        page_starts_base = seg_info_off + 22
+
+        def _walk_chain(start_fo: int) -> None:
+            fo = start_fo
+            steps = 0
+            max_steps = max(1, page_size // stride) + 1
+            while steps < max_steps and seg_fo <= fo <= seg_fo + seg_fsz - 8 and fo + 8 <= len(data):
+                steps += 1
+                raw = struct.unpack_from("<Q", data, fo)[0]
+                slot_rva = (seg_vmaddr + (fo - seg_fo)) - base_vmaddr
+                if ptr_fmt in (_DYLD_CHAINED_PTR_64, _DYLD_CHAINED_PTR_64_OFFSET):
+                    is_bind = (raw >> 63) & 1
+                    nxt = (raw >> 51) & 0xFFF
+                    if is_bind:
+                        ordinal = raw & 0xFFFFFF
+                        if ordinal < len(import_names):
+                            bound[slot_rva] = import_names[ordinal]
+                    else:
+                        target = raw & 0xFFFFFFFFF
+                        high8 = (raw >> 36) & 0xFF
+                        if ptr_fmt == _DYLD_CHAINED_PTR_64:
+                            rva = target - base_vmaddr if target >= base_vmaddr else target
+                        else:
+                            rva = target
+                        if high8 & 0x80:
+                            rva |= _APPLE_NON_UNIQUE_RTTI_BIT
+                        rebased[slot_rva] = rva
+                        slot_formats[slot_rva] = ptr_fmt
+                else:
+                    auth = (raw >> 63) & 1
+                    is_bind = (raw >> 62) & 1
+                    nxt = (raw >> 51) & 0x7FF
+                    if is_bind:
+                        ordinal = raw & (0xFFFFFF if ptr_fmt == _DYLD_CHAINED_PTR_ARM64E_USERLAND24 else 0xFFFF)
+                        if ordinal < len(import_names):
+                            bound[slot_rva] = import_names[ordinal]
+                    else:
+                        if auth:
+                            rva = raw & 0xFFFFFFFF
+                        else:
+                            target = raw & 0x7FFFFFFFFFF
+                            high8 = (raw >> 43) & 0xFF
+                            if ptr_fmt == _DYLD_CHAINED_PTR_ARM64E and target >= base_vmaddr:
+                                rva = target - base_vmaddr
+                            else:
+                                rva = target
+                            if high8 & 0x80:
+                                rva |= _APPLE_NON_UNIQUE_RTTI_BIT
+                        rebased[slot_rva] = rva
+                        slot_formats[slot_rva] = ptr_fmt
+                if nxt == 0:
+                    break
+                fo += nxt * stride
+
+        for page_idx in range(page_count):
+            ps = struct.unpack_from("<H", data, page_starts_base + page_idx * 2)[0]
+            if ps == _DYLD_CHAINED_PTR_START_NONE:
+                continue
+            page_fo = seg_file_off + page_idx * page_size
+            if ps & _DYLD_CHAINED_PTR_START_MULTI:
+                ov_idx = ps & 0x7FFF
+                while page_starts_base + ov_idx * 2 + 2 <= end_fixups:
+                    entry = struct.unpack_from("<H", data, page_starts_base + ov_idx * 2)[0]
+                    is_done = bool(entry & 0x8000)
+                    _walk_chain(page_fo + (entry & 0x7FFF))
+                    if is_done:
+                        break
+                    ov_idx += 1
+            else:
+                _walk_chain(page_fo + ps)
+
+    return rebased, bound, slot_formats
+
+
+def discover_macho_chained_slot_formats(macho_bytes: bytes) -> Dict[int, int]:
+    """Return {slot_rva: dyld_chained_ptr_format} for binaries using LC_DYLD_CHAINED_FIXUPS."""
+    layout = _parse_macho_layout(macho_bytes)
+    if layout is None or layout["dyld_info"] is not None or layout["chained_fixups"] is None:
+        return {}
+    _rebased, _bound, slot_formats = _parse_chained_fixups_tables(
+        macho_bytes, layout["base_vmaddr"], layout["segments"], layout["chained_fixups"]
+    )
+    return slot_formats
+
+
+def patch_chained_vtable_slot_word(
+    cur_raw: int,
+    orig_fn_rva: int,
+    stub_vm: int,
+    text_vmaddr: int,
+    ptr_fmt: int,
+) -> int:
+    """Verify & rewrite a chained-fixup rebase entry while preserving chain next/high8/auth bits."""
+    stub_rva = stub_vm - text_vmaddr
+    if ptr_fmt == _DYLD_CHAINED_PTR_64:
+        if (cur_raw >> 63) & 1:
+            raise ValueError("Expected rebase entry for chained vtable slot, found bind")
+        cur_target = cur_raw & 0xFFFFFFFFF
+        exp_target = (text_vmaddr + orig_fn_rva) & 0xFFFFFFFFF
+        if cur_target != exp_target:
+            raise ValueError(f"Chained PTR_64 target mismatch: expected 0x{exp_target:x}, found 0x{cur_target:x}")
+        return (cur_raw & ~0xFFFFFFFFF) | (stub_vm & 0xFFFFFFFFF)
+    if ptr_fmt == _DYLD_CHAINED_PTR_64_OFFSET:
+        if (cur_raw >> 63) & 1:
+            raise ValueError("Expected rebase entry for chained vtable slot, found bind")
+        cur_target = cur_raw & 0xFFFFFFFFF
+        if cur_target != orig_fn_rva:
+            raise ValueError(f"Chained PTR_64_OFFSET mismatch: expected 0x{orig_fn_rva:x}, found 0x{cur_target:x}")
+        return (cur_raw & ~0xFFFFFFFFF) | (stub_rva & 0xFFFFFFFFF)
+    if ptr_fmt in (_DYLD_CHAINED_PTR_ARM64E, _DYLD_CHAINED_PTR_ARM64E_USERLAND, _DYLD_CHAINED_PTR_ARM64E_USERLAND24):
+        auth = (cur_raw >> 63) & 1
+        is_bind = (cur_raw >> 62) & 1
+        if is_bind:
+            raise ValueError("Expected rebase entry for chained ARM64E vtable slot, found bind")
+        if auth:
+            cur_target = cur_raw & 0xFFFFFFFF
+            if cur_target != orig_fn_rva:
+                raise ValueError(f"Chained ARM64E auth mismatch: expected 0x{orig_fn_rva:x}, found 0x{cur_target:x}")
+            return (cur_raw & ~0xFFFFFFFF) | (stub_rva & 0xFFFFFFFF)
+        cur_target = cur_raw & 0x7FFFFFFFFFF
+        if ptr_fmt == _DYLD_CHAINED_PTR_ARM64E:
+            exp_target = (text_vmaddr + orig_fn_rva) & 0x7FFFFFFFFFF
+            new_target = stub_vm & 0x7FFFFFFFFFF
+        else:
+            exp_target = orig_fn_rva & 0x7FFFFFFFFFF
+            new_target = stub_rva & 0x7FFFFFFFFFF
+        if cur_target != exp_target:
+            raise ValueError(f"Chained ARM64E mismatch: expected 0x{exp_target:x}, found 0x{cur_target:x}")
+        return (cur_raw & ~0x7FFFFFFFFFF) | new_target
+    raise ValueError(f"Unsupported dyld chained pointer format: {ptr_fmt}")
 
 
 def _extract_macho_rtti(
@@ -541,13 +790,17 @@ def discover_macho_vtable_targets(
     if layout is None:
         return []
     dyld_info = layout["dyld_info"]
-    if dyld_info is None:
-        # Chained fixups or synthetic minimal Mach-O without LC_DYLD_INFO: skip cleanly.
+    chained_fixups = layout["chained_fixups"]
+    if dyld_info is not None:
+        rebased, bound = _parse_dyld_info_tables(
+            macho_bytes, layout["base_vmaddr"], layout["segments"], dyld_info
+        )
+    elif chained_fixups is not None:
+        rebased, bound, _slot_formats = _parse_chained_fixups_tables(
+            macho_bytes, layout["base_vmaddr"], layout["segments"], chained_fixups
+        )
+    else:
         return []
-
-    rebased, bound = _parse_dyld_info_tables(
-        macho_bytes, layout["base_vmaddr"], layout["segments"], dyld_info
-    )
     if not rebased:
         return []
 
@@ -745,6 +998,7 @@ def discover_macho_vtable_targets(
 
     # 12. PartnersExtension (CharacterAbility*)
     ability_slots = (
+        _slot("PartnerAbilitySeams.AbilityGetDescriptionSlot", 10),
         _slot("PartnerAbilitySeams.AbilityGetGaugeTypeSlot", 11),
         _slot("PartnerAbilitySeams.AbilityGetGaugeVisualSlot", 12),
         _slot("PartnerAbilitySeams.AbilityGetExtraLostDamageSlot", 18),

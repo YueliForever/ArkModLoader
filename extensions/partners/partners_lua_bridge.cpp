@@ -99,7 +99,7 @@ ArkLuaTableHandle encode_json_object_to_lua(const ArkHostLuaBridgeAPI* lua,
 
 static bool lua_partners_create_partner_json(ArkLuaCallContext* call, const char*,
                                              const ArkValue* args, size_t argc, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     std::string_view json;
@@ -119,7 +119,7 @@ static bool lua_partners_create_partner_json(ArkLuaCallContext* call, const char
 
 static bool lua_partners_update_partner_json(ArkLuaCallContext* call, const char*,
                                              const ArkValue* args, size_t argc, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     std::string_view pid, patch;
@@ -133,7 +133,7 @@ static bool lua_partners_update_partner_json(ArkLuaCallContext* call, const char
 
 static bool lua_partners_delete_partner(ArkLuaCallContext* call, const char*,
                                         const ArkValue* args, size_t argc, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     std::string_view pid;
@@ -146,7 +146,7 @@ static bool lua_partners_delete_partner(ArkLuaCallContext* call, const char*,
 
 static bool lua_partners_duplicate_partner(ArkLuaCallContext* call, const char*,
                                            const ArkValue* args, size_t argc, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     std::string_view src_id, new_name;
@@ -167,7 +167,7 @@ static bool lua_partners_duplicate_partner(ArkLuaCallContext* call, const char*,
 
 static bool lua_partners_get_partner_json(ArkLuaCallContext* call, const char*,
                                           const ArkValue* args, size_t argc, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     std::string_view pid;
@@ -183,7 +183,7 @@ static bool lua_partners_get_partner_json(ArkLuaCallContext* call, const char*,
 
 static bool lua_partners_list_partners_json(ArkLuaCallContext* call, const char*,
                                             const ArkValue*, size_t, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     idl_bridge::push_str(lua, call, ext->list_partners_json());
@@ -192,7 +192,7 @@ static bool lua_partners_list_partners_json(ArkLuaCallContext* call, const char*
 
 static bool lua_partners_set_partner_asset(ArkLuaCallContext* call, const char*,
                                            const ArkValue* args, size_t argc, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     std::string_view pid, slot, src;
@@ -211,7 +211,7 @@ static bool lua_partners_set_partner_asset(ArkLuaCallContext* call, const char*,
 
 static bool lua_partners_set_partner_transform(ArkLuaCallContext* call, const char*,
                                                const ArkValue* args, size_t argc, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     std::string_view pid, scene;
@@ -226,7 +226,7 @@ static bool lua_partners_set_partner_transform(ArkLuaCallContext* call, const ch
 
 static bool lua_partners_get_partner_transform(ArkLuaCallContext* call, const char*,
                                                const ArkValue* args, size_t argc, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     std::string_view pid, scene;
@@ -246,7 +246,7 @@ static bool lua_partners_get_partner_transform(ArkLuaCallContext* call, const ch
 
 static bool lua_partners_set_global_toggles(ArkLuaCallContext* call, const char*,
                                             const ArkValue* args, size_t argc, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     ArkLuaTableHandle tbl = ARK_INVALID_LUA_TABLE_HANDLE;
@@ -263,7 +263,7 @@ static bool lua_partners_set_global_toggles(ArkLuaCallContext* call, const char*
 
 static bool lua_partners_get_global_toggles(ArkLuaCallContext* call, const char*,
                                             const ArkValue*, size_t, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     const PartnerGlobalToggles t = ext->get_global_toggles();
@@ -281,7 +281,7 @@ static bool lua_partners_get_global_toggles(ArkLuaCallContext* call, const char*
 
 static bool lua_partners_preview_partner_transform(ArkLuaCallContext* call, const char*,
                                                    const ArkValue* args, size_t argc, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     std::string_view pid, scene;
@@ -295,7 +295,7 @@ static bool lua_partners_preview_partner_transform(ArkLuaCallContext* call, cons
 
 static bool lua_partners_set_partner_skill_binding(ArkLuaCallContext* call, const char*,
                                                    const ArkValue* args, size_t argc, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     std::string_view pid, mid, sid;
@@ -315,7 +315,7 @@ static bool lua_partners_set_partner_skill_binding(ArkLuaCallContext* call, cons
 
 static bool lua_partners_get_skill_mod_status(ArkLuaCallContext* call, const char*,
                                               const ArkValue* args, size_t argc, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     std::string_view mid;
@@ -326,7 +326,7 @@ static bool lua_partners_get_skill_mod_status(ArkLuaCallContext* call, const cha
 
 static bool lua_partners_export_partner_archive(ArkLuaCallContext* call, const char*,
                                                 const ArkValue* args, size_t argc, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     std::string_view pid, dst_zip;
@@ -344,7 +344,7 @@ static bool lua_partners_export_partner_archive(ArkLuaCallContext* call, const c
 
 static bool lua_partners_import_partner_archive(ArkLuaCallContext* call, const char*,
                                                 const ArkValue* args, size_t argc, void*) {
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const auto* lua = ext->lua_bridge();
     std::string_view src_zip, policy;

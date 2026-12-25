@@ -299,7 +299,7 @@ void StandaloneReplayExtension::populate_replay_detail_submenu(std::string_view 
         "在离线沙盒下按录制时的判定与操作回放本次游玩（强制 NOT SAVED）。",
         "播放", "replay_detail",
         [](void* ud) {
-            auto* self = static_cast<StandaloneReplayExtension*>(ud);
+            auto self = acquire_callback(ud);
             if (!self) return;
             std::string rid;
             {
@@ -332,14 +332,14 @@ void StandaloneReplayExtension::populate_replay_detail_submenu(std::string_view 
                 self->platform_->show_toast(msg.c_str(), 1);
             }
         },
-        this);
+        callback_token());
 
     services_->settings_mod_register_action(
         kMetadata.id, "detail_ghost", "replay", "设为幽灵对比",
         "加载此回放作为幽灵目标，进入游玩时实时对比分数进度差。",
         "设为幽灵", "replay_detail",
         [](void* ud) {
-            auto* self = static_cast<StandaloneReplayExtension*>(ud);
+            auto self = acquire_callback(ud);
             if (!self) return;
             std::string rid;
             {
@@ -357,14 +357,14 @@ void StandaloneReplayExtension::populate_replay_detail_submenu(std::string_view 
                 self->platform_->show_toast(msg.c_str(), 1);
             }
         },
-        this);
+        callback_token());
 
     services_->settings_mod_register_action(
         kMetadata.id, "detail_delete", "replay", "删除此回放",
         "永久删除本地 .arkrep 文件并同步更新 PB 索引。",
         "删除", "replay_detail",
         [](void* ud) {
-            auto* self = static_cast<StandaloneReplayExtension*>(ud);
+            auto self = acquire_callback(ud);
             if (!self) return;
             std::string rid;
             {
@@ -393,7 +393,7 @@ void StandaloneReplayExtension::populate_replay_detail_submenu(std::string_view 
             }
             self->delete_selected_replay_and_back();
         },
-        this);
+        callback_token());
 }
 
 void StandaloneReplayExtension::delete_selected_replay_and_back() {
@@ -431,11 +431,11 @@ void StandaloneReplayExtension::register_mod_settings() {
             "浏览全部已保存回放的曲目、分数、判定与时间，支持指定播放、设为幽灵或删除。",
             "replay_list", "打开 >", nullptr,
             [](void* ud) {
-                if (auto* self = static_cast<StandaloneReplayExtension*>(ud)) {
+                if (auto self = acquire_callback(ud)) {
                     self->populate_replay_list_submenu();
                 }
             },
-            this);
+            callback_token());
     }
 
     services_->settings_mod_register_action(
@@ -443,7 +443,7 @@ void StandaloneReplayExtension::register_mod_settings() {
         "在离线沙盒下直接按录制轨迹播放最新保存的 .arkrep 回放（强制 NOT SAVED）。",
         "播放", nullptr,
         [](void* ud) {
-            auto* self = static_cast<StandaloneReplayExtension*>(ud);
+            auto self = acquire_callback(ud);
             if (!self) return;
             const auto list = self->list_replays();
             if (list.empty()) {
@@ -480,64 +480,66 @@ void StandaloneReplayExtension::register_mod_settings() {
                 self->platform_->show_toast(msg.c_str(), 1);
             }
         },
-        this);
+        callback_token());
 
     services_->settings_mod_register_toggle(
         kMetadata.id, "auto_record", "replay", "自动录制游玩回放",
         "每局开始游玩时自动录制触控与判定轨迹，并在结算时保存为本地 .arkrep 文件。",
         kToggleOpts, 2, is_auto_record_enabled() ? 1 : 0, nullptr,
         [](int32_t opt, void* ud) {
-            auto* self = static_cast<StandaloneReplayExtension*>(ud);
+            auto self = acquire_callback(ud);
             if (!self) return;
             self->set_auto_record(opt != 0);
             self->save_persisted_config();
         },
-        this);
+        callback_token());
 
     services_->settings_mod_register_toggle(
         kMetadata.id, "save_not_saved", "replay", "保存 NOT SAVED 回放",
         "实验功能。其他 Mod 可能改变 NOT SAVED 对局的判定或结算，回放可能与原局不同。该类回放不会更新 PB。",
         kToggleOpts, 2, save_not_saved_.load() ? 1 : 0, nullptr,
         [](int32_t opt, void* ud) {
-            auto* self = static_cast<StandaloneReplayExtension*>(ud);
+            auto self = acquire_callback(ud);
+            if (!self) return;
             self->save_not_saved_.store(opt != 0);
             self->save_persisted_config();
-        }, this);
+        }, callback_token());
 
     services_->settings_mod_register_toggle(
         kMetadata.id, "judgement_hud", "replay", "显示顶部判定统计",
         "在回放沙盒中显示七类 Early、Late 和 Pure 判定的累计数量。",
         kToggleOpts, 2, judgement_hud_enabled_.load() ? 1 : 0, nullptr,
         [](int32_t opt, void* ud) {
-            auto* self = static_cast<StandaloneReplayExtension*>(ud);
+            auto self = acquire_callback(ud);
+            if (!self) return;
             self->judgement_hud_enabled_.store(opt != 0);
             self->save_persisted_config();
             self->update_judgement_hud();
-        }, this);
+        }, callback_token());
 
     services_->settings_mod_register_toggle(
         kMetadata.id, "auto_pb_ghost", "replay", "自动加载 PB 幽灵进度",
         "进入游玩时自动加载当前谱面最佳成绩（PB）回放用于实时分差对比。",
         kToggleOpts, 2, is_auto_pb_ghost_enabled() ? 1 : 0, nullptr,
         [](int32_t opt, void* ud) {
-            auto* self = static_cast<StandaloneReplayExtension*>(ud);
+            auto self = acquire_callback(ud);
             if (!self) return;
             self->set_auto_pb_ghost(opt != 0);
             self->save_persisted_config();
         },
-        this);
+        callback_token());
 
     services_->settings_mod_register_toggle(
         kMetadata.id, "ghost_hud", "replay", "显示幽灵进度 HUD",
         "加载幽灵回放时在局内显示实时分差与进度提示 HUD。",
         kToggleOpts, 2, is_ghost_hud_enabled() ? 1 : 0, nullptr,
         [](int32_t opt, void* ud) {
-            auto* self = static_cast<StandaloneReplayExtension*>(ud);
+            auto self = acquire_callback(ud);
             if (!self) return;
             self->set_ghost_hud_enabled(opt != 0);
             self->save_persisted_config();
         },
-        this);
+        callback_token());
 
     if (ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, settings_mod_register_text) &&
         services_->settings_mod_register_text) {
@@ -547,7 +549,7 @@ void StandaloneReplayExtension::register_mod_settings() {
             "本地 .arkrep 回放与 PB 索引存储目录；留空可恢复默认目录。",
             cur_dir.c_str(), "留空恢复默认路径", true, nullptr,
             [](const char* value, void* ud) {
-                auto* self = static_cast<StandaloneReplayExtension*>(ud);
+                auto self = acquire_callback(ud);
                 if (!self) return;
                 std::string err;
                 const bool ok = self->set_replays_dir(value ? std::string_view(value) : std::string_view{}, &err);
@@ -562,7 +564,7 @@ void StandaloneReplayExtension::register_mod_settings() {
                     self->platform_->show_toast(msg.c_str(), 1);
                 }
             },
-            this);
+            callback_token());
     }
 
     services_->settings_mod_register_action(
@@ -570,7 +572,7 @@ void StandaloneReplayExtension::register_mod_settings() {
         "查看回放保存目录、已保存回放总数、最近录制记录与幽灵 HUD 状态。",
         "查看", nullptr,
         [](void* ud) {
-            auto* self = static_cast<StandaloneReplayExtension*>(ud);
+            auto self = acquire_callback(ud);
             if (!self || !self->platform_ || !self->platform_->show_alert) return;
             const auto list = self->list_replays();
             const std::string dir = self->replays_dir();
@@ -591,7 +593,7 @@ void StandaloneReplayExtension::register_mod_settings() {
             }
             self->platform_->show_alert(kMetadata.id, "回放与幽灵状态", oss.str().c_str(), "确定", nullptr, nullptr);
         },
-        this);
+        callback_token());
 }
 
 void StandaloneReplayExtension::destroy_judgement_hud() {

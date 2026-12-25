@@ -3,6 +3,7 @@
 #include "ark/core/callback_route.hpp"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
@@ -42,6 +43,7 @@ struct AnomalyRuntimeState {
     std::atomic<uint64_t> trigger_calls{0};
     std::atomic<uint64_t> suppressed_calls{0};
     std::atomic<bool> has_active_policies{false};
+    std::atomic<int64_t> last_tick_ns{0};
 
     struct PolicyEntry {
         std::string pattern;
@@ -93,7 +95,7 @@ struct AnomalyDecision {
         }
     }
 
-    bool suppress(AnomalyRuntimeState& st, size_t slot, void* modifier, void* scene,
+    bool suppress(AnomalyRuntimeState& st, size_t slot, void* modifier, void* scene, float dt,
                   std::string_view reason, std::string_view custom_reason) const {
         if (!scene || policy == AnomalyPolicy::Passthrough) return false;
         auto* iso = st.isolator.load(std::memory_order_acquire);
@@ -103,7 +105,7 @@ struct AnomalyDecision {
             // Observing a slot does not change score eligibility. A veto can reenter,
             // switch scenes or retire the policy before the decision is committed.
             auto before = iso->result_receipt();
-            if (!callback || callback(name, slot, modifier, 0.0f)) return false;
+            if (!callback || callback(name, slot, modifier, dt)) return false;
             if (!before || before->ended || before->generated) return false;
             run = before->run_id;
             reason = custom_reason;
@@ -134,6 +136,15 @@ void hooked_anomaly_tick(void* modifier, void* game_scene) {
     st.tick_calls.fetch_add(1, std::memory_order_relaxed);
     if (!modifier) return;
 
+    const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                               std::chrono::steady_clock::now().time_since_epoch())
+                               .count();
+    const int64_t prev_ns = st.last_tick_ns.exchange(now_ns, std::memory_order_relaxed);
+    float dt = 0.0f;
+    if (prev_ns > 0 && now_ns > prev_ns) {
+        dt = std::clamp(static_cast<float>(static_cast<double>(now_ns - prev_ns) * 1e-9), 0.0f, 0.1f);
+    }
+
     void** vptr = core::ShadowVTableManager::canonical_vtable(modifier);
     AnomalyTickFn orig = nullptr;
     AnomalyDecision decision;
@@ -150,7 +161,7 @@ void hooked_anomaly_tick(void* modifier, void* game_scene) {
         if (check_policy) decision.capture_locked(st, it->second.class_name);
     }
 
-    if (check_policy && decision.suppress(st, st.tick_slot.load(std::memory_order_acquire), modifier, game_scene,
+    if (check_policy && decision.suppress(st, st.tick_slot.load(std::memory_order_acquire), modifier, game_scene, dt,
                                           "anomaly_suppressed", "anomaly_custom_suppressed")) return;
     if (orig) orig(modifier, game_scene);
 }
@@ -178,7 +189,7 @@ bool hooked_anomaly_trigger(void* modifier, void* game_scene, bool is_lost) {
         if (check_policy) decision.capture_locked(st, it->second.class_name);
     }
 
-    if (check_policy && decision.suppress(st, st.trigger_slot.load(std::memory_order_acquire), modifier, game_scene,
+    if (check_policy && decision.suppress(st, st.trigger_slot.load(std::memory_order_acquire), modifier, game_scene, 0.0f,
                                           "anomaly_trigger_suppressed", "anomaly_trigger_custom_suppressed"))
         return false;
     return orig ? orig(modifier, game_scene, is_lost) : false;

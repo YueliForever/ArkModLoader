@@ -199,34 +199,34 @@ uint64_t ParserExtensionService::register_grammar(ParserGrammarSpec spec, std::s
         return 0;
     }
     std::lock_guard lock(mutex_);
-    for (auto it = grammars_.begin(); it != grammars_.end(); ++it) {
-        if (it->target != spec.target) continue;
-        bool keyword_overlap = (it->name == spec.name);
-        if (!keyword_overlap) {
-            for (const auto& kw : spec.keywords) {
-                if (std::find(it->keywords.begin(), it->keywords.end(), kw) != it->keywords.end()) {
-                    keyword_overlap = true;
-                    break;
-                }
+    auto has_keyword_overlap = [&](const ParserGrammarSpec& existing) -> bool {
+        if (existing.target != spec.target) return false;
+        if (existing.name == spec.name) return true;
+        for (const auto& kw : spec.keywords) {
+            if (std::find(existing.keywords.begin(), existing.keywords.end(), kw) != existing.keywords.end()) {
+                return true;
             }
         }
-        if (keyword_overlap && it->owner_mod_id != spec.owner_mod_id) {
-            if (spec.conflict_policy == "reject" || it->conflict_policy == "reject") {
-                const std::string msg = "Grammar conflict on '" + spec.name + "' with mod '" + it->owner_mod_id + "'";
-                conflicts_.push_back(ParserConflictRecord{
-                    "grammar", spec.target, spec.name, it->owner_mod_id, spec.owner_mod_id, msg});
-                if (out_error) *out_error = msg;
-                return 0;
-            }
-            if (spec.conflict_policy == "override") {
-                grammars_.erase(it);
-                break;
-            }
-        } else if (it->name == spec.name && it->owner_mod_id == spec.owner_mod_id) {
-            grammars_.erase(it);
-            break;
+        return false;
+    };
+    // First pass: check for any hard rejection before erasing overridden entries.
+    for (const auto& existing : grammars_) {
+        if (!has_keyword_overlap(existing)) continue;
+        if (existing.owner_mod_id != spec.owner_mod_id &&
+            (spec.conflict_policy == "reject" || existing.conflict_policy == "reject")) {
+            const std::string msg = "Grammar conflict on '" + spec.name + "' with mod '" + existing.owner_mod_id + "'";
+            conflicts_.push_back(ParserConflictRecord{
+                "grammar", spec.target, spec.name, existing.owner_mod_id, spec.owner_mod_id, msg});
+            if (out_error) *out_error = msg;
+            return 0;
         }
     }
+    // Second pass: erase ALL overridden conflicting entries or same-owner duplicates.
+    std::erase_if(grammars_, [&](const ParserGrammarSpec& existing) {
+        if (!has_keyword_overlap(existing)) return false;
+        if (existing.owner_mod_id == spec.owner_mod_id) return existing.name == spec.name;
+        return spec.conflict_policy == "override";
+    });
     const uint64_t h = next_handle_++;
     spec.handle = h;
     grammars_.push_back(std::move(spec));

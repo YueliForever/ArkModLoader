@@ -27,6 +27,7 @@ requires_ports:
   - ISandboxIsolationPort
 optional_ports:
   - IRegistryPort
+  - IModStoragePort
 win32_public_links:
   - ws2_32
 capability_binding_keys:

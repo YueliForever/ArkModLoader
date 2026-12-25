@@ -7,12 +7,11 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 
-extern "C" {
 #include "lauxlib.h"
 #include "lua.h"
 #include "lualib.h"
-}
 
 namespace ark::runtime {
 
@@ -151,6 +150,72 @@ int bounded_pattern_call(lua_State* L) {
     return forward_checked(L);
 }
 
+int bounded_gmatch_step(lua_State* L) {
+    if (!vm_for(L).consume_watchdog_budget(64)) return luaL_error(L, "%s", kWatchdogError);
+    return forward_checked(L);
+}
+
+int bounded_gmatch_call(lua_State* L) {
+    const int n = bounded_pattern_call(L);
+    if (n >= 1 && lua_isfunction(L, -n)) {
+        lua_pushvalue(L, -n);
+        lua_pushcclosure(L, &bounded_gmatch_step, 1);
+        lua_replace(L, -n - 1);
+    }
+    return n;
+}
+
+int sandbox_setmetatable(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    const int mt_type = lua_type(L, 2);
+    luaL_argexpected(L, mt_type == LUA_TNIL || mt_type == LUA_TTABLE, 2, "nil or table");
+    if (mt_type == LUA_TTABLE) {
+        lua_pushliteral(L, "__gc");
+        lua_rawget(L, 2);
+        const bool has_gc = !lua_isnil(L, -1);
+        lua_pop(L, 1);
+        if (has_gc) {
+            return luaL_error(L, "defining __gc finalizers on tables is disallowed in sandbox");
+        }
+    }
+    return forward_checked(L);
+}
+
+int sandbox_log_output(lua_State* L, ArkLogLevel level, const char* prefix) {
+    auto* host = lua_bind::get_host(L);
+    if (!host) return 0;
+    auto& core = vm_for(L);
+    if (!core.allow_print_log_locked()) return 0;
+
+    const int n = lua_gettop(L);
+    std::string out;
+    if (prefix && prefix[0]) {
+        out.append(prefix);
+    }
+    constexpr size_t kMaxMsgBytes = 4096u;
+    for (int i = 1; i <= n; ++i) {
+        if (i > 1) out.push_back('\t');
+        size_t len = 0;
+        const char* s = luaL_tolstring(L, i, &len);
+        if (s && len > 0) {
+            const size_t avail = (out.size() < kMaxMsgBytes) ? (kMaxMsgBytes - out.size()) : 0u;
+            if (avail > 0) out.append(s, std::min(len, avail));
+        }
+        lua_pop(L, 1);
+        if (out.size() >= kMaxMsgBytes) break;
+    }
+    host->log(level, out);
+    return 0;
+}
+
+int sandbox_print(lua_State* L) {
+    return sandbox_log_output(L, ARK_LOG_INFO, nullptr);
+}
+
+int sandbox_warn(lua_State* L) {
+    return sandbox_log_output(L, ARK_LOG_WARN, "[warn] ");
+}
+
 void wrap_field(lua_State* L, const char* name, lua_CFunction wrapper) {
     lua_getfield(L, -1, name);
     lua_pushcclosure(L, wrapper, 1);
@@ -190,6 +255,21 @@ LuaScriptHost* get_host(lua_State* L) {
 LuaVmCore::LuaVmCore(size_t max_memory_bytes, std::shared_ptr<MemoryBudget> budget) {
     alloc_state_.limit_bytes.store(max_memory_bytes, std::memory_order_relaxed);
     alloc_state_.budget = std::move(budget);
+    exec_stack_.reserve(8);
+}
+
+bool LuaVmCore::allow_print_log_locked() noexcept {
+    const auto now = std::chrono::steady_clock::now();
+    if (print_window_start_.time_since_epoch().count() == 0 ||
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - print_window_start_).count() >= 1000) {
+        print_window_start_ = now;
+        print_window_count_ = 1;
+        return true;
+    }
+    constexpr uint32_t kMaxPrintsPerSec = 64u;
+    if (print_window_count_ >= kMaxPrintsPerSec) return false;
+    ++print_window_count_;
+    return true;
 }
 
 LuaVmCore::~LuaVmCore() {
@@ -311,9 +391,14 @@ lua_State* LuaVmCore::open_vm_locked(LuaScriptHost* host_ptr,
         lua_pushglobaltable(L);
         wrap_field(L, "pcall", &forward_checked);
         wrap_field(L, "xpcall", &checked_xpcall);
+        wrap_field(L, "setmetatable", &sandbox_setmetatable);
         lua_pop(L, 1);
         lua_pushcfunction(L, &query_gc);
         lua_setglobal(L, "collectgarbage");
+        lua_pushcfunction(L, &sandbox_print);
+        lua_setglobal(L, "print");
+        lua_pushcfunction(L, &sandbox_warn);
+        lua_setglobal(L, "warn");
 
         lua_getglobal(L, LUA_COLIBNAME);
         for (const char* name : {"create", "resume", "close"}) wrap_field(L, name, &charge_coroutine);
@@ -322,7 +407,8 @@ lua_State* LuaVmCore::open_vm_locked(LuaScriptHost* host_ptr,
 
         lua_getglobal(L, LUA_STRLIBNAME);
         wrap_field(L, "find", &bounded_find_call);
-        for (const char* name : {"match", "gsub", "gmatch"}) wrap_field(L, name, &bounded_pattern_call);
+        for (const char* name : {"match", "gsub"}) wrap_field(L, name, &bounded_pattern_call);
+        wrap_field(L, "gmatch", &bounded_gmatch_call);
         lua_pop(L, 1);
 
         if (luaL_newmetatable(L, lua_bind::kModIdentityMetaName)) {
@@ -447,6 +533,7 @@ void LuaVmCore::set_memory_limit_bytes(size_t max_bytes) noexcept {
 }
 
 void LuaVmCore::bind_budget_ledger(std::shared_ptr<core::ResourceBudgetLedger> ledger) noexcept {
+    std::lock_guard lock(mutex_);
     alloc_state_.ledger.store(nullptr, std::memory_order_release);
     alloc_state_.ledger_owner = std::move(ledger);
     auto* raw = alloc_state_.ledger_owner.get();
@@ -483,14 +570,18 @@ void LuaVmCore::begin_mod_execution_locked(std::string_view mod_id,
             if (freed_now >= parent.seg_freed) parent.acc_freed += (freed_now - parent.seg_freed);
         }
 
-        ActiveExecFrame frame;
-        frame.mod_id = std::string(mod_id);
-        frame.phase = std::string(phase);
+        ActiveExecFrame frame{};
+        frame.mod_id_len = static_cast<uint8_t>(std::min<size_t>(mod_id.size(), sizeof(frame.mod_id) - 1u));
+        if (frame.mod_id_len > 0) std::memcpy(frame.mod_id, mod_id.data(), frame.mod_id_len);
+        frame.mod_id[frame.mod_id_len] = '\0';
+        frame.phase_len = static_cast<uint8_t>(std::min<size_t>(phase.size(), sizeof(frame.phase) - 1u));
+        if (frame.phase_len > 0) std::memcpy(frame.phase, phase.data(), frame.phase_len);
+        frame.phase[frame.phase_len] = '\0';
         frame.is_frame = is_frame;
         frame.seg_start = now;
         frame.seg_alloc = alloc_now;
         frame.seg_freed = freed_now;
-        exec_stack_.push_back(std::move(frame));
+        exec_stack_.push_back(frame);
     } catch (...) {
     }
 }
@@ -502,30 +593,41 @@ void LuaVmCore::end_mod_execution_locked(bool had_error) noexcept {
         const uint64_t alloc_now = alloc_state_.total_alloc_bytes.load(std::memory_order_relaxed);
         const uint64_t freed_now = alloc_state_.total_freed_bytes.load(std::memory_order_relaxed);
 
-        ActiveExecFrame frame = std::move(exec_stack_.back());
+        const ActiveExecFrame frame = exec_stack_.back();
         exec_stack_.pop_back();
 
+        uint64_t acc_ns = frame.acc_ns;
+        uint64_t acc_alloc = frame.acc_alloc;
+        uint64_t acc_freed = frame.acc_freed;
         const auto dt_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now - frame.seg_start).count();
-        if (dt_ns > 0) frame.acc_ns += static_cast<uint64_t>(dt_ns);
-        if (alloc_now >= frame.seg_alloc) frame.acc_alloc += (alloc_now - frame.seg_alloc);
-        if (freed_now >= frame.seg_freed) frame.acc_freed += (freed_now - frame.seg_freed);
+        if (dt_ns > 0) acc_ns += static_cast<uint64_t>(dt_ns);
+        if (alloc_now >= frame.seg_alloc) acc_alloc += (alloc_now - frame.seg_alloc);
+        if (freed_now >= frame.seg_freed) acc_freed += (freed_now - frame.seg_freed);
 
-        const uint64_t elapsed_us = frame.acc_ns / 1000ull;
-        auto& m = mod_metrics_[frame.mod_id];
-        if (m.mod_id.empty()) m.mod_id = frame.mod_id;
+        const uint64_t elapsed_us = acc_ns / 1000ull;
+        const std::string_view mod_sv = frame.mod_id_view();
+        const std::string_view phase_sv = frame.phase_view();
+        auto it = mod_metrics_.find(mod_sv);
+        if (it == mod_metrics_.end()) {
+            it = mod_metrics_.emplace(std::string(mod_sv), ModResourceMetrics{}).first;
+            it->second.mod_id = std::string(mod_sv);
+        }
+        auto& m = it->second;
         ++m.callback_count;
         if (had_error) ++m.error_count;
         m.total_time_us += elapsed_us;
         if (elapsed_us > m.max_call_time_us) m.max_call_time_us = elapsed_us;
-        m.total_alloc_bytes += frame.acc_alloc;
-        m.net_alloc_bytes += static_cast<int64_t>(frame.acc_alloc) - static_cast<int64_t>(frame.acc_freed);
-        m.last_phase = frame.phase;
+        m.total_alloc_bytes += acc_alloc;
+        m.net_alloc_bytes += static_cast<int64_t>(acc_alloc) - static_cast<int64_t>(acc_freed);
+        if (m.last_phase != phase_sv) {
+            m.last_phase.assign(phase_sv);
+        }
         if (frame.is_frame) {
             ++m.frame_callback_count;
             m.total_frame_time_us += elapsed_us;
             m.last_frame_time_us = elapsed_us;
             if (elapsed_us > m.max_frame_time_us) m.max_frame_time_us = elapsed_us;
-            const double frame_ms = static_cast<double>(frame.acc_ns) / 1000000.0;
+            const double frame_ms = static_cast<double>(acc_ns) / 1000000.0;
             m.last_frame_time_ms = frame_ms;
             m.avg_frame_time_ms = (m.frame_callback_count == 1)
                                       ? frame_ms
@@ -533,7 +635,7 @@ void LuaVmCore::end_mod_execution_locked(bool had_error) noexcept {
             if (elapsed_us > ModResourceMetrics::kFrameBudgetWarnUs) {
                 ++m.frame_budget_overruns;
                 if (core::TraceMarker::is_enabled()) {
-                    core::ScopedTraceSection overrun_trace("ark.perf.frame_budget_overrun", frame.mod_id);
+                    core::ScopedTraceSection overrun_trace("ark.perf.frame_budget_overrun", mod_sv);
                 }
             }
         }
@@ -555,7 +657,7 @@ void LuaVmCore::end_mod_execution_locked(bool had_error) noexcept {
 }
 
 std::string LuaVmCore::current_exec_mod_id_locked() const {
-    return exec_stack_.empty() ? std::string{} : exec_stack_.back().mod_id;
+    return exec_stack_.empty() ? std::string{} : std::string(exec_stack_.back().mod_id_view());
 }
 
 std::vector<ModResourceMetrics> LuaVmCore::list_mod_metrics() const {
@@ -574,7 +676,7 @@ std::vector<ModResourceMetrics> LuaVmCore::list_mod_metrics() const {
 
 std::optional<ModResourceMetrics> LuaVmCore::mod_metrics(std::string_view mod_id) const {
     std::lock_guard lock(mutex_);
-    const auto it = mod_metrics_.find(std::string(mod_id));
+    const auto it = mod_metrics_.find(mod_id);
     if (it == mod_metrics_.end()) return std::nullopt;
     return it->second;
 }
@@ -585,11 +687,15 @@ bool LuaVmCore::reset_mod_metrics(std::string_view mod_id) {
         mod_metrics_.clear();
         return true;
     }
-    return mod_metrics_.erase(std::string(mod_id)) > 0;
+    const auto it = mod_metrics_.find(mod_id);
+    if (it == mod_metrics_.end()) return false;
+    mod_metrics_.erase(it);
+    return true;
 }
 
 void LuaVmCore::erase_mod_metrics_locked(std::string_view mod_id) {
-    mod_metrics_.erase(std::string(mod_id));
+    const auto it = mod_metrics_.find(mod_id);
+    if (it != mod_metrics_.end()) mod_metrics_.erase(it);
 }
 
 void LuaVmCore::clear_metrics_and_stack_locked() {

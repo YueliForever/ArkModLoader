@@ -388,8 +388,7 @@ runtime::NetResponse send_http_ios(const std::string& initial_url, const runtime
                     [session invalidateAndCancel];
                     return make_err_response(0, "HTTP request timed out");
                 }
-                const auto interval_ns = request.on_progress ? std::min<int64_t>(wait_ns, 50 * NSEC_PER_MSEC)
-                                                             : wait_ns;
+                const auto interval_ns = std::min<int64_t>(wait_ns, 50 * NSEC_PER_MSEC);
                 const auto wake = dispatch_time(DISPATCH_TIME_NOW, interval_ns);
                 if (dispatch_semaphore_wait(state.done_sem, wake) == 0) break;
                 if (request.on_progress && std::chrono::steady_clock::now() < deadline) {

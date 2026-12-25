@@ -283,6 +283,8 @@ void ModStorageService::invalidate_cache() {
 }
 
 void ModStorageService::set_writes_paused(bool paused) {
+    // Exclusive lock drains all in-flight file writes before backup/restore begins.
+    std::unique_lock io_lock(io_rw_mutex_);
     std::lock_guard lock(mutex_);
     writes_paused_.store(paused, std::memory_order_release);
 }
@@ -306,8 +308,9 @@ bool ModStorageService::load_mod(std::string_view mod_id) {
 }
 
 bool ModStorageService::save_all() {
+    // Host-side backup flush may run immediately after pausing writes; serialize with io_rw_mutex_.
+    std::unique_lock io_lock(io_rw_mutex_);
     std::lock_guard lock(mutex_);
-    if (writes_paused_.load(std::memory_order_acquire)) return false;
     bool ok = true;
     for (auto& [id, bucket] : buckets_) {
         if (bucket.dirty) {
@@ -354,7 +357,8 @@ bool is_blocked_exec_name(std::string_view rel_path) noexcept {
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
     }
     static constexpr std::string_view kBlocked[] = {
-        ".so", ".dex", ".apk", ".jar", ".elf", ".sh", ".exe", ".dll", ".oat"
+        ".so", ".dex", ".apk", ".jar", ".elf", ".sh", ".exe", ".dll", ".oat",
+        ".dylib", ".odex", ".vdex", ".wasm"
     };
     for (auto ext : kBlocked) {
         if (lower.size() >= ext.size() && lower.ends_with(ext)) return true;
@@ -363,11 +367,26 @@ bool is_blocked_exec_name(std::string_view rel_path) noexcept {
 }
 
 bool has_blocked_magic(std::string_view data) noexcept {
-    if (data.size() >= 4 && static_cast<unsigned char>(data[0]) == 0x7Fu &&
-        data[1] == 'E' && data[2] == 'L' && data[3] == 'F') {
-        return true;
+    if (data.size() >= 2 && data[0] == 'M' && data[1] == 'Z') {
+        return true; // Windows PE/DLL
     }
-    if (data.size() >= 4 && data[0] == 'd' && data[1] == 'e' && data[2] == 'x' && data[3] == '\n') {
+    if (data.size() < 4) return false;
+    const unsigned char b0 = static_cast<unsigned char>(data[0]);
+    const unsigned char b1 = static_cast<unsigned char>(data[1]);
+    const unsigned char b2 = static_cast<unsigned char>(data[2]);
+    const unsigned char b3 = static_cast<unsigned char>(data[3]);
+    // ELF
+    if (b0 == 0x7Fu && b1 == 'E' && b2 == 'L' && b3 == 'F') return true;
+    // Android DEX / VDEX
+    if (b0 == 'd' && b1 == 'e' && b2 == 'x' && b3 == '\n') return true;
+    if (b0 == 'v' && b1 == 'd' && b2 == 'e' && b3 == 'x') return true;
+    // WebAssembly
+    if (b0 == 0x00u && b1 == 'a' && b2 == 's' && b3 == 'm') return true;
+    // Mach-O 32/64 (big/little endian) & Universal Fat binary
+    const uint32_t u32 = (static_cast<uint32_t>(b0) << 24) | (static_cast<uint32_t>(b1) << 16) |
+                         (static_cast<uint32_t>(b2) << 8) | static_cast<uint32_t>(b3);
+    if (u32 == 0xFEEDFACEu || u32 == 0xFEEDFACFu || u32 == 0xCEFAEDFEu ||
+        u32 == 0xCFFAEDFEu || u32 == 0xCAFEBABEu || u32 == 0xBEBAFECA) {
         return true;
     }
     return false;
@@ -407,12 +426,13 @@ std::optional<ModStorageDirStats> ModStorageService::dir_stats(std::string_view 
     }
     ModStorageDirStats stats{};
     for (auto it = fs::recursive_directory_iterator(target, fs::directory_options::none, ec);
-         !ec && it != fs::recursive_directory_iterator(); ++it) {
+         !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
         if (it.depth() > 10) continue;
-        const auto st = it->symlink_status(ec);
-        if (ec || fs::is_symlink(st) || !fs::is_regular_file(st)) continue;
-        const uint64_t sz = fs::file_size(it->path(), ec);
-        if (!ec) {
+        std::error_code st_ec;
+        const auto st = it->symlink_status(st_ec);
+        if (st_ec || fs::is_symlink(st) || !fs::is_regular_file(st)) continue;
+        const uint64_t sz = fs::file_size(it->path(), st_ec);
+        if (!st_ec) {
             ++stats.file_count;
             stats.total_bytes += sz;
         }
@@ -496,6 +516,7 @@ bool ModStorageService::write_file(std::string_view mod_id,
                                    std::string_view rel_path,
                                    std::string_view data,
                                    std::string* out_error) {
+    std::shared_lock io_lock(io_rw_mutex_);
     if (writes_paused_.load(std::memory_order_acquire)) {
         if (out_error) *out_error = "Storage writes paused during backup/restore";
         return false;
@@ -566,6 +587,7 @@ bool ModStorageService::write_file(std::string_view mod_id,
 bool ModStorageService::delete_file(std::string_view mod_id,
                                     std::string_view rel_path,
                                     std::string* out_error) {
+    std::shared_lock io_lock(io_rw_mutex_);
     if (writes_paused_.load(std::memory_order_acquire)) {
         if (out_error) *out_error = "Storage writes paused during backup/restore";
         return false;
@@ -602,6 +624,7 @@ bool ModStorageService::delete_file(std::string_view mod_id,
 bool ModStorageService::clear_dir(std::string_view mod_id,
                                   std::string_view rel_dir,
                                   std::string* out_error) {
+    std::shared_lock io_lock(io_rw_mutex_);
     if (writes_paused_.load(std::memory_order_acquire)) {
         if (out_error) *out_error = "Storage writes paused during backup/restore";
         return false;

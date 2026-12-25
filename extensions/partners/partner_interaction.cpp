@@ -104,21 +104,19 @@ void PartnerInteractionEngine::unbind() {
 }
 
 const ArkLiveArtAPI* PartnerInteractionEngine::resolve_live_art_locked() {
-    if (live_art_) return live_art_;
     if (!sdk_ || !sdk_->bound()) return nullptr;
-    live_art_ = sdk_->import_api<ArkLiveArtAPI>(ARK_LIVE_ART_API_MOD_ID,
-                                                ARK_LIVE_ART_API_NAME,
-                                                0x00010002u);
-    return live_art_;
+    // Always re-query from ModBus instead of caching permanently so hot-reloading
+    // or unloading `ark.live_art` never leaves a dangling pointer.
+    return sdk_->import_api<ArkLiveArtAPI>(ARK_LIVE_ART_API_MOD_ID,
+                                           ARK_LIVE_ART_API_NAME,
+                                           0x00010002u);
 }
 
 const ArkSceneAPI* PartnerInteractionEngine::resolve_scene_api_locked() {
-    if (scene_api_) return scene_api_;
     if (!sdk_ || !sdk_->bound()) return nullptr;
-    scene_api_ = sdk_->import_api<ArkSceneAPI>(ARK_SCENE_API_MOD_ID,
-                                               ARK_SCENE_API_NAME,
-                                               ARK_SCENE_API_VERSION);
-    return scene_api_;
+    return sdk_->import_api<ArkSceneAPI>(ARK_SCENE_API_MOD_ID,
+                                         ARK_SCENE_API_NAME,
+                                         ARK_SCENE_API_VERSION);
 }
 
 void PartnerInteractionEngine::clear_spine_bindings() {

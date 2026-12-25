@@ -15,6 +15,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <memory>
+#include <type_traits>
 #include <unordered_set>
 
 namespace ark_partners_ext {
@@ -24,16 +25,27 @@ constexpr size_t kMaxAbilityVtables = 256;
 constexpr uint32_t kEaseInCubic = 4u;
 constexpr uint32_t kEaseOutCubic = 5u;
 
+// 24-byte trivially-copyable ABI mirror of Android/iOS 64-bit libc++ std::string
+// return value (passed via ARM64 X8 indirect return buffer). Populated exclusively
+// through host `services_->init_game_std_string` so heap ownership stays inside
+// the game's allocator and never crosses DSO boundaries.
+struct alignas(8) RawGameStdString {
+    uint8_t bytes[24]{};
+};
+static_assert(sizeof(RawGameStdString) == 24);
+static_assert(alignof(RawGameStdString) == 8);
+static_assert(std::is_trivially_copyable_v<RawGameStdString>);
+
 using GaugeTypeFn = int32_t (*)(void* self);
 using GaugeVisualFn = int32_t (*)(void* self);
 using ExtraLostFn = float (*)(void* self, void* a1, void* a2);
 using DrainIntervalFn = float (*)(void* self);
-using AbilityGetDescFn = std::string (*)(void* self);
+using AbilityGetDescFn = RawGameStdString (*)(void* self);
 using CutinOnEnterFn = void (*)(void* self);
 
 struct VtableNextEntry {
-    uintptr_t vtable_vaddr = 0;
-    void* const* next_slot = nullptr;
+    std::atomic<uintptr_t> vtable_vaddr{0};
+    std::atomic<void* const*> next_slot{nullptr};
 };
 
 std::atomic<const ArkShadowVTableAPI*> g_shadow_vtable{nullptr};
@@ -53,15 +65,23 @@ struct VtableNextTable {
     std::array<VtableNextEntry, kMaxAbilityVtables> entries{};
     std::atomic<size_t> count{0};
 
-    void clear() noexcept { count.store(0, std::memory_order_release); }
     [[nodiscard]] bool has_capacity() const noexcept {
         return count.load(std::memory_order_relaxed) < kMaxAbilityVtables;
     }
 
     void add(uintptr_t vt, void* const* slot) noexcept {
+        if (!vt || !slot) return;
+        const size_t n = std::min(count.load(std::memory_order_acquire), kMaxAbilityVtables);
+        for (size_t i = 0; i < n; ++i) {
+            if (entries[i].vtable_vaddr.load(std::memory_order_acquire) == vt) {
+                entries[i].next_slot.store(slot, std::memory_order_release);
+                return;
+            }
+        }
         const size_t idx = count.load(std::memory_order_relaxed);
         if (idx >= kMaxAbilityVtables) return;
-        entries[idx] = VtableNextEntry{vt, slot};
+        entries[idx].next_slot.store(slot, std::memory_order_release);
+        entries[idx].vtable_vaddr.store(vt, std::memory_order_release);
         count.store(idx + 1, std::memory_order_release);
     }
 
@@ -69,17 +89,21 @@ struct VtableNextTable {
     Fn lookup(void* self) const noexcept {
         const uintptr_t vt = resolve_canonical_vtable(self);
         if (vt == 0) return nullptr;
-        const size_t n = count.load(std::memory_order_acquire);
+        const size_t n = std::min(count.load(std::memory_order_acquire), kMaxAbilityVtables);
         for (size_t i = 0; i < n; ++i) {
-            if (entries[i].vtable_vaddr == vt && entries[i].next_slot) {
-                return reinterpret_cast<Fn>(*entries[i].next_slot);
+            if (entries[i].vtable_vaddr.load(std::memory_order_acquire) == vt) {
+                void* const* slot = entries[i].next_slot.load(std::memory_order_acquire);
+                if (slot) {
+                    return reinterpret_cast<Fn>(
+                        reinterpret_cast<const std::atomic<void*>*>(slot)->load(std::memory_order_acquire));
+                }
             }
         }
         return nullptr;
     }
 };
 
-std::atomic<StandalonePartnersExtension*> g_ext{nullptr};
+ark::sdk::ExtensionCallGate<StandalonePartnersExtension> g_ext;
 std::unique_ptr<StandalonePartnersExtension> g_owned_ext;
 VtableNextTable g_next_gauge_type;
 VtableNextTable g_next_gauge_visual;
@@ -89,7 +113,7 @@ VtableNextTable g_next_ability_desc;
 VtableNextTable g_next_cutin_on_enter;
 
 int32_t detour_gauge_type(void* self) {
-    if (auto* ext = g_ext.load(std::memory_order_acquire)) {
+    if (auto ext = g_ext.acquire()) {
         if (auto ov = ext->query_native_gauge_type()) return *ov;
     }
     if (auto fn = g_next_gauge_type.lookup<GaugeTypeFn>(self)) return fn(self);
@@ -97,7 +121,7 @@ int32_t detour_gauge_type(void* self) {
 }
 
 int32_t detour_gauge_visual(void* self) {
-    if (auto* ext = g_ext.load(std::memory_order_acquire)) {
+    if (auto ext = g_ext.acquire()) {
         if (auto ov = ext->query_native_gauge_visual()) return *ov;
     }
     if (auto fn = g_next_gauge_visual.lookup<GaugeVisualFn>(self)) return fn(self);
@@ -105,7 +129,7 @@ int32_t detour_gauge_visual(void* self) {
 }
 
 float detour_extra_lost(void* self, void* a1, void* a2) {
-    if (auto* ext = g_ext.load(std::memory_order_acquire)) {
+    if (auto ext = g_ext.acquire()) {
         if (auto ov = ext->query_native_extra_lost_damage()) return *ov;
     }
     if (auto fn = g_next_extra_lost.lookup<ExtraLostFn>(self)) return fn(self, a1, a2);
@@ -113,7 +137,7 @@ float detour_extra_lost(void* self, void* a1, void* a2) {
 }
 
 float detour_drain_interval(void* self) {
-    if (auto* ext = g_ext.load(std::memory_order_acquire)) {
+    if (auto ext = g_ext.acquire()) {
         if (auto ov = ext->query_native_drain_interval_sec()) return *ov;
     }
     if (auto fn = g_next_drain_interval.lookup<DrainIntervalFn>(self)) return fn(self);
@@ -121,12 +145,17 @@ float detour_drain_interval(void* self) {
 }
 
 #if defined(__ANDROID__) || defined(__APPLE__)
-std::string detour_ability_get_description(void* self) {
-    if (auto* ext = g_ext.load(std::memory_order_acquire)) {
-        if (auto desc = ext->query_native_ability_description(self)) return *desc;
+RawGameStdString detour_ability_get_description(void* self) {
+    if (auto ext = g_ext.acquire()) {
+        if (auto desc = ext->query_native_ability_description(self)) {
+            RawGameStdString out{};
+            if (ext->init_game_std_string(out.bytes, *desc)) {
+                return out;
+            }
+        }
     }
     if (auto fn = g_next_ability_desc.lookup<AbilityGetDescFn>(self)) return fn(self);
-    return {};
+    return RawGameStdString{};
 }
 #endif
 
@@ -134,7 +163,7 @@ void detour_cutin_on_enter(void* self) {
     if (auto fn = g_next_cutin_on_enter.lookup<CutinOnEnterFn>(self)) {
         fn(self);
     }
-    if (auto* ext = g_ext.load(std::memory_order_acquire)) {
+    if (auto ext = g_ext.acquire()) {
         ext->on_native_skill_banner_shown();
     }
 }
@@ -162,7 +191,7 @@ size_t query_slot(const ark::sdk::HostClient& sdk, const char* key, size_t fallb
 void capi_get_status(ArkPartnerServiceStatus* out) {
     if (!out) return;
     std::memset(out, 0, sizeof(*out));
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc) return;
     const auto st = svc->status();
     out->background_char_hooked = st.background_char_hooked ? 1 : 0;
@@ -176,7 +205,7 @@ void capi_get_status(ArkPartnerServiceStatus* out) {
 }
 
 int32_t capi_register_override(const char* mod, const ArkPartnerVisualOverride* spec) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !spec || spec->official_partner_id < 0) return 0;
     PartnerVisualOverride ov;
     ov.owner_mod_id = mod ? mod : "";
@@ -192,12 +221,12 @@ int32_t capi_register_override(const char* mod, const ArkPartnerVisualOverride* 
 }
 
 int32_t capi_unregister_override(const char* mod, int32_t partner_id) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return (svc && svc->unregister_override(mod ? mod : "", partner_id)) ? 1 : 0;
 }
 
 int32_t capi_register_custom_partner(const char* mod, const ArkCustomPartnerSpec* spec) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !spec || !spec->id) return 0;
     CustomPartnerSpec p;
     p.owner_mod_id = mod ? mod : "";
@@ -219,18 +248,18 @@ int32_t capi_register_custom_partner(const char* mod, const ArkCustomPartnerSpec
 }
 
 int32_t capi_unregister_custom_partner(const char* mod, const char* pid) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return (svc && pid && svc->unregister_custom_partner(mod ? mod : "", pid)) ? 1 : 0;
 }
 
 int32_t capi_select_custom_partner(const char* pid) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return (svc && svc->select_custom_partner(pid ? pid : "")) ? 1 : 0;
 }
 
 int32_t capi_register_skill(const char* mod, const ArkCustomSkillSpec* spec,
                             ArkSkillJudgeFn on_judge, ArkSkillTickFn on_tick, void* ud) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !spec || !spec->id) return 0;
     CustomSkillSpec sk;
     sk.owner_mod_id = mod ? mod : "";
@@ -256,22 +285,22 @@ int32_t capi_register_skill(const char* mod, const ArkCustomSkillSpec* spec,
 }
 
 int32_t capi_unregister_skill(const char* mod, const char* sid) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return (svc && sid && svc->unregister_skill(mod ? mod : "", sid)) ? 1 : 0;
 }
 
 int32_t capi_set_active_skill(const char* sid) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return (svc && svc->set_active_skill(sid ? sid : "")) ? 1 : 0;
 }
 
 int32_t capi_trigger_cutin(const char* img, const char* cap, const char* sfx, float dur) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return (svc && svc->trigger_cutin(img ? img : "", cap ? cap : "", sfx ? sfx : "", dur)) ? 1 : 0;
 }
 
 void capi_unregister_mod(const char* mod) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (svc && mod) svc->unregister_mod(mod);
 }
 
@@ -292,14 +321,14 @@ void fill_c_display_info(const PartnerDisplayInfo& src, ArkPartnerDisplayInfo* o
 }
 
 float capi_get_active_world_step_multiplier(void) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc ? svc->active_world_step_multiplier() : 1.0f;
 }
 
 bool capi_get_display_override(int32_t official_partner_id, ArkPartnerDisplayInfo* out_info) {
     if (!out_info) return false;
     std::memset(out_info, 0, sizeof(*out_info));
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc) return false;
     const auto info = svc->resolve_display_override(official_partner_id);
     if (!info || !info->valid) return false;
@@ -310,7 +339,7 @@ bool capi_get_display_override(int32_t official_partner_id, ArkPartnerDisplayInf
 bool capi_get_selected_custom_display(ArkPartnerDisplayInfo* out_info) {
     if (!out_info) return false;
     std::memset(out_info, 0, sizeof(*out_info));
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc) return false;
     const auto info = svc->resolve_selected_custom_display();
     if (!info || !info->valid) return false;
@@ -332,7 +361,7 @@ bool write_string_out(const std::string& src, char* out_buf, size_t out_cap, siz
 
 bool capi_create_partner_json(const char* partner_json, char* out_id_buf, size_t out_id_cap,
                               int32_t* out_native_id, char* out_err, size_t out_err_cap) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !partner_json) {
         copy_str("invalid argument", out_err, out_err_cap);
         return false;
@@ -350,7 +379,7 @@ bool capi_create_partner_json(const char* partner_json, char* out_id_buf, size_t
 
 bool capi_update_partner_json(const char* partner_id, const char* patch_json,
                               char* out_err, size_t out_err_cap) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !partner_id || !patch_json) {
         copy_str("invalid argument", out_err, out_err_cap);
         return false;
@@ -364,7 +393,7 @@ bool capi_update_partner_json(const char* partner_id, const char* patch_json,
 }
 
 bool capi_delete_partner(const char* partner_id, char* out_err, size_t out_err_cap) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !partner_id) {
         copy_str("invalid argument", out_err, out_err_cap);
         return false;
@@ -380,7 +409,7 @@ bool capi_delete_partner(const char* partner_id, char* out_err, size_t out_err_c
 bool capi_duplicate_partner(const char* source_partner_id, const char* new_name_or_null,
                             char* out_id_buf, size_t out_id_cap, int32_t* out_native_id,
                             char* out_err, size_t out_err_cap) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !source_partner_id) {
         copy_str("invalid argument", out_err, out_err_cap);
         return false;
@@ -397,7 +426,7 @@ bool capi_duplicate_partner(const char* source_partner_id, const char* new_name_
 }
 
 bool capi_get_partner_json(const char* partner_id, char* out_json, size_t out_cap, size_t* out_len) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !partner_id) return false;
     std::string json;
     if (!svc->get_partner_json(partner_id, json)) return false;
@@ -405,14 +434,14 @@ bool capi_get_partner_json(const char* partner_id, char* out_json, size_t out_ca
 }
 
 bool capi_list_partners_json(char* out_json, size_t out_cap, size_t* out_len) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc) return false;
     return write_string_out(svc->list_partners_json(), out_json, out_cap, out_len);
 }
 
 bool capi_set_partner_asset(const char* partner_id, const char* asset_slot, const char* src_file_path,
                             char* out_rel_buf, size_t out_rel_cap, char* out_err, size_t out_err_cap) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !partner_id || !asset_slot || !src_file_path) {
         copy_str("invalid argument", out_err, out_err_cap);
         return false;
@@ -428,7 +457,7 @@ bool capi_set_partner_asset(const char* partner_id, const char* asset_slot, cons
 
 bool capi_set_partner_transform(const char* partner_id, const char* scene_key,
                                 const ArkPartnerTransformSpec* spec) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !partner_id || !spec) return false;
     if (spec->struct_size != 0 && spec->struct_size < sizeof(ArkPartnerTransformSpec)) return false;
     PartnerTransform tf{spec->offset_x, spec->offset_y, spec->scale, spec->rotation};
@@ -437,7 +466,7 @@ bool capi_set_partner_transform(const char* partner_id, const char* scene_key,
 
 bool capi_get_partner_transform(const char* partner_id, const char* scene_key,
                                 ArkPartnerTransformSpec* out_spec) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !partner_id || !out_spec) return false;
     const PartnerTransform tf = svc->get_partner_transform(partner_id, scene_key ? scene_key : "default");
     out_spec->struct_size = static_cast<uint32_t>(sizeof(ArkPartnerTransformSpec));
@@ -449,7 +478,7 @@ bool capi_get_partner_transform(const char* partner_id, const char* scene_key,
 }
 
 bool capi_set_global_toggles(const ArkPartnerGlobalToggles* toggles) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !toggles) return false;
     if (toggles->struct_size != 0 && toggles->struct_size < sizeof(ArkPartnerGlobalToggles)) return false;
     PartnerGlobalToggles t{};
@@ -462,7 +491,7 @@ bool capi_set_global_toggles(const ArkPartnerGlobalToggles* toggles) {
 }
 
 bool capi_get_global_toggles(ArkPartnerGlobalToggles* out_toggles) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !out_toggles) return false;
     const PartnerGlobalToggles t = svc->get_global_toggles();
     std::memset(out_toggles, 0, sizeof(*out_toggles));
@@ -476,40 +505,40 @@ bool capi_get_global_toggles(ArkPartnerGlobalToggles* out_toggles) {
 }
 
 bool capi_reload_native_catalog(void) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc && svc->reload_native_catalog();
 }
 
 bool capi_trigger_interaction(const char* partner_id_or_null, const char* zone_id_or_null,
                               const char* scene_name_or_null) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc && svc->trigger_interaction(partner_id_or_null ? partner_id_or_null : "",
                                            zone_id_or_null ? zone_id_or_null : "",
                                            scene_name_or_null ? scene_name_or_null : "");
 }
 
 bool capi_play_partner_voice(const char* partner_id_or_null, const char* voice_group) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc && voice_group && svc->play_partner_voice(partner_id_or_null ? partner_id_or_null : "", voice_group);
 }
 
 void capi_stop_partner_voice(void) {
-    if (auto* svc = g_ext.load(std::memory_order_acquire)) svc->stop_partner_voice();
+    if (auto svc = g_ext.acquire()) svc->stop_partner_voice();
 }
 
 bool capi_begin_drag_calibration(const char* partner_id, const char* scene_key) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc && partner_id && svc->begin_drag_calibration(partner_id, scene_key ? scene_key : "");
 }
 
 bool capi_end_drag_calibration(bool commit) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc && svc->end_drag_calibration(commit);
 }
 
 bool capi_preview_partner_transform(const char* partner_id, const char* scene_key,
                                     const ArkPartnerTransformSpec* spec) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !partner_id || !spec) return false;
     if (spec->struct_size != 0 && spec->struct_size < sizeof(ArkPartnerTransformSpec)) return false;
     PartnerTransform tf{spec->offset_x, spec->offset_y, spec->scale, spec->rotation};
@@ -517,14 +546,14 @@ bool capi_preview_partner_transform(const char* partner_id, const char* scene_ke
 }
 
 bool capi_register_skill_v2(const char* owner_mod_id, const ArkPartnerSkillV2Spec* spec) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc && spec && svc->register_skill_v2(owner_mod_id ? owner_mod_id : "", *spec);
 }
 
 bool capi_set_partner_skill_binding(const char* partner_id, const char* mod_id, const char* skill_id,
                                     bool enabled, const char* config_json_or_null,
                                     char* out_err, size_t out_err_cap) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !partner_id || !skill_id) {
         copy_str("invalid argument", out_err, out_err_cap);
         return false;
@@ -540,20 +569,20 @@ bool capi_set_partner_skill_binding(const char* partner_id, const char* mod_id, 
 }
 
 bool capi_get_skill_mod_status_json(const char* mod_id, char* out_json, size_t out_cap, size_t* out_len) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !mod_id) return false;
     return write_string_out(svc->get_skill_mod_status_json(mod_id), out_json, out_cap, out_len);
 }
 
 bool capi_request_manager_consent(const char* mod_id) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     return svc && mod_id && svc->request_manager_consent(mod_id);
 }
 
 bool capi_export_partner_archive(const char* partner_id, const char* dst_zip_path,
                                  char* out_report_json, size_t out_report_cap,
                                  char* out_err, size_t out_err_cap) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !partner_id || !dst_zip_path) {
         copy_str("invalid argument", out_err, out_err_cap);
         return false;
@@ -570,7 +599,7 @@ bool capi_export_partner_archive(const char* partner_id, const char* dst_zip_pat
 bool capi_import_partner_archive(const char* src_zip_path, const char* conflict_policy,
                                  char* out_report_json, size_t out_report_cap,
                                  char* out_err, size_t out_err_cap) {
-    auto* svc = g_ext.load(std::memory_order_acquire);
+    auto svc = g_ext.acquire();
     if (!svc || !src_zip_path) {
         copy_str("invalid argument", out_err, out_err_cap);
         return false;
@@ -639,8 +668,14 @@ constexpr ArkModMetadata kMetadata{
 
 } // namespace
 
-StandalonePartnersExtension* active_extension() noexcept {
-    return g_ext.load(std::memory_order_acquire);
+ark::sdk::ExtensionCallGate<StandalonePartnersExtension>::Lease active_extension() noexcept {
+    return g_ext.acquire();
+}
+
+bool StandalonePartnersExtension::init_game_std_string(void* raw_24b, std::string_view value) const noexcept {
+    if (!raw_24b || !services_ || !services_->init_game_std_string) return false;
+    const char* data = value.empty() ? "" : value.data();
+    return services_->init_game_std_string(raw_24b, data, value.size());
 }
 
 void StandalonePartnersExtension::log(ArkLogLevel level, std::string_view msg) const {
@@ -711,21 +746,30 @@ bool StandalonePartnersExtension::init(const ArkModContext* ctx, const ArkHostAP
                                   &kPartnerApi, static_cast<uint32_t>(sizeof(ArkPartnerSkillAPI)));
 
     subs_.add(sdk_.on_binary_event(ARK_EVENT_TOPIC_SANDBOX_CHANGED,
-                                   &StandalonePartnersExtension::on_sandbox_changed_cb, this));
+                                   &StandalonePartnersExtension::on_sandbox_changed_cb, g_ext.callback_token()));
     subs_.add(sdk_.on_binary_event(ARK_EVENT_TOPIC_MOD_UNLOADED,
-                                   &StandalonePartnersExtension::on_mod_unloaded_cb, this));
+                                   &StandalonePartnersExtension::on_mod_unloaded_cb, g_ext.callback_token()));
     subs_.add(sdk_.on_binary_event(ARK_GAMEPLAY_TOPIC_ACTIVE_ENTER,
-                                   &StandalonePartnersExtension::on_active_enter_cb, this));
+                                   &StandalonePartnersExtension::on_active_enter_cb, g_ext.callback_token()));
     subs_.add(sdk_.on_binary_event(ARK_GAMEPLAY_TOPIC_ACTIVE_EXIT,
-                                   &StandalonePartnersExtension::on_active_exit_cb, this));
+                                   &StandalonePartnersExtension::on_active_exit_cb, g_ext.callback_token()));
     subs_.add(sdk_.on_binary_event(ARK_GAMEPLAY_TOPIC_NOTE_JUDGED,
-                                   &StandalonePartnersExtension::on_note_judged_cb, this));
+                                   &StandalonePartnersExtension::on_note_judged_cb, g_ext.callback_token()));
     subs_.add(sdk_.on_binary_event(ARK_GAMEPLAY_TOPIC_SETTLE,
-                                   &StandalonePartnersExtension::on_settle_cb, this));
-    subs_.add(sdk_.on_frame_tick(&StandalonePartnersExtension::on_frame_tick_cb, this));
-    subs_.add(sdk_.on_scene_init(&StandalonePartnersExtension::on_scene_init_cb, this));
-    subs_.add(sdk_.on_scene_enter(&StandalonePartnersExtension::on_scene_enter_cb, this));
-    subs_.add(sdk_.on_scene_exit(&StandalonePartnersExtension::on_scene_exit_cb, this));
+                                   &StandalonePartnersExtension::on_settle_cb, g_ext.callback_token()));
+    subs_.add(sdk_.on_frame_tick(&StandalonePartnersExtension::on_frame_tick_cb, g_ext.callback_token()));
+    subs_.add(sdk_.on_scene_init(&StandalonePartnersExtension::on_scene_init_cb, g_ext.callback_token()));
+    subs_.add(sdk_.on_scene_enter(&StandalonePartnersExtension::on_scene_enter_cb, g_ext.callback_token()));
+    subs_.add(sdk_.on_scene_exit(&StandalonePartnersExtension::on_scene_exit_cb, g_ext.callback_token()));
+
+    if (song_select_ && song_select_->subscribe_selection_changed) {
+        uint64_t tok = 0;
+        if (song_select_->subscribe_selection_changed(
+                sdk_.ctx(), &StandalonePartnersExtension::on_song_selection_changed_cb,
+                g_ext.callback_token(), &tok) == ARK_SONG_SELECT_OK) {
+            song_select_sub_token_ = tok;
+        }
+    }
 
     (void)register_partners_lua_bridge(sdk_.ctx(), sdk_.lua());
     return true;
@@ -827,26 +871,34 @@ void StandalonePartnersExtension::install_vtable_hooks() {
 
 void StandalonePartnersExtension::uninstall_vtable_hooks() {
     hooks_.clear();
-    g_next_gauge_type.clear();
-    g_next_gauge_visual.clear();
-    g_next_extra_lost.clear();
-    g_next_drain_interval.clear();
-    g_next_ability_desc.clear();
-    g_next_cutin_on_enter.clear();
-    g_shadow_vtable.store(nullptr, std::memory_order_release);
+    // Retain g_next_* entries & g_shadow_vtable so any ultra-late racing detour
+    // during unload still forwards safely to the original target via retired slots.
     ability_vtable_hooked_ = false;
     cutin_vtable_hooked_ = false;
     hooked_ability_subclasses_ = 0;
 }
 
+void StandalonePartnersExtension::detach_sources() {
+    uninstall_vtable_hooks();
+    catalog_.unbind();
+    if (sdk_.bound()) {
+        unregister_partners_lua_bridge(sdk_.ctx(), sdk_.lua());
+    }
+    if (song_select_ && song_select_sub_token_ != 0 && song_select_->unsubscribe_selection_changed && sdk_.bound()) {
+        (void)song_select_->unsubscribe_selection_changed(sdk_.ctx(), song_select_sub_token_);
+    }
+    song_select_sub_token_ = 0;
+    subs_.clear();
+    api_export_.reset();
+}
+
 void StandalonePartnersExtension::shutdown() {
+    detach_sources();
     archive_.unbind();
     interaction_.unbind();
-    catalog_.unbind();
     store_.close();
     (void)restore_native_display();
     clear_cutin_nodes();
-    uninstall_vtable_hooks();
 
     // Release retained Lua callbacks from skills
     std::vector<CustomSkillSpec> old_skills;
@@ -859,17 +911,7 @@ void StandalonePartnersExtension::shutdown() {
     }
     for (const auto& sk : old_skills) release_skill_lua_callbacks(sk);
 
-    if (sdk_.bound()) {
-        unregister_partners_lua_bridge(sdk_.ctx(), sdk_.lua());
-    }
-    if (song_select_ && song_select_sub_token_ != 0 && song_select_->unsubscribe_selection_changed && sdk_.bound()) {
-        (void)song_select_->unsubscribe_selection_changed(sdk_.ctx(), song_select_sub_token_);
-    }
-    song_select_sub_token_ = 0;
     song_select_ = nullptr;
-    subs_.clear();
-    api_export_.reset();
-
     gameplay_ = nullptr;
     ui_tree_ = nullptr;
     services_ = nullptr;
@@ -879,7 +921,7 @@ void StandalonePartnersExtension::shutdown() {
 }
 
 void StandalonePartnersExtension::on_sandbox_changed_cb(const ArkModBinaryEvent* ev, void* ud) {
-    auto* self = static_cast<StandalonePartnersExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || ev->type_tag != ARK_EVENT_TAG_SANDBOX_CHANGED ||
         !ev->payload_data || ev->struct_size < sizeof(ArkSandboxChangedEvent)) return;
     const auto* payload = static_cast<const ArkSandboxChangedEvent*>(ev->payload_data);
@@ -887,7 +929,7 @@ void StandalonePartnersExtension::on_sandbox_changed_cb(const ArkModBinaryEvent*
 }
 
 void StandalonePartnersExtension::on_mod_unloaded_cb(const ArkModBinaryEvent* ev, void* ud) {
-    auto* self = static_cast<StandalonePartnersExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || ev->type_tag != ARK_EVENT_TAG_MOD_UNLOADED ||
         !ev->payload_data || ev->struct_size < sizeof(ArkModUnloadedEvent)) return;
     const auto* payload = static_cast<const ArkModUnloadedEvent*>(ev->payload_data);
@@ -895,35 +937,35 @@ void StandalonePartnersExtension::on_mod_unloaded_cb(const ArkModBinaryEvent* ev
 }
 
 void StandalonePartnersExtension::on_active_enter_cb(const ArkModBinaryEvent* ev, void* ud) {
-    auto* self = static_cast<StandalonePartnersExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || ev->type_tag != ARK_GAMEPLAY_TAG_ACTIVE_ENTER ||
         !ev->payload_data || ev->struct_size < sizeof(ArkGameplayActiveSceneEvent)) return;
     self->on_gameplay_enter();
 }
 
 void StandalonePartnersExtension::on_active_exit_cb(const ArkModBinaryEvent* ev, void* ud) {
-    auto* self = static_cast<StandalonePartnersExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || ev->type_tag != ARK_GAMEPLAY_TAG_ACTIVE_EXIT ||
         !ev->payload_data || ev->struct_size < sizeof(ArkGameplayActiveSceneEvent)) return;
     self->on_gameplay_exit();
 }
 
 void StandalonePartnersExtension::on_note_judged_cb(const ArkModBinaryEvent* ev, void* ud) {
-    auto* self = static_cast<StandalonePartnersExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || ev->type_tag != ARK_GAMEPLAY_TAG_NOTE_JUDGED ||
         !ev->payload_data || ev->struct_size < sizeof(ArkGameplayNoteJudgedEvent)) return;
     self->on_note_judged(*static_cast<const ArkGameplayNoteJudgedEvent*>(ev->payload_data));
 }
 
 void StandalonePartnersExtension::on_settle_cb(const ArkModBinaryEvent* ev, void* ud) {
-    auto* self = static_cast<StandalonePartnersExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || ev->type_tag != ARK_GAMEPLAY_TAG_SETTLE ||
         !ev->payload_data || ev->struct_size < sizeof(ArkGameplaySettleEvent)) return;
     self->on_settle(*static_cast<const ArkGameplaySettleEvent*>(ev->payload_data));
 }
 
 void StandalonePartnersExtension::on_frame_tick_cb(float dt, void* ud) {
-    if (auto* self = static_cast<StandalonePartnersExtension*>(ud)) {
+    if (auto self = g_ext.acquire_callback(ud)) {
         self->on_frame_tick(dt);
     }
 }
@@ -947,13 +989,13 @@ std::string format_partner_stat(float value) {
 } // namespace
 
 void StandalonePartnersExtension::on_scene_init_cb(const ArkSceneEventInfo* ev, void* ud) {
-    if (auto* self = static_cast<StandalonePartnersExtension*>(ud)) {
+    if (auto self = g_ext.acquire_callback(ud)) {
         self->handle_scene_event(ev, /*is_init=*/true);
     }
 }
 
 void StandalonePartnersExtension::on_scene_enter_cb(const ArkSceneEventInfo* ev, void* ud) {
-    if (auto* self = static_cast<StandalonePartnersExtension*>(ud)) {
+    if (auto self = g_ext.acquire_callback(ud)) {
         self->handle_scene_event(ev, /*is_init=*/false);
     }
 }
@@ -1033,7 +1075,7 @@ void StandalonePartnersExtension::refresh_selector(float dt) {
 }
 
 void StandalonePartnersExtension::on_scene_exit_cb(const ArkSceneEventInfo* ev, void* ud) {
-    auto* self = static_cast<StandalonePartnersExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !ev || !ev->scene_name) return;
     if (std::string_view(ev->scene_name) == "SongSelectScene") {
         self->interaction_.reset_song_select_dedup();
@@ -1057,7 +1099,7 @@ void StandalonePartnersExtension::on_scene_exit_cb(const ArkSceneEventInfo* ev, 
 }
 
 void StandalonePartnersExtension::on_song_selection_changed_cb(const ArkSongSelection* sel, void* ud) {
-    auto* self = static_cast<StandalonePartnersExtension*>(ud);
+    auto self = g_ext.acquire_callback(ud);
     if (!self || !sel || !sel->active) return;
     const size_t sid_len = strnlen(sel->song_id, sizeof(sel->song_id));
     if (sid_len == 0) return;
@@ -1080,7 +1122,20 @@ void StandalonePartnersExtension::refresh_vfs_mounts_for_override(const PartnerV
         ov.official_partner_id < 0) {
         return;
     }
-    const std::string owner = "partner_ov:" + ov.owner_mod_id + ":" + std::to_string(ov.official_partner_id);
+    auto make_override_scope = [](std::string_view mod_id, int32_t partner_id) {
+        std::string s = "partner_ov.";
+        const std::string suffix = "." + std::to_string(partner_id);
+        const size_t max_mod = (64u > s.size() + suffix.size()) ? (64u - s.size() - suffix.size()) : 0u;
+        for (size_t i = 0; i < mod_id.size() && i < max_mod; ++i) {
+            const unsigned char c = static_cast<unsigned char>(mod_id[i]);
+            const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                            (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+            s.push_back(ok ? static_cast<char>(c) : '_');
+        }
+        s += suffix;
+        return s;
+    };
+    const std::string owner = make_override_scope(ov.owner_mod_id, ov.official_partner_id);
     sdk_.vfs()->unmount_scoped(sdk_.ctx(), owner.c_str());
     const std::string id_str = std::to_string(ov.official_partner_id);
     if (!ov.standing_art_path.empty()) {
@@ -1106,9 +1161,22 @@ void StandalonePartnersExtension::refresh_vfs_mounts_for_override(const PartnerV
 bool StandalonePartnersExtension::register_override(PartnerVisualOverride spec) {
     if (spec.official_partner_id < 0) return false;
     std::lock_guard lock(mutex_);
+    auto make_override_scope = [](std::string_view mod_id, int32_t partner_id) {
+        std::string s = "partner_ov.";
+        const std::string suffix = "." + std::to_string(partner_id);
+        const size_t max_mod = (64u > s.size() + suffix.size()) ? (64u - s.size() - suffix.size()) : 0u;
+        for (size_t i = 0; i < mod_id.size() && i < max_mod; ++i) {
+            const unsigned char c = static_cast<unsigned char>(mod_id[i]);
+            const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                            (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+            s.push_back(ok ? static_cast<char>(c) : '_');
+        }
+        s += suffix;
+        return s;
+    };
     if (auto prev = overrides_.find(spec.official_partner_id); prev != overrides_.end()) {
         if (prev->second.owner_mod_id != spec.owner_mod_id && sdk_.bound() && sdk_.vfs() && sdk_.vfs()->unmount_scoped) {
-            const std::string owner = "partner_ov:" + prev->second.owner_mod_id + ":" + std::to_string(prev->first);
+            const std::string owner = make_override_scope(prev->second.owner_mod_id, prev->first);
             sdk_.vfs()->unmount_scoped(sdk_.ctx(), owner.c_str());
         }
     }
@@ -1124,7 +1192,16 @@ bool StandalonePartnersExtension::unregister_override(std::string_view owner_mod
         if (it == overrides_.end()) return false;
         if (!owner_mod_id.empty() && it->second.owner_mod_id != owner_mod_id) return false;
         if (sdk_.bound() && sdk_.vfs() && sdk_.vfs()->unmount_scoped) {
-            const std::string owner = "partner_ov:" + it->second.owner_mod_id + ":" + std::to_string(official_partner_id);
+            std::string owner = "partner_ov.";
+            const std::string suffix = "." + std::to_string(official_partner_id);
+            const size_t max_mod = (64u > owner.size() + suffix.size()) ? (64u - owner.size() - suffix.size()) : 0u;
+            for (size_t i = 0; i < it->second.owner_mod_id.size() && i < max_mod; ++i) {
+                const unsigned char c = static_cast<unsigned char>(it->second.owner_mod_id[i]);
+                const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                                (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+                owner.push_back(ok ? static_cast<char>(c) : '_');
+            }
+            owner += suffix;
             sdk_.vfs()->unmount_scoped(sdk_.ctx(), owner.c_str());
         }
         overrides_.erase(it);
@@ -1698,16 +1775,20 @@ std::optional<float> StandalonePartnersExtension::query_native_extra_lost_damage
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) return std::nullopt;
     std::lock_guard lock(mutex_);
     auto sk = resolve_effective_skill_locked();
-    if (!sk || sk->lost_hp_delta >= 0.0f) return std::nullopt;
-    return -sk->lost_hp_delta;
+    if (!sk) return std::nullopt;
+    // Suppress the underlying official partner's extra LOST damage so `on_note_judged`
+    // is the single source of truth for `sk->lost_hp_delta` (avoids double HP drain).
+    return 0.0f;
 }
 
 std::optional<float> StandalonePartnersExtension::query_native_drain_interval_sec() const {
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) return std::nullopt;
     std::lock_guard lock(mutex_);
     auto sk = resolve_effective_skill_locked();
-    if (!sk || sk->drain_hp_per_sec <= 0.0f) return std::nullopt;
-    return 1.0f;
+    if (!sk) return std::nullopt;
+    // Suppress native fixed-interval HP drain so `on_frame_tick` applies the exact
+    // `sk->drain_hp_per_sec * dt` once without double draining.
+    return -1.0f;
 }
 
 namespace {
@@ -2505,7 +2586,16 @@ void StandalonePartnersExtension::unregister_mod(std::string_view mod_id) {
         for (auto it = overrides_.begin(); it != overrides_.end();) {
             if (it->second.owner_mod_id == mod_id) {
                 if (sdk_.bound() && sdk_.vfs() && sdk_.vfs()->unmount_scoped) {
-                    const std::string owner = "partner_ov:" + it->second.owner_mod_id + ":" + std::to_string(it->first);
+                    std::string owner = "partner_ov.";
+                    const std::string suffix = "." + std::to_string(it->first);
+                    const size_t max_mod = (64u > owner.size() + suffix.size()) ? (64u - owner.size() - suffix.size()) : 0u;
+                    for (size_t i = 0; i < it->second.owner_mod_id.size() && i < max_mod; ++i) {
+                        const unsigned char c = static_cast<unsigned char>(it->second.owner_mod_id[i]);
+                        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                                        (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+                        owner.push_back(ok ? static_cast<char>(c) : '_');
+                    }
+                    owner += suffix;
                     sdk_.vfs()->unmount_scoped(sdk_.ctx(), owner.c_str());
                 }
                 display_affected = true;
@@ -2848,9 +2938,11 @@ ARK_SDK_PLUGIN_EXPORT bool ark_mod_init(const ArkModContext* ctx,
     }
 
     auto inst = std::make_unique<ark_partners_ext::StandalonePartnersExtension>();
-    ark_partners_ext::g_ext.store(inst.get(), std::memory_order_release);
+    ark_partners_ext::g_ext.publish(inst.get());
     if (!inst->init(ctx, host)) {
-        ark_partners_ext::g_ext.store(nullptr, std::memory_order_release);
+        inst->detach_sources();
+        ark_partners_ext::g_ext.close_and_wait();
+        inst->shutdown();
         return false;
     }
     ark_partners_ext::g_owned_ext = std::move(inst);
@@ -2860,7 +2952,10 @@ ARK_SDK_PLUGIN_EXPORT bool ark_mod_init(const ArkModContext* ctx,
 
 ARK_SDK_PLUGIN_EXPORT void ark_mod_shutdown(void) {
     auto inst = std::move(ark_partners_ext::g_owned_ext);
-    ark_partners_ext::g_ext.store(nullptr, std::memory_order_release);
+    if (inst) {
+        inst->detach_sources();
+    }
+    ark_partners_ext::g_ext.close_and_wait();
     if (inst) {
         inst->shutdown();
     }

@@ -36,7 +36,11 @@ if __package__:
         build_ios_icon_files,
         patch_infoplist_strings,
     )
-    from .macho_vtable_scanner import discover_macho_vtable_targets
+    from .macho_vtable_scanner import (
+        discover_macho_chained_slot_formats,
+        discover_macho_vtable_targets,
+        patch_chained_vtable_slot_word,
+    )
 else:
     import aot_bridge_emitter as emitter
     from ios_branding import (
@@ -45,7 +49,11 @@ else:
         build_ios_icon_files,
         patch_infoplist_strings,
     )
-    from macho_vtable_scanner import discover_macho_vtable_targets
+    from macho_vtable_scanner import (
+        discover_macho_chained_slot_formats,
+        discover_macho_vtable_targets,
+        patch_chained_vtable_slot_word,
+    )
 
 ARM64_PAGE_SIZE = emitter.ARM64_PAGE_SIZE
 StaticBridgePlan = emitter.StaticBridgePlan
@@ -138,9 +146,11 @@ LC_FUNCTION_STARTS = 0x26
 LC_DATA_IN_CODE = 0x29
 LC_DYLIB_CODE_SIGN_DRS = 0x2B
 LC_ENCRYPTION_INFO_64 = 0x2C
+LC_LINKER_OPTIMIZATION_HINT = 0x2E
 LC_BUILD_VERSION = 0x32
 LC_DYLD_EXPORTS_TRIE = 0x33 | LC_REQ_DYLD
 LC_DYLD_CHAINED_FIXUPS = 0x34 | LC_REQ_DYLD
+LC_ATOM_INFO = 0x36
 
 PLATFORM_IOS = 2
 PLATFORM_IOSSIMULATOR = 7
@@ -545,8 +555,10 @@ def _shift_linkedit_load_command(cmd: int, blob: bytes, old_le_fo: int, delta: i
         LC_DATA_IN_CODE,
         LC_SEGMENT_SPLIT_INFO,
         LC_DYLIB_CODE_SIGN_DRS,
+        LC_LINKER_OPTIMIZATION_HINT,
         LC_DYLD_EXPORTS_TRIE,
         LC_DYLD_CHAINED_FIXUPS,
+        LC_ATOM_INFO,
     ) and len(mut) >= 16:
         val = struct.unpack_from("<I", mut, 8)[0]
         if val >= old_le_fo and val != 0:
@@ -664,17 +676,25 @@ def inject_static_bridge_into_macho(
                     return s_fo + (vm - s_vm)
             raise ValueError(f"VTable slot RVA 0x{rva:x} not mapped in any file-backed segment")
 
-        expected_orig_by_slot = {vp.slot_rva: text_vmaddr + vp.orig_fn_rva for vp in plan.vtable_targets}
+        chained_formats = discover_macho_chained_slot_formats(data)
+        expected_orig_rva_by_slot = {vp.slot_rva: vp.orig_fn_rva for vp in plan.vtable_targets}
         for slot_rva, stub_vm in payload.vtable_patches.items():
             fo = _rva_to_fileoff(slot_rva)
             cur_val = struct.unpack_from("<Q", buf, fo)[0]
-            exp_val = expected_orig_by_slot[slot_rva]
-            if cur_val != exp_val:
-                raise ValueError(
-                    f"VTable slot mismatch at RVA 0x{slot_rva:x}: "
-                    f"expected 0x{exp_val:x}, found 0x{cur_val:x}"
+            orig_rva = expected_orig_rva_by_slot[slot_rva]
+            if slot_rva in chained_formats:
+                new_val = patch_chained_vtable_slot_word(
+                    cur_val, orig_rva, stub_vm, text_vmaddr, chained_formats[slot_rva]
                 )
-            struct.pack_into("<Q", buf, fo, stub_vm)
+                struct.pack_into("<Q", buf, fo, new_val)
+            else:
+                exp_val = text_vmaddr + orig_rva
+                if cur_val != exp_val:
+                    raise ValueError(
+                        f"VTable slot mismatch at RVA 0x{slot_rva:x}: "
+                        f"expected 0x{exp_val:x}, found 0x{cur_val:x}"
+                    )
+                struct.pack_into("<Q", buf, fo, stub_vm)
 
     # Shift __LINKEDIT and all load commands referencing file offsets inside __LINKEDIT
     delta = ark_text_seg_size + ark_data_seg_size

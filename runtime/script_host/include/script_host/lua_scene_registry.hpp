@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -107,6 +108,9 @@ public:
     [[nodiscard]] bool is_active_custom(ArkNodeHandle root) const;
     [[nodiscard]] const ActiveCustomScene* find_active_custom(ArkNodeHandle root) const;
     [[nodiscard]] std::optional<ActiveCustomScene> take_active_custom(ArkNodeHandle root);
+    [[nodiscard]] bool has_active_custom_scenes() const noexcept {
+        return has_active_custom_.load(std::memory_order_acquire);
+    }
     [[nodiscard]] std::vector<ArkNodeHandle> active_custom_roots() const;
     [[nodiscard]] std::vector<ArkNodeHandle> active_custom_roots_for_type(std::string_view type_id) const;
     [[nodiscard]] std::optional<CustomSceneUpdateTarget> resolve_update_target(ArkNodeHandle root) const;
@@ -125,6 +129,7 @@ private:
     std::vector<std::pair<std::string, ArkNodeHandle>> primary_scenes_;
     std::unordered_map<std::string, CustomSceneTypeSpec> custom_scene_types_;
     std::unordered_map<ArkNodeHandle, ActiveCustomScene> active_custom_scenes_;
+    std::atomic<bool> has_active_custom_{false};
     uint64_t next_host_custom_scene_id_ = 1;
 };
 

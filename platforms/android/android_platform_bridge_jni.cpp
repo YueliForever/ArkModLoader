@@ -3,11 +3,13 @@
 
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <signal.h>
 #include <string>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -28,13 +30,7 @@ jclass g_platform_bridge_cls = nullptr;
 std::atomic<bool> g_static_bridge_active{false};
 
 static void JNICALL ark_jni_on_dialog_result(JNIEnv* env, jclass /*cls*/, jlong req_id, jint accepted, jstring text) {
-    std::string str;
-    if (text && env) {
-        if (const char* utf = env->GetStringUTFChars(text, nullptr)) {
-            str = utf;
-            env->ReleaseStringUTFChars(text, utf);
-        }
-    }
+    std::string str = jstring_to_std_utf8(env, text);
     auto bridge = runtime::PlatformBridgeService::acquire_callback_target();
     if (!bridge) return;
     bridge->post_dialog_result(static_cast<uint64_t>(req_id), accepted != 0, std::move(str));
@@ -42,19 +38,8 @@ static void JNICALL ark_jni_on_dialog_result(JNIEnv* env, jclass /*cls*/, jlong 
 
 static void JNICALL ark_jni_on_picker_result(JNIEnv* env, jclass /*cls*/, jlong req_id, jint ok,
                                              jstring staged_path, jstring error) {
-    std::string path_str, err_str;
-    if (staged_path && env) {
-        if (const char* utf = env->GetStringUTFChars(staged_path, nullptr)) {
-            path_str = utf;
-            env->ReleaseStringUTFChars(staged_path, utf);
-        }
-    }
-    if (error && env) {
-        if (const char* utf = env->GetStringUTFChars(error, nullptr)) {
-            err_str = utf;
-            env->ReleaseStringUTFChars(error, utf);
-        }
-    }
+    std::string path_str = jstring_to_std_utf8(env, staged_path);
+    std::string err_str = jstring_to_std_utf8(env, error);
     auto bridge = runtime::PlatformBridgeService::acquire_callback_target();
     if (!bridge) return;
     bridge->post_picker_result(static_cast<uint64_t>(req_id), ok != 0,
@@ -68,12 +53,7 @@ static void JNICALL ark_jni_on_image_result(JNIEnv* env, jclass /*cls*/, jlong r
     res.width = static_cast<int32_t>(width);
     res.height = static_cast<int32_t>(height);
     res.bytes = bytes > 0 ? static_cast<uint64_t>(bytes) : 0;
-    if (error && env) {
-        if (const char* utf = env->GetStringUTFChars(error, nullptr)) {
-            res.error = utf;
-            env->ReleaseStringUTFChars(error, utf);
-        }
-    }
+    res.error = jstring_to_std_utf8(env, error);
     auto bridge = runtime::PlatformBridgeService::acquire_callback_target();
     if (!bridge) return;
     bridge->post_image_result(static_cast<uint64_t>(req_id), std::move(res));
@@ -102,18 +82,17 @@ static jboolean dispatch_key(JNIEnv* env, jlong id, jint key_code, jstring key_n
     ev.shift = (meta_state & 0x1) != 0;
     ev.alt = (meta_state & 0x2) != 0;
     ev.ctrl = (meta_state & 0x1000) != 0;
-    if (key_name && env) {
-        if (const char* utf = env->GetStringUTFChars(key_name, nullptr)) {
-            ev.key_name = utf;
-            env->ReleaseStringUTFChars(key_name, utf);
-        }
-    }
+    ev.key_name = jstring_to_std_utf8(env, key_name);
     try {
         using Bridge = runtime::PlatformBridgeService;
         if (!id) return Bridge::dispatch_native_key_event(ev) ? JNI_TRUE : JNI_FALSE;
         const auto claim = env->GetStaticMethodID(g_platform_bridge_cls, "claimKeyEvent", "(J)Z");
+        if (env->ExceptionCheck() || !claim) {
+            env->ExceptionClear();
+            return JNI_FALSE;
+        }
         const auto finish = env->GetStaticMethodID(g_platform_bridge_cls, "finishKeyEvent", "(JZ)V");
-        if (!claim || !finish) {
+        if (env->ExceptionCheck() || !finish) {
             env->ExceptionClear();
             return JNI_FALSE;
         }
@@ -146,13 +125,7 @@ static jboolean JNICALL ark_jni_post_key_event(JNIEnv* env, jclass, jlong id, ji
 
 static void JNICALL ark_jni_on_update_progress(JNIEnv* env, jclass /*cls*/, jlong req_id,
                                                jint percent, jstring stage) {
-    std::string stage_str;
-    if (stage && env) {
-        if (const char* utf = env->GetStringUTFChars(stage, nullptr)) {
-            stage_str = utf;
-            env->ReleaseStringUTFChars(stage, utf);
-        }
-    }
+    std::string stage_str = jstring_to_std_utf8(env, stage);
     auto bridge = runtime::PlatformBridgeService::acquire_callback_target();
     if (!bridge) return;
     bridge->post_update_progress(static_cast<uint64_t>(req_id),
@@ -162,19 +135,8 @@ static void JNICALL ark_jni_on_update_progress(JNIEnv* env, jclass /*cls*/, jlon
 
 static void JNICALL ark_jni_on_update_result(JNIEnv* env, jclass /*cls*/, jlong req_id,
                                              jint ok, jstring output_path, jstring message) {
-    std::string path_str, msg_str;
-    if (output_path && env) {
-        if (const char* utf = env->GetStringUTFChars(output_path, nullptr)) {
-            path_str = utf;
-            env->ReleaseStringUTFChars(output_path, utf);
-        }
-    }
-    if (message && env) {
-        if (const char* utf = env->GetStringUTFChars(message, nullptr)) {
-            msg_str = utf;
-            env->ReleaseStringUTFChars(message, utf);
-        }
-    }
+    std::string path_str = jstring_to_std_utf8(env, output_path);
+    std::string msg_str = jstring_to_std_utf8(env, message);
     auto bridge = runtime::PlatformBridgeService::acquire_callback_target();
     if (!bridge) return;
     bridge->post_update_result(static_cast<uint64_t>(req_id), ok != 0,
@@ -184,7 +146,7 @@ static void JNICALL ark_jni_on_update_result(JNIEnv* env, jclass /*cls*/, jlong 
 static jstring JNICALL ark_jni_on_escape_hatch_action(JNIEnv* env, jclass /*cls*/, jint action) {
     auto* host = runtime::RuntimeHost::active_instance();
     if (!host) {
-        return env ? env->NewStringUTF("ERR:RuntimeHost inactive") : nullptr;
+        return env ? new_jni_utf8_string(env, "ERR:RuntimeHost inactive") : nullptr;
     }
     runtime::EscapeHatchAction act = runtime::EscapeHatchAction::SafeModeRestart;
     if (action == 1) act = runtime::EscapeHatchAction::DisableRecentModAndRestart;
@@ -199,11 +161,7 @@ static jstring JNICALL ark_jni_on_escape_hatch_action(JNIEnv* env, jclass /*cls*
 static void JNICALL ark_jni_on_external_file_imported(JNIEnv* env, jclass /*cls*/, jstring staged_path) {
     auto* host = runtime::RuntimeHost::active_instance();
     if (!host || !staged_path || !env) return;
-    std::string path_str;
-    if (const char* utf = env->GetStringUTFChars(staged_path, nullptr)) {
-        path_str = utf;
-        env->ReleaseStringUTFChars(staged_path, utf);
-    }
+    std::string path_str = jstring_to_std_utf8(env, staged_path);
     if (!path_str.empty()) {
         host->notify_external_archive_dropped(std::move(path_str));
     }
@@ -238,8 +196,22 @@ bool dump_logcat_pid(const std::filesystem::path& dest_file, int64_t pid) {
     }
     close(fd);
     if (child > 0) {
-        while (waitpid(child, nullptr, 0) < 0 && errno == EINTR) {}
-        return true;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        int status = 0;
+        for (;;) {
+            const pid_t r = waitpid(child, &status, WNOHANG);
+            if (r == child) return true;
+            if (r < 0) {
+                if (errno == EINTR) continue;
+                return false;
+            }
+            if (std::chrono::steady_clock::now() >= deadline) {
+                (void)kill(child, SIGKILL);
+                while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
+                return false;
+            }
+            usleep(20000);
+        }
     }
     return false;
 }
@@ -278,15 +250,24 @@ void init_platform_bridge_activity(JavaVM* vm) {
             jobject act = env->CallStaticObjectMethod(cc_act, get_ctx);
             clear_exc();
             if (act) {
-                jmethodID init_mid = env->GetStaticMethodID(
-                    g_platform_bridge_cls, "initialize", "(Landroid/app/Activity;Ljava/lang/String;)V");
+                jclass activity_cls = env->FindClass("android/app/Activity");
                 clear_exc();
-                if (init_mid) {
-                    jstring jstage = new_jni_utf8_string(env, g_bridge_staging_root);
-                    env->CallStaticVoidMethod(g_platform_bridge_cls, init_mid, act, jstage);
+                const bool is_activity = activity_cls && env->IsInstanceOf(act, activity_cls) == JNI_TRUE;
+                clear_exc();
+                if (is_activity) {
+                    jmethodID init_mid = env->GetStaticMethodID(
+                        g_platform_bridge_cls, "initialize", "(Landroid/app/Activity;Ljava/lang/String;)V");
                     clear_exc();
-                    if (jstage) env->DeleteLocalRef(jstage);
+                    if (init_mid) {
+                        jstring jstage = new_jni_utf8_string(env, g_bridge_staging_root);
+                        if (!env->ExceptionCheck()) {
+                            env->CallStaticVoidMethod(g_platform_bridge_cls, init_mid, act, jstage);
+                        }
+                        clear_exc();
+                        if (jstage) env->DeleteLocalRef(jstage);
+                    }
                 }
+                if (activity_cls) env->DeleteLocalRef(activity_cls);
                 env->DeleteLocalRef(act);
             }
         }
@@ -385,6 +366,10 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
     const auto export_file_to_dir = optional_method(
         "exportFileToDirectoryAsync", "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
 
+    if (g_platform_bridge_cls) {
+        env->DeleteGlobalRef(g_platform_bridge_cls);
+        g_platform_bridge_cls = nullptr;
+    }
     g_platform_bridge_cls = reinterpret_cast<jclass>(env->NewGlobalRef(local_cls));
     env->DeleteLocalRef(local_cls);
     init_platform_bridge_activity(vm);
@@ -398,6 +383,19 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
     auto fail_picker = [](uint64_t id, const char* msg) {
         if (auto target = runtime::PlatformBridgeService::acquire_callback_target()) {
             target->post_picker_result(id, false, "", msg);
+        }
+    };
+    auto fail_image = [](uint64_t id, const char* msg) {
+        if (auto target = runtime::PlatformBridgeService::acquire_callback_target()) {
+            runtime::ImageProcessResult res;
+            res.ok = false;
+            res.error = msg ? msg : "JNI image dispatch failed";
+            target->post_image_result(id, std::move(res));
+        }
+    };
+    auto fail_update = [](uint64_t id, const char* msg) {
+        if (auto target = runtime::PlatformBridgeService::acquire_callback_target()) {
+            target->post_update_result(id, false, "", msg ? msg : "JNI update dispatch failed");
         }
     };
 
@@ -539,30 +537,41 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
         disp.show_toast = [with_jni, show_toast](const std::string& msg, bool long_dur) {
             with_jni([&](JNIEnv* jenv) {
                 jstring jm = new_jni_utf8_string(jenv, msg);
-                if (jenv->ExceptionCheck()) return;
+                if (!jm || jenv->ExceptionCheck()) {
+                    if (jm) jenv->DeleteLocalRef(jm);
+                    return;
+                }
                 jenv->CallStaticVoidMethod(g_platform_bridge_cls, show_toast, jm, long_dur ? JNI_TRUE : JNI_FALSE);
                 jenv->DeleteLocalRef(jm);
             });
         };
     }
     if (process_image) {
-        disp.process_image = [with_jni, process_image](uint64_t id, const std::string& spec_json) {
+        disp.process_image = [with_jni, process_image, fail_image](uint64_t id, const std::string& spec_json) {
+            bool dispatched = false;
             with_jni([&](JNIEnv* jenv) {
                 jstring js = new_jni_utf8_string(jenv, spec_json);
-                if (jenv->ExceptionCheck()) return;
-                jenv->CallStaticVoidMethod(g_platform_bridge_cls, process_image, static_cast<jlong>(id), js);
-                jenv->DeleteLocalRef(js);
+                if (js && !jenv->ExceptionCheck()) {
+                    jenv->CallStaticVoidMethod(g_platform_bridge_cls, process_image, static_cast<jlong>(id), js);
+                    dispatched = !jenv->ExceptionCheck();
+                }
+                if (js) jenv->DeleteLocalRef(js);
             });
+            if (!dispatched) fail_image(id, "JNI processImageAsync failed");
         };
     }
     if (render_cover) {
-        disp.render_placeholder_cover = [with_jni, render_cover](uint64_t id, const std::string& spec_json) {
+        disp.render_placeholder_cover = [with_jni, render_cover, fail_image](uint64_t id, const std::string& spec_json) {
+            bool dispatched = false;
             with_jni([&](JNIEnv* jenv) {
                 jstring js = new_jni_utf8_string(jenv, spec_json);
-                if (jenv->ExceptionCheck()) return;
-                jenv->CallStaticVoidMethod(g_platform_bridge_cls, render_cover, static_cast<jlong>(id), js);
-                jenv->DeleteLocalRef(js);
+                if (js && !jenv->ExceptionCheck()) {
+                    jenv->CallStaticVoidMethod(g_platform_bridge_cls, render_cover, static_cast<jlong>(id), js);
+                    dispatched = !jenv->ExceptionCheck();
+                }
+                if (js) jenv->DeleteLocalRef(js);
             });
+            if (!dispatched) fail_image(id, "JNI renderPlaceholderCoverAsync failed");
         };
     }
     if (block_window_input) {
@@ -588,12 +597,10 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
         disp.get_host_app_info = [with_jni, get_app_info](ArkHostAppInfo& info) -> bool {
             std::string json_str;
             with_jni([&](JNIEnv* jenv) {
+                if (jenv->ExceptionCheck()) return;
                 auto jres = reinterpret_cast<jstring>(jenv->CallStaticObjectMethod(g_platform_bridge_cls, get_app_info));
                 if (jres && !jenv->ExceptionCheck()) {
-                    if (const char* utf = jenv->GetStringUTFChars(jres, nullptr)) {
-                        json_str = utf;
-                        jenv->ReleaseStringUTFChars(jres, utf);
-                    }
+                    json_str = jstring_to_std_utf8(jenv, jres);
                 }
                 if (jres) jenv->DeleteLocalRef(jres);
             });
@@ -623,14 +630,13 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
             std::string res = "Clipboard call failed";
             with_jni([&](JNIEnv* jenv) {
                 jstring jt = new_jni_utf8_string(jenv, text);
-                auto jres = reinterpret_cast<jstring>(jenv->CallStaticObjectMethod(g_platform_bridge_cls, copy_clip, jt));
-                if (jres && !jenv->ExceptionCheck()) {
-                    if (const char* utf = jenv->GetStringUTFChars(jres, nullptr)) {
-                        res = utf;
-                        jenv->ReleaseStringUTFChars(jres, utf);
+                if (jt && !jenv->ExceptionCheck()) {
+                    auto jres = reinterpret_cast<jstring>(jenv->CallStaticObjectMethod(g_platform_bridge_cls, copy_clip, jt));
+                    if (jres && !jenv->ExceptionCheck()) {
+                        res = jstring_to_std_utf8(jenv, jres);
                     }
+                    if (jres) jenv->DeleteLocalRef(jres);
                 }
-                if (jres) jenv->DeleteLocalRef(jres);
                 if (jt) jenv->DeleteLocalRef(jt);
             });
             if (!res.empty()) {
@@ -645,14 +651,13 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
             std::string res = "openUrl call failed";
             with_jni([&](JNIEnv* jenv) {
                 jstring ju = new_jni_utf8_string(jenv, url);
-                auto jres = reinterpret_cast<jstring>(jenv->CallStaticObjectMethod(g_platform_bridge_cls, open_url_m, ju));
-                if (jres && !jenv->ExceptionCheck()) {
-                    if (const char* utf = jenv->GetStringUTFChars(jres, nullptr)) {
-                        res = utf;
-                        jenv->ReleaseStringUTFChars(jres, utf);
+                if (ju && !jenv->ExceptionCheck()) {
+                    auto jres = reinterpret_cast<jstring>(jenv->CallStaticObjectMethod(g_platform_bridge_cls, open_url_m, ju));
+                    if (jres && !jenv->ExceptionCheck()) {
+                        res = jstring_to_std_utf8(jenv, jres);
                     }
+                    if (jres) jenv->DeleteLocalRef(jres);
                 }
-                if (jres) jenv->DeleteLocalRef(jres);
                 if (ju) jenv->DeleteLocalRef(ju);
             });
             if (!res.empty()) {
@@ -682,11 +687,13 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
             if (collect_exit) {
                 with_jni([&](JNIEnv* jenv) {
                     jstring jd = new_jni_utf8_string(jenv, session_dir);
-                    jboolean b = jenv->CallStaticBooleanMethod(
-                        g_platform_bridge_cls, collect_exit, jd,
-                        static_cast<jint>(prev_pid), static_cast<jlong>(prev_start_ms),
-                        static_cast<jlong>(cur_start_ms));
-                    if (!jenv->ExceptionCheck()) exit_crash = (b == JNI_TRUE);
+                    if (jd && !jenv->ExceptionCheck()) {
+                        jboolean b = jenv->CallStaticBooleanMethod(
+                            g_platform_bridge_cls, collect_exit, jd,
+                            static_cast<jint>(prev_pid), static_cast<jlong>(prev_start_ms),
+                            static_cast<jlong>(cur_start_ms));
+                        if (!jenv->ExceptionCheck()) exit_crash = (b == JNI_TRUE);
+                    }
                     if (jd) jenv->DeleteLocalRef(jd);
                 });
             }
@@ -694,13 +701,17 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
             return true;
         };
     if (repack_apk) {
-        disp.repackage_and_install_update = [with_jni, repack_apk](uint64_t id, const std::string& spec_json) {
+        disp.repackage_and_install_update = [with_jni, repack_apk, fail_update](uint64_t id, const std::string& spec_json) {
+            bool dispatched = false;
             with_jni([&](JNIEnv* jenv) {
                 jstring js = new_jni_utf8_string(jenv, spec_json);
-                if (jenv->ExceptionCheck()) return;
-                jenv->CallStaticVoidMethod(g_platform_bridge_cls, repack_apk, static_cast<jlong>(id), js);
+                if (js && !jenv->ExceptionCheck()) {
+                    jenv->CallStaticVoidMethod(g_platform_bridge_cls, repack_apk, static_cast<jlong>(id), js);
+                    dispatched = !jenv->ExceptionCheck();
+                }
                 if (js) jenv->DeleteLocalRef(js);
             });
+            if (!dispatched) fail_update(id, "JNI repackageAndInstallApkAsync failed");
         };
     }
     if (get_safe_area) {
@@ -708,6 +719,7 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
             [with_jni, get_safe_area](runtime::SafeAreaInsets& out_norm) -> bool {
                 bool ok = false;
                 with_jni([&](JNIEnv* jenv) {
+                    if (jenv->ExceptionCheck()) return;
                     auto jarr = reinterpret_cast<jfloatArray>(
                         jenv->CallStaticObjectMethod(g_platform_bridge_cls, get_safe_area));
                     if (jarr && !jenv->ExceptionCheck() && jenv->GetArrayLength(jarr) >= 4) {
@@ -745,38 +757,45 @@ core::VfsApkAssetLister make_android_apk_asset_lister(JavaVM* vm) {
             if (vm->AttachCurrentThread(&jenv, nullptr) != JNI_OK || !jenv) return;
             attached = true;
         }
-        jmethodID mid = jenv->GetStaticMethodID(
-            g_platform_bridge_cls, "listApkAssets", "(Ljava/lang/String;ZI)[Ljava/lang/String;");
-        if (jenv->ExceptionCheck()) {
-            jenv->ExceptionClear();
-            mid = nullptr;
-        }
-        if (mid) {
-            const std::string pstr(prefix);
-            jstring jp = new_jni_utf8_string(jenv, pstr);
-            auto arr = reinterpret_cast<jobjectArray>(
-                jenv->CallStaticObjectMethod(g_platform_bridge_cls, mid, jp,
-                                             recursive ? JNI_TRUE : JNI_FALSE, static_cast<jint>(8192)));
+        if (jenv->PushLocalFrame(16) == JNI_OK) {
+            jmethodID mid = jenv->GetStaticMethodID(
+                g_platform_bridge_cls, "listApkAssets", "(Ljava/lang/String;ZI)[Ljava/lang/String;");
             if (jenv->ExceptionCheck()) {
                 jenv->ExceptionClear();
-                arr = nullptr;
+                mid = nullptr;
             }
-            if (arr) {
-                const jsize n = jenv->GetArrayLength(arr);
-                for (jsize i = 0; i < n; ++i) {
-                    auto jitem = reinterpret_cast<jstring>(jenv->GetObjectArrayElement(arr, i));
-                    if (!jitem) continue;
-                    bool keep = true;
-                    if (const char* utf = jenv->GetStringUTFChars(jitem, nullptr)) {
-                        keep = visitor(utf);
-                        jenv->ReleaseStringUTFChars(jitem, utf);
+            if (mid) {
+                jstring jp = new_jni_utf8_string(jenv, prefix);
+                if (jp && !jenv->ExceptionCheck()) {
+                    auto arr = reinterpret_cast<jobjectArray>(
+                        jenv->CallStaticObjectMethod(g_platform_bridge_cls, mid, jp,
+                                                     recursive ? JNI_TRUE : JNI_FALSE, static_cast<jint>(8192)));
+                    if (jenv->ExceptionCheck()) {
+                        jenv->ExceptionClear();
+                        arr = nullptr;
                     }
-                    jenv->DeleteLocalRef(jitem);
-                    if (!keep) break;
+                    if (arr) {
+                        const jsize n = jenv->GetArrayLength(arr);
+                        for (jsize i = 0; i < n; ++i) {
+                            auto jitem = reinterpret_cast<jstring>(jenv->GetObjectArrayElement(arr, i));
+                            if (jenv->ExceptionCheck()) {
+                                jenv->ExceptionClear();
+                                if (jitem) jenv->DeleteLocalRef(jitem);
+                                break;
+                            }
+                            if (!jitem) continue;
+                            const std::string item_utf8 = jstring_to_std_utf8(jenv, jitem);
+                            jenv->DeleteLocalRef(jitem);
+                            if (!item_utf8.empty() && !visitor(item_utf8)) break;
+                        }
+                        jenv->DeleteLocalRef(arr);
+                    }
+                } else if (jenv->ExceptionCheck()) {
+                    jenv->ExceptionClear();
                 }
-                jenv->DeleteLocalRef(arr);
+                if (jp) jenv->DeleteLocalRef(jp);
             }
-            if (jp) jenv->DeleteLocalRef(jp);
+            jenv->PopLocalFrame(nullptr);
         }
         if (attached) vm->DetachCurrentThread();
     };

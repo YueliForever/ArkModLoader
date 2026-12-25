@@ -39,6 +39,7 @@ wiki/src/.vuepress/dist/
 # Local code review, audit reports & multi-agent handoff plans (NEVER commit to Git)
 docs/*-Fix-Plan/
 docs/2.7.1-Fix-Plan/
+docs/4.0.0-FIX/
 docs/WORKSPACE_CODE_REVIEW.md
 docs/*_CODE_REVIEW*.md
 

@@ -115,7 +115,7 @@ bool CodePatchService::apply_patch(std::string_view mod_id, std::string_view pat
     ActiveCodePatch state{};
     state.changes = std::move(changes);
     state.simulated = simulated;
-    state.safe_mode_required = patch->safe_mode_required;
+    state.safe_mode_required = patch ? patch->safe_mode_required : false;
     state.owners.insert(std::string(mod_id));
     active_patches_.emplace(key_str, std::move(state));
     return true;

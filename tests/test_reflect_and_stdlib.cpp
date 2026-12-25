@@ -320,6 +320,16 @@ void test_reflect_offline_mutations_vmethod_hooks_and_isolation() {
         local ro_ok, ro_err = ref:set("refCount", 99)
         assert(not ro_ok and ro_err ~= nil)
 
+        -- P0-E4: out-of-range int32 and non-finite float/Vec2 writes must be rejected
+        local ov_ok, ov_err = ref:set("tag", 2147483648)
+        assert(not ov_ok and ov_err ~= nil)
+        local nan_ok, nan_err = ref:set("scaleX", 0 / 0)
+        assert(not nan_ok and nan_err ~= nil)
+        local inf_ok, inf_err = ref:set("scaleX", math.huge)
+        assert(not inf_ok and inf_err ~= nil)
+        local v2_ok, v2_err = ref:set("position", { x = math.huge, y = 1.0 })
+        assert(not v2_ok and v2_err ~= nil)
+
         -- Mutating virtual call works in Offline mode
         assert(ref:call("setVisible", true))
         assert(ref:call("isVisible") == true)

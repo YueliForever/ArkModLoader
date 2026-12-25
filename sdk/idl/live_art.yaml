@@ -286,6 +286,7 @@ lua:
           source: extensions/live_art/live_art_lua_bridge.cpp
           bridge:
             ext_expr: "active_extension()"
+            ext_returns_lease: true
             lua_expr: "ext->lua_bridge()"
       functions:
         - name: is_ready

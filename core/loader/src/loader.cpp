@@ -7,6 +7,7 @@
 
 #include "ark/core/crash_breadcrumb.hpp"
 #include "ark/core/fs_utf8.hpp"
+#include "ark/core/shadow_vtable_manager.hpp"
 
 namespace ark::core {
 
@@ -29,6 +30,11 @@ ArkLoader::ArkLoader(std::unique_ptr<IBinaryImage> image,
         if (!cached_mods_root_.empty()) {
             contexts_.set_base_files_dir(
                 path_to_generic_utf8(path_from_utf8(cached_mods_root_).parent_path()));
+        }
+    }
+    if (image_) {
+        if (const auto relro = image_->relro_section(); relro && relro->valid()) {
+            ShadowVTableManager::register_ro_vtable_range(relro->vaddr, relro->vaddr + relro->size);
         }
     }
     host_apis_.export_layered_tables(mod_bus_);
@@ -269,11 +275,12 @@ bool ArkLoader::shutdown_native_mods() {
             owners.push_back(mod.owner);
         }
     }
+    bool all_stopped = true;
     for (auto it = owners.rbegin(); it != owners.rend(); ++it) {
-        if (!stop_native_mod(*it)) return false;
+        if (!stop_native_mod(*it)) all_stopped = false;
     }
     std::lock_guard lock(native_mods_mutex_);
-    return native_mods_.empty() && contexts_.drained();
+    return all_stopped && native_mods_.empty() && contexts_.drained();
 }
 
 void ArkLoader::set_sandbox_mode(ArkSandboxMode mode) {
@@ -395,8 +402,10 @@ void ArkLoader::on_gl_ready() {
 
 void ArkLoader::shutdown() {
     stop_native_admission();
-    if (!shutdown_native_mods()) return;
-    contexts_.clear();
+    const bool all_mods_stopped = shutdown_native_mods();
+    if (all_mods_stopped) {
+        contexts_.clear();
+    }
     if (!initialized_.exchange(false)) return;
     code_patches_.restore_all();
     hook_registry_.shutdown_all();
@@ -404,7 +413,10 @@ void ArkLoader::shutdown() {
     vfs_.clear();
     scene_handles_.clear();
     active_slot_guard_.reset();
-    log_message(ARK_LOG_INFO, "ArkLoader", "Shutdown complete");
+    log_message(ARK_LOG_INFO, "ArkLoader",
+                all_mods_stopped
+                    ? "Shutdown complete"
+                    : "Shutdown complete (retained undrained native module context; core patches and resources restored)");
 }
 
 } // namespace ark::core
