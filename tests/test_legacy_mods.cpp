@@ -2184,7 +2184,7 @@ void test_legacy_mulimuli_aff_preprocess_and_lowering() {
         ARK_CHECK(doc.events.size() == 5);
         ARK_CHECK(doc.events[1].arctype == "hold" && !doc.events[1].is_skyline);
         ARK_CHECK(doc.events[2].arctype == "hold_15" && !doc.events[2].is_skyline);
-        ARK_CHECK(doc.events[3].arctype == "designant" && !doc.events[3].is_skyline);
+        ARK_CHECK(doc.events[3].arctype == "designant" && doc.events[3].is_skyline);
         ARK_CHECK(doc.events[4].arctype == "true" && doc.events[4].is_skyline);
         const std::string rt = doc.serialize();
         ARK_CHECK(rt.find(",hold);") != std::string::npos);

@@ -227,7 +227,7 @@ AffEvent parse_aff_event(lua_State* L, int idx) {
         ev.color = lua_bind::int_field(L, abs, "color", 0);
         ev.fx = lua_bind::string_field(L, abs, "fx"); if (ev.fx.empty()) ev.fx = "none";
         ev.arctype = lua_bind::string_field(L, abs, "arctype");
-        ev.is_skyline = ev.arctype == "true" || ev.arctype == "1";
+        ev.is_skyline = ev.arctype == "true" || ev.arctype == "1" || ev.arctype == "designant";
         lua_getfield(L, abs, "is_skyline");
         if (lua_isboolean(L, -1)) {
             const bool skyline = lua_toboolean(L, -1) != 0;

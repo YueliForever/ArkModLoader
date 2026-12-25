@@ -1,0 +1,325 @@
+# ArkModLoader SDK Contract IDL — Domain: scenecontrol
+# Authoritative source for C-ABI header, LuaLS stubs, API docs & parity checks.
+
+domain: scenecontrol
+summary: "Standalone ArcCreate .arcpkg Importer, AFF Dialect Lowerer, Zero-Alloc ScGraph IR & Load-Time Lua Compiler"
+stability: stable
+c_api:
+  header: ark_scenecontrol_api.h
+  guard: ARK_SCENECONTROL_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  mod_id: ark
+  api_name: scenecontrol
+  version: "1.0"
+  declarations:
+    - kind: macro
+      name: ARK_SCENECONTROL_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_SCENECONTROL_API_NAME
+      value: "\"scenecontrol\""
+    - kind: macro
+      name: ARK_SCENECONTROL_API_VERSION
+      value: "0x00010000u"
+    - kind: struct
+      name: ArkScenecontrolStatus
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: ready
+          type: uint8_t
+        - name: has_active_graph
+          type: uint8_t
+        - name: lua_compiler_available
+          type: uint8_t
+        - name: reserved0
+          type: uint8_t
+        - name: feature_flags
+          type: uint32_t
+        - name: required_context
+          type: uint32_t
+        - name: node_count
+          type: uint32_t
+        - name: controller_count
+          type: uint32_t
+        - name: runnable_controllers
+          type: uint32_t
+        - name: degraded_controllers
+          type: uint32_t
+        - name: active_source_id
+          type: char
+          array: "128"
+    - kind: struct
+      name: ArkArcpkgImportSummary
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: level_count
+          type: uint32_t
+        - name: pack_count
+          type: uint32_t
+        - name: difficulty_count
+          type: uint32_t
+        - name: has_lua_scenecontrol
+          type: uint8_t
+        - name: has_compiled_scenecontrol
+          type: uint8_t
+        - name: reserved0
+          type: uint8_t
+        - name: reserved1
+          type: uint8_t
+        - name: first_song_id
+          type: char
+          array: "128"
+        - name: first_output_dir
+          type: char
+          array: "512"
+    - kind: api_table
+      name: ArkScenecontrolAPI
+      methods:
+        - name: is_ready
+          return_type: bool
+          params: void
+          lua_equiv: ark.scenecontrol.is_ready
+        - name: get_status
+          return_type: bool
+          params: "ArkScenecontrolStatus* out_status"
+          lua_equiv: ark.scenecontrol.get_status
+        - name: is_arcpkg_file
+          return_type: bool
+          params: "const char* archive_path"
+          lua_equiv: ark.scenecontrol.is_arcpkg
+        - name: import_arcpkg
+          return_type: bool
+          params: "const char* archive_path, const char* output_root, ArkArcpkgImportSummary* out_summary, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.scenecontrol.import_arcpkg
+        - name: lower_arccreate_aff
+          return_type: bool
+          params: "const char* aff_text, size_t aff_len, const char* song_dir, char* out_native_aff, size_t out_cap, size_t* out_len, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.scenecontrol.lower_arccreate_aff
+        - name: load_sc_json
+          return_type: bool
+          params: "const char* source_id, const char* json_utf8, size_t json_len, uint32_t available_context, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.scenecontrol.load_sc_json
+        - name: compile_lua_dir
+          return_type: bool
+          params: "const char* source_id, const char* scenecontrol_dir, const char* chart_stem, const char* aff_text, size_t aff_len, uint32_t available_context, bool export_sc_json, char* out_json, size_t out_json_cap, size_t* out_json_len, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.scenecontrol.compile_lua_dir
+        - name: sample_active
+          return_type: bool
+          params: "double timing_ms, double score, double combo, double bpm, bool is_mirror_on"
+          lua_equiv: ark.scenecontrol.sample
+        - name: reset_active
+          return_type: void
+          params: "bool reset_random"
+          lua_equiv: ark.scenecontrol.reset
+        - name: clear_active
+          return_type: void
+          params: void
+          lua_equiv: ark.scenecontrol.clear
+        - name: unregister_mod
+          return_type: void
+          params: "const char* mod_id"
+lua:
+  types:
+    - name: ArkScenecontrolStatus
+      encoder: encode_scenecontrol_status
+      doc: "Active ScGraph IR status, capability degradation summary, and Lua compiler availability."
+    - name: ArkArcpkgImportSummary
+      encoder: encode_arcpkg_import_summary
+      doc: "Summary of imported levels, packs, and scenecontrol assets from an ArcCreate .arcpkg archive."
+  codecs:
+    encoders:
+      - name: encode_scenecontrol_status
+        source: extensions/scenecontrol/scenecontrol_lua_bridge.cpp
+        cpp_type: ArkScenecontrolStatus
+        fields:
+          - [bool, ready, ready]
+          - [bool, has_active_graph, has_active_graph]
+          - [bool, lua_compiler_available, lua_compiler_available]
+          - [integer, feature_flags, feature_flags]
+          - [integer, required_context, required_context]
+          - [integer, node_count, node_count]
+          - [integer, controller_count, controller_count]
+          - [integer, runnable_controllers, runnable_controllers]
+          - [integer, degraded_controllers, degraded_controllers]
+          - [string, active_source_id, active_source_id]
+      - name: encode_arcpkg_import_summary
+        source: extensions/scenecontrol/scenecontrol_lua_bridge.cpp
+        cpp_type: ArkArcpkgImportSummary
+        fields:
+          - [integer, level_count, level_count]
+          - [integer, pack_count, pack_count]
+          - [integer, difficulty_count, difficulty_count]
+          - [bool, has_lua_scenecontrol, has_lua_scenecontrol]
+          - [bool, has_compiled_scenecontrol, has_compiled_scenecontrol]
+          - [string, first_song_id, first_song_id]
+          - [string, first_output_dir, first_output_dir]
+  namespaces:
+    - path: scenecontrol
+      since: "1.3"
+      doc: "ArcCreate .arcpkg import, AFF dialect lowering, ScGraph IR evaluation & load-time Lua compiler"
+      source_files:
+        - extensions/scenecontrol/scenecontrol_lua_bridge.cpp
+      c_abi_table: ArkScenecontrolAPI
+      registrations:
+        - id: scenecontrol
+          source: extensions/scenecontrol/scenecontrol_lua_bridge.cpp
+          bridge:
+            ext_expr: "active_extension()"
+            ext_returns_lease: true
+            lua_expr: "ext->lua_bridge()"
+            ctx_expr: "ext->mod_context()"
+      functions:
+        - name: is_ready
+          c_fn: lua_scenecontrol_is_ready
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "1.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkScenecontrolAPI.is_ready
+          signature: "() -> boolean"
+          doc: "Returns true when the standalone ark.scenecontrol extension is active."
+          bind:
+            constant_result: true
+            result: bool
+        - name: get_status
+          c_fn: lua_scenecontrol_get_status
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "1.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkScenecontrolAPI.get_status
+          signature: "() -> ArkScenecontrolStatus"
+          doc: "Returns active ScGraph IR statistics, capability degradation counts, and source identifier."
+          bind:
+            method: status_snapshot
+            result: encoder
+            encoder: encode_scenecontrol_status
+        - name: is_arcpkg
+          c_fn: lua_scenecontrol_is_arcpkg
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "1.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkScenecontrolAPI.is_arcpkg_file
+          signature: "(archive_path: string) -> boolean"
+          doc: "Probes whether a ZIP archive contains a root index.yml identifying an ArcCreate .arcpkg package."
+          bind:
+            method: is_arcpkg_file
+            args: [[string_view, 1]]
+            result: bool
+        - name: import_arcpkg
+          c_fn: lua_scenecontrol_import_arcpkg
+          capability: ARK_CAP_FILE_IMPORT
+          tier: standard
+          thread: any
+          since: "1.3"
+          stability: stable
+          auto_gate: true
+          c_equiv: ArkScenecontrolAPI.import_arcpkg
+          signature: "(archive_path: string, output_root: string) -> ArkArcpkgImportSummary?"
+          doc: "Imports an ArcCreate .arcpkg package via the extension pipeline, preserving .source AFF, .sc.json, and Scenecontrol assets."
+          bind:
+            method: import_arcpkg_opt
+            args: [[string_view, 1], [string_view, 2]]
+            result: optional_encoder
+            encoder: encode_arcpkg_import_summary
+        - name: lower_arccreate_aff
+          c_fn: lua_scenecontrol_lower_arccreate_aff
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: any
+          since: "1.3"
+          stability: stable
+          auto_gate: true
+          c_equiv: ArkScenecontrolAPI.lower_arccreate_aff
+          signature: "(aff_text: string, song_dir?: string) -> string?"
+          doc: "Lowers an ArcCreate dialect AFF chart (comma attributes, include/fragment, arcresolution, wide arctap) into native AFF."
+          bind:
+            method: lower_arccreate_aff_opt
+            args: [[string_view, 1], [opt_string_view, 2, ""]]
+            result: optional_string
+        - name: load_sc_json
+          c_fn: lua_scenecontrol_load_sc_json
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: any
+          since: "1.3"
+          stability: stable
+          auto_gate: true
+          c_equiv: ArkScenecontrolAPI.load_sc_json
+          signature: "(source_id: string, json_utf8: string, available_context?: integer) -> boolean, string?"
+          doc: "Parses, validates, constant-folds, and activates a compiled ArcCreate .sc.json ScGraph."
+          bind:
+            method: load_sc_json_lua
+            args: [[string_view, 1], [string_view, 2], [i32, 3, -1]]
+            result: bool_error
+        - name: compile_lua_dir
+          c_fn: lua_scenecontrol_compile_lua_dir
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: any
+          since: "1.3"
+          stability: stable
+          auto_gate: true
+          c_equiv: ArkScenecontrolAPI.compile_lua_dir
+          signature: "(source_id: string, scenecontrol_dir: string, chart_stem?: string, aff_text?: string, available_context?: integer) -> boolean, string?"
+          doc: "Compiles Scenecontrol/init.lua + <chart_stem>.lua + AFF scenecontrol events in a short-lived sandboxed Lua 5.4.7 VM into an immutable ScGraph."
+          bind:
+            method: compile_lua_dir_lua
+            args: [[string_view, 1], [string_view, 2], [opt_string_view, 3, ""], [opt_string_view, 4, ""], [i32, 5, -1]]
+            result: bool_error
+        - name: sample
+          c_fn: lua_scenecontrol_sample
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "1.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkScenecontrolAPI.sample_active
+          signature: "(timing_ms: number, score?: number, combo?: number, bpm?: number, is_mirror_on?: boolean) -> boolean"
+          doc: "Evaluates the active ScGraph at the specified timing and context using zero-allocation native C++20 evaluation."
+          bind:
+            method: sample_active
+            args: [[double, 1], [double, 2, 0.0], [double, 3, 0.0], [double, 4, 120.0], [bool, 5, false]]
+            result: bool
+        - name: reset
+          c_fn: lua_scenecontrol_reset
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "1.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkScenecontrolAPI.reset_active
+          signature: "(reset_random?: boolean) -> void"
+          doc: "Resets trigger state (and optionally deterministic random streams) on the active ScGraph."
+          bind:
+            method: reset_active
+            args: [[bool, 1, false]]
+            result: void
+        - name: clear
+          c_fn: lua_scenecontrol_clear
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "1.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkScenecontrolAPI.clear_active
+          signature: "() -> void"
+          doc: "Releases the active compiled ScGraph."
+          bind:
+            method: clear_active
+            result: void

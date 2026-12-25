@@ -6,8 +6,8 @@
 ## Summary
 
 - **C-ABI Contract Version**: `v2.2` (FROZEN)
-- **Total C-ABI Table Methods**: `656` (`334` mapped to Lua = **50.9%**; `322` native-only ABI/hook/binary-event primitives)
-- **Total Lua SDK Functions**: `949` (`257` mapped directly to C-ABI = **27.1%**; `692` Lua-only ergonomics & kernel services)
+- **Total C-ABI Table Methods**: `667` (`344` mapped to Lua = **51.6%**; `323` native-only ABI/hook/binary-event primitives)
+- **Total Lua SDK Functions**: `959` (`267` mapped directly to C-ABI = **27.8%**; `692` Lua-only ergonomics & kernel services)
 
 ## Per-Domain Parity Matrix
 
@@ -45,6 +45,7 @@
 | [`net`](../sdk/idl/net.yaml) | `ArkNetAPI` | 12 | 11 | 22 | 12 |
 | [`diagnostics`](../sdk/idl/diagnostics.yaml) | `ArkDiagnosticsAPI` | 9 | 9 | 9 | 8 |
 | [`updater`](../sdk/idl/updater.yaml) | `ArkUpdaterAPI` | 7 | 7 | 7 | 7 |
+| [`scenecontrol`](../sdk/idl/scenecontrol.yaml) | `ArkScenecontrolAPI` | 11 | 10 | 10 | 10 |
 | [`reflect`](../sdk/idl/reflect.yaml) | - | 0 | 0 | 5 | 0 |
 | [`lua_services`](../sdk/idl/lua_services.yaml) | - | 0 | 0 | 137 | 10 |
 
@@ -224,6 +225,12 @@
 
 - **C-ABI Table**: `ArkUpdaterAPI` (7/7 methods mapped to Lua)
 - **Lua Functions**: 7/7 mapped directly to C-ABI methods
+
+### Domain: `scenecontrol` — Standalone ArcCreate .arcpkg Importer, AFF Dialect Lowerer, Zero-Alloc ScGraph IR & Load-Time Lua Compiler
+
+- **C-ABI Table**: `ArkScenecontrolAPI` (10/11 methods mapped to Lua)
+  - Native/C-only (1): `unregister_mod`
+- **Lua Functions**: 10/10 mapped directly to C-ABI methods
 
 ### Domain: `reflect` — Whitelist-Driven Controlled Engine Reflection & Shadow VTable Hooks (ark.reflect)
 

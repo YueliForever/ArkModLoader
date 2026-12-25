@@ -469,6 +469,21 @@ if (((ANDROID OR IOS OR ARK_MONOLITHIC_BUNDLE) AND ARK_EXT_PRESENTATION) OR ARK_
         extensions/story/story_native_extensions.cpp
         extensions/story/story_lua_bridge.cpp
     )
+    ark_add_standalone_extension(ark_ext_scenecontrol_plugin ark_scenecontrol_ext scenecontrol ${ARK_EXT_PRESENTATION}
+        extensions/scenecontrol/plugin.cpp
+        extensions/scenecontrol/scenecontrol_lua_bridge.cpp
+        extensions/scenecontrol/core/sc_graph.cpp
+        extensions/scenecontrol/compiler/sc_lua_compiler.cpp
+        extensions/scenecontrol/importer/safe_yaml.cpp
+        extensions/scenecontrol/importer/arccreate_aff.cpp
+        extensions/scenecontrol/importer/arccreate_package.cpp
+    )
+    if (TARGET ark_ext_scenecontrol_plugin)
+        target_link_libraries(ark_ext_scenecontrol_plugin PRIVATE lua54)
+    endif()
+    if (TARGET ark_ext_scenecontrol_plugin_bundled)
+        target_link_libraries(ark_ext_scenecontrol_plugin_bundled PRIVATE lua54)
+    endif()
 endif()
 
 if (((ANDROID OR IOS OR ARK_MONOLITHIC_BUNDLE) AND ARK_EXT_PLAY) OR ARK_HOST_EXTENSION_TESTS)
@@ -616,6 +631,7 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
             ark_ext_world_plugin
             ark_ext_partners_plugin
             ark_ext_story_plugin
+            ark_ext_scenecontrol_plugin
             ark_ext_modes_plugin
             ark_ext_replay_plugin
             ark_ext_diagnostics_plugin
@@ -626,6 +642,7 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
             ARK_EXT_WORLD_PLUGIN_PATH="$<TARGET_FILE:ark_ext_world_plugin>"
             ARK_EXT_PARTNERS_PLUGIN_PATH="$<TARGET_FILE:ark_ext_partners_plugin>"
             ARK_EXT_STORY_PLUGIN_PATH="$<TARGET_FILE:ark_ext_story_plugin>"
+            ARK_EXT_SCENECONTROL_PLUGIN_PATH="$<TARGET_FILE:ark_ext_scenecontrol_plugin>"
             ARK_EXT_MODES_PLUGIN_PATH="$<TARGET_FILE:ark_ext_modes_plugin>"
             ARK_EXT_REPLAY_PLUGIN_PATH="$<TARGET_FILE:ark_ext_replay_plugin>"
             ARK_EXT_DIAGNOSTICS_PLUGIN_PATH="$<TARGET_FILE:ark_ext_diagnostics_plugin>"
@@ -756,6 +773,17 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
         extensions/partners/live_partner_catalog.cpp
         extensions/partners/partner_interaction.cpp
     )
+    ark_add_test_suite(ark_test_scenecontrol
+        tests/test_scenecontrol_p1.cpp
+    )
+    target_sources(ark_test_scenecontrol PRIVATE
+        extensions/scenecontrol/importer/safe_yaml.cpp
+        extensions/scenecontrol/importer/arccreate_aff.cpp
+        extensions/scenecontrol/importer/arccreate_package.cpp
+        extensions/scenecontrol/core/sc_graph.cpp
+        extensions/scenecontrol/compiler/sc_lua_compiler.cpp
+    )
+    target_link_libraries(ark_test_scenecontrol PRIVATE lua54)
     ark_add_test_suite(ark_test_sdk_audit
         tests/test_sdk_audit.cpp
         tests/test_module_registration.cpp
@@ -864,4 +892,7 @@ if (ARK_BUILD_FUZZERS AND NOT MSVC AND NOT ANDROID AND NOT IOS)
     ark_add_fuzzer_target(ark_fuzz_ipc_jsonrpc tests/fuzz/fuzz_ipc_jsonrpc.cpp ark_mod_ipc ark_fabric)
     ark_add_fuzzer_target(ark_fuzz_amod_zip tests/fuzz/fuzz_amod_zip.cpp ark_data ark_fabric)
     ark_add_fuzzer_target(ark_fuzz_wasm_module tests/fuzz/fuzz_wasm_module.cpp ark_wasm_host ark_fabric)
+    ark_add_fuzzer_target(ark_fuzz_sc_graph tests/fuzz/fuzz_sc_graph.cpp)
+    target_sources(ark_fuzz_sc_graph PRIVATE extensions/scenecontrol/core/sc_graph.cpp)
+    target_include_directories(ark_fuzz_sc_graph PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/extensions/scenecontrol/core)
 endif()

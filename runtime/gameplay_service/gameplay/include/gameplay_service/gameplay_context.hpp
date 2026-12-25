@@ -298,6 +298,9 @@ public:
     bool set_not_saved(bool force_not_saved) override;
 
     /* Live in-memory chart mutation, hot-rebuild & decoupled scroll-speed/timing adapters */
+    bool extend_chart_tail_to_audio_length(bool has_scenecontrol_graph = false);
+    bool set_chart_tail_extension_ms(int32_t target_end_ms);
+    [[nodiscard]] int32_t effective_chart_end_ms() const noexcept;
     using ChartHotSwapFn = std::function<bool(void* game_scene,
                                               std::string_view aff_text,
                                               float effective_scroll_speed,
@@ -548,6 +551,7 @@ private:
     std::unordered_set<const void*> custom_hold_activated_;
     std::vector<std::pair<void*, uint8_t>> masked_custom_notes_;
     bool auto_custom_aff_checked_ = false;
+    int32_t extended_chart_end_ms_ = 0;
 
     uintptr_t tap_vt_ = 0;
     uintptr_t hold_vt_ = 0;

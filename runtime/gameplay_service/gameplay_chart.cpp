@@ -6,6 +6,7 @@
 #include <limits>
 #include <utility>
 
+#include "audio_service/audio_port.hpp"
 #include "sandbox_service/isolation_port.hpp"
 #include "vfs_service/vfs_port.hpp"
 #include "chart_pipeline/chart_pipeline_port.hpp"
@@ -886,6 +887,97 @@ ChartEditResult GameplayContext::set_bpm_base_override(std::optional<float> bpm_
     }
     bump_timing_group_transform_version();
     return {true, new_rev, {}};
+}
+
+bool GameplayContext::set_chart_tail_extension_ms(int32_t target_end_ms) {
+    if (!on_scene_thread()) return false;
+    if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) return false;
+    if (target_end_ms <= 0 || target_end_ms > 3600000) return false;
+
+    void* scene = active_scene();
+    if (!scene) return false;
+    const auto& b = bindings_.get();
+    const auto game = bindings::GameSceneView(scene, b).game_model();
+    const auto chart = game ? game.logic_chart() : bindings::LogicChartView(nullptr, b);
+    if (!chart) return false;
+
+    const int32_t cur_max = chart.max_note_ms();
+    if (target_end_ms <= cur_max) {
+        std::lock_guard lock(mutex_);
+        extended_chart_end_ms_ = std::max(extended_chart_end_ms_, cur_max);
+        return true;
+    }
+    if (!protect_write("chart_tail_extension")) return false;
+
+    chart.set_max_note_ms(target_end_ms);
+    auto* grp_begin = chart.timing_vecs_begin();
+    auto* grp_end = chart.timing_vecs_end();
+    if (grp_begin && grp_end && grp_end >= grp_begin &&
+        static_cast<size_t>(grp_end - grp_begin) <= 4096u) {
+        const int32_t min_tail_end = (target_end_ms < 0x3F000000) ? (target_end_ms + 10000) : target_end_ms;
+        for (auto** grp_it = grp_begin; grp_it != grp_end; ++grp_it) {
+            void* vec_ptr = *grp_it;
+            if (!vec_ptr) continue;
+            auto* ev_begin = bindings::detail::read_mem<void**>(vec_ptr, 0);
+            auto* ev_end = bindings::detail::read_mem<void**>(vec_ptr, sizeof(void*));
+            if (!ev_begin || !ev_end || ev_end <= ev_begin ||
+                static_cast<size_t>(ev_end - ev_begin) > 65536u) {
+                continue;
+            }
+            void* last_ev = *(ev_end - 1);
+            if (!last_ev) continue;
+            const bindings::LogicTimingEventView ev_view(last_ev, b);
+            if (ev_view.end_ms() < min_tail_end) {
+                ev_view.set_end_ms(min_tail_end);
+            }
+        }
+    }
+    {
+        std::lock_guard lock(mutex_);
+        extended_chart_end_ms_ = std::max(extended_chart_end_ms_, target_end_ms);
+    }
+    return true;
+}
+
+bool GameplayContext::extend_chart_tail_to_audio_length(bool has_scenecontrol_graph) {
+    if (!on_scene_thread()) return false;
+    void* scene = active_scene();
+    if (!scene || !audio_) return false;
+    const int32_t audio_len_ms = audio_->active_bgm_length_ms();
+    if (audio_len_ms <= 0) return false;
+
+    const auto& b = bindings_.get();
+    const auto game = bindings::GameSceneView(scene, b).game_model();
+    const auto chart = game ? game.logic_chart() : bindings::LogicChartView(nullptr, b);
+    if (!chart) return false;
+
+    const int64_t raw_target =
+        static_cast<int64_t>(audio_len_ms) - static_cast<int64_t>(chart.audio_offset());
+    const int32_t target_end_ms = static_cast<int32_t>(std::clamp<int64_t>(raw_target, 0, 3600000));
+    const int32_t cur_max = chart.max_note_ms();
+    if (!has_scenecontrol_graph && target_end_ms <= cur_max) {
+        return false;
+    }
+    return set_chart_tail_extension_ms(std::max(cur_max, target_end_ms));
+}
+
+int32_t GameplayContext::effective_chart_end_ms() const noexcept {
+    void* scene = active_scene();
+    int32_t stored = 0;
+    {
+        std::lock_guard lock(mutex_);
+        stored = extended_chart_end_ms_;
+    }
+    int32_t chart_max = 0;
+    if (scene) {
+        const auto& b = bindings_.get();
+        if (const auto game = bindings::GameSceneView(scene, b).game_model()) {
+            if (const auto chart = game.logic_chart()) {
+                chart_max = chart.max_note_ms();
+            }
+        }
+    }
+    return std::max(stored, chart_max);
 }
 
 } // namespace ark::runtime

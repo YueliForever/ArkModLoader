@@ -161,6 +161,7 @@ void GameplayContext::attach_game_scene(void* game_scene, std::string_view song_
             custom_hold_activated_.clear();
             masked_custom_notes_.clear();
             auto_custom_aff_checked_ = false;
+            extended_chart_end_ms_ = 0;
         }
     }
     if (capabilities_ && game_scene) capabilities_->scene_changed(generation, true);
@@ -231,6 +232,7 @@ void GameplayContext::detach_game_scene(void* game_scene) {
             custom_hold_activated_.clear();
             masked_custom_notes_.clear();
             auto_custom_aff_checked_ = false;
+            extended_chart_end_ms_ = 0;
         }
     }
     if (capabilities_ && detached) capabilities_->scene_changed(generation, false);

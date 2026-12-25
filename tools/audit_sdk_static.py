@@ -369,6 +369,7 @@ def audit_domain_abi_and_sdk_contracts(so_path: pathlib.Path, require_so: bool, 
         ("world", "world_lua_bridge.cpp", "ark_ext_world_plugin"),
         ("partners", "partners_lua_bridge.cpp", "ark_ext_partners_plugin"),
         ("story", "story_lua_bridge.cpp", "ark_ext_story_plugin"),
+        ("scenecontrol", "scenecontrol_lua_bridge.cpp", "ark_ext_scenecontrol_plugin"),
         ("modes", "modes_lua_bridge.cpp", "ark_ext_modes_plugin"),
         ("replay", "replay_lua_bridge.cpp", "ark_ext_replay_plugin"),
         ("diagnostics", "diagnostics_lua_bridge.cpp", "ark_ext_diagnostics_plugin"),
@@ -401,11 +402,17 @@ def audit_domain_abi_and_sdk_contracts(so_path: pathlib.Path, require_so: bool, 
     bad_includes = []
     for src in ext_sources:
         rel = src.relative_to(ROOT).as_posix()
+        ext_dir = (ext_root / src.relative_to(ext_root).parts[0]).resolve()
         for m in quote_inc_re.finditer(src.read_text(encoding="utf-8")):
             inc = m.group(1)
-            sibling_ok = "/" not in inc and "\\" not in inc and (src.parent / inc).is_file()
+            p_rel = (src.parent / inc).resolve()
+            e_rel = (ext_dir / inc).resolve()
+            intra_ext_ok = (
+                (p_rel.is_file() and p_rel.is_relative_to(ext_dir))
+                or (e_rel.is_file() and e_rel.is_relative_to(ext_dir))
+            )
             gen_ok = bool(re.fullmatch(r"generated/idl_[A-Za-z0-9_]+\.generated\.hpp", inc)) and (src.parent / inc).is_file()
-            if inc not in public_sdk_headers and not sibling_ok and not gen_ok:
+            if inc not in public_sdk_headers and not intra_ext_ok and not gen_ok:
                 bad_includes.append(f'{rel} -> "{inc}"')
     if bad_includes:
         fail(errors, f"Standalone extension(s) included non-public-SDK headers: {', '.join(bad_includes[:8])}")
@@ -1458,6 +1465,7 @@ def audit_domain_sandbox_and_trust(errors: List[str]) -> None:
         ("ark_fuzz_ipc_jsonrpc", "tests/fuzz/fuzz_ipc_jsonrpc.cpp", "tests/fuzz/corpus/ipc_jsonrpc"),
         ("ark_fuzz_amod_zip", "tests/fuzz/fuzz_amod_zip.cpp", "tests/fuzz/corpus/amod_zip"),
         ("ark_fuzz_wasm_module", "tests/fuzz/fuzz_wasm_module.cpp", "tests/fuzz/corpus/wasm_module"),
+        ("ark_fuzz_sc_graph", "tests/fuzz/fuzz_sc_graph.cpp", "tests/fuzz/corpus/sc_graph"),
     )
     cmake_txt = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
     for target, src_rel, corpus_rel in fuzz_targets:

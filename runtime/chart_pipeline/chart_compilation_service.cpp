@@ -50,7 +50,7 @@ ArkTimingGroupProps ChartCompilationService::parse_standard_timinggroup_attrs(
     bool have_y = false;
     bool have_col = false;
     for (size_t pos = 0; pos <= raw_attrs.size();) {
-        size_t end = raw_attrs.find('_', pos);
+        size_t end = raw_attrs.find_first_of("_,", pos);
         if (end == std::string_view::npos) end = raw_attrs.size();
         const std::string_view tok = raw_attrs.substr(pos, end - pos);
         if (!have_x && tok.size() > 6 && tok.substr(0, 6) == "anglex") {

@@ -2682,6 +2682,29 @@
 ---@field last_message string
 ---@field last_output_path string
 
+---Active ScGraph IR status, capability degradation summary, and Lua compiler availability.
+---@class ArkScenecontrolStatus
+---@field ready boolean
+---@field has_active_graph boolean
+---@field lua_compiler_available boolean
+---@field feature_flags integer
+---@field required_context integer
+---@field node_count integer
+---@field controller_count integer
+---@field runnable_controllers integer
+---@field degraded_controllers integer
+---@field active_source_id string
+
+---Summary of imported levels, packs, and scenecontrol assets from an ArcCreate .arcpkg archive.
+---@class ArkArcpkgImportSummary
+---@field level_count integer
+---@field pack_count integer
+---@field difficulty_count integer
+---@field has_lua_scenecontrol boolean
+---@field has_compiled_scenecontrol boolean
+---@field first_song_id string
+---@field first_output_dir string
+
 ---Primary scene snapshot or a live custom proxy. A retired proxy loses its root. No launch confirmation.
 ---@class ArkActiveScene
 ---@field name string
@@ -3284,6 +3307,7 @@
 ---@field registry ark.registry
 ---@field replay ark.replay
 ---@field results ark.results
+---@field scenecontrol ark.scenecontrol
 ---@field scenes ark.scenes
 ---@field settings ark.settings
 ---@field song_select ark.song_select
@@ -7165,6 +7189,79 @@ function ark.results.set_return_route(route) end
 ---[stability=experimental, tier=standard, thread=main_gl, since=0.2]
 ---@return string
 function ark.results.get_return_route() end
+
+---ArcCreate .arcpkg import, AFF dialect lowering, ScGraph IR evaluation & load-time Lua compiler (since 1.3)
+---@class ark.scenecontrol
+ark.scenecontrol = {}
+
+---Returns true when the standalone ark.scenecontrol extension is active.
+---[stability=stable, tier=standard, thread=any, since=1.3]
+---@return boolean
+function ark.scenecontrol.is_ready() end
+
+---Returns active ScGraph IR statistics, capability degradation counts, and source identifier.
+---[stability=stable, tier=standard, thread=any, since=1.3]
+---@return ArkScenecontrolStatus
+function ark.scenecontrol.get_status() end
+
+---Probes whether a ZIP archive contains a root index.yml identifying an ArcCreate .arcpkg package.
+---[stability=stable, tier=standard, thread=any, since=1.3]
+---@param archive_path string
+---@return boolean
+function ark.scenecontrol.is_arcpkg(archive_path) end
+
+---Imports an ArcCreate .arcpkg package via the extension pipeline, preserving .source AFF, .sc.json, and Scenecontrol assets.
+---[stability=stable, tier=standard, thread=any, since=1.3, cap=ARK_CAP_FILE_IMPORT]
+---@param archive_path string
+---@param output_root string
+---@return ArkArcpkgImportSummary?
+function ark.scenecontrol.import_arcpkg(archive_path, output_root) end
+
+---Lowers an ArcCreate dialect AFF chart (comma attributes, include/fragment, arcresolution, wide arctap) into native AFF.
+---[stability=stable, tier=standard, thread=any, since=1.3, cap=ARK_CAP_CUSTOM_CHART]
+---@param aff_text string
+---@param song_dir? string
+---@return string?
+function ark.scenecontrol.lower_arccreate_aff(aff_text, song_dir) end
+
+---Parses, validates, constant-folds, and activates a compiled ArcCreate .sc.json ScGraph.
+---[stability=stable, tier=standard, thread=any, since=1.3, cap=ARK_CAP_CUSTOM_CHART]
+---@param source_id string
+---@param json_utf8 string
+---@param available_context? integer
+---@return boolean
+---@return string?
+function ark.scenecontrol.load_sc_json(source_id, json_utf8, available_context) end
+
+---Compiles Scenecontrol/init.lua + <chart_stem>.lua + AFF scenecontrol events in a short-lived sandboxed Lua 5.4.7 VM into an immutable ScGraph.
+---[stability=stable, tier=standard, thread=any, since=1.3, cap=ARK_CAP_CUSTOM_CHART]
+---@param source_id string
+---@param scenecontrol_dir string
+---@param chart_stem? string
+---@param aff_text? string
+---@param available_context? integer
+---@return boolean
+---@return string?
+function ark.scenecontrol.compile_lua_dir(source_id, scenecontrol_dir, chart_stem, aff_text, available_context) end
+
+---Evaluates the active ScGraph at the specified timing and context using zero-allocation native C++20 evaluation.
+---[stability=stable, tier=standard, thread=any, since=1.3]
+---@param timing_ms number
+---@param score? number
+---@param combo? number
+---@param bpm? number
+---@param is_mirror_on? boolean
+---@return boolean
+function ark.scenecontrol.sample(timing_ms, score, combo, bpm, is_mirror_on) end
+
+---Resets trigger state (and optionally deterministic random streams) on the active ScGraph.
+---[stability=stable, tier=standard, thread=any, since=1.3]
+---@param reset_random? boolean
+function ark.scenecontrol.reset(reset_random) end
+
+---Releases the active compiled ScGraph.
+---[stability=stable, tier=standard, thread=any, since=1.3]
+function ark.scenecontrol.clear() end
 
 ---Active scene stack inspection, custom scene types, and scene/cache lifecycle controls (since 0.2)
 ---@class ark.scenes

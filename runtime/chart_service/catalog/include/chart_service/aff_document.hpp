@@ -21,7 +21,7 @@ enum class AffEventType : uint8_t {
 
 struct AffTimingGroup {
     int32_t id = 0;               /* 0 = root group, 1..N = timinggroup(...) blocks */
-    std::string attributes;       /* e.g. "noinput", "fadingholds,anglex300" */
+    std::string attributes;       /* e.g. "noinput", "fadingholds_anglex300" */
 };
 
 struct AffEvent {
@@ -49,6 +49,8 @@ struct AffEvent {
     std::string fx;               /* "none", "full", "incremental", custom */
     std::string arctype;          /* Raw 10th arc token ("false", "true", "designant", or custom mod token) */
     bool is_skyline = false;
+    float arc_resolution = 1.0f;  /* Optional 11th native arc resolution parameter */
+    bool has_arc_resolution = false;
     std::vector<int32_t> arctaps; /* [arctap(t1),arctap(t2),...] */
 
     /* Camera event */
@@ -103,7 +105,7 @@ struct AffStats {
 };
 
 /**
- * Structured Arcaea Chart (`.aff`) AST Document.
+ * Structured Native Arcaea Chart (`.aff`) AST Document.
  *
  * Parses and round-trip serializes standard & modded `.aff` files:
  *  - Headers (`AudioOffset`, `TimingPointDensityFactor`, arbitrary custom keys)
@@ -123,6 +125,8 @@ struct AffDocument {
                                            AffSourceMap* source = nullptr);
     [[nodiscard]] std::string serialize() const;
     [[nodiscard]] AffStats compute_stats() const;
+    [[nodiscard]] int32_t compute_effective_end_ms(int32_t audio_length_ms,
+                                                   bool extend_to_audio = false) const noexcept;
 };
 
 } // namespace ark::runtime

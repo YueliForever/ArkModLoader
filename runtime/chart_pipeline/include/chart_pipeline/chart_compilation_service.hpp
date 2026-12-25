@@ -287,6 +287,8 @@ public:
     bool inject_timing_events(void* logic_chart,
                               const ArkTimingInjectionEvent* events,
                               size_t count);
+    /* Extends LogicChart::max_note_ms and final timing tails so tail scenecontrol finishes before isFinished(). */
+    bool extend_chart_tail_duration(void* logic_chart, int32_t target_end_ms);
     bool resolve_note_position(void* ast_lane_num, bool mirror,
                                float* out_x, float* out_y, float* out_lane) const;
     void* parse_synthetic_aff(const char* aff_text, uint32_t parse_mode) const;
@@ -297,7 +299,8 @@ public:
     void on_scene_exit();
     void apply_render_note_effects(void* render_note, void* logic_note, uint8_t note_kind) override;
 
-    /* Utility: parses standard `anglexN_angleyM_tracecolRRGGBB` timinggroup attribute tokens */
+    /* Utility: parses Arcaea/ArcCreate `anglexN`/`anglex=deg`/`angleyN`/`angley=deg`/`tracecol[#]RRGGBB[AA]`
+     * timinggroup attribute tokens (supporting both `_` and `,` delimiters). */
     static ArkTimingGroupProps parse_standard_timinggroup_attrs(std::string_view raw_attrs) noexcept;
 
     /* Internal dispatch methods invoked by static C detour thunks */

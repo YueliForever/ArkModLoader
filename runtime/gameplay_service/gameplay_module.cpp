@@ -125,7 +125,8 @@ class GameplayModule final : public GameplayModuleBase, private ITimingScenePort
 
     int32_t active_chart_duration_ms() const override {
         if (!gameplay_ctx_ || !gameplay_ctx_->is_active()) return 0;
-        return deps().audio ? deps().audio->active_bgm_length_ms() : 0;
+        const int32_t bgm_ms = deps().audio ? deps().audio->active_bgm_length_ms() : 0;
+        return std::max(bgm_ms, gameplay_ctx_->effective_chart_end_ms());
     }
 
     bool scene_supports_practice() const override {

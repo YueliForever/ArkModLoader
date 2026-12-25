@@ -91,6 +91,9 @@ inline const char* resolve_test_first_party_plugin_path(const core::ModManifest&
 #ifdef ARK_EXT_STORY_PLUGIN_PATH
     if (id == "ark.story" || entry.find("ark_story_ext") != std::string_view::npos) return ARK_EXT_STORY_PLUGIN_PATH;
 #endif
+#ifdef ARK_EXT_SCENECONTROL_PLUGIN_PATH
+    if (id == "ark.scenecontrol" || entry.find("ark_scenecontrol_ext") != std::string_view::npos) return ARK_EXT_SCENECONTROL_PLUGIN_PATH;
+#endif
 #ifdef ARK_EXT_MODES_PLUGIN_PATH
     if (id == "ark.modes" || entry.find("ark_modes_ext") != std::string_view::npos) return ARK_EXT_MODES_PLUGIN_PATH;
 #endif

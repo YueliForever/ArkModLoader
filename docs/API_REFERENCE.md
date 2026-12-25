@@ -4,8 +4,8 @@
 > Runtime reflection is also available directly inside Lua via `ark.registry.api_metadata([namespace], [stability])`.
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
-- **C-ABI Version**: `v2.2` (frozen) — `35` versioned tables, `656` C functions
-- **Lua SDK**: `49` namespaces (including root `ark`), `949` functions (`816` stable / `133` experimental / `0` deprecated), `17` root constants
+- **C-ABI Version**: `v2.2` (frozen) — `36` versioned tables, `667` C functions
+- **Lua SDK**: `50` namespaces (including root `ark`), `959` functions (`826` stable / `133` experimental / `0` deprecated), `17` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
 
@@ -46,6 +46,7 @@
 | `ArkNetAPI` | [`ark_net_api.h`](../sdk/c_api/ark_net_api.h) | `ark:net` | `1.0` | 12 |
 | `ArkDiagnosticsAPI` | [`ark_diagnostics_api.h`](../sdk/c_api/ark_diagnostics_api.h) | `ark:diagnostics` | `1.1` | 9 |
 | `ArkUpdaterAPI` | [`ark_updater_api.h`](../sdk/c_api/ark_updater_api.h) | `ark:updater` | `1.0` | 7 |
+| `ArkScenecontrolAPI` | [`ark_scenecontrol_api.h`](../sdk/c_api/ark_scenecontrol_api.h) | `ark:scenecontrol` | `1.0` | 11 |
 
 ## Domain Event Catalog (`sdk/idl/*.yaml`)
 
@@ -113,6 +114,7 @@
 | [`ark.registry`](#arkregistry) | 11 | `0.2` | Typed descriptor registry, HostProfile, and API metadata introspection |
 | [`ark.replay`](#arkreplay) | 30 | `0.6` | Replay recording, playback, rewind, and ghost pace comparison |
 | [`ark.results`](#arkresults) | 5 | `0.2` | Independent Results scene snapshot and return routing |
+| [`ark.scenecontrol`](#arkscenecontrol) | 10 | `1.3` | ArcCreate .arcpkg import, AFF dialect lowering, ScGraph IR evaluation & load-time Lua compiler |
 | [`ark.scenes`](#arkscenes) | 34 | `0.2` | Active scene stack inspection, custom scene types, and scene/cache lifecycle controls |
 | [`ark.settings`](#arksettings) | 30 | `0.1` | Unified per-mod declarative & imperative configuration API (replaces legacy dual settings/mod_settings) |
 | [`ark.song_select`](#arksong_select) | 24 | `0.1` | SongSelect view model, sorting, filtering, and presentation takeover |
@@ -3577,6 +3579,33 @@ Current first-party updater state, release metadata, progress, and last message.
 - `last_message` (`string`)
 - `last_output_path` (`string`)
 
+### `ArkScenecontrolStatus`
+
+Active ScGraph IR status, capability degradation summary, and Lua compiler availability.
+
+- `ready` (`boolean`)
+- `has_active_graph` (`boolean`)
+- `lua_compiler_available` (`boolean`)
+- `feature_flags` (`integer`)
+- `required_context` (`integer`)
+- `node_count` (`integer`)
+- `controller_count` (`integer`)
+- `runnable_controllers` (`integer`)
+- `degraded_controllers` (`integer`)
+- `active_source_id` (`string`)
+
+### `ArkArcpkgImportSummary`
+
+Summary of imported levels, packs, and scenecontrol assets from an ArcCreate .arcpkg archive.
+
+- `level_count` (`integer`)
+- `pack_count` (`integer`)
+- `difficulty_count` (`integer`)
+- `has_lua_scenecontrol` (`boolean`)
+- `has_compiled_scenecontrol` (`boolean`)
+- `first_song_id` (`string`)
+- `first_output_dir` (`string`)
+
 ### `ArkActiveScene`
 
 Primary scene snapshot or a live custom proxy. A retired proxy loses its root. No launch confirmation.
@@ -5136,6 +5165,25 @@ Independent Results scene snapshot and return routing *(since `0.2`)*
 | `ark.results.retry` | `experimental` | `standard` | - | `main_gl` | `0.2` | - | `() -> boolean, string?` |
 | `ark.results.set_return_route` | `experimental` | `standard` | - | `main_gl` | `0.2` | - | `(route: string) -> boolean` |
 | `ark.results.get_return_route` | `experimental` | `standard` | - | `main_gl` | `0.2` | - | `() -> string` |
+
+## `ark.scenecontrol`
+
+ArcCreate .arcpkg import, AFF dialect lowering, ScGraph IR evaluation & load-time Lua compiler *(since `1.3`)*
+
+Requires the optional extension/scenecontrol provider. Check the namespace before use. Captured functions return nil and an error after unload. Resolve again after reload.
+
+| Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
+|---|---|---|---|---|---|---|---|
+| `ark.scenecontrol.is_ready` | `stable` | `standard` | - | `any` | `1.3` | `ArkScenecontrolAPI.is_ready` | `() -> boolean` — Returns true when the standalone ark.scenecontrol extension is active. |
+| `ark.scenecontrol.get_status` | `stable` | `standard` | - | `any` | `1.3` | `ArkScenecontrolAPI.get_status` | `() -> ArkScenecontrolStatus` — Returns active ScGraph IR statistics, capability degradation counts, and source identifier. |
+| `ark.scenecontrol.is_arcpkg` | `stable` | `standard` | - | `any` | `1.3` | `ArkScenecontrolAPI.is_arcpkg_file` | `(archive_path: string) -> boolean` — Probes whether a ZIP archive contains a root index.yml identifying an ArcCreate .arcpkg package. |
+| `ark.scenecontrol.import_arcpkg` | `stable` | `standard` | `ARK_CAP_FILE_IMPORT` | `any` | `1.3` | `ArkScenecontrolAPI.import_arcpkg` | `(archive_path: string, output_root: string) -> ArkArcpkgImportSummary?` — Imports an ArcCreate .arcpkg package via the extension pipeline, preserving .source AFF, .sc.json, and Scenecontrol assets. — Capability gate returns nil and an error on denial. |
+| `ark.scenecontrol.lower_arccreate_aff` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `any` | `1.3` | `ArkScenecontrolAPI.lower_arccreate_aff` | `(aff_text: string, song_dir?: string) -> string?` — Lowers an ArcCreate dialect AFF chart (comma attributes, include/fragment, arcresolution, wide arctap) into native AFF. — Capability gate returns nil and an error on denial. |
+| `ark.scenecontrol.load_sc_json` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `any` | `1.3` | `ArkScenecontrolAPI.load_sc_json` | `(source_id: string, json_utf8: string, available_context?: integer) -> boolean, string?` — Parses, validates, constant-folds, and activates a compiled ArcCreate .sc.json ScGraph. — Capability gate returns nil and an error on denial. |
+| `ark.scenecontrol.compile_lua_dir` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `any` | `1.3` | `ArkScenecontrolAPI.compile_lua_dir` | `(source_id: string, scenecontrol_dir: string, chart_stem?: string, aff_text?: string, available_context?: integer) -> boolean, string?` — Compiles Scenecontrol/init.lua + <chart_stem>.lua + AFF scenecontrol events in a short-lived sandboxed Lua 5.4.7 VM into an immutable ScGraph. — Capability gate returns nil and an error on denial. |
+| `ark.scenecontrol.sample` | `stable` | `standard` | - | `any` | `1.3` | `ArkScenecontrolAPI.sample_active` | `(timing_ms: number, score?: number, combo?: number, bpm?: number, is_mirror_on?: boolean) -> boolean` — Evaluates the active ScGraph at the specified timing and context using zero-allocation native C++20 evaluation. |
+| `ark.scenecontrol.reset` | `stable` | `standard` | - | `any` | `1.3` | `ArkScenecontrolAPI.reset_active` | `(reset_random?: boolean) -> void` — Resets trigger state (and optionally deterministic random streams) on the active ScGraph. |
+| `ark.scenecontrol.clear` | `stable` | `standard` | - | `any` | `1.3` | `ArkScenecontrolAPI.clear_active` | `() -> void` — Releases the active compiled ScGraph. |
 
 ## `ark.scenes`
 

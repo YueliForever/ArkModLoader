@@ -39,6 +39,7 @@
 #include "ark_replay_api.h"
 #include "ark_runtime_services_api.h"
 #include "ark_scene_api.h"
+#include "ark_scenecontrol_api.h"
 #include "ark_song_select_api.h"
 #include "ark_story_vn_api.h"
 #include "ark_timing_api.h"
@@ -180,6 +181,10 @@ ARK_STATIC_ASSERT(sizeof(ArkCourseRunSnapshot) == 312, "ArkCourseRunSnapshot siz
 ARK_STATIC_ASSERT(offsetof(ArkCourseRunSnapshot, run_id) == 8, "ArkCourseRunSnapshot::run_id offset lock");
 ARK_STATIC_ASSERT(sizeof(ArkGhostPaceSnapshot) == 328, "ArkGhostPaceSnapshot size lock");
 ARK_STATIC_ASSERT(sizeof(ArkStoryVnStatus) == 36, "ArkStoryVnStatus size lock");
+ARK_STATIC_ASSERT(sizeof(ArkScenecontrolStatus) == 160, "ArkScenecontrolStatus size lock");
+ARK_STATIC_ASSERT(offsetof(ArkScenecontrolStatus, active_source_id) == 32, "ArkScenecontrolStatus::active_source_id offset lock");
+ARK_STATIC_ASSERT(sizeof(ArkArcpkgImportSummary) == 660, "ArkArcpkgImportSummary size lock");
+ARK_STATIC_ASSERT(offsetof(ArkArcpkgImportSummary, first_output_dir) == 148, "ArkArcpkgImportSummary::first_output_dir offset lock");
 ARK_STATIC_ASSERT(sizeof(ArkNetCommunityProfile) == 1224, "ArkNetCommunityProfile size lock");
 ARK_STATIC_ASSERT(sizeof(ArkNetServerInfo) == 520, "ArkNetServerInfo size lock");
 ARK_STATIC_ASSERT(sizeof(ArkHostAppInfo) == 1576, "ArkHostAppInfo size lock");
@@ -241,6 +246,7 @@ ARK_ASSERT_API_TABLE_HEADER(ArkNetAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkReplayAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkRuntimeServicesAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkStoryVnAPI);
+ARK_ASSERT_API_TABLE_HEADER(ArkScenecontrolAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkDiagnosticsAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkUpdaterAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkAudioAPI);
@@ -525,6 +531,9 @@ ARK_STATIC_ASSERT(offsetof(ArkReplayAPI, unregister_mod) == 144, "ArkReplayAPI t
 ARK_STATIC_ASSERT(sizeof(ArkStoryVnAPI) == 104, "ArkStoryVnAPI v1.1 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkStoryVnAPI, get_status) == 72, "ArkStoryVnAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkStoryVnAPI, register_vn_script_override) == 96, "ArkStoryVnAPI v1.1 tail offset lock");
+
+ARK_STATIC_ASSERT(sizeof(ArkScenecontrolAPI) == 96, "ArkScenecontrolAPI v1.0 size lock");
+ARK_STATIC_ASSERT(offsetof(ArkScenecontrolAPI, unregister_mod) == 88, "ArkScenecontrolAPI v1.0 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkNetHeader) == 16, "ArkNetHeader 64-bit size lock");
 ARK_STATIC_ASSERT(sizeof(ArkNetRequestSpec) == 96, "ArkNetRequestSpec 64-bit size lock");

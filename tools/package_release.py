@@ -71,6 +71,7 @@ EXPECTED_EXTENSIONS = (
     "modes",
     "partners",
     "replay",
+    "scenecontrol",
     "story",
     "updater",
     "world",
@@ -277,7 +278,7 @@ def render_release_readme(
             "### 4. `ios/` — iOS 多拓展单二进制聚合未签名 IPA（完整资源）",
             f"- `{ipa_path.name}`（`{ipa_sz:,} B`，SHA-256：`{ipa_sha}`）",
             f"  - Bundle ID：`gem.arc.aml`；应用名：`{app_name}`；图标：`{icon_rel}`（自动生成多尺寸不透明图标）",
-            "  - **多拓展单二进制聚合** `Frameworks/libarkloader.dylib`（`ARK_MONOLITHIC_BUNDLE=ON`，内嵌全部 8 个第一方扩展）+ AOT 静态桥接 v2 + `UIFileSharingEnabled` / `UISupportsDocumentBrowser`",
+            f"  - **多拓展单二进制聚合** `Frameworks/libarkloader.dylib`（`ARK_MONOLITHIC_BUNDLE=ON`，内嵌全部 {len(EXPECTED_EXTENSIONS)} 个第一方扩展）+ AOT 静态桥接 v2 + `UIFileSharingEnabled` / `UISupportsDocumentBrowser`",
             "  - 未签名，可使用 TrollStore、AltStore / SideStore、Sideloadly、Feather 等工具重签安装。",
             "",
         ])

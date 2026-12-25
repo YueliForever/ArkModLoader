@@ -180,7 +180,7 @@ bool SecureZipExtractor::is_blocked_executable_filename(std::string_view name) n
     const std::string lower = to_lower_ascii(name);
     static constexpr std::string_view kBlocked[] = {
         ".so", ".dex", ".apk", ".jar", ".elf", ".sh", ".exe", ".dll",
-        ".oat", ".odex", ".vdex", ".bat", ".cmd", ".dylib",
+        ".oat", ".odex", ".vdex", ".bat", ".cmd", ".dylib", ".wasm",
     };
     for (std::string_view ext : kBlocked) {
         if (lower.size() >= ext.size() &&
@@ -197,6 +197,8 @@ bool SecureZipExtractor::has_blocked_binary_magic(const uint8_t* data, size_t le
     if (len < 4) return false;
     if (data[0] == 0x7Fu && data[1] == 'E' && data[2] == 'L' && data[3] == 'F') return true;
     if (data[0] == 'd' && data[1] == 'e' && data[2] == 'x' && data[3] == '\n') return true;
+    if (data[0] == 0x00u && data[1] == 'a' && data[2] == 's' && data[3] == 'm') return true;
+    if (data[0] == 'v' && data[1] == 'd' && data[2] == 'e' && data[3] == 'x') return true;
     const uint32_t word = (uint32_t(data[0]) << 24) | (uint32_t(data[1]) << 16) |
                           (uint32_t(data[2]) << 8) | uint32_t(data[3]);
     return word == 0xFEEDFACEu || word == 0xFEEDFACFu || word == 0xCEFAEDFEu || word == 0xCFFAEDFEu ||
@@ -287,6 +289,11 @@ ZipArchiveResult SecureZipExtractor::extract(const std::string& zip_path,
         if (st.m_method != 0 /* STORED */ && st.m_method != 8 /* DEFLATE */) {
             res.error = "Unsupported ZIP compression method (" +
                         std::to_string(st.m_method) + ") in: " + entry_name;
+            return res;
+        }
+        const uint32_t unix_mode = (st.m_external_attr >> 16) & 0xF000u;
+        if (unix_mode == 0xA000u) {
+            res.error = "Rejected symlink entry in ZIP: " + entry_name;
             return res;
         }
 

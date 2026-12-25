@@ -162,6 +162,39 @@ bool ChartCompilationService::inject_timing_events(void* logic_chart,
     return true;
 }
 
+bool ChartCompilationService::extend_chart_tail_duration(void* logic_chart, int32_t target_end_ms) {
+    if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) return false;
+    if (!logic_chart || target_end_ms <= 0 || target_end_ms > 3600000) return false;
+
+    const auto& b = bindings_.get();
+    const bindings::LogicChartView chart_view(logic_chart, b);
+    const int32_t cur_max = chart_view.max_note_ms();
+    if (target_end_ms <= cur_max) return true;
+    if (!protect_chart_build("chart_tail_duration_extend")) return false;
+
+    chart_view.set_max_note_ms(target_end_ms);
+
+    const auto groups = read_at<RawPtrVec>(logic_chart, b.gameplay.logic_chart_timing_vecs_begin_offset);
+    size_t group_count = 0;
+    if (safe_ptr_vec_count(groups, group_count) && group_count > 0) {
+        const int32_t min_tail_end = (target_end_ms < 0x3F000000) ? (target_end_ms + 10000) : target_end_ms;
+        for (size_t g = 0; g < group_count; ++g) {
+            void* group_vec = groups.begin[g];
+            if (!group_vec) continue;
+            const auto tv = read_at<RawPtrVec>(group_vec, 0);
+            size_t tcount = 0;
+            if (!safe_ptr_vec_count(tv, tcount) || tcount == 0) continue;
+            void* last_ev = tv.begin[tcount - 1];
+            if (!last_ev) continue;
+            const bindings::LogicTimingEventView ev_view(last_ev, b);
+            if (ev_view.end_ms() < min_tail_end) {
+                ev_view.set_end_ms(min_tail_end);
+            }
+        }
+    }
+    return true;
+}
+
 bool ChartCompilationService::resolve_note_position(void* ast_lane_num, bool mirror,
                                                     float* out_x, float* out_y, float* out_lane) const {
     if (!ast_lane_num || !note_pos_resolve_addr_) return false;

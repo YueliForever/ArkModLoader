@@ -1,0 +1,10 @@
+[
+  {"Type":"versioning","Properties":[7]},
+  {"Type":"channel.const","Properties":[1]},
+  {"Type":"channel.const","Properties":[0]},
+  {"Type":"channel.key","Properties":["0,0,linear","1000,10,inoutsine","2000,0,outbounce"]},
+  {"Type":"channel.const","Properties":[255]},
+  {"Type":"channel.string.key","Properties":["0,Default"]},
+  {"Type":"context","Properties":[1,1]},
+  {"Type":"camera","Properties":[null,1,true,3,2,2,2,2,2,1,1,1,true,2,1]}
+]

@@ -1,0 +1,99 @@
+#pragma once
+
+/**
+ * Standalone First-Party ArcCreate Scenecontrol & .arcpkg Extension (`ark.scenecontrol`).
+ *
+ * Compiles strictly against public `sdk/c_api/` + `sdk/cpp/` headers and intra-extension
+ * pure C++20 modules ONLY (zero `core/`, `runtime/`, `bindings/`, or kernel libs).
+ */
+
+#include <atomic>
+#include <cstdint>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "ark_api.h"
+#include "ark_extension_lifetime.hpp"
+#include "ark_gameplay_api.h"
+#include "ark_host_lua_bridge_api.h"
+#include "ark_platform_bridge_api.h"
+#include "ark_scenecontrol_api.h"
+#include "ark_sdk.hpp"
+
+#include "compiler/sc_lua_compiler.hpp"
+#include "core/sc_graph.hpp"
+#include "importer/arccreate_aff.hpp"
+#include "importer/arccreate_package.hpp"
+
+namespace ark_scenecontrol_ext {
+
+class StandaloneScenecontrolExtension {
+public:
+    StandaloneScenecontrolExtension() = default;
+    ~StandaloneScenecontrolExtension();
+
+    StandaloneScenecontrolExtension(const StandaloneScenecontrolExtension&) = delete;
+    StandaloneScenecontrolExtension& operator=(const StandaloneScenecontrolExtension&) = delete;
+
+    bool init(const ArkModContext* ctx, const ArkHostAPI* host);
+    void shutdown();
+
+    [[nodiscard]] ArkScenecontrolStatus status_snapshot() const;
+    [[nodiscard]] bool is_arcpkg_file(std::string_view archive_path) const;
+
+    bool import_arcpkg(std::string_view archive_path, std::string_view output_root,
+                       ArkArcpkgImportSummary* out_summary, std::string* out_err) const;
+    [[nodiscard]] std::optional<ArkArcpkgImportSummary> import_arcpkg_opt(
+        std::string_view archive_path, std::string_view output_root) const;
+
+    bool lower_arccreate_aff(std::string_view aff_text, std::string_view song_dir,
+                             std::string* out_native_aff, std::string* out_err) const;
+    [[nodiscard]] std::optional<std::string> lower_arccreate_aff_opt(
+        std::string_view aff_text, std::string_view song_dir) const;
+
+    bool load_sc_json(std::string_view source_id, std::string_view json_utf8,
+                      uint32_t available_context, std::string* out_err);
+    bool load_sc_json_lua(std::string_view source_id, std::string_view json_utf8,
+                          int32_t available_context, std::string* out_err);
+
+    bool compile_lua_dir(std::string_view source_id, std::string_view scenecontrol_dir,
+                         std::string_view chart_stem, std::string_view aff_text,
+                         uint32_t available_context, bool export_sc_json,
+                         std::string* out_json, std::string* out_err);
+    bool compile_lua_dir_lua(std::string_view source_id, std::string_view scenecontrol_dir,
+                             std::string_view chart_stem, std::string_view aff_text,
+                             int32_t available_context, std::string* out_err);
+
+    bool sample_active(double timing_ms, double score, double combo,
+                       double bpm, bool is_mirror_on) noexcept;
+    void reset_active(bool reset_random) noexcept;
+    void clear_active() noexcept;
+    void unregister_mod(std::string_view mod_id) noexcept;
+
+    [[nodiscard]] const ArkHostLuaBridgeAPI* lua_bridge() const noexcept { return sdk_.lua(); }
+    [[nodiscard]] const ArkModContext* mod_context() const noexcept { return sdk_.ctx(); }
+
+private:
+    ArcCreateZipOps make_zip_ops() const noexcept;
+
+    ark::sdk::HostClient sdk_;
+    ark::sdk::SubscriptionBag subs_;
+    ark::sdk::ScopedModApiExport api_export_;
+    const ArkPlatformBridgeAPI* platform_ = nullptr;
+    bool lua_registered_ = false;
+    std::string cache_dir_;
+
+    mutable std::mutex mutex_;
+    bool has_active_graph_ = false;
+    std::string active_source_id_;
+    ark_scenecontrol::ScGraph active_graph_;
+    ark_scenecontrol::ScCapabilityReport active_caps_;
+};
+
+ark::sdk::ExtensionCallGate<StandaloneScenecontrolExtension>::Lease active_extension() noexcept;
+bool register_scenecontrol_lua_namespace(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua);
+void unregister_scenecontrol_lua_namespace(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua);
+
+} // namespace ark_scenecontrol_ext

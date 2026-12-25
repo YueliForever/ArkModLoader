@@ -40,5 +40,6 @@ modules:
   - net.yaml
   - diagnostics.yaml
   - updater.yaml
+  - scenecontrol.yaml
   - reflect.yaml
   - lua_services.yaml

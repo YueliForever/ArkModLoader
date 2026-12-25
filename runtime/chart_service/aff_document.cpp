@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <limits>
 #include <sstream>
+#include <unordered_set>
 
 namespace ark::runtime {
 
@@ -32,16 +33,101 @@ int32_t saturating_add_i32(int32_t a, int32_t b) noexcept {
     return static_cast<int32_t>(sum);
 }
 
+/* Strip trailing `//` comment outside quotes and balanced `(...)`/`[...]` arguments.
+ * Executed BEFORE `};` / `timinggroup(` checks so `}; // comment` closes cleanly
+ * without stripping embedded slashes inside arguments like `custom(http://x); // note`. */
+std::string_view strip_trailing_comment(std::string_view line) noexcept {
+    bool in_quote = false;
+    bool escaped = false;
+    int paren_depth = 0;
+    int bracket_depth = 0;
+    for (size_t i = 0; i < line.size(); ++i) {
+        const char c = line[i];
+        if (in_quote) {
+            if (escaped) {
+                escaped = false;
+            } else if (c == '\\') {
+                escaped = true;
+            } else if (c == '"') {
+                in_quote = false;
+            }
+            continue;
+        }
+        if (c == '"') {
+            in_quote = true;
+        } else if (c == '(') {
+            ++paren_depth;
+        } else if (c == ')' && paren_depth > 0) {
+            --paren_depth;
+        } else if (c == '[') {
+            ++bracket_depth;
+        } else if (c == ']' && bracket_depth > 0) {
+            --bracket_depth;
+        } else if (c == '/' && i + 1 < line.size() && line[i + 1] == '/' &&
+                   paren_depth == 0 && bracket_depth == 0) {
+            return trim_sv(line.substr(0, i));
+        }
+    }
+    return trim_sv(line);
+}
+
+/* Balanced delimiter scan respecting nested delimiters and `"..."` string literals. */
+size_t find_matching_delim(std::string_view sv, size_t open_pos, char open_ch, char close_ch) noexcept {
+    if (open_pos >= sv.size() || sv[open_pos] != open_ch) return std::string_view::npos;
+    bool in_quote = false;
+    bool escaped = false;
+    int depth = 0;
+    for (size_t i = open_pos; i < sv.size(); ++i) {
+        const char c = sv[i];
+        if (in_quote) {
+            if (escaped) {
+                escaped = false;
+            } else if (c == '\\') {
+                escaped = true;
+            } else if (c == '"') {
+                in_quote = false;
+            }
+            continue;
+        }
+        if (c == '"') {
+            in_quote = true;
+        } else if (c == open_ch) {
+            ++depth;
+        } else if (c == close_ch) {
+            --depth;
+            if (depth == 0) return i;
+        }
+    }
+    return std::string_view::npos;
+}
+
 std::vector<std::string> split_csv(std::string_view sv, size_t max_parts = kMaxAffArgsPerEvent) {
     std::vector<std::string> parts;
     size_t start = 0;
     int depth = 0;
+    bool in_quote = false;
+    bool escaped = false;
     for (size_t i = 0; i <= sv.size(); ++i) {
         if (i < sv.size()) {
-            if (sv[i] == '(' || sv[i] == '[') ++depth;
-            else if ((sv[i] == ')' || sv[i] == ']') && depth > 0) --depth;
+            const char c = sv[i];
+            if (in_quote) {
+                if (escaped) {
+                    escaped = false;
+                } else if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    in_quote = false;
+                }
+                continue;
+            }
+            if (c == '"') {
+                in_quote = true;
+                continue;
+            }
+            if (c == '(' || c == '[') ++depth;
+            else if ((c == ')' || c == ']') && depth > 0) --depth;
         }
-        if (i == sv.size() || (sv[i] == ',' && depth == 0)) {
+        if (i == sv.size() || (!in_quote && sv[i] == ',' && depth == 0)) {
             if (parts.size() >= max_parts) break;
             parts.emplace_back(trim_sv(sv.substr(start, i - start)));
             start = i + 1;
@@ -81,15 +167,39 @@ float parse_f32(std::string_view sv, bool* ok = nullptr) noexcept {
     return std::clamp(v, -kMaxSafeAffFloat, kMaxSafeAffFloat);
 }
 
-std::string format_f2(float v) {
+/* Precision-preserving AFF decimal formatter:
+ * Uses at least 2 decimal places (`180.00`, `0.50`) for backward compatibility,
+ * and emits up to 6 decimal digits whenever `%.2f` would lose authored float32
+ * precision (preventing BPM drift on long charts) without scientific notation. */
+std::string format_aff_float(float v) {
     if (!std::isfinite(v)) return "0.00";
     const float clamped = std::clamp(v, -kMaxSafeAffFloat, kMaxSafeAffFloat);
-    char buf[64]{};
-    std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(clamped == 0.0f ? 0.0f : clamped));
-    for (char* p = buf; *p != '\0'; ++p) {
+    const float normalized = (clamped == 0.0f) ? 0.0f : clamped;
+
+    char buf2[64]{};
+    std::snprintf(buf2, sizeof(buf2), "%.2f", static_cast<double>(normalized));
+    for (char* p = buf2; *p != '\0'; ++p) {
         if (*p == ',') *p = '.';
     }
-    return std::string(buf);
+    const float parsed2 = std::strtof(buf2, nullptr);
+    const float tol = 1e-6f * std::max(1.0f, std::fabs(normalized));
+    if (std::fabs(parsed2 - normalized) <= tol) {
+        return std::string(buf2);
+    }
+
+    char buf6[64]{};
+    std::snprintf(buf6, sizeof(buf6), "%.6f", static_cast<double>(normalized));
+    for (char* p = buf6; *p != '\0'; ++p) {
+        if (*p == ',') *p = '.';
+    }
+    std::string out(buf6);
+    const size_t dot = out.find('.');
+    if (dot != std::string::npos) {
+        while (out.size() > dot + 3u && out.back() == '0') {
+            out.pop_back();
+        }
+    }
+    return out;
 }
 
 std::string format_lane(float lane) {
@@ -100,14 +210,15 @@ std::string format_lane(float lane) {
         rounded >= -kMaxSafeAffFloat && rounded <= kMaxSafeAffFloat) {
         return std::to_string(static_cast<int32_t>(rounded));
     }
-    return format_f2(clamped);
+    return format_aff_float(clamped);
 }
 
 std::string serialize_event_line(const AffEvent& ev) {
     std::ostringstream os;
     switch (ev.type) {
         case AffEventType::Timing:
-            os << "timing(" << ev.time_ms << "," << format_f2(ev.bpm) << "," << format_f2(ev.beats) << ");";
+            os << "timing(" << ev.time_ms << "," << format_aff_float(ev.bpm) << ","
+               << format_aff_float(ev.beats) << ");";
             break;
         case AffEventType::Tap:
             os << "(" << ev.time_ms << "," << format_lane(ev.lane) << ");";
@@ -117,12 +228,16 @@ std::string serialize_event_line(const AffEvent& ev) {
             break;
         case AffEventType::Arc:
             os << "arc(" << ev.time_ms << "," << ev.end_time_ms << ","
-               << format_f2(ev.x1) << "," << format_f2(ev.x2) << ","
+               << format_aff_float(ev.x1) << "," << format_aff_float(ev.x2) << ","
                << (ev.easing.empty() ? "s" : ev.easing) << ","
-               << format_f2(ev.y1) << "," << format_f2(ev.y2) << ","
+               << format_aff_float(ev.y1) << "," << format_aff_float(ev.y2) << ","
                << ev.color << ","
                << (ev.fx.empty() ? "none" : ev.fx) << ","
-               << (!ev.arctype.empty() ? ev.arctype : (ev.is_skyline ? "true" : "false")) << ")";
+               << (!ev.arctype.empty() ? ev.arctype : (ev.is_skyline ? "true" : "false"));
+            if (ev.has_arc_resolution) {
+                os << "," << format_aff_float(ev.arc_resolution);
+            }
+            os << ")";
             if (!ev.arctaps.empty()) {
                 os << "[";
                 for (size_t i = 0; i < ev.arctaps.size(); ++i) {
@@ -135,8 +250,10 @@ std::string serialize_event_line(const AffEvent& ev) {
             break;
         case AffEventType::Camera:
             os << "camera(" << ev.time_ms << ","
-               << format_f2(ev.cam_tx) << "," << format_f2(ev.cam_ty) << "," << format_f2(ev.cam_tz) << ","
-               << format_f2(ev.cam_rx) << "," << format_f2(ev.cam_ry) << "," << format_f2(ev.cam_rz) << ","
+               << format_aff_float(ev.cam_tx) << "," << format_aff_float(ev.cam_ty) << ","
+               << format_aff_float(ev.cam_tz) << ","
+               << format_aff_float(ev.cam_rx) << "," << format_aff_float(ev.cam_ry) << ","
+               << format_aff_float(ev.cam_rz) << ","
                << (ev.cam_easing.empty() ? "l" : ev.cam_easing) << "," << ev.duration_ms << ");";
             break;
         case AffEventType::SceneControl:
@@ -203,7 +320,6 @@ AffDocument AffDocument::parse(std::string_view aff_text, std::vector<std::strin
         ++line_no;
 
         if (!raw.empty() && raw.back() == '\r') raw.remove_suffix(1);
-        // Strip UTF-8 BOM on line 1
         if (line_no == 1 && raw.size() >= 3 &&
             static_cast<unsigned char>(raw[0]) == 0xEF &&
             static_cast<unsigned char>(raw[1]) == 0xBB &&
@@ -214,12 +330,12 @@ AffDocument AffDocument::parse(std::string_view aff_text, std::vector<std::strin
         std::string_view line = trim_sv(raw);
         if (line.empty() || line.starts_with("//")) continue;
 
-        const auto range = [&]() {
-            const auto start = static_cast<int32_t>(line.data() - aff_text.data());
-            return AffSourceRange{static_cast<int32_t>(line_no), start + 1, start + static_cast<int32_t>(line.size())};
-        };
-
         if (!in_body) {
+            const auto range = [&]() {
+                const auto start = static_cast<int32_t>(line.data() - aff_text.data());
+                return AffSourceRange{static_cast<int32_t>(line_no), start + 1,
+                                      start + static_cast<int32_t>(line.size())};
+            };
             if (line == "-") {
                 in_body = true;
                 continue;
@@ -243,7 +359,16 @@ AffDocument AffDocument::parse(std::string_view aff_text, std::vector<std::strin
             continue;
         }
 
-        // Body parsing
+        // Body parsing: strip trailing `//` comment BEFORE `};` / `timinggroup(` checks
+        line = strip_trailing_comment(line);
+        if (line.empty()) continue;
+
+        const auto range = [&]() {
+            const auto start = static_cast<int32_t>(line.data() - aff_text.data());
+            return AffSourceRange{static_cast<int32_t>(line_no), start + 1,
+                                  start + static_cast<int32_t>(line.size())};
+        };
+
         if (line == "};" || line == "}") {
             if (!current_group) warn("unexpected timing group end");
             current_group = 0;
@@ -257,12 +382,13 @@ AffDocument AffDocument::parse(std::string_view aff_text, std::vector<std::strin
                 continue;
             }
             const size_t open = line.find('(');
-            const size_t close = line.find(')', open);
+            const size_t close = find_matching_delim(line, open, '(', ')');
             std::string attrs;
             if (open != std::string_view::npos && close != std::string_view::npos && close > open) {
                 attrs = std::string(trim_sv(line.substr(open + 1, close - open - 1)));
+            } else {
+                warn("missing timing group closing parenthesis");
             }
-            if (close == std::string_view::npos) warn("missing timing group closing parenthesis");
             current_group = next_group_id++;
             if (source) source->timing_groups.push_back(range());
             doc.timing_groups.push_back(AffTimingGroup{current_group, std::move(attrs)});
@@ -274,14 +400,7 @@ AffDocument AffDocument::parse(std::string_view aff_text, std::vector<std::strin
             break;
         }
 
-        // Keep trailing comments outside the statement range without interpreting
-        // embedded slashes in custom arguments or header values.
-        if (const auto semicolon = line.rfind(';'); semicolon != std::string_view::npos &&
-            trim_sv(line.substr(semicolon + 1)).starts_with("//")) {
-            line = line.substr(0, semicolon + 1);
-        }
-
-        // Strip trailing semicolon for parsing
+        // Strip trailing semicolon for statement parsing
         std::string_view stmt = line;
         if (!stmt.empty() && stmt.back() == ';') {
             stmt.remove_suffix(1);
@@ -290,22 +409,25 @@ AffDocument AffDocument::parse(std::string_view aff_text, std::vector<std::strin
 
         AffEvent ev;
         ev.timing_group = current_group;
-        ev.source_line = static_cast<int32_t>(line_no); // bounded by kMaxAffInputBytes
+        ev.source_line = static_cast<int32_t>(line_no);
 
         // Ground Tap: (time, lane)
-        if (!stmt.empty() && stmt.front() == '(' && stmt.back() == ')') {
-            const auto args = split_csv(stmt.substr(1, stmt.size() - 2));
-            if (args.size() >= 2) {
-                ev.type = AffEventType::Tap;
-                ev.time_ms = parse_i32(args[0]);
-                ev.end_time_ms = ev.time_ms;
-                ev.lane = parse_f32(args[1]);
-                if (source) source->events.push_back(range());
-                doc.events.push_back(std::move(ev));
-            } else {
-                warn("malformed tap");
+        if (!stmt.empty() && stmt.front() == '(') {
+            const size_t close = find_matching_delim(stmt, 0, '(', ')');
+            if (close != std::string_view::npos && close + 1 == stmt.size()) {
+                const auto args = split_csv(stmt.substr(1, close - 1));
+                if (args.size() >= 2) {
+                    ev.type = AffEventType::Tap;
+                    ev.time_ms = parse_i32(args[0]);
+                    ev.end_time_ms = ev.time_ms;
+                    ev.lane = parse_f32(args[1]);
+                    if (source) source->events.push_back(range());
+                    doc.events.push_back(std::move(ev));
+                } else {
+                    warn("malformed tap");
+                }
+                continue;
             }
-            continue;
         }
 
         const size_t lparen = stmt.find('(');
@@ -314,7 +436,7 @@ AffDocument AffDocument::parse(std::string_view aff_text, std::vector<std::strin
             continue;
         }
         const std::string_view kw = trim_sv(stmt.substr(0, lparen));
-        const size_t rparen = stmt.find(')', lparen);
+        const size_t rparen = find_matching_delim(stmt, lparen, '(', ')');
         if (rparen == std::string_view::npos) {
             warn("missing ')'");
             continue;
@@ -343,18 +465,31 @@ AffDocument AffDocument::parse(std::string_view aff_text, std::vector<std::strin
             ev.color = parse_i32(args[7]);
             ev.fx = args[8];
             ev.arctype = args[9];
-            ev.is_skyline = (args[9] == "true" || args[9] == "1");
+            ev.is_skyline = (args[9] == "true" || args[9] == "1" || args[9] == "designant");
+            if (args.size() >= 11) {
+                bool ok_res = false;
+                const float res = parse_f32(args[10], &ok_res);
+                if (ok_res && res > 0.0f) {
+                    ev.arc_resolution = res;
+                    ev.has_arc_resolution = true;
+                }
+            }
 
             // Optional trailing [arctap(t1),arctap(t2),...]
-            const size_t lbrack = stmt.find('[', rparen);
-            const size_t rbrack = stmt.rfind(']');
+            const size_t lbrack = stmt.find('[', rparen + 1);
+            const size_t rbrack = (lbrack != std::string_view::npos)
+                                      ? find_matching_delim(stmt, lbrack, '[', ']')
+                                      : std::string_view::npos;
             if (lbrack != std::string_view::npos && rbrack != std::string_view::npos && rbrack > lbrack) {
                 const auto taps = split_csv(stmt.substr(lbrack + 1, rbrack - lbrack - 1), kMaxAffArctapsPerArc);
                 for (const auto& tstr : taps) {
-                    const size_t ap = tstr.find('(');
-                    const size_t bp = tstr.find(')', ap);
-                    if (ap != std::string::npos && bp != std::string::npos && bp > ap) {
-                        ev.arctaps.push_back(parse_i32(std::string_view(tstr).substr(ap + 1, bp - ap - 1)));
+                    const std::string_view tsv = trim_sv(tstr);
+                    const size_t ap = tsv.find('(');
+                    const size_t bp = (ap != std::string_view::npos)
+                                          ? find_matching_delim(tsv, ap, '(', ')')
+                                          : std::string_view::npos;
+                    if (ap != std::string_view::npos && bp != std::string_view::npos && bp > ap) {
+                        ev.arctaps.push_back(parse_i32(tsv.substr(ap + 1, bp - ap - 1)));
                     }
                 }
             }
@@ -403,7 +538,7 @@ std::string AffDocument::serialize() const {
     std::ostringstream os;
     os << "AudioOffset:" << audio_offset << "\n";
     if (has_density_factor) {
-        os << "TimingPointDensityFactor:" << format_f2(timing_point_density_factor) << "\n";
+        os << "TimingPointDensityFactor:" << format_aff_float(timing_point_density_factor) << "\n";
     }
     for (const auto& [k, v] : extra_headers) {
         os << k << ":" << v << "\n";
@@ -417,12 +552,32 @@ std::string AffDocument::serialize() const {
         }
     }
 
-    // Emit each explicit timinggroup(attrs){ ... };
+    // Track emitted groups so events referencing undeclared group IDs are never silently dropped
+    std::unordered_set<int32_t> emitted_groups;
+    emitted_groups.insert(0);
+
     for (const auto& tg : timing_groups) {
         if (tg.id == 0) continue;
+        emitted_groups.insert(tg.id);
         os << "timinggroup(" << tg.attributes << "){\n";
         for (const auto& ev : events) {
             if (ev.timing_group == tg.id) {
+                os << "  " << serialize_event_line(ev) << "\n";
+            }
+        }
+        os << "};\n";
+    }
+
+    std::vector<int32_t> unknown_groups;
+    for (const auto& ev : events) {
+        if (emitted_groups.insert(ev.timing_group).second) {
+            unknown_groups.push_back(ev.timing_group);
+        }
+    }
+    for (int32_t gid : unknown_groups) {
+        os << "timinggroup(){\n";
+        for (const auto& ev : events) {
+            if (ev.timing_group == gid) {
                 os << "  " << serialize_event_line(ev) << "\n";
             }
         }
@@ -452,6 +607,20 @@ AffStats AffDocument::compute_stats() const {
         }
     }
     return st;
+}
+
+int32_t AffDocument::compute_effective_end_ms(int32_t audio_length_ms,
+                                              bool extend_to_audio) const noexcept {
+    const int32_t max_event_ms = compute_stats().max_time_ms;
+    if (audio_length_ms <= 0) return max_event_ms;
+    const int64_t audio_chart_end =
+        static_cast<int64_t>(audio_length_ms) - static_cast<int64_t>(audio_offset);
+    const int64_t clamped_audio_end = std::clamp<int64_t>(
+        audio_chart_end, 0, static_cast<int64_t>(std::numeric_limits<int32_t>::max()));
+    if (extend_to_audio || clamped_audio_end > max_event_ms) {
+        return std::max(max_event_ms, static_cast<int32_t>(clamped_audio_end));
+    }
+    return max_event_ms;
 }
 
 } // namespace ark::runtime

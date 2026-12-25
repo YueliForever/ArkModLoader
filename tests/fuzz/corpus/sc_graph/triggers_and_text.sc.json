@@ -1,0 +1,17 @@
+[
+  {"Type":"versioning","Properties":[7]},
+  {"Type":"channel.const","Properties":[1]},
+  {"Type":"channel.const","Properties":[0]},
+  {"Type":"channel.const","Properties":[5]},
+  {"Type":"channel.const","Properties":[100]},
+  {"Type":"channel.key","Properties":["0,0,l","1000,10,l"]},
+  {"Type":"trigger.observe","Properties":[5,3,2,1,4,"linear"]},
+  {"Type":"trigger.judgement","Properties":[true,true,true,false,false,false,false,1,4,"outquad",0]},
+  {"Type":"channel.trigger.accumulate","Properties":[6,7]},
+  {"Type":"channel.text.constant","Properties":["Combo: "]},
+  {"Type":"channel.text.value","Properties":[8,10,2]},
+  {"Type":"channel.text.concat","Properties":[9,10]},
+  {"Type":"channel.text.key","Properties":["0,Hello,0,l","1000,World,0,l"]},
+  {"Type":"channel.context.ismirroron","Properties":[]},
+  {"Type":"bloom","Properties":[true,true,false,false,false,false,false,false,1,1,1,1,1,1,1,1,1,1,1,1,1,false]}
+]
