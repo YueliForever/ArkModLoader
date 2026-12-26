@@ -13,7 +13,7 @@ c_api:
     - stdint.h
   mod_id: ark
   api_name: chart_pipeline
-  version: "1.2"
+  version: "1.3"
   declarations:
     - kind: macro
       name: ARK_CHART_PIPELINE_API_MOD_ID
@@ -23,7 +23,7 @@ c_api:
       value: "\"chart_pipeline\""
     - kind: macro
       name: ARK_CHART_PIPELINE_API_VERSION
-      value: "((1u << 16) | 2u)"
+      value: "((1u << 16) | 3u)"
     - kind: struct
       name: ArkTokenStreamOps
       fields:
@@ -164,6 +164,17 @@ c_api:
       name: ArkSkyRangesFn
       return_type: size_t
       params: "const char* song_id, int32_t last_note_ms, ArkChartTimeRange* out_ranges, size_t max_ranges, void* user_data"
+    - kind: struct
+      name: ArkLogicArcTapInfo
+      fields:
+        - name: logic_arctap
+          type: "void*"
+        - name: time_ms
+          type: int32_t
+        - name: timing_group
+          type: int32_t
+        - name: world_x
+          type: float
     - kind: api_table
       name: ArkChartPipelineAPI
       runtime_export: ARK_CHART_PIPELINE_API
@@ -249,6 +260,10 @@ c_api:
           return_type: uint64_t
           params: "const char* mod_id, int32_t priority, ArkAffSourcePreprocessFn fn, void* user_data"
           description: "Source metadata and strings are borrowed only for the callback. Only native_parse and rebuild are build passes. Paths may be empty."
+        - name: get_logic_arctaps
+          return_type: size_t
+          params: "void* logic_chart, ArkLogicArcTapInfo* out_items, size_t max_count"
+          description: "Read-only snapshot of LogicArcTap pointers (time, group, world_x). Returns total arctap count; fills up to max_count items when out_items is non-null. Pass out_items=NULL to query count."
 lua:
   codecs:
     encoders:

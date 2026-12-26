@@ -13,9 +13,9 @@
 | Standalone C-ABI first-party extensions | **9** | `extensions/*/mod.json` |
 | SDK IDL domains | **39** | `sdk/idl/manifest.yaml` |
 | Converged C-ABI version | **v2.2** (`ArkHostAPI`: **18** bootstrap methods) | `sdk/idl/manifest.yaml` / `sdk/c_api/abi_v2.0.lock.json` |
-| Public C-ABI headers / structs / enums | **37** / **219** / **59** | `sdk/c_api/*.h` |
+| Public C-ABI headers / structs / enums | **37** / **220** / **59** | `sdk/c_api/*.h` |
 | Unified IDL event catalog entries | **23** | `sdk/idl/*.yaml` |
-| Declarative Lua SDK namespaces / functions | **50** / **959** | `sdk/idl/*.yaml` |
+| Declarative Lua SDK namespaces / functions | **50** / **960** | `sdk/idl/*.yaml` |
 | Validated mod & extension manifests (`mod.json`) | **21** | `examples/`, `extensions/`, `mods_builtin/` |
 | Formal JSON Schemas (Draft 2020-12) | **5** | `schemas/*.schema.json` |
 | Non-proprietary binding fact snapshots | **5** | `bindings/profiles/*.facts.json` |
@@ -41,7 +41,7 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **438** across **32** suites
+- **Per-test CTest registrations**: **440** across **32** suites
 - **Python tooling tests (`tools/test_tools_suite.py`)**: **40**
 - **libFuzzer untrusted-input targets**: **8** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest, fuzz_sc_graph, fuzz_wasm_module`)
 
@@ -66,7 +66,7 @@
 | `package_trust` | 9 |
 | `partners_v2` | 11 |
 | `runtime_contracts` | 45 |
-| `scenecontrol_p1` | 14 |
+| `scenecontrol_p1` | 16 |
 | `scenecontrol_p2` | 9 |
 | `scenecontrol_p3` | 7 |
 | `scenecontrol_p4` | 7 |

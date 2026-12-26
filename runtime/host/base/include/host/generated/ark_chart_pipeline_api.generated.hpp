@@ -31,7 +31,8 @@ inline ArkChartPipelineAPI make_ArkChartPipelineAPI(
     decltype(ArkChartPipelineAPI::destroy_synthetic_ast) destroy_synthetic_ast,
     decltype(ArkChartPipelineAPI::register_aff_preprocessor) register_aff_preprocessor,
     decltype(ArkChartPipelineAPI::register_sky_ranges) register_sky_ranges,
-    decltype(ArkChartPipelineAPI::register_aff_source_preprocessor) register_aff_source_preprocessor) noexcept {
+    decltype(ArkChartPipelineAPI::register_aff_source_preprocessor) register_aff_source_preprocessor,
+    decltype(ArkChartPipelineAPI::get_logic_arctaps) get_logic_arctaps) noexcept {
     return {
         .api_version = ARK_CHART_PIPELINE_API_VERSION,
         .struct_size = sizeof(ArkChartPipelineAPI),
@@ -60,6 +61,7 @@ inline ArkChartPipelineAPI make_ArkChartPipelineAPI(
         .register_aff_preprocessor = register_aff_preprocessor,
         .register_sky_ranges = register_sky_ranges,
         .register_aff_source_preprocessor = register_aff_source_preprocessor,
+        .get_logic_arctaps = get_logic_arctaps,
     };
 }
 

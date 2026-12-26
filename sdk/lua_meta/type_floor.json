@@ -3106,6 +3106,7 @@
   "ark.scenecontrol.compile_lua_dir": "22222>22",
   "ark.scenecontrol.get_status": ">2",
   "ark.scenecontrol.import_arcpkg": "22>2",
+  "ark.scenecontrol.import_arcpkg_manifest": "222>2",
   "ark.scenecontrol.is_arcpkg": "2>2",
   "ark.scenecontrol.is_ready": ">2",
   "ark.scenecontrol.load_sc_json": "222>22",

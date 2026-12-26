@@ -212,6 +212,24 @@ local function publish_index(index)
     cache = index
 end
 
+-- The live catalog owns availability and ratings. Only Studio's stored songlist
+-- has the per-difficulty presentation fields. Join by slot, never array order.
+local function apply_stored_difficulty_metadata(rec, diffs_by_rc)
+    if type(rec) ~= "table" then return end
+    local obj = utils.json_decode(rec.song_json)
+    if type(obj) ~= "table" or type(obj.difficulties) ~= "table" then return end
+    for _, stored in ipairs(obj.difficulties) do
+        if type(stored) == "table" then
+            local d = diffs_by_rc[tonumber(stored.ratingClass or stored.rating_class)]
+            if d then
+                d.ark_difficulty_label = stored.ark_difficulty_label
+                d.ark_difficulty_color = stored.ark_difficulty_color
+                d.ark_diff_side = stored.ark_diff_side
+            end
+        end
+    end
+end
+
 function M.ensure_index(checkpoint)
     local cur_rev = (ark and ark.catalog and ark.catalog.get_revision and ark.catalog.get_revision()) or 0
     local cur_mut = store.mutation_counter
@@ -271,6 +289,7 @@ function M.ensure_index(checkpoint)
                     end
                 end
             end
+            apply_stored_difficulty_metadata(state.data.songs[id], diffs_by_rc)
             if min_rating == 99 then min_rating = 0 end
 
             -- Build lowercase search haystack covering all localized titles, artist, id, designers, tags

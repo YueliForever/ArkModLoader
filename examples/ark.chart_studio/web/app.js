@@ -362,6 +362,8 @@
   }
 
   function getDiffName(rc, diffObj) {
+    // Both the initial snapshot and the detail RPC keep the base name (e.g. FTR).
+    if (diffObj && typeof diffObj.diff_label === 'string' && diffObj.diff_label) return diffObj.diff_label;
     if (Number(rc) === 3 && isInsDiff(diffObj)) return 'INS';
     if (diffObj && typeof diffObj.name === 'string' && diffObj.name) return diffObj.name;
     return DIFF_NAMES[Number(rc)] || String(rc);
@@ -2520,10 +2522,13 @@
         return {
           rating_class: d.rc,
           rating_class_alias: Number(d.alias || 0),
-          name: getDiffName(d.rc, d),
+          name: d.name,
           rating: d.rating,
           rating_plus: !!d.plus,
           label: d.label,
+          diff_label: d.diff_label || '',
+          diff_color: d.diff_color || '',
+          diff_side: d.diff_side,
           unlocked: d.unlocked !== false,
           downloaded: d.downloaded !== false,
           locked: !!d.locked,
@@ -2817,6 +2822,14 @@
     lv.className = 'level-diamond ' + (isInsDiff(chosen) ? 'ld-3-ins' : ('ld-' + chosen.rc));
     lv.innerHTML = '<span class="ld-num"></span>';
     lv.querySelector('.ld-num').textContent = chosen.label;
+    if (chosen && typeof chosen.diff_color === 'string' && /^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$/.test(chosen.diff_color)) {
+      var dHex = chosen.diff_color.slice(1, 7);
+      var dr = parseInt(dHex.slice(0, 2), 16);
+      var dg = parseInt(dHex.slice(2, 4), 16);
+      var db = parseInt(dHex.slice(4, 6), 16);
+      lv.style.background = chosen.diff_color;
+      lv.style.color = (0.299 * dr + 0.587 * dg + 0.114 * db) > 165 ? '#161B2C' : '#FFFFFF';
+    }
 
     rt.appendChild(fav);
     rt.appendChild(lv);
@@ -2944,8 +2957,11 @@
       active_diff: chosen.rc,
       difficulties: diffs.map(function (d) {
         return {
-          rating_class: d.rc, name: d.name || DIFF_NAMES[d.rc], rating: d.rating,
+          rating_class: d.rc, rating_class_alias: Number(d.alias || 0), name: d.name, rating: d.rating,
           rating_plus: !!d.plus, label: d.label,
+          diff_label: d.diff_label || '',
+          diff_color: d.diff_color || '',
+          diff_side: d.diff_side,
           chart_designer: extra.chart_designer || 'Chart Studio',
           jacket_designer: extra.jacket_designer || 'Studio Art'
         };
@@ -3272,9 +3288,26 @@
           + (canJump ? ' is-diff-jump' : '');
         btn.disabled = !info && !canJump;
         btn.innerHTML =
-          '<span class="dn">' + (insFlag ? 'INS' : DIFF_NAMES[rcVal]) + '</span>' +
-          '<span class="dr">' + (info ? info.label : '—') + '</span>' +
+          '<span class="dn"></span><span class="dr"></span>' +
           (diffLocked ? ('<span class="diff-lock-pip">' + LOCK_SVG + '</span>') : '');
+        var dnText = info ? getDiffName(rcVal, info) : (insFlag ? 'INS' : DIFF_NAMES[rcVal]);
+        var dnSpan = btn.querySelector('.dn');
+        dnSpan.textContent = dnText;
+        if (dnText.length > 4) dnSpan.classList.add('dn-long');
+        btn.querySelector('.dr').textContent = info ? info.label : '—';
+        if (info && typeof info.diff_color === 'string' && /^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$/.test(info.diff_color)) {
+          var rawHex = info.diff_color.slice(1, 7);
+          var cr = parseInt(rawHex.slice(0, 2), 16);
+          var cg = parseInt(rawHex.slice(2, 4), 16);
+          var cb = parseInt(rawHex.slice(4, 6), 16);
+          var lum = (0.299 * cr + 0.587 * cg + 0.114 * cb);
+          btn.style.setProperty('--custom-dc', info.diff_color);
+          btn.style.setProperty('--custom-dc-ink', lum > 165 ? '#161B2C' : '#FFFFFF');
+          btn.classList.add('has-dc');
+        }
+        if (info && info.diff_side !== undefined && info.diff_side !== null) {
+          btn.dataset.diffSide = String(info.diff_side);
+        }
         btn.onclick = function () {
           var cur = activeDetail || d;
           if (info) {
@@ -3410,8 +3443,11 @@
         playSymmetricExit('back', 'switch_to_native');
       };
     } else {
-      playBtn.innerHTML = '<svg class="ico" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4l15 8-15 8V4z"/></svg><span></span>';
-      playBtn.querySelector('span').textContent = t('play') + ' · ' + getDiffName(d.active_diff, curDiffObj) + (curDiffObj.label ? (' ' + curDiffObj.label) : '');
+      playBtn.innerHTML = '<svg class="ico" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4l15 8-15 8V4z"/></svg><span class="play-caption"></span>';
+      var playDiff = document.createElement('span');
+      playDiff.className = 'play-diff-name';
+      playDiff.textContent = getDiffName(d.active_diff, curDiffObj);
+      playBtn.querySelector('.play-caption').append(t('play') + ' · ', playDiff, curDiffObj.label ? ' ' + curDiffObj.label : '');
       playBtn.onclick = function () {
         if (launchingGameplay) return;
         launchingGameplay = true;

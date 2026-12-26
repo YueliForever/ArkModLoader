@@ -227,11 +227,11 @@ public:
             set_transform_dirty_bits(0x31u);
         }
     }
-    [[nodiscard]] RawQuat get_rotation_quat() const {
-        if (auto fn = vslot<RawQuat (*)(void*)>(layout().get_rotation_quat_slot)) {
-            return fn(ptr_);
-        }
-        return rotation_quat();
+    [[nodiscard]] RawQuat get_rotation_quat() const noexcept {
+        // Cocos returns its non-trivial Quaternion indirectly (x8 on arm64).
+        // RawQuat would return in floating-point registers. Read the same field
+        // the native getter copies, without calling it with an incompatible ABI.
+        return layout().rotation_quat_offset ? rotation_quat() : RawQuat{};
     }
     void set_user_object(void* obj) const {
         if (auto fn = vslot<void (*)(void*, void*)>(layout().set_user_object_slot)) fn(ptr_, obj);

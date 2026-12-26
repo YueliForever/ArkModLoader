@@ -7217,6 +7217,14 @@ function ark.scenecontrol.is_arcpkg(archive_path) end
 ---@return ArkArcpkgImportSummary?
 function ark.scenecontrol.import_arcpkg(archive_path, output_root) end
 
+---Imports an ArcCreate .arcpkg package (optionally filtered by level_identifiers JSON option) into output_root and returns a full JSON manifest with levels, difficulties, packs, warnings, and failures.
+---[stability=stable, tier=standard, thread=any, since=1.3, cap=ARK_CAP_FILE_IMPORT]
+---@param archive_path string
+---@param output_root string
+---@param options_json? string
+---@return string
+function ark.scenecontrol.import_arcpkg_manifest(archive_path, output_root, options_json) end
+
 ---Lowers an ArcCreate dialect AFF chart (comma attributes, include/fragment, arcresolution, wide arctap) into native AFF.
 ---[stability=stable, tier=standard, thread=any, since=1.3, cap=ARK_CAP_CUSTOM_CHART]
 ---@param aff_text string

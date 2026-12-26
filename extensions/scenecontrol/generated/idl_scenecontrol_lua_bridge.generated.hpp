@@ -461,6 +461,22 @@ static bool lua_scenecontrol_import_arcpkg(ArkLuaCallContext* call, const char* 
     return true;
 }
 
+static bool lua_scenecontrol_import_arcpkg_manifest(ArkLuaCallContext* call, const char* caller_mod,
+                       const ArkValue* args, size_t argc, void* ud) {
+    (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
+    auto ext = active_extension();
+    if (!ext || !ext->lua_bridge()) return false;
+    const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
+    std::string_view arg1;
+    if (!idl_bridge::check_string_arg(lua, call, args, argc, 0, arg1)) return false;
+    std::string_view arg2;
+    if (!idl_bridge::check_string_arg(lua, call, args, argc, 1, arg2)) return false;
+    const std::string_view arg3 = idl_bridge::opt_string_arg(args, argc, 2, "");
+    const auto value = ext->import_arcpkg_manifest(arg1, arg2, arg3);
+    idl_bridge::push_str(lua, call, value);
+    return true;
+}
+
 static bool lua_scenecontrol_lower_arccreate_aff(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
@@ -561,6 +577,7 @@ static bool idl_register_scenecontrol(const ArkModContext* ctx, const ArkHostLua
         {"get_status", lua_scenecontrol_get_status, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_ANY, ARK_LUA_STABILITY_STABLE, "() -> ArkScenecontrolStatus", "1.3", "Returns active ScGraph IR statistics, capability degradation counts, and source identifier.", false, {0, 0, 0, 0, 0, 0, 0}},
         {"is_arcpkg", lua_scenecontrol_is_arcpkg, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_ANY, ARK_LUA_STABILITY_STABLE, "(archive_path: string) -> boolean", "1.3", "Probes whether a ZIP archive contains a root index.yml identifying an ArcCreate .arcpkg package.", false, {0, 0, 0, 0, 0, 0, 0}},
         {"import_arcpkg", lua_scenecontrol_import_arcpkg, nullptr, ARK_CAP_FILE_IMPORT, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_ANY, ARK_LUA_STABILITY_STABLE, "(archive_path: string, output_root: string) -> ArkArcpkgImportSummary?", "1.3", "Imports an ArcCreate .arcpkg package via the extension pipeline, preserving .source AFF, .sc.json, and Scenecontrol assets.", true, {0, 0, 0, 0, 0, 0, 0}},
+        {"import_arcpkg_manifest", lua_scenecontrol_import_arcpkg_manifest, nullptr, ARK_CAP_FILE_IMPORT, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_ANY, ARK_LUA_STABILITY_STABLE, "(archive_path: string, output_root: string, options_json?: string) -> string", "1.3", "Imports an ArcCreate .arcpkg package (optionally filtered by level_identifiers JSON option) into output_root and returns a full JSON manifest with levels, difficulties, packs, warnings, and failures.", true, {0, 0, 0, 0, 0, 0, 0}},
         {"lower_arccreate_aff", lua_scenecontrol_lower_arccreate_aff, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_ANY, ARK_LUA_STABILITY_STABLE, "(aff_text: string, song_dir?: string) -> string?", "1.3", "Lowers an ArcCreate dialect AFF chart (comma attributes, include/fragment, arcresolution, wide arctap) into native AFF.", true, {0, 0, 0, 0, 0, 0, 0}},
         {"load_sc_json", lua_scenecontrol_load_sc_json, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_ANY, ARK_LUA_STABILITY_STABLE, "(source_id: string, json_utf8: string, available_context?: integer) -> boolean, string?", "1.3", "Parses, validates, constant-folds, and activates a compiled ArcCreate .sc.json ScGraph.", true, {0, 0, 0, 0, 0, 0, 0}},
         {"compile_lua_dir", lua_scenecontrol_compile_lua_dir, nullptr, ARK_CAP_CUSTOM_CHART, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_ANY, ARK_LUA_STABILITY_STABLE, "(source_id: string, scenecontrol_dir: string, chart_stem?: string, aff_text?: string, available_context?: integer) -> boolean, string?", "1.3", "Compiles Scenecontrol/init.lua + <chart_stem>.lua + AFF scenecontrol events in a short-lived sandboxed Lua 5.4.7 VM into an immutable ScGraph.", true, {0, 0, 0, 0, 0, 0, 0}},

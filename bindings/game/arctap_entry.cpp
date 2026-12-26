@@ -72,12 +72,19 @@ void call_camera_project_x8(uintptr_t fn_addr,
     call_project_x8_trampoline(camera_or_ctrl, world, out_screen, fn_addr);
 }
 
+#if defined(__APPLE__) && defined(__MACH__)
+#define ARK_CSYM_PREFIXED(name) "_" #name
+#else
+#define ARK_CSYM_PREFIXED(name) #name
+#endif
+
 __attribute__((naked)) void camera_project_hook_entry(void*, const float*) noexcept {
     asm volatile(
         "hint #34\n"
         "mov x2, x8\n"
-        "b ark_camera_project_trampoline_dispatch\n");
+        "b " ARK_CSYM_PREFIXED(ark_camera_project_trampoline_dispatch) "\n");
 }
+#undef ARK_CSYM_PREFIXED
 #else
 void call_camera_project_x8(uintptr_t fn_addr,
                             const void* camera_or_ctrl,

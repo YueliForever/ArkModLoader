@@ -12,6 +12,7 @@ local store = require("catalog.store")
 local query = require("catalog.query")
 local scanner = require("importer.scanner")
 local repair = require("importer.songlist_repair")
+local arcpkg_importer = require("importer.arcpkg_importer")
 
 local M = {}
 
@@ -105,6 +106,28 @@ local function cleanup_storage_rel_dir(rel_dir)
     if type(rel_dir) ~= "string" or rel_dir == "" then return end
     if ark and ark.storage and ark.storage.clear_dir then
         pcall(ark.storage.clear_dir, rel_dir)
+    end
+end
+
+local function release_stage_abs_dir(abs_dir)
+    if type(abs_dir) ~= "string" or abs_dir == "" then return end
+    if ark and ark.platform and ark.platform.release_import_stage then
+        pcall(ark.platform.release_import_stage, abs_dir)
+    end
+end
+
+-- Releases both legacy mod-files work dirs and arcpkg tmp_* staging_root dirs.
+local function cleanup_import_opts_dirs(opts)
+    if type(opts) ~= "table" then return end
+    if opts.cleanup_work_rel then
+        cleanup_storage_rel_dir(opts.cleanup_work_rel)
+        opts.cleanup_work_rel = nil
+    end
+    if type(opts.arcpkg_stage_dirs) == "table" then
+        for _, abs_dir in ipairs(opts.arcpkg_stage_dirs) do
+            release_stage_abs_dir(abs_dir)
+        end
+        opts.arcpkg_stage_dirs = {}
     end
 end
 
@@ -453,9 +476,184 @@ local function await_image(start)
     return result.ok, result.error
 end
 
+-- Stage an arcpkg-converted song directory VERBATIM (preserves songlist, .source/, Scenecontrol/,
+-- .sc.json, videos, wav SFX, real audio/image extensions) and commit to the asset store.
+local function stage_arcpkg_song(song_plan, stage_opts)
+    stage_opts = stage_opts or {}
+    local ap = song_plan.arcpkg or {}
+    local src_dir = ap.source_dir or ""
+    local sid = song_plan.song_id
+    if src_dir == "" then return nil, "arcpkg 产物目录为空" end
+    if not (ark.platform and ark.platform.import_entries) then
+        return nil, "当前运行时缺少 import_entries"
+    end
+
+    local pst = (ark.platform and ark.platform.status and ark.platform.status()) or {}
+    local stage_root = pst.staging_root or ""
+    if stage_root == "" then return nil, "当前运行时缺少 staging_root" end
+
+    job_seq = job_seq + 1
+    local stage_dir = utils.join_path(stage_root, string.format("tmp_arcpkg_stage_%d_%d", utils.now_ms(), job_seq))
+    local write_unconfirmed = false
+    local copied_count = 0
+
+    local function fail_and_clean(msg)
+        if not write_unconfirmed then release_stage_abs_dir(stage_dir) end
+        return nil, msg
+    end
+
+    local rel_list = {}
+    local function collect(rel_prefix, depth)
+        if depth > 12 or #rel_list >= 8192 then return end
+        local dir_full = (rel_prefix == "") and src_dir or utils.join_path(src_dir, rel_prefix)
+        local ok, entries = pcall(ark.platform.import_entries, dir_full)
+        if not ok or type(entries) ~= "table" then return end
+        for name, kind in pairs(entries) do
+            if type(name) == "string" and name ~= "" and name ~= "__MACOSX" and name ~= ".DS_Store"
+                and name:sub(1, 2) ~= "._" and name ~= ".src_pack_stage" then
+                local rel = (rel_prefix == "") and name or (rel_prefix .. "/" .. name)
+                if kind == "directory" then
+                    collect(rel, depth + 1)
+                elseif name ~= "arccreate-source.zip" then
+                    rel_list[#rel_list + 1] = rel
+                end
+            end
+        end
+    end
+    collect("", 0)
+
+    for i, rel in ipairs(rel_list) do
+        local dst_full = utils.join_path(stage_dir, rel)
+        local okc, cerr = copy_file(utils.join_path(src_dir, rel), dst_full)
+        if cerr == "unconfirmed" then write_unconfirmed = true end
+        if not okc then
+            return fail_and_clean("复制 arcpkg 资源失败 (" .. rel .. "): " .. tostring(cerr))
+        end
+        copied_count = copied_count + 1
+        if i % 64 == 0 then utils.yield_checkpoint() end
+    end
+    if write_unconfirmed then return fail_and_clean("文件写入结果未确认，已停止导入") end
+    if copied_count == 0 then
+        return fail_and_clean("arcpkg 产物目录中没有文件")
+    end
+
+    local obj = utils.deep_copy(song_plan.song_obj or {})
+    obj.id = sid
+    obj.set = song_plan.pack_id
+    local sl_text = utils.json_encode(obj)
+    if not sl_text or not (ark.storage and ark.storage.write_file and ark.storage.delete_file) then
+        return fail_and_clean("无法生成 songlist 文件")
+    end
+    -- Write a single tiny temp JSON inside mod files, copy into stage_dir in staging_root, then delete it
+    -- immediately so we never blow the 1024-file private mod storage budget with arcpkg assets.
+    local tmp_rel = "studio_work/_arcpkg_sl_" .. tostring(job_seq) .. ".json"
+    local data_dir = (ark.storage and ark.storage.data_dir and ark.storage.data_dir()) or ""
+    local tmp_abs = utils.join_path(data_dir, tmp_rel)
+    local wok, werr = ark.storage.write_file(tmp_rel, sl_text)
+    if not wok then
+        return fail_and_clean("写入 songlist 失败: " .. tostring(werr))
+    end
+    local sc_ok, sc_err = copy_file(tmp_abs, utils.join_path(stage_dir, "songlist"))
+    pcall(ark.storage.delete_file, tmp_rel)
+    if not sc_ok then
+        return fail_and_clean("复制 songlist 失败: " .. tostring(sc_err))
+    end
+
+    local staged_affs, audio_map, jacket_map, bg_map = {}, {}, {}, {}
+    local base_audio, first_audio, base_jacket, first_jacket = nil, nil, nil, nil
+    local mask = 0
+    local first_rc = nil
+    local aff_n = 0
+    for _, d in ipairs(ap.difficulties or {}) do
+        local rc = tonumber(d.rating_class)
+        if rc and rc >= 0 and rc <= 4 then
+            rc = math.floor(rc)
+            local aff_name = (type(d.aff_file) == "string" and d.aff_file ~= "")
+                and d.aff_file or (tostring(rc) .. ".aff")
+            staged_affs[rc] = aff_name
+            aff_n = aff_n + 1
+            mask = mask | (1 << rc)
+            first_rc = first_rc or rc
+            if type(d.audio_file) == "string" and d.audio_file ~= "" then
+                first_audio = first_audio or d.audio_file
+                if d.audio_override then
+                    audio_map[rc] = d.audio_file
+                else
+                    base_audio = base_audio or d.audio_file
+                end
+            end
+            if type(d.jacket_file) == "string" and d.jacket_file ~= "" then
+                first_jacket = first_jacket or d.jacket_file
+                if d.jacket_override then
+                    jacket_map[rc] = d.jacket_file
+                else
+                    base_jacket = base_jacket or d.jacket_file
+                end
+            end
+            if type(d.background_file) == "string" and d.background_file ~= "" then
+                bg_map[rc] = d.background_file
+            end
+        end
+    end
+    base_audio = base_audio or first_audio
+    base_jacket = base_jacket or first_jacket
+    local rating_class = (staged_affs[2] and 2) or (staged_affs[3] and 3) or (staged_affs[4] and 4)
+        or first_rc or 2
+
+    local existing = state.data.songs[sid]
+    local store_item_id = (existing and existing.store_item_id and existing.store_item_id ~= "")
+        and existing.store_item_id or ("song_" .. sid)
+    local rec, cerr
+    if ark.platform.store_commit_async and coroutine.isyieldable() then
+        rec, cerr = await_import(function(cb)
+            return ark.platform.store_commit_async(state.MOD_ID, store_item_id, stage_dir, cb)
+        end)
+    else
+        rec, cerr = ark.platform.store_commit(state.MOD_ID, store_item_id, stage_dir)
+    end
+    if cerr ~= "unconfirmed" then release_stage_abs_dir(stage_dir) end
+    if not rec then
+        return nil, "提交资产库失败: " .. tostring(cerr)
+    end
+    if ark.platform.store_gc then pcall(ark.platform.store_gc, state.MOD_ID, store_item_id) end
+
+    local aff_hashes = song_plan.aff_hashes
+    if type(aff_hashes) ~= "table" or not next(aff_hashes) then
+        aff_hashes = M.compute_aff_hashes(rec.root_dir, staged_affs)
+    end
+
+    return {
+        id = sid,
+        pack_id = song_plan.pack_id,
+        allow_existing_official_pack = (song_plan.allow_existing_official_pack == true),
+        song_obj = obj,
+        store_item_id = store_item_id,
+        directory = rec.root_dir,
+        revision = rec.revision,
+        aff_files = staged_affs,
+        aff_hashes = aff_hashes,
+        audio_filename = base_audio or "",
+        audio_files = next(audio_map) and audio_map or nil,
+        jacket_filename = base_jacket or "",
+        jacket_files = next(jacket_map) and jacket_map or nil,
+        background_filename = "",
+        background_files = next(bg_map) and bg_map or nil,
+        bg_status = "native_ok",
+        extra_file_count = math.max(0, copied_count - aff_n),
+        imported_unknown_files = true,
+        is_arcpkg = true,
+        rating_class = rating_class,
+        declared_class_mask = mask,
+        keep_local_scores = (state.settings.score_policy == "local_only"),
+    }
+end
+
 -- Stage a single song plan into a clean canonical directory and commit to SHA-256 Asset Store
 local function stage_and_commit_song(song_plan, stage_opts)
     stage_opts = stage_opts or {}
+    if song_plan.arcpkg then
+        return stage_arcpkg_song(song_plan, stage_opts)
+    end
     local import_unknown = (stage_opts.import_unknown_files ~= nil)
         and (stage_opts.import_unknown_files == true)
         or (state.settings.import_unknown_files ~= false)
@@ -950,9 +1148,7 @@ function M.execute_plan(plan, opts, on_complete)
         if opts.release_stage and ark.platform and ark.platform.release_import_stage then
             pcall(ark.platform.release_import_stage, opts.release_stage)
         end
-        if opts.cleanup_work_rel then
-            cleanup_storage_rel_dir(opts.cleanup_work_rel)
-        end
+        cleanup_import_opts_dirs(opts)
 
         if #(plan.nested_archives or {}) > 0 and not opts.no_recurse_zip then
             for _, zpath in ipairs(plan.nested_archives) do
@@ -970,6 +1166,14 @@ function M.execute_plan(plan, opts, on_complete)
         if summary.songs_incomplete > 0 then parts[#parts + 1] = summary.songs_incomplete .. " 待补全" end
         if #summary.failed > 0 then parts[#parts + 1] = #summary.failed .. " 失败" end
         local msg = "导入完成：" .. (#parts > 0 and table.concat(parts, "，") or "无变更")
+        if ark and ark.storage and ark.storage.write_file then
+            pcall(ark.storage.write_file, "studio_last_import_summary.json", utils.json_encode(summary) or "{}")
+        end
+        if #summary.failed > 0 and ark and ark.log then
+            for _, f in ipairs(summary.failed) do
+                pcall(ark.log, "warn", "[ChartStudio] Import item failed: " .. tostring(f))
+            end
+        end
         state.notify(msg, 3.8)
         if on_complete then on_complete(summary) end
     end, "import_finalize")
@@ -990,12 +1194,17 @@ local function summarize_song_item(ev)
         if r == nil or r >= 0 then
             local rp = (d.ratingPlus == true or d.rating_plus == true)
             local alias = tonumber(d.ratingClassAlias or d.rating_class_alias) or 0
-            local dname = (rc == 3 and alias == 1) and "INS" or (DIFF_NAMES[rc] or tostring(rc))
+            local custom_label = (type(d.ark_difficulty_label) == "string" and d.ark_difficulty_label ~= "")
+                and d.ark_difficulty_label or nil
+            local dname = custom_label or ((rc == 3 and alias == 1) and "INS" or (DIFF_NAMES[rc] or tostring(rc)))
             diffs[#diffs + 1] = {
                 rc = rc,
                 alias = (alias ~= 0) and alias or nil,
                 name = dname,
                 label = utils.format_rating(r or 0, rp),
+                diff_label = custom_label,
+                diff_color = (type(d.ark_difficulty_color) == "string") and d.ark_difficulty_color or nil,
+                diff_side = tonumber(d.ark_diff_side),
             }
         end
     end
@@ -1210,9 +1419,7 @@ function M.prepare_plan_from_directory(dir_path, opts, on_ready)
             if opts.release_stage and ark.platform and ark.platform.release_import_stage then
                 pcall(ark.platform.release_import_stage, opts.release_stage)
             end
-            if opts.cleanup_work_rel then
-                cleanup_storage_rel_dir(opts.cleanup_work_rel)
-            end
+            cleanup_import_opts_dirs(opts)
             state.notify("未在所选内容中发现谱面 (.aff)、曲目或压缩包", 3.0)
             if on_ready then on_ready(nil, "未发现可导入的谱面或曲目") end
             return
@@ -1234,9 +1441,7 @@ function M.prepare_plan_from_directory(dir_path, opts, on_ready)
         state.runtime.import_busy = false
         state.runtime.import_status = ""
         state.runtime.import_progress = 0
-        if opts.cleanup_work_rel then
-            cleanup_storage_rel_dir(opts.cleanup_work_rel)
-        end
+        cleanup_import_opts_dirs(opts)
         if on_ready then on_ready(nil, "扫描曲目出错: " .. tostring(err)) end
     end)
     return true
@@ -1244,6 +1449,9 @@ end
 
 function M.prepare_plan_from_zip(zip_path, opts, on_ready)
     opts = opts or {}
+    if arcpkg_importer.is_arcpkg_archive(zip_path) then
+        return arcpkg_importer.prepare_plan(M, zip_path, opts, on_ready, nil)
+    end
     if not zip_path or zip_path == "" then
         if on_ready then on_ready(nil, "压缩包路径为空") end
         return false
@@ -1425,8 +1633,8 @@ function M.cancel_pending_plan(plan_id)
     if pending.opts and pending.opts.release_stage and ark.platform and ark.platform.release_import_stage then
         pcall(ark.platform.release_import_stage, pending.opts.release_stage)
     end
-    if pending.opts and pending.opts.cleanup_work_rel then
-        cleanup_storage_rel_dir(pending.opts.cleanup_work_rel)
+    if pending.opts then
+        cleanup_import_opts_dirs(pending.opts)
     end
     return true
 end
@@ -1459,7 +1667,7 @@ function M.import_directory(dir_path, opts, on_complete)
         if #plan.packs == 0 and #plan.ready_songs == 0 and #plan.incomplete_songs == 0 and #plan.nested_archives == 0 then
             state.runtime.import_busy = false
             state.runtime.import_status = ""
-            if opts.cleanup_work_rel then cleanup_storage_rel_dir(opts.cleanup_work_rel) end
+            cleanup_import_opts_dirs(opts)
             state.notify("未在目录中发现谱面 (.aff)、曲目或压缩包", 3.0)
             if on_complete then on_complete({ packs_imported = 0, songs_imported = 0, songs_incomplete = 0, failed = {} }) end
             return
@@ -1475,6 +1683,12 @@ end
 -- Extract a ZIP / .arcpkg securely and run smart import
 function M.import_zip(zip_path, opts, on_complete)
     opts = opts or {}
+    if arcpkg_importer.is_arcpkg_archive(zip_path) then
+        local aopts = utils.shallow_copy(opts)
+        aopts.auto_commit_arcpkg = true
+        aopts.source_label = aopts.source_label or utils.basename(zip_path)
+        return arcpkg_importer.prepare_plan(M, zip_path, aopts, nil, on_complete)
+    end
     if not zip_path or zip_path == "" then return false end
     if not ark.platform or not ark.platform.extract_zip_secure then
         state.notify("当前运行时缺少 extract_zip_secure", 3.0)

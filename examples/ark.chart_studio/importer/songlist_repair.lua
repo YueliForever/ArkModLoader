@@ -1180,6 +1180,11 @@ function M.repair_and_validate_song(raw_song, assets, opts)
             if ed and tonumber(ed.ratingClassAlias or ed.rating_class_alias) then
                 d_entry.ratingClassAlias = math.floor(tonumber(ed.ratingClassAlias or ed.rating_class_alias))
             end
+            if ed and has_this_aff then
+                if type(ed.ark_difficulty_label) == "string" then d_entry.ark_difficulty_label = ed.ark_difficulty_label end
+                if type(ed.ark_difficulty_color) == "string" then d_entry.ark_difficulty_color = ed.ark_difficulty_color end
+                d_entry.ark_diff_side = tonumber(ed.ark_diff_side)
+            end
             if ed and (ed.jacketOverride or ed.jacket_override) then d_entry.jacketOverride = true end
             if ed and (ed.audioOverride or ed.audio_override) then d_entry.audioOverride = true end
             if ed and type(ed.bg) == "string" and ed.bg ~= "" then

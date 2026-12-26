@@ -234,6 +234,20 @@ lua:
             args: [[string_view, 1], [string_view, 2]]
             result: optional_encoder
             encoder: encode_arcpkg_import_summary
+        - name: import_arcpkg_manifest
+          c_fn: lua_scenecontrol_import_arcpkg_manifest
+          capability: ARK_CAP_FILE_IMPORT
+          tier: standard
+          thread: any
+          since: "1.3"
+          stability: stable
+          auto_gate: true
+          signature: "(archive_path: string, output_root: string, options_json?: string) -> string"
+          doc: "Imports an ArcCreate .arcpkg package (optionally filtered by level_identifiers JSON option) into output_root and returns a full JSON manifest with levels, difficulties, packs, warnings, and failures."
+          bind:
+            method: import_arcpkg_manifest
+            args: [[string_view, 1], [string_view, 2], [opt_string_view, 3, ""]]
+            result: string
         - name: lower_arccreate_aff
           c_fn: lua_scenecontrol_lower_arccreate_aff
           capability: ARK_CAP_CUSTOM_CHART

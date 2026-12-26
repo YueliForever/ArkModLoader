@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "ark_api.h"
 #include "ark_chart_pipeline_api.h"
@@ -24,6 +25,7 @@
 #include "ark_graphics_post_api.h"
 #include "ark_host_lua_bridge_api.h"
 #include "ark_input_judge_ext_api.h"
+#include "ark_input_pipeline_api.h"
 #include "ark_note_group_render_api.h"
 #include "ark_platform_bridge_api.h"
 #include "ark_scenecontrol_api.h"
@@ -44,6 +46,12 @@
 
 namespace ark_scenecontrol_ext {
 
+struct AppliedWideArctapSpan {
+    void* logic_arctap = nullptr;
+    float center_x = 0.0f;
+    float half_width_px = 0.0f;
+};
+
 class StandaloneScenecontrolExtension {
 public:
     StandaloneScenecontrolExtension() = default;
@@ -62,6 +70,9 @@ public:
                        ArkArcpkgImportSummary* out_summary, std::string* out_err) const;
     [[nodiscard]] std::optional<ArkArcpkgImportSummary> import_arcpkg_opt(
         std::string_view archive_path, std::string_view output_root) const;
+    [[nodiscard]] std::string import_arcpkg_manifest(
+        std::string_view archive_path, std::string_view output_root,
+        std::string_view options_json) const;
 
     bool lower_arccreate_aff(std::string_view aff_text, std::string_view song_dir,
                              std::string* out_native_aff, std::string* out_err) const;
@@ -99,6 +110,13 @@ private:
     void ensure_visual_apis_imported() noexcept;
 
     void clear_active_locked() noexcept;
+    void log_callback_exception(const char* where, const char* what) noexcept;
+    bool prepare_chart_impl(const ArkAffSourceInfo& info, std::string_view text,
+                            ArkAffWriteFn writer, void* writer_ctx);
+    void on_gameplay_frame_tick_impl();
+    void on_logic_post_build_wide_arctaps_impl(void* logic_chart);
+    void on_logic_post_build_wide_arctaps(void* logic_chart) noexcept;
+    void apply_wide_arctap_spans_locked() noexcept;
     void activate(std::string id, std::optional<ark_scenecontrol::ScGraph> graph,
                   std::optional<AcAffCompileResult> aff, uint32_t mask,
                   int32_t difficulty = -1, uint64_t generation = 0,
@@ -106,7 +124,11 @@ private:
                   bool from_chart_build = false);
 
     const ArkChartPipelineAPI* chart_api_ = nullptr;
+    const ArkInputPipelineAPI* input_pipeline_api_ = nullptr;
     uint64_t chart_hook_ = 0;
+    uint64_t logic_post_hook_ = 0;
+    std::vector<AppliedWideArctapSpan> applied_wide_spans_;
+    bool wide_spans_pending_reapply_ = false;
     int32_t active_difficulty_ = -1;
     uint64_t active_generation_ = 0;
     bool awaiting_first_frame_ = false;

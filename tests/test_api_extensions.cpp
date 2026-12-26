@@ -1939,7 +1939,7 @@ void test_chart_studio_webview_frontend_end_to_end() {
         R"({"packs":[{"id":"pack_nebula","section":"arcaea","name_localized":{"en":"Nebula Works"}}]})");
     write_text_file(bundle_root / "select_pack_nebula.png", png_data);
     write_text_file(bundle_root / "songs" / "songlist",
-        R"({"songs":[{"id":"track_alpha","set":"pack_nebula","title_localized":{"en":"Starlight Prism"},"artist":"Astra","bpm":"185","bpm_base":185,"difficulties":[{"ratingClass":2,"rating":10}]}]})");
+        R"({"songs":[{"id":"track_alpha","set":"pack_nebula","title_localized":{"en":"Starlight Prism"},"artist":"Astra","bpm":"185","bpm_base":185,"difficulties":[{"ratingClass":2,"rating":10,"ark_difficulty_label":"Spherical","ark_difficulty_color":"#D6CA30FF","ark_diff_side":0}]}]})");
     write_text_file(bundle_root / "songs" / "track_alpha" / "2.aff", aff_sample);
     write_text_file(bundle_root / "songs" / "track_alpha" / "base.ogg", "OggS_mock_audio_payload");
     write_text_file(bundle_root / "songs" / "track_alpha" / "base.jpg", png_data);
@@ -2069,11 +2069,17 @@ void test_chart_studio_webview_frontend_end_to_end() {
     wv_svc.post_js_message(h, R"({"type":"invoke","id":99,"method":"get_snapshot","payload":{}})");
     wv_svc.drain_on_main_thread();
     step_studio_frames(12);
+    auto has_custom_difficulty = [](std::string_view js) {
+        return js.find("\"diff_label\":\"Spherical\"") != std::string_view::npos &&
+               js.find("\"diff_color\":\"#D6CA30FF\"") != std::string_view::npos &&
+               js.find("\"diff_side\":0") != std::string_view::npos;
+    };
     bool saw_snapshot = false;
     for (const auto& [eh, js] : rec.evals) {
         if (eh == h && js.find("id:99,ok:true") != std::string::npos &&
             js.find("track_alpha") != std::string::npos &&
             js.find("pack_nebula") != std::string::npos) {
+            ARK_CHECK(has_custom_difficulty(js));
             saw_snapshot = true;
         }
     }
@@ -2135,6 +2141,7 @@ void test_chart_studio_webview_frontend_end_to_end() {
     for (const auto& [eh, js] : rec.evals) {
         if (eh == h && js.find("id:1,ok:true") != std::string::npos && js.find("Starlight Prism") != std::string::npos &&
             js.find("\"arctap\":2") != std::string::npos) {
+            ARK_CHECK(has_custom_difficulty(js));
             saw_detail_telemetry = true;
         }
         if (eh == h && js.find("id:5,ok:true") != std::string::npos && js.find("ark.chart_studio") != std::string::npos) {

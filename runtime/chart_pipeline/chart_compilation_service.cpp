@@ -383,6 +383,11 @@ void ChartCompilationService::init_exported_api_table() {
         auto* svc = chart_writer();
         return (svc && mod) ? svc->register_native_sky_ranges(mod, fn, ud) : 0;
     };
+    const auto chart_pipeline_get_logic_arctaps = [](void* chart, ArkLogicArcTapInfo* out_items,
+                                                     size_t max_count) -> size_t {
+        auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
+        return (svc && chart) ? svc->get_logic_arctaps(chart, out_items, max_count) : 0u;
+    };
 
     exported_api_ = idl::make_ArkChartPipelineAPI(
         chart_pipeline_is_ready,
@@ -409,7 +414,8 @@ void ChartCompilationService::init_exported_api_table() {
         chart_pipeline_destroy_synthetic_ast,
         chart_pipeline_register_aff_preprocessor,
         chart_pipeline_register_sky_ranges,
-        register_source);
+        register_source,
+        chart_pipeline_get_logic_arctaps);
 }
 
 
@@ -835,7 +841,16 @@ bool ChartCompilationService::run_aff_preprocessors(std::string_view input,
         if (!scope.entered() || (entry.activation && !entry.activation->permits(ARK_CAP_CUSTOM_CHART)) ||
             (isolator_ && !isolator_->allows_playfield_mutation(entry.owner_mod_id))) continue;
         const std::string_view view = modified ? std::string_view(current) : input;
-        auto res = entry.fn(view, context);
+        std::optional<std::string> res;
+        try {
+            res = entry.fn(view, context);
+        } catch (const std::exception& e) {
+            log(ARK_LOG_WARN, std::string("AFF preprocessor exception skipped: ") + e.what());
+            continue;
+        } catch (...) {
+            log(ARK_LOG_WARN, "AFF preprocessor non-standard exception skipped");
+            continue;
+        }
         if ((entry.activation && !entry.activation->permits(ARK_CAP_CUSTOM_CHART)) ||
             (isolator_ && !isolator_->allows_playfield_mutation(entry.owner_mod_id))) continue;
         if (res && !res->empty() && *res != view) {
@@ -979,6 +994,40 @@ bool ChartCompilationService::set_note_arctap_scale_x(void* logic_chart, void* l
     note_arctap_scale_x_[logic_arctap] = scale_x;
     has_arctap_scale_x_.store(true, std::memory_order_release);
     return true;
+}
+
+size_t ChartCompilationService::get_logic_arctaps(void* logic_chart,
+                                                  ArkLogicArcTapInfo* out_items,
+                                                  size_t max_count) const {
+    using namespace chart_pipeline_detail;
+    if (!logic_chart) return 0u;
+    const auto& b = bindings_.get();
+    const auto all_notes = read_at<RawPtrVec>(logic_chart, b.gameplay.logic_chart_all_notes_begin_offset);
+    size_t note_count = 0;
+    if (!safe_ptr_vec_count(all_notes, note_count)) return 0u;
+
+    size_t total = 0u;
+    for (size_t i = 0; i < note_count; ++i) {
+        void* note = all_notes.begin[i];
+        if (!note || rtti_name_of(note) != "12LogicArcNote") continue;
+        const auto taps = read_at<RawPtrVec>(note, b.gameplay.logic_arc_arctaps_begin_offset);
+        size_t tap_count = 0;
+        if (!safe_ptr_vec_count(taps, tap_count)) continue;
+        for (size_t j = 0; j < tap_count; ++j) {
+            void* tap = taps.begin[j];
+            if (!tap) continue;
+            if (out_items && total < max_count) {
+                ArkLogicArcTapInfo item{};
+                item.logic_arctap = tap;
+                item.time_ms = read_at<int32_t>(tap, b.gameplay.logic_note_start_time_ms_offset);
+                item.timing_group = read_at<int32_t>(tap, b.gameplay.logic_note_timing_group_offset);
+                item.world_x = read_at<float>(tap, b.gameplay.logic_arctap_world_pos_offset);
+                out_items[total] = item;
+            }
+            ++total;
+        }
+    }
+    return total;
 }
 
 

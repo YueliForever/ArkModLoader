@@ -6,8 +6,8 @@
 ## Summary
 
 - **C-ABI Contract Version**: `v2.2` (FROZEN)
-- **Total C-ABI Table Methods**: `740` (`344` mapped to Lua = **46.5%**; `396` native-only ABI/hook/binary-event primitives)
-- **Total Lua SDK Functions**: `959` (`267` mapped directly to C-ABI = **27.8%**; `692` Lua-only ergonomics & kernel services)
+- **Total C-ABI Table Methods**: `741` (`344` mapped to Lua = **46.4%**; `397` native-only ABI/hook/binary-event primitives)
+- **Total Lua SDK Functions**: `960` (`267` mapped directly to C-ABI = **27.8%**; `693` Lua-only ergonomics & kernel services)
 
 ## Per-Domain Parity Matrix
 
@@ -30,7 +30,7 @@
 | [`scene`](../sdk/idl/scene.yaml) | `ArkSceneAPI` | 12 | 12 | 0 | 0 |
 | [`song_select`](../sdk/idl/song_select.yaml) | `ArkSongSelectAPI` | 18 | 16 | 0 | 0 |
 | [`geometry`](../sdk/idl/geometry.yaml) | `ArkGeometryAPI` | 21 | 13 | 0 | 0 |
-| [`chart_pipeline`](../sdk/idl/chart_pipeline.yaml) | `ArkChartPipelineAPI` | 25 | 5 | 54 | 3 |
+| [`chart_pipeline`](../sdk/idl/chart_pipeline.yaml) | `ArkChartPipelineAPI` | 26 | 5 | 54 | 3 |
 | [`live_catalog`](../sdk/idl/live_catalog.yaml) | `ArkLiveCatalogAPI` | 28 | 20 | 57 | 20 |
 | [`input_pipeline`](../sdk/idl/input_pipeline.yaml) | `ArkInputPipelineAPI` | 20 | 6 | 14 | 6 |
 | [`input_judge_ext`](../sdk/idl/input_judge_ext.yaml) | `ArkInputJudgeExtAPI` | 10 | 0 | 0 | 0 |
@@ -49,7 +49,7 @@
 | [`net`](../sdk/idl/net.yaml) | `ArkNetAPI` | 12 | 11 | 22 | 12 |
 | [`diagnostics`](../sdk/idl/diagnostics.yaml) | `ArkDiagnosticsAPI` | 9 | 9 | 9 | 8 |
 | [`updater`](../sdk/idl/updater.yaml) | `ArkUpdaterAPI` | 7 | 7 | 7 | 7 |
-| [`scenecontrol`](../sdk/idl/scenecontrol.yaml) | `ArkScenecontrolAPI` | 11 | 10 | 10 | 10 |
+| [`scenecontrol`](../sdk/idl/scenecontrol.yaml) | `ArkScenecontrolAPI` | 11 | 10 | 11 | 10 |
 | [`reflect`](../sdk/idl/reflect.yaml) | - | 0 | 0 | 5 | 0 |
 | [`lua_services`](../sdk/idl/lua_services.yaml) | - | 0 | 0 | 137 | 10 |
 
@@ -143,8 +143,8 @@
 
 ### Domain: `chart_pipeline` — 4-Stage Native Chart Compilation Pipeline, AFF AST & Unlocks
 
-- **C-ABI Table**: `ArkChartPipelineAPI` (5/25 methods mapped to Lua)
-  - Native/C-only (20): `register_note_parser`, `register_timinggroup_hook`, `register_logic_pre_build`, `register_logic_post_build`, `register_ast_destroy`, `register_chart_destroy`, `register_render_arctap_hook`, `register_note_opacity_hook`, `unregister_callback`, `unregister_mod`, `set_ast_flag`, `get_chart_flag`, `set_note_props`, `set_note_maya_hidden`, `set_note_arctap_scale_x`, `inject_timing_events`, `resolve_note_position`, `parse_synthetic_aff`, `destroy_synthetic_ast`, `register_aff_source_preprocessor`
+- **C-ABI Table**: `ArkChartPipelineAPI` (5/26 methods mapped to Lua)
+  - Native/C-only (21): `register_note_parser`, `register_timinggroup_hook`, `register_logic_pre_build`, `register_logic_post_build`, `register_ast_destroy`, `register_chart_destroy`, `register_render_arctap_hook`, `register_note_opacity_hook`, `unregister_callback`, `unregister_mod`, `set_ast_flag`, `get_chart_flag`, `set_note_props`, `set_note_maya_hidden`, `set_note_arctap_scale_x`, `inject_timing_events`, `resolve_note_position`, `parse_synthetic_aff`, `destroy_synthetic_ast`, `register_aff_source_preprocessor`, `get_logic_arctaps`
 - **Lua Functions**: 3/54 mapped directly to C-ABI methods
 
 ### Domain: `live_catalog` — Live SongDatabase & PackList Hot Registration
@@ -254,7 +254,7 @@
 
 - **C-ABI Table**: `ArkScenecontrolAPI` (10/11 methods mapped to Lua)
   - Native/C-only (1): `unregister_mod`
-- **Lua Functions**: 10/10 mapped directly to C-ABI methods
+- **Lua Functions**: 10/11 mapped directly to C-ABI methods
 
 ### Domain: `reflect` — Whitelist-Driven Controlled Engine Reflection & Shadow VTable Hooks (ark.reflect)
 

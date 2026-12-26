@@ -96,6 +96,7 @@ capability_binding_keys:
     - struct_offset:CocosCameraOffsets.NearPlane
     - struct_offset:CocosCameraOffsets.FarPlane
     - struct_offset:CocosCameraOffsets.FrustumDirty
+    - struct_offset:CocosNodeOffsets.RotationQuat
     - vtable_slot:CocosNodeSlots.SetRotationQuat
     - vtable_slot:GameplaySeams.TrackLayerVisitSlot
     - symbol:CameraController::update

@@ -451,6 +451,9 @@ local function prepare_stored_song_record(rec)
     if rec.imported_unknown_files ~= nil then
         stored.imported_unknown_files = (rec.imported_unknown_files == true)
     end
+    if rec.is_arcpkg ~= nil then
+        stored.is_arcpkg = (rec.is_arcpkg == true)
+    end
     stored.rating_class = rec.rating_class or stored.rating_class or 2
     stored.declared_class_mask = rec.declared_class_mask or stored.declared_class_mask or 0
     stored.keep_local_scores = (rec.keep_local_scores ~= nil) and rec.keep_local_scores or (stored.keep_local_scores ~= false)

@@ -525,11 +525,20 @@ void test_p2_dual_camera_reassert_and_baseline_restore() {
     SyntheticCameraControllerBuf cam_ctrl;
     cam_ctrl.init(b, ground_cam.ptr(), sky_cam.ptr(), 1u);
 
+    // A real Cocos node has a vtable. The native getter uses an indirect
+    // return, so even a populated slot must not be called as a RawQuat getter.
+    std::array<void*, 128> slots{};
+    ARK_CHECK(b.cocos_node.get_rotation_quat_slot < slots.size());
+    slots[b.cocos_node.get_rotation_quat_slot] = reinterpret_cast<void*>(
+        +[](void*) -> bindings::RawQuat { return {}; });
+    bindings::CocosCameraView(ground_cam.ptr(), b).set_vtable_ptr(reinterpret_cast<uintptr_t>(slots.data()));
+
     // Record exact pristine camera projections before control
     const auto orig_ground_proj = bindings::CocosCameraView(ground_cam.ptr(), b).projection_mat4();
     const auto orig_sky_proj = bindings::CocosCameraView(sky_cam.ptr(), b).projection_mat4();
     const auto orig_ground_quat = bindings::CocosCameraView(ground_cam.ptr(), b).get_rotation_quat();
     const auto orig_sky_quat = bindings::CocosCameraView(sky_cam.ptr(), b).get_rotation_quat();
+    ARK_CHECK(near_f(orig_ground_quat.x, 0.22975f) && near_f(orig_ground_quat.w, 0.97325f));
 
     GameplayVisualsServiceConfig vcfg{};
     vcfg.isolator = &isolator;

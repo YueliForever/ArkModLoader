@@ -595,6 +595,7 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
                 }
             }
             for (uint32_t rc = 0; rc < 5; ++rc) {
+                if (!sview.has_difficulty(rc)) continue;
                 if (const auto diff = sview.difficulty_at(rc)) {
                     std::string orig_dbg;
                     (void)CatalogTreeAdapter::read_host_string(diff.bg_ptr(), &orig_dbg);
@@ -1107,6 +1108,7 @@ bool LiveCatalogService::hot_update_song_gl(const LiveSongUpdateSpec& patch, std
             }
         }
         for (uint32_t rc = 0; rc < 5; ++rc) {
+            if (!sview.has_difficulty(rc)) continue;
             if (const auto diff = sview.difficulty_at(rc)) {
                 std::string orig_dbg;
                 (void)CatalogTreeAdapter::read_host_string(diff.bg_ptr(), &orig_dbg);

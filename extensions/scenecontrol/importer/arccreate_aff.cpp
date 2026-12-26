@@ -185,7 +185,7 @@ std::string format_lane(float lane) {
     if (!std::isfinite(lane)) return "0";
     const float clamped = std::clamp(lane, -kMaxSafeFloat, kMaxSafeFloat);
     const float rounded = std::round(clamped);
-    if (std::fabs(clamped - rounded) < 1e-4f) return std::to_string(static_cast<int32_t>(rounded));
+    if (clamped >= 0 && std::fabs(clamped - rounded) < 1e-4f) return std::to_string(static_cast<int32_t>(rounded));
     return format_aff_float(clamped);
 }
 
@@ -642,6 +642,39 @@ ParsedAcDoc parse_ac_doc(std::string_view aff_text,
     return doc;
 }
 
+// The native lexer accepts a minus sign only in decimal literals. Timestamps
+// require integer tokens, while lanes accept both integer and float tokens.
+// Keep signed pre-roll values in the Scenecontrol event lists above this layer.
+bool normalize_native_tokens(AcEvent& ev, bool& changed) {
+    auto nonnegative = [&](int32_t& value) {
+        if (value < 0) {
+            value = 0;
+            changed = true;
+        }
+    };
+    nonnegative(ev.time_ms);
+    nonnegative(ev.end_time_ms);
+    nonnegative(ev.duration_ms);
+    nonnegative(ev.color);
+    for (auto& at : ev.arctaps) nonnegative(at);
+    if (ev.lane < 0) changed = true;
+    if (ev.kind == AcEventKind::SceneControl && !ev.sc_params.empty()) {
+        // Native scenecontrol accepts either no parameters or (float, int).
+        // Leave ArcCreate's variadic/string forms to the Scenecontrol compiler.
+        if (ev.sc_args.size() != 2 || ev.sc_args[0].is_string || ev.sc_args[1].is_string ||
+            ev.sc_args[1].number_val < 0 || std::trunc(ev.sc_args[1].number_val) != ev.sc_args[1].number_val) {
+            return false;
+        }
+        const auto param1 = format_aff_float(ev.sc_args[0].number_val);
+        const auto param2 = std::to_string(static_cast<int32_t>(ev.sc_args[1].number_val));
+        if (ev.sc_params[0] != param1 || ev.sc_params[1] != param2) {
+            ev.sc_params = {param1, param2};
+            changed = true;
+        }
+    }
+    return true;
+}
+
 std::string serialize_native_event(const AcEvent& ev) {
     std::ostringstream os;
     switch (ev.kind) {
@@ -988,7 +1021,12 @@ AcAffCompileResult ArcCreateAffCompiler::compile(std::string_view aff_text,
                                        std::to_string(nev.time_ms) + "ms");
             }
             res.timing_points.push_back(AcTimingPoint{nev.timing_group, nev.time_ms, nev.bpm, nev.beats});
-        } else if (nev.kind == AcEventKind::Arc) {
+        }
+        if (!normalize_native_tokens(nev, res.modified_for_native)) {
+            res.modified_for_native = true;
+            continue;
+        }
+        if (nev.kind == AcEventKind::Arc) {
             auto git = props_by_group.find(nev.timing_group);
             const bool grp_has_res = (git != props_by_group.end() && git->second.has_arc_resolution);
             const float grp_res = grp_has_res ? git->second.arc_resolution : 1.0f;
@@ -1010,7 +1048,7 @@ AcAffCompileResult ArcCreateAffCompiler::compile(std::string_view aff_text,
                 }
                 nev.arctap_widths.clear();
                 res.modified_for_native = true;
-                res.warnings.push_back("arctap.width: degraded wide arctap(t,w) to standard arctap(t)");
+                res.warnings.push_back("arctap.width: wide arctap(t,w) widths applied by runtime wide-arctap hook");
             }
         }
         lowered_events.push_back(std::move(nev));

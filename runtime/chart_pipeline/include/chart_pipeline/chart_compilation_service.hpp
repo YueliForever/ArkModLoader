@@ -296,6 +296,7 @@ public:
     bool set_note_props(void* logic_chart, void* logic_note, const ArkTimingGroupProps& props);
     bool set_note_maya_hidden(void* logic_chart, void* logic_note, bool hidden);
     bool set_note_arctap_scale_x(void* logic_chart, void* logic_arctap, float scale_x);
+    size_t get_logic_arctaps(void* logic_chart, ArkLogicArcTapInfo* out_items, size_t max_count) const;
     void set_note_arctap_visual_type(void* logic_chart, void* logic_arctap, int32_t type);
     [[nodiscard]] std::optional<int32_t> note_arctap_visual_type(void* logic_arctap) const;
     bool inject_timing_events(void* logic_chart,

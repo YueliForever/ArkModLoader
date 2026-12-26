@@ -26,6 +26,7 @@
 #include "host/runtime_host.hpp"
 #include "script_host/lua_script_host.hpp"
 #include "../extensions/scenecontrol/core/sc_graph.hpp"
+#include "../extensions/scenecontrol/core/sc_json_reader.hpp"
 #include "../extensions/scenecontrol/compiler/sc_lua_compiler.hpp"
 #include "../extensions/scenecontrol/importer/arccreate_aff.hpp"
 #include "../extensions/scenecontrol/importer/arccreate_package.hpp"
@@ -209,6 +210,38 @@ void test_p1_1_safe_yaml_and_bomb_rejection() {
 // P1-1c: Extension ArcCreate AFF compiler (timinggroup attrs, include/fragment,
 //        arcresolution, wide arctap, zero beats, scenecontrol preservation)
 // -----------------------------------------------------------------------------
+void test_arccreate_native_numeric_tokens() {
+    using namespace ark_scenecontrol_ext;
+    const auto chart = ArcCreateAffCompiler::compile(
+        "AudioOffset:-20\n-\n"
+        "camera(-999999,0,-300,-1000,0,26.53,-45,l,1);\n"
+        "timing(0,-167.00,4.00);\n"
+        "scenecontrol(-2147483648,hidegroup,0,1);\n"
+        "scenecontrol(12,trackdisplay,250,0);\n"
+        "scenecontrol(30,enwidenlanes,0.50,1);\n"
+        "scenecontrol(42,hidegroup,\"custom\",1,2);\n"
+        "(-1,-1);\n"
+        "hold(12,123,-2);\n"
+        "arc(-10000,1457,-0.50,0.50,s,1.00,1.00,0,none,true)[arctap(500,1.75)];\n");
+    ARK_CHECK(chart.ok && chart.modified_for_native);
+    const auto& native = chart.native_aff;
+    ARK_CHECK(native.starts_with("AudioOffset:-20\n-\n"));
+    ARK_CHECK(native.find("camera(0,0.00,-300.00,-1000.00,0.00,26.53,-45.00,l,1);") != std::string::npos);
+    ARK_CHECK(native.find("timing(0,-167.00,4.00);") != std::string::npos);
+    ARK_CHECK(native.find("scenecontrol(0,hidegroup,0.00,1);") != std::string::npos);
+    ARK_CHECK(native.find("scenecontrol(12,trackdisplay,250.00,0);") != std::string::npos);
+    ARK_CHECK(native.find("scenecontrol(30,enwidenlanes,0.50,1);") != std::string::npos);
+    ARK_CHECK(native.find("custom") == std::string::npos);
+    ARK_CHECK(native.find("(0,-1.00);") != std::string::npos);
+    ARK_CHECK(native.find("hold(12,123,-2.00);") != std::string::npos);
+    ARK_CHECK(native.find("arc(0,1457,-0.50,0.50,") != std::string::npos);
+    ARK_CHECK(chart.camera_events.size() == 1 && chart.camera_events[0].time_ms == -999999);
+    ARK_CHECK(chart.scenecontrol_events.size() == 4 && chart.scenecontrol_events[0].time_ms == INT32_MIN);
+    ARK_CHECK(chart.scenecontrol_events[3].args[0].string_val == "custom");
+    ARK_CHECK(chart.wide_arctaps.size() == 1 && chart.wide_arctaps[0].width == 1.75f);
+    ARK_CHECK(ArcCreateAffCompiler::compile(native).native_aff == native);
+}
+
 void test_p1_1_arccreate_aff_compiler() {
     using namespace ark_scenecontrol_ext;
 
@@ -1842,6 +1875,9 @@ void test_p1_4_standalone_extension_cabi_and_lua() {
         "assert(ark.scenecontrol.is_arcpkg([[" + arcpkg_u8 + "]]) == true)\n"
         "local imp = assert(ark.scenecontrol.import_arcpkg([[" + arcpkg_u8 + "]], [[" + lua_out_u8 + "]]))\n"
         "assert(imp.level_count == 1 and imp.difficulty_count == 1 and imp.first_song_id == 'arccreate_ext_demo_song')\n"
+        "assert(type(ark.scenecontrol.import_arcpkg_manifest) == 'function')\n"
+        "local mjson = assert(ark.scenecontrol.import_arcpkg_manifest([[" + arcpkg_u8 + "]], [[" + lua_out_u8 + "_manifest]], '{}'))\n"
+        "assert(mjson:find('\"ok\":true') and mjson:find('arccreate_ext_demo_song'))\n"
         "local lowered = assert(ark.scenecontrol.lower_arccreate_aff('AudioOffset:0\\n-\\ntiming(0,120.00,4.00);\\ntiminggroup(noinput,fadingholds,noheightindicator){\\n  (0,1);\\n};\\n'))\n"
         "assert(lowered:find('timinggroup%(noinput_fadingholds%)') ~= nil and lowered:find('noheightindicator') == nil)\n"
         "local ok, err = ark.scenecontrol.compile_lua_dir('lua_test_song', [[" + sc_dir_u8 + "]], '2')\n"
@@ -1870,6 +1906,7 @@ ARK_REGISTER_TEST(scenecontrol_p1, test_observe_shared_and_seek);
 ARK_REGISTER_TEST(scenecontrol_p1, test_p1_1_kernel_aff_fixes);
 ARK_REGISTER_TEST(scenecontrol_p1, test_p1_1_safe_yaml_and_bomb_rejection);
 ARK_REGISTER_TEST(scenecontrol_p1, test_p1_1_arccreate_aff_compiler);
+ARK_REGISTER_TEST(scenecontrol_p1, test_arccreate_native_numeric_tokens);
 ARK_REGISTER_TEST(scenecontrol_p1, test_p1_1_arcpkg_import_and_security);
 ARK_REGISTER_TEST(scenecontrol_p1, test_p1_2_sc_graph_easings_math_and_folding);
 ARK_REGISTER_TEST(scenecontrol_p1, test_p1_2_sc_graph_triggers_text_and_rewind);
@@ -1878,6 +1915,135 @@ ARK_REGISTER_TEST(scenecontrol_p1, test_p1_2_sc_graph_zero_alloc_120hz_benchmark
 ARK_REGISTER_TEST(scenecontrol_p1, test_p1_3_lua_compiler_api_and_builtins);
 ARK_REGISTER_TEST(scenecontrol_p1, test_p1_3_lua_vs_sc_json_isomorphism);
 ARK_REGISTER_TEST(scenecontrol_p1, test_p1_3_lua_sandbox_security_redlines);
+void test_p1_5_arcpkg_manifest_filter_and_magic_jackets() {
+    using namespace ark::runtime;
+    using namespace ark_scenecontrol_ext;
+    namespace fs = std::filesystem;
+
+    const fs::path tmp = fs::temp_directory_path() / "ark_test_p1_5_arcpkg_manifest";
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+    fs::create_directories(tmp, ec);
+
+    ArcCreateZipOps zip_ops;
+    zip_ops.extract_zip_secure = [](const std::string& zp, const std::string& dst,
+                                    uint32_t& files, uint64_t& bytes, std::string& err) -> bool {
+        const auto r = SecureZipExtractor::extract(zp, dst);
+        files = r.file_count;
+        bytes = r.total_bytes;
+        err = r.error;
+        return r.ok;
+    };
+
+    const std::string ogg_bytes("OggS\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00", 14);
+    const std::string png_bytes("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR", 16);
+    const std::string jpeg_bytes("\xFF\xD8\xFF\xE0\x00\x10JFIF\x00\x01", 11);
+    const std::string wav_bytes("RIFF\x24\x00\x00\x00WAVEfmt ", 16);
+    const std::string aff_bytes =
+        "AudioOffset:0\n-\ntiming(0,120,4);\ntiminggroup(0){ (100,1); };\n";
+
+    const std::string index_yml =
+        "- identifier: songA\n  type: level\n  directory: songA\n  settingsFile: project.arcproj\n"
+        "- identifier: songB\n  type: level\n  directory: songB\n  settingsFile: project.arcproj\n"
+        "- identifier: packA\n  type: pack\n  directory: packmeta\n  settingsFile: pack.yml\n";
+
+    const std::string proj_a =
+        "charts:\n"
+        "  - chartPath: spherical.aff\n"
+        "    audioPath: track.wav\n"
+        "    jacketPath: art.png\n"
+        "    difficulty: Spherical 10\n"
+        "    chartConstant: 10.1\n"
+        "    baseBpm: 150\n"
+        "    difficultyColor: \"\xF0\x9F\x9F\xA8 #d6ca30ff\"\n"
+        "    skin:\n"
+        "      side: conflict\n";
+    const std::string proj_b =
+        "charts:\n"
+        "  - chartPath: special.aff\n"
+        "    audioPath: audio.ogg\n"
+        "    jacketPath: base.jpg\n"
+        "    difficulty: SPECIAL\n"
+        "    chartConstant: 9.7\n";
+    const std::string pack_yml =
+        "packName: Test Pack\n"
+        "imagePath: cover.png\n"
+        "levelIdentifiers:\n"
+        "  - songA\n"
+        "  - songB\n";
+
+    std::vector<ZipWriteEntry> entries = {
+        {"songA/project.arcproj", {}, proj_a, true},
+        {"songA/spherical.aff", {}, aff_bytes, true},
+        {"songA/track.wav", {}, wav_bytes, true},
+        {"songA/art.png", {}, jpeg_bytes, true},
+        {"songB/project.arcproj", {}, proj_b, true},
+        {"songB/special.aff", {}, aff_bytes, true},
+        {"songB/audio.ogg", {}, ogg_bytes, true},
+        {"songB/base.jpg", {}, png_bytes, true},
+        {"packmeta/pack.yml", {}, pack_yml, true},
+        {"packmeta/cover.png", {}, png_bytes, true},
+        {"index.yml", {}, index_yml, true},
+    };
+    const fs::path pkg = tmp / "custom_diff.arcpkg";
+    ARK_CHECK(SecureZipWriter::create_from_entries(core::path_to_utf8(pkg), entries).ok);
+
+    ArcCreateImportOptions opts;
+    opts.write_source_archive = false;
+    const std::string dest1 = core::path_to_utf8(tmp / "out1");
+    const ArcCreateImportResult r1 = ArcCreatePackageImporter::import_package(
+        core::path_to_utf8(pkg), dest1, zip_ops, opts);
+    ARK_CHECK(r1.ok);
+    ARK_CHECK(r1.levels.size() == 2u);
+    ARK_CHECK(r1.failures.empty());
+    ARK_CHECK(r1.packs.size() == 1u);
+    ARK_CHECK(r1.packs[0].member_level_ids.size() == 2u);
+
+    const auto& la = r1.levels[0];
+    ARK_CHECK(la.identifier == "songA" && la.difficulties.size() == 1u);
+    const auto& da = la.difficulties[0];
+    ARK_CHECK(da.rating_class == 2);
+    ARK_CHECK(da.audio_file == "base.wav");
+    ARK_CHECK(da.jacket_file == "base.jpg");
+    ARK_CHECK(da.difficulty_label == "Spherical");
+    ARK_CHECK(da.difficulty_color == "#D6CA30FF");
+    ARK_CHECK(da.side == 1);
+
+    const auto& lb = r1.levels[1];
+    const auto& db = lb.difficulties[0];
+    ARK_CHECK(db.rating_class == 2);
+    ARK_CHECK(db.audio_file == "base.ogg");
+    ARK_CHECK(db.jacket_file == "base.png");
+    ARK_CHECK(db.difficulty_label == "SPECIAL");
+    ARK_CHECK(db.rating == 9 && db.rating_plus);
+
+    ARK_CHECK(fs::is_regular_file(fs::path(la.output_dir) / "base.wav"));
+    ARK_CHECK(fs::is_regular_file(fs::path(la.output_dir) / "base.jpg"));
+    ARK_CHECK(fs::is_regular_file(fs::path(lb.output_dir) / "base.png"));
+
+    const std::string mjson = build_arcpkg_manifest_json(r1);
+    MiniVal root;
+    ARK_CHECK(MiniParser(mjson).parse(root, nullptr));
+    ARK_CHECK(root.is_obj());
+    ARK_CHECK(root.find("ok") && std::get<bool>(root.find("ok")->v));
+    const MiniVal* levels = root.find("levels");
+    ARK_CHECK(levels && levels->is_arr() && std::get<MiniArr>(levels->v).size() == 2u);
+    const MiniVal* packs = root.find("packs");
+    ARK_CHECK(packs && packs->is_arr() && std::get<MiniArr>(packs->v).size() == 1u);
+    const MiniVal* member_songs = std::get<MiniArr>(packs->v).at(0).find("member_song_ids");
+    ARK_CHECK(member_songs && member_songs->is_arr() && std::get<MiniArr>(member_songs->v).size() == 2u);
+
+    // Filtered import: only songB is exported and written to disk; pack member list follows filter.
+    ArcCreateImportOptions opts_filter = opts;
+    opts_filter.level_identifiers = {"songB"};
+    const ArcCreateImportResult r2 = ArcCreatePackageImporter::import_package(
+        core::path_to_utf8(pkg), core::path_to_utf8(tmp / "out2"), zip_ops, opts_filter);
+    ARK_CHECK(r2.ok && r2.levels.size() == 1u && r2.levels[0].identifier == "songB");
+    ARK_CHECK(r2.packs.size() == 1u && r2.packs[0].member_level_ids.size() == 1u
+              && r2.packs[0].member_level_ids[0] == "songB");
+}
+
+ARK_REGISTER_TEST(scenecontrol_p1, test_p1_5_arcpkg_manifest_filter_and_magic_jackets);
 ARK_REGISTER_TEST(scenecontrol_p1, test_p1_4_standalone_extension_cabi_and_lua);
 
 } // namespace ark::tests

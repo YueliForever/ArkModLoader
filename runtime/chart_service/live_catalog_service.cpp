@@ -1010,7 +1010,7 @@ bool LiveCatalogService::handle_difficulty(void* song, uint32_t rating_class, vo
         *out_diff = fallback;
         return true;
     }
-    void* want = sview.difficulty_at(rating_class).raw();
+    void* want = sview.has_difficulty(rating_class) ? sview.difficulty_at(rating_class).raw() : nullptr;
     *out_diff = want ? want : fallback;
     return true;
 }

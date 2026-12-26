@@ -4,8 +4,8 @@
 > Runtime reflection is also available directly inside Lua via `ark.registry.api_metadata([namespace], [stability])`.
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
-- **C-ABI Version**: `v2.2` (frozen) — `40` versioned tables, `740` C functions
-- **Lua SDK**: `50` namespaces (including root `ark`), `959` functions (`826` stable / `133` experimental / `0` deprecated), `17` root constants
+- **C-ABI Version**: `v2.2` (frozen) — `40` versioned tables, `741` C functions
+- **Lua SDK**: `50` namespaces (including root `ark`), `960` functions (`827` stable / `133` experimental / `0` deprecated), `17` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
 
@@ -31,7 +31,7 @@
 | `ArkSceneAPI` | [`ark_scene_api.h`](../sdk/c_api/ark_scene_api.h) | `ark:scene` | `1.0` | 12 |
 | `ArkSongSelectAPI` | [`ark_song_select_api.h`](../sdk/c_api/ark_song_select_api.h) | `ark:song_select` | `1.0` | 18 |
 | `ArkGeometryAPI` | [`ark_geometry_api.h`](../sdk/c_api/ark_geometry_api.h) | `ark:geometry` | `1.1` | 21 |
-| `ArkChartPipelineAPI` | [`ark_chart_pipeline_api.h`](../sdk/c_api/ark_chart_pipeline_api.h) | `ark:chart_pipeline` | `1.2` | 25 |
+| `ArkChartPipelineAPI` | [`ark_chart_pipeline_api.h`](../sdk/c_api/ark_chart_pipeline_api.h) | `ark:chart_pipeline` | `1.3` | 26 |
 | `ArkLiveCatalogAPI` | [`ark_live_catalog_api.h`](../sdk/c_api/ark_live_catalog_api.h) | `ark:live_catalog` | `1.3` | 28 |
 | `ArkInputPipelineAPI` | [`ark_input_pipeline_api.h`](../sdk/c_api/ark_input_pipeline_api.h) | `ark:input_pipeline` | `1.3` | 20 |
 | `ArkInputJudgeExtAPI` | [`ark_input_judge_ext_api.h`](../sdk/c_api/ark_input_judge_ext_api.h) | `ark:input_judge_ext` | `1.0` | 10 |
@@ -118,7 +118,7 @@
 | [`ark.registry`](#arkregistry) | 11 | `0.2` | Typed descriptor registry, HostProfile, and API metadata introspection |
 | [`ark.replay`](#arkreplay) | 30 | `0.6` | Replay recording, playback, rewind, and ghost pace comparison |
 | [`ark.results`](#arkresults) | 5 | `0.2` | Independent Results scene snapshot and return routing |
-| [`ark.scenecontrol`](#arkscenecontrol) | 10 | `1.3` | ArcCreate .arcpkg import, AFF dialect lowering, ScGraph IR evaluation & load-time Lua compiler |
+| [`ark.scenecontrol`](#arkscenecontrol) | 11 | `1.3` | ArcCreate .arcpkg import, AFF dialect lowering, ScGraph IR evaluation & load-time Lua compiler |
 | [`ark.scenes`](#arkscenes) | 34 | `0.2` | Active scene stack inspection, custom scene types, and scene/cache lifecycle controls |
 | [`ark.settings`](#arksettings) | 30 | `0.1` | Unified per-mod declarative & imperative configuration API (replaces legacy dual settings/mod_settings) |
 | [`ark.song_select`](#arksong_select) | 24 | `0.1` | SongSelect view model, sorting, filtering, and presentation takeover |
@@ -5182,6 +5182,7 @@ Requires the optional extension/scenecontrol provider. Check the namespace befor
 | `ark.scenecontrol.get_status` | `stable` | `standard` | - | `any` | `1.3` | `ArkScenecontrolAPI.get_status` | `() -> ArkScenecontrolStatus` — Returns active ScGraph IR statistics, capability degradation counts, and source identifier. |
 | `ark.scenecontrol.is_arcpkg` | `stable` | `standard` | - | `any` | `1.3` | `ArkScenecontrolAPI.is_arcpkg_file` | `(archive_path: string) -> boolean` — Probes whether a ZIP archive contains a root index.yml identifying an ArcCreate .arcpkg package. |
 | `ark.scenecontrol.import_arcpkg` | `stable` | `standard` | `ARK_CAP_FILE_IMPORT` | `any` | `1.3` | `ArkScenecontrolAPI.import_arcpkg` | `(archive_path: string, output_root: string) -> ArkArcpkgImportSummary?` — Imports an ArcCreate .arcpkg package via the extension pipeline, preserving .source AFF, .sc.json, and Scenecontrol assets. — Capability gate returns nil and an error on denial. |
+| `ark.scenecontrol.import_arcpkg_manifest` | `stable` | `standard` | `ARK_CAP_FILE_IMPORT` | `any` | `1.3` | - | `(archive_path: string, output_root: string, options_json?: string) -> string` — Imports an ArcCreate .arcpkg package (optionally filtered by level_identifiers JSON option) into output_root and returns a full JSON manifest with levels, difficulties, packs, warnings, and failures. — Capability gate returns nil and an error on denial. |
 | `ark.scenecontrol.lower_arccreate_aff` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `any` | `1.3` | `ArkScenecontrolAPI.lower_arccreate_aff` | `(aff_text: string, song_dir?: string) -> string?` — Lowers an ArcCreate dialect AFF chart (comma attributes, include/fragment, arcresolution, wide arctap) into native AFF. — Capability gate returns nil and an error on denial. |
 | `ark.scenecontrol.load_sc_json` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `any` | `1.3` | `ArkScenecontrolAPI.load_sc_json` | `(source_id: string, json_utf8: string, available_context?: integer) -> boolean, string?` — Parses, validates, constant-folds, and activates a compiled ArcCreate .sc.json ScGraph. — Capability gate returns nil and an error on denial. |
 | `ark.scenecontrol.compile_lua_dir` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `any` | `1.3` | `ArkScenecontrolAPI.compile_lua_dir` | `(source_id: string, scenecontrol_dir: string, chart_stem?: string, aff_text?: string, available_context?: integer) -> boolean, string?` — Compiles Scenecontrol/init.lua + <chart_stem>.lua + AFF scenecontrol events in a short-lived sandboxed Lua 5.4.7 VM into an immutable ScGraph. — Capability gate returns nil and an error on denial. |

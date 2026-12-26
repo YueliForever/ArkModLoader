@@ -242,6 +242,46 @@ bool has_valid_image_header(const uint8_t* head, size_t len, std::string_view ex
     return false;
 }
 
+/* Detects actual container from magic (ignores possibly misleading .png/.jpg suffix). Returns ".png", ".jpg" or "". */
+std::string detect_image_ext(const uint8_t* head, size_t len) {
+    if (has_valid_image_header(head, len, ".png")) return ".png";
+    if (has_valid_image_header(head, len, ".jpg")) return ".jpg";
+    return {};
+}
+
+std::string normalize_difficulty_color(std::string_view raw) {
+    const size_t hash = raw.find('#');
+    if (hash == std::string_view::npos) return {};
+    std::string_view hex = raw.substr(hash + 1u);
+    if (hex.size() < 6u) return {};
+    size_t n = (hex.size() >= 8u) ? 8u : 6u;
+    std::string out = "#";
+    out.reserve(n + 1u);
+    for (size_t i = 0; i < n; ++i) {
+        const int h = hex_nibble(hex[i]);
+        if (h < 0) return {};
+        out.push_back("0123456789ABCDEF"[h]);
+    }
+    return out;
+}
+
+std::string extract_difficulty_label(std::string_view raw_difficulty) {
+    std::string_view s = trim_sv(raw_difficulty);
+    if (s.empty()) return {};
+    const size_t sp = s.find_first_of(" \t");
+    std::string_view first = (sp == std::string_view::npos) ? s : s.substr(0, sp);
+    std::string up = to_upper_ascii(first);
+    static constexpr std::string_view kStock[] = {
+        "PAST", "PST", "PRESENT", "PRS", "FUTURE", "FTR",
+        "BEYOND", "BYD", "ETERNAL", "ETR", "INSCRIBED",
+    };
+    for (std::string_view stock : kStock) {
+        if (up == stock) return {};
+    }
+    if (first.size() > 24u) first = first.substr(0, 24u);
+    return std::string(first);
+}
+
 size_t read_file_head(const fs::path& p, uint8_t* out, size_t cap) {
     std::ifstream ifs(p, std::ios::binary);
     if (!ifs.is_open()) return 0;
@@ -667,6 +707,7 @@ ArcCreateImportResult ArcCreatePackageImporter::import_package(
     std::vector<const YamlValue*> level_entries;
     std::vector<const YamlValue*> pack_entries;
     std::unordered_set<std::string> seen_identifiers;
+    std::unordered_set<std::string> level_filter(opts.level_identifiers.begin(), opts.level_identifiers.end());
     bool has_character_entries = false;
 
     for (const auto& entry : *index_doc->as_arr()) {
@@ -693,6 +734,9 @@ ArcCreateImportResult ArcCreatePackageImporter::import_package(
             return result;
         }
         if (type == "level") {
+            if (!level_filter.empty() && !level_filter.contains(identifier)) {
+                continue;
+            }
             if (level_entries.size() >= opts.max_levels) {
                 result.error = "ArcCreate package exceeds maximum level count";
                 return result;
@@ -858,28 +902,24 @@ ArcCreateImportResult ArcCreatePackageImporter::import_package(
             }
             if (base_audio_rel.empty()) base_audio_rel = *audio_rel;
             const bool audio_override = (*audio_rel != base_audio_rel);
-            if (!copy_file_checked(files.at(audio_full), song_dir / ((audio_override ? stem : "base") + audio_ext), lerr)) {
+            const std::string staged_audio_name = (audio_override ? stem : "base") + audio_ext;
+            if (!copy_file_checked(files.at(audio_full), song_dir / staged_audio_name, lerr)) {
                 level_ok = false;
                 break;
             }
 
-            // 3. Validate & copy jacket (JPG/PNG)
-            const std::string raw_jext = path_extension_lower(*jacket_rel);
-            const std::string jext = (raw_jext == ".jpeg") ? ".jpg" : raw_jext;
-            if (jext != ".jpg" && jext != ".png") {
-                lerr = "Jacket must be JPG or PNG: " + *jacket_rel;
-                level_ok = false;
-                break;
-            }
+            // 3. Validate & copy jacket (detect real PNG/JPEG magic, tolerate misleading filename extension)
             hlen = read_file_head(files.at(jacket_full), head, sizeof(head));
-            if (!has_valid_image_header(head, hlen, jext)) {
-                lerr = "Jacket magic header invalid: " + *jacket_rel;
+            const std::string jext = detect_image_ext(head, hlen);
+            if (jext != ".jpg" && jext != ".png") {
+                lerr = "Jacket must be a valid PNG or JPEG image: " + *jacket_rel;
                 level_ok = false;
                 break;
             }
             if (base_jacket_rel.empty()) base_jacket_rel = *jacket_rel;
             const bool jacket_override = (*jacket_rel != base_jacket_rel);
-            if (!copy_file_checked(files.at(jacket_full), song_dir / ((jacket_override ? stem : "base") + jext), lerr)) {
+            const std::string staged_jacket_name = (jacket_override ? stem : "base") + jext;
+            if (!copy_file_checked(files.at(jacket_full), song_dir / staged_jacket_name, lerr)) {
                 level_ok = false;
                 break;
             }
@@ -889,8 +929,13 @@ ArcCreateImportResult ArcCreatePackageImporter::import_package(
             dinfo.rating_class = slot;
             dinfo.audio_override = audio_override;
             dinfo.jacket_override = jacket_override;
+            dinfo.aff_file = stem + ".aff";
+            dinfo.audio_file = staged_audio_name;
+            dinfo.jacket_file = staged_jacket_name;
             dinfo.source_chart_path = *chart_rel;
             dinfo.source_difficulty = yaml_text(&chart, "difficulty");
+            dinfo.difficulty_label = extract_difficulty_label(dinfo.source_difficulty);
+            dinfo.difficulty_color = normalize_difficulty_color(yaml_text(&chart, "difficultyColor"));
 
             if (to_lower_ascii(*chart_rel).ends_with(".aff")) {
                 const std::string sc_rel = chart_rel->substr(0, chart_rel->size() - 4u) + ".sc.json";
@@ -924,21 +969,16 @@ ArcCreateImportResult ArcCreatePackageImporter::import_package(
                     level_ok = false;
                     break;
                 }
-                const std::string raw_bext = path_extension_lower(*bg_rel);
-                const std::string bext = (raw_bext == ".jpeg") ? ".jpg" : raw_bext;
-                if (bext != ".jpg" && bext != ".png") {
-                    lerr = "Background image must be JPG or PNG: " + *bg_rel;
-                    level_ok = false;
-                    break;
-                }
                 hlen = read_file_head(files.at(bg_full), head, sizeof(head));
-                if (!has_valid_image_header(head, hlen, bext)) {
-                    lerr = "Background image header invalid: " + *bg_rel;
+                const std::string bext = detect_image_ext(head, hlen);
+                if (bext != ".jpg" && bext != ".png") {
+                    lerr = "Background image must be a valid PNG or JPEG image: " + *bg_rel;
                     level_ok = false;
                     break;
                 }
                 dinfo.background_name = "arccreate_bg_" + stem;
-                if (!copy_file_checked(files.at(bg_full), song_dir / (dinfo.background_name + bext), lerr)) {
+                dinfo.background_file = dinfo.background_name + bext;
+                if (!copy_file_checked(files.at(bg_full), song_dir / dinfo.background_file, lerr)) {
                     level_ok = false;
                     break;
                 }
@@ -984,23 +1024,29 @@ ArcCreateImportResult ArcCreatePackageImporter::import_package(
             }
 
             // 7. Rating, BPM, colors.arc/arcLow & skin.side
-            double constant = 1.0;
-            double bpm_val = 120.0;
-            if (!parse_double_strict(yaml_text(&chart, "chartConstant", "1"), constant) || constant < 0.0) {
-                lerr = "Invalid chartConstant in chart: " + *chart_rel;
-                level_ok = false;
-                break;
+            const std::string cc_raw = yaml_text(&chart, "chartConstant", "");
+            double constant = 0.0;
+            bool has_const = false;
+            if (!cc_raw.empty()) {
+                if (!parse_double_strict(cc_raw, constant) || constant < 0.0) {
+                    lerr = "Invalid chartConstant in chart: " + *chart_rel;
+                    level_ok = false;
+                    break;
+                }
+                has_const = true;
             }
+            double bpm_val = 120.0;
             if (!parse_double_strict(yaml_text(&chart, "baseBpm", "120"), bpm_val) ||
                 bpm_val <= 0.0 || bpm_val > 100000.0) {
                 lerr = "Invalid baseBpm in chart: " + *chart_rel;
                 level_ok = false;
                 break;
             }
-            const bool outside_display = (constant >= 1000.0);
+            const bool outside_display = (has_const && constant >= 1000.0);
             const double display_const = outside_display ? 1.0 : constant;
-            dinfo.rating = static_cast<int32_t>(std::floor(display_const));
-            dinfo.rating_plus = (dinfo.rating >= 7 && (display_const - dinfo.rating) >= 0.69999);
+            // Missing chartConstant (e.g. authored difficulty "Beyond ?"): keep rating 0 -> displayed as "?".
+            dinfo.rating = has_const ? static_cast<int32_t>(std::floor(display_const)) : 0;
+            dinfo.rating_plus = (has_const && dinfo.rating >= 7 && (display_const - dinfo.rating) >= 0.69999);
             (void)parse_trailing_rating(dinfo.source_difficulty, dinfo.rating, dinfo.rating_plus);
             if (outside_display) {
                 imported.warnings.push_back("chartConstant " + yaml_text(&chart, "chartConstant") +
@@ -1038,6 +1084,7 @@ ArcCreateImportResult ArcCreatePackageImporter::import_package(
                 if (side_s == "conflict" || side_s == "dark") diff_side = 1;
                 else if (!side_s.empty() && side_s != "light") diff_side = -1;
             }
+            dinfo.side = (diff_side >= 0) ? diff_side : song_side;
 
             const std::string title = yaml_text(&chart, "title", identifier);
             const std::string artist = yaml_text(&chart, "composer", "Unknown");
@@ -1096,6 +1143,19 @@ ArcCreateImportResult ArcCreatePackageImporter::import_package(
                     dj.push_back(']');
                 }
             }
+            dj += ",\"ark_aff_file\":"; append_json_escaped(dj, dinfo.aff_file);
+            dj += ",\"ark_audio_file\":"; append_json_escaped(dj, dinfo.audio_file);
+            dj += ",\"ark_jacket_file\":"; append_json_escaped(dj, dinfo.jacket_file);
+            if (!dinfo.background_file.empty()) {
+                dj += ",\"ark_background_file\":"; append_json_escaped(dj, dinfo.background_file);
+            }
+            if (!dinfo.difficulty_label.empty()) {
+                dj += ",\"ark_difficulty_label\":"; append_json_escaped(dj, dinfo.difficulty_label);
+            }
+            if (!dinfo.difficulty_color.empty()) {
+                dj += ",\"ark_difficulty_color\":"; append_json_escaped(dj, dinfo.difficulty_color);
+            }
+            dj += ",\"ark_diff_side\":" + std::to_string(dinfo.side);
             dj += ",\"ark_source_chart\":"; append_json_escaped(dj, dinfo.source_chart_path);
             dj += ",\"ark_source_difficulty\":"; append_json_escaped(dj, dinfo.source_difficulty);
             dj.push_back('}');
@@ -1263,6 +1323,114 @@ ArcCreateImportResult ArcCreatePackageImporter::import_package(
         result.error = result.failures.front().reason;
     }
     return result;
+}
+
+std::string build_arcpkg_manifest_json(const ArcCreateImportResult& res) {
+    std::unordered_map<std::string, std::string> song_by_identifier;
+    for (const auto& lv : res.levels) song_by_identifier[lv.identifier] = lv.song_id;
+
+    std::string out;
+    out.reserve(4096u * std::max<size_t>(1u, res.levels.size()));
+    out += "{";
+    out += std::string("\"ok\":") + (res.ok ? "true" : "false");
+    out += ",\"error\":";
+    append_json_escaped(out, res.error);
+
+    out += ",\"levels\":[";
+    for (size_t i = 0; i < res.levels.size(); ++i) {
+        const auto& lv = res.levels[i];
+        if (i > 0) out.push_back(',');
+        out += "{\"identifier\":";
+        append_json_escaped(out, lv.identifier);
+        out += ",\"song_id\":";
+        append_json_escaped(out, lv.song_id);
+        out += ",\"output_dir\":";
+        append_json_escaped(out, lv.output_dir);
+        out += ",\"title\":";
+        append_json_escaped(out, lv.title);
+        out += ",\"songlist\":";
+        out += lv.songlist_json.empty() ? "{}" : lv.songlist_json;
+        out += ",\"has_compiled_scenecontrol\":";
+        out += lv.has_compiled_scenecontrol ? "true" : "false";
+        out += ",\"has_lua_scenecontrol\":";
+        out += lv.has_lua_scenecontrol ? "true" : "false";
+        out += ",\"warnings\":[";
+        for (size_t w = 0; w < lv.warnings.size(); ++w) {
+            if (w > 0) out.push_back(',');
+            append_json_escaped(out, lv.warnings[w]);
+        }
+        out += "],\"difficulties\":[";
+        for (size_t j = 0; j < lv.difficulties.size(); ++j) {
+            const auto& d = lv.difficulties[j];
+            if (j > 0) out.push_back(',');
+            out += "{\"rating_class\":" + std::to_string(d.rating_class);
+            out += ",\"rating\":" + std::to_string(d.rating);
+            out += ",\"rating_plus\":";
+            out += d.rating_plus ? "true" : "false";
+            out += ",\"audio_override\":";
+            out += d.audio_override ? "true" : "false";
+            out += ",\"jacket_override\":";
+            out += d.jacket_override ? "true" : "false";
+            out += ",\"aff_file\":";
+            append_json_escaped(out, d.aff_file);
+            out += ",\"audio_file\":";
+            append_json_escaped(out, d.audio_file);
+            out += ",\"jacket_file\":";
+            append_json_escaped(out, d.jacket_file);
+            out += ",\"background_file\":";
+            append_json_escaped(out, d.background_file);
+            out += ",\"video_file\":";
+            append_json_escaped(out, d.video_file);
+            out += ",\"scenecontrol_json\":";
+            append_json_escaped(out, d.scenecontrol_json);
+            out += ",\"source_difficulty\":";
+            append_json_escaped(out, d.source_difficulty);
+            out += ",\"difficulty_label\":";
+            append_json_escaped(out, d.difficulty_label);
+            out += ",\"difficulty_color\":";
+            append_json_escaped(out, d.difficulty_color);
+            out += ",\"side\":" + std::to_string(d.side);
+            out.push_back('}');
+        }
+        out += "]}";
+    }
+    out += "],\"packs\":[";
+    for (size_t i = 0; i < res.packs.size(); ++i) {
+        const auto& p = res.packs[i];
+        if (i > 0) out.push_back(',');
+        out += "{\"identifier\":";
+        append_json_escaped(out, p.identifier);
+        out += ",\"pack_name\":";
+        append_json_escaped(out, p.pack_name);
+        out += ",\"cover_path\":";
+        append_json_escaped(out, p.cover_path);
+        out += ",\"member_identifiers\":[";
+        for (size_t m = 0; m < p.member_level_ids.size(); ++m) {
+            if (m > 0) out.push_back(',');
+            append_json_escaped(out, p.member_level_ids[m]);
+        }
+        out += "],\"member_song_ids\":[";
+        bool first_sid = true;
+        for (const auto& mid : p.member_level_ids) {
+            auto it = song_by_identifier.find(mid);
+            if (it == song_by_identifier.end()) continue;
+            if (!first_sid) out.push_back(',');
+            first_sid = false;
+            append_json_escaped(out, it->second);
+        }
+        out += "]}";
+    }
+    out += "],\"failures\":[";
+    for (size_t i = 0; i < res.failures.size(); ++i) {
+        if (i > 0) out.push_back(',');
+        out += "{\"identifier\":";
+        append_json_escaped(out, res.failures[i].identifier);
+        out += ",\"reason\":";
+        append_json_escaped(out, res.failures[i].reason);
+        out.push_back('}');
+    }
+    out += "]}";
+    return out;
 }
 
 } // namespace ark_scenecontrol_ext

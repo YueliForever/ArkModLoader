@@ -445,8 +445,10 @@ ARK_STATIC_ASSERT(offsetof(ArkGeometryAPI, unsubscribe_viewport_changed) == 168,
 
 ARK_STATIC_ASSERT(sizeof(ArkChartTimeRange) == 8, "ArkChartTimeRange 64-bit size lock");
 ARK_STATIC_ASSERT(sizeof(ArkAffSourceInfo) == 48, "ArkAffSourceInfo size lock");
-ARK_STATIC_ASSERT(sizeof(ArkChartPipelineAPI) == 208, "ArkChartPipelineAPI v1.2 size lock");
-ARK_STATIC_ASSERT(offsetof(ArkChartPipelineAPI, register_aff_source_preprocessor) == 200, "ArkChartPipelineAPI v1.2 tail offset lock");
+ARK_STATIC_ASSERT(sizeof(ArkLogicArcTapInfo) == 24, "ArkLogicArcTapInfo 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkChartPipelineAPI) == 216, "ArkChartPipelineAPI v1.3 size lock");
+ARK_STATIC_ASSERT(offsetof(ArkChartPipelineAPI, register_aff_source_preprocessor) == 200, "ArkChartPipelineAPI v1.2 register_aff_source_preprocessor offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkChartPipelineAPI, get_logic_arctaps) == 208, "ArkChartPipelineAPI v1.3 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkChartPipelineAPI, destroy_synthetic_ast) == 176, "ArkChartPipelineAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkChartPipelineAPI, register_aff_preprocessor) == 184, "ArkChartPipelineAPI v1.1 register_aff_preprocessor offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkChartPipelineAPI, register_sky_ranges) == 192, "ArkChartPipelineAPI v1.1 tail offset lock");

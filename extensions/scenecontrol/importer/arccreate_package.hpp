@@ -37,6 +37,13 @@ struct ArcCreateDifficultyInfo {
     std::string scenecontrol_json;     /* e.g. "2.sc.json" */
     std::string video_file;            /* e.g. "2.mp4" or "2.webm" */
     std::string background_name;       /* e.g. "arccreate_bg_2" */
+    std::string aff_file;              /* actual staged aff filename, e.g. "2.aff" */
+    std::string audio_file;            /* actual staged audio filename, e.g. "base.ogg" or "base.wav" */
+    std::string jacket_file;           /* actual staged jacket filename, e.g. "base.png" */
+    std::string background_file;       /* actual staged custom background filename, e.g. "arccreate_bg_2.png" */
+    std::string difficulty_label;      /* custom difficulty display label (e.g. "Spherical"); empty for stock names */
+    std::string difficulty_color;      /* normalized #RRGGBB or #RRGGBBAA hex color */
+    int32_t side = 0;                  /* resolved side for this difficulty: 0=Light, 1=Conflict */
     std::vector<uint32_t> arc_palette_rgb;
     std::vector<uint8_t> arc_palette_alpha;
 };
@@ -74,6 +81,7 @@ struct ArcCreateImportOptions {
     size_t max_aff_bytes = 8u * 1024u * 1024u;
     size_t max_sc_json_bytes = 16u * 1024u * 1024u;
     bool write_source_archive = true;
+    std::vector<std::string> level_identifiers; /* empty = import all levels; non-empty = only listed level identifiers */
 };
 
 struct ArcCreateImportResult {
@@ -83,6 +91,9 @@ struct ArcCreateImportResult {
     std::vector<ArcCreateImportedPack> packs;
     std::vector<ArcCreateImportFailure> failures;
 };
+
+/* Serializes a full import manifest (levels, difficulties, packs, failures) as JSON UTF-8. */
+[[nodiscard]] std::string build_arcpkg_manifest_json(const ArcCreateImportResult& res);
 
 /**
  * Hardened `.arcpkg` community format importer owned strictly by `ark.scenecontrol`.

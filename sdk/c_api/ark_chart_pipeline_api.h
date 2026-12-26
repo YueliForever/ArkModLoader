@@ -14,7 +14,7 @@ extern "C" {
 
 #define ARK_CHART_PIPELINE_API_MOD_ID "ark"
 #define ARK_CHART_PIPELINE_API_NAME "chart_pipeline"
-#define ARK_CHART_PIPELINE_API_VERSION ((1u << 16) | 2u)
+#define ARK_CHART_PIPELINE_API_VERSION ((1u << 16) | 3u)
 
 typedef struct ArkTokenStreamOps {
     bool (*peek_token_text)(void* token_stream, char* out_buf, size_t buf_size);
@@ -75,6 +75,13 @@ typedef struct ArkAffSourceInfo {
 typedef bool (*ArkAffSourcePreprocessFn)(const ArkAffSourceInfo* source, const char* aff_text, size_t aff_len, ArkAffWriteFn write_out, void* write_ctx, void* user_data);
 typedef size_t (*ArkSkyRangesFn)(const char* song_id, int32_t last_note_ms, ArkChartTimeRange* out_ranges, size_t max_ranges, void* user_data);
 
+typedef struct ArkLogicArcTapInfo {
+    void* logic_arctap;
+    int32_t time_ms;
+    int32_t timing_group;
+    float world_x;
+} ArkLogicArcTapInfo;
+
 typedef struct ArkChartPipelineAPI {
     uint32_t api_version;
     uint32_t struct_size;
@@ -104,6 +111,7 @@ typedef struct ArkChartPipelineAPI {
     uint64_t (*register_aff_preprocessor)(const char* mod_id, int32_t priority, ArkAffPreprocessFn fn, void* user_data);
     uint64_t (*register_sky_ranges)(const char* mod_id, ArkSkyRangesFn fn, void* user_data);
     uint64_t (*register_aff_source_preprocessor)(const char* mod_id, int32_t priority, ArkAffSourcePreprocessFn fn, void* user_data);
+    size_t (*get_logic_arctaps)(void* logic_chart, ArkLogicArcTapInfo* out_items, size_t max_count);
 } ArkChartPipelineAPI;
 
 #ifdef __cplusplus

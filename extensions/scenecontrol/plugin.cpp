@@ -276,6 +276,17 @@ bool StandaloneScenecontrolExtension::init(const ArkModContext* ctx, const ArkHo
             }, g_ext.callback_token());
     }
 
+    if (chart_api_ && ARK_API_HAS_FIELD(chart_api_, ArkChartPipelineAPI, register_logic_post_build)
+        && chart_api_->register_logic_post_build) {
+        logic_post_hook_ = chart_api_->register_logic_post_build(kMetadata.id, 1000,
+            [](void* logic_chart, void*, uint32_t, void* ud) {
+                auto self = g_ext.acquire_callback(ud);
+                if (self) self->on_logic_post_build_wide_arctaps(logic_chart);
+            }, g_ext.callback_token());
+    }
+    input_pipeline_api_ = sdk_.import_api<ArkInputPipelineAPI>(
+        ARK_INPUT_PIPELINE_API_MOD_ID, ARK_INPUT_PIPELINE_API_NAME, ARK_INPUT_PIPELINE_API_VERSION);
+
     auto sub_exit = sdk_.on_binary_event(
         ARK_GAMEPLAY_TOPIC_EXIT,
         [](const ArkModBinaryEvent* ev, void* ud) {
@@ -380,8 +391,12 @@ void StandaloneScenecontrolExtension::ensure_visual_apis_imported() noexcept {
 void StandaloneScenecontrolExtension::shutdown() {
     if (chart_hook_ && chart_api_ && chart_api_->unregister_callback)
         chart_api_->unregister_callback(kMetadata.id, chart_hook_);
+    if (logic_post_hook_ && chart_api_ && chart_api_->unregister_callback)
+        chart_api_->unregister_callback(kMetadata.id, logic_post_hook_);
     chart_hook_ = 0;
+    logic_post_hook_ = 0;
     chart_api_ = nullptr;
+    input_pipeline_api_ = nullptr;
     clear_active();
     subs_.clear();
     if (lua_registered_ && sdk_.lua()) {
@@ -505,6 +520,31 @@ std::optional<ArkArcpkgImportSummary> StandaloneScenecontrolExtension::import_ar
     return sum;
 }
 
+std::string StandaloneScenecontrolExtension::import_arcpkg_manifest(
+    std::string_view archive_path, std::string_view output_root,
+    std::string_view options_json) const {
+    ArcCreateImportOptions opts;
+    opts.write_source_archive = false;
+    if (!options_json.empty()) {
+        MiniVal root;
+        if (MiniParser(options_json).parse(root, nullptr) && root.is_obj()) {
+            if (const auto* w = root.find("write_source_archive"); w && w->is_bool()) {
+                opts.write_source_archive = std::get<bool>(w->v);
+            }
+            if (const auto* ids = root.find("level_identifiers"); ids && ids->is_arr()) {
+                for (const auto& item : std::get<MiniArr>(ids->v)) {
+                    if (item.is_str() && !std::get<std::string>(item.v).empty()) {
+                        opts.level_identifiers.push_back(std::get<std::string>(item.v));
+                    }
+                }
+            }
+        }
+    }
+    const ArcCreateImportResult res = ArcCreatePackageImporter::import_package(
+        std::string(archive_path), std::string(output_root), make_zip_ops(), opts);
+    return build_arcpkg_manifest_json(res);
+}
+
 bool StandaloneScenecontrolExtension::lower_arccreate_aff(
     std::string_view aff_text, std::string_view song_dir,
     std::string* out_native_aff, std::string* out_err) const {
@@ -599,8 +639,34 @@ bool StandaloneScenecontrolExtension::compile_lua_dir_lua(
     return compile_lua_dir(source_id, scenecontrol_dir, chart_stem, aff_text, mask, false, nullptr, out_err);
 }
 
+void StandaloneScenecontrolExtension::log_callback_exception(const char* where, const char* what) noexcept {
+    try {
+        std::string msg = "Uncaught C++ exception in ";
+        msg += (where ? where : "callback");
+        msg += ": ";
+        msg += (what ? what : "unknown");
+        sdk_.log(ARK_LOG_ERROR, kMetadata.id, msg);
+    } catch (...) {
+    }
+}
+
 bool StandaloneScenecontrolExtension::prepare_chart(const ArkAffSourceInfo& info, std::string_view text,
                                                      ArkAffWriteFn writer, void* writer_ctx) {
+    try {
+        return prepare_chart_impl(info, text, writer, writer_ctx);
+    } catch (const std::exception& e) {
+        log_callback_exception("prepare_chart", e.what());
+        clear_active();
+        return false;
+    } catch (...) {
+        log_callback_exception("prepare_chart", "non-standard exception");
+        clear_active();
+        return false;
+    }
+}
+
+bool StandaloneScenecontrolExtension::prepare_chart_impl(const ArkAffSourceInfo& info, std::string_view text,
+                                                          ArkAffWriteFn writer, void* writer_ctx) {
     const std::string_view origin(info.origin ? info.origin : "");
     if (origin != "native_parse" && origin != "rebuild") return false;
     auto clear_on_native_miss = [&]() {
@@ -653,6 +719,17 @@ bool StandaloneScenecontrolExtension::prepare_chart(const ArkAffSourceInfo& info
         clear_on_native_miss();
         return false;
     }
+    if (source && !text.empty() && text != aff.native_aff && text != *source) {
+        // Older imports may differ only in native token formatting. Compare both
+        // lowered forms before dropping source-only camera, group and width data.
+        AcAffParseOptions replaced_parse;
+        replaced_parse.base_dir = root;
+        replaced_parse.resolve_file = [&](std::string_view rel) {
+            return read(std::string(rel));
+        };
+        auto replaced_aff = ArcCreateAffCompiler::compile(text, replaced_parse);
+        if (replaced_aff.ok && replaced_aff.native_aff != aff.native_aff) aff = std::move(replaced_aff);
+    }
     for (const auto& warning : aff.warnings) {
         if (warning.find("unable to resolve referenced AFF") != std::string::npos) {
             clear_on_native_miss();
@@ -692,7 +769,102 @@ bool StandaloneScenecontrolExtension::prepare_chart(const ArkAffSourceInfo& info
     }
     activate(id, std::move(graph), std::move(aff), ark_scenecontrol::SC_CTX_ALL,
              info.difficulty, info.scene_generation, palette, /*from_chart_build=*/true);
+    {
+        std::lock_guard lock(mutex_);
+        for (const char* vext : {".mp4", ".webm"}) {
+            const std::string vid_name = stem + vext;
+            std::error_code vec;
+            if (!fs::is_regular_file(dir / vid_name, vec) || vec) continue;
+            const std::string vfs_res = "songs/" + id + "/" + vid_name;
+            if (video_bg_controller_.attach(vfs_res, 0)) break;
+            if (video_bg_controller_.attach(root + "/" + vid_name, 0)) break;
+            if (video_bg_controller_.attach(vid_name, 0)) break;
+        }
+    }
     return lower;
+}
+
+void StandaloneScenecontrolExtension::on_logic_post_build_wide_arctaps(void* logic_chart) noexcept {
+    try {
+        on_logic_post_build_wide_arctaps_impl(logic_chart);
+    } catch (const std::exception& e) {
+        log_callback_exception("on_logic_post_build_wide_arctaps", e.what());
+    } catch (...) {
+        log_callback_exception("on_logic_post_build_wide_arctaps", "non-standard exception");
+    }
+}
+
+void StandaloneScenecontrolExtension::on_logic_post_build_wide_arctaps_impl(void* logic_chart) {
+    if (!logic_chart) return;
+    std::lock_guard lock(mutex_);
+    if (!chart_api_ || !ARK_API_HAS_FIELD(chart_api_, ArkChartPipelineAPI, get_logic_arctaps)
+        || !chart_api_->get_logic_arctaps || !has_compiled_aff_ || active_aff_.wide_arctaps.empty()) {
+        return;
+    }
+    const size_t total = chart_api_->get_logic_arctaps(logic_chart, nullptr, 0);
+    if (total == 0 || total > 65536u) return;
+    std::vector<ArkLogicArcTapInfo> taps(total);
+    const size_t filled = chart_api_->get_logic_arctaps(logic_chart, taps.data(), taps.size());
+    taps.resize(std::min(total, filled));
+
+    const auto specs = active_aff_.wide_arctaps;
+    std::vector<bool> used(taps.size(), false);
+    std::vector<AppliedWideArctapSpan> found;
+    found.reserve(specs.size());
+    for (const auto& spec : specs) {
+        int32_t best = -1;
+        for (size_t i = 0; i < taps.size(); ++i) {
+            if (!used[i] && taps[i].time_ms == spec.time_ms && taps[i].timing_group == spec.timing_group) {
+                best = static_cast<int32_t>(i);
+                break;
+            }
+        }
+        if (best < 0) {
+            for (size_t i = 0; i < taps.size(); ++i) {
+                if (!used[i] && taps[i].time_ms == spec.time_ms) {
+                    best = static_cast<int32_t>(i);
+                    break;
+                }
+            }
+        }
+        if (best < 0) continue;
+        used[static_cast<size_t>(best)] = true;
+        const float w = std::clamp(spec.width, 0.1f, 8.0f);
+        if (chart_api_->set_note_arctap_scale_x) {
+            chart_api_->set_note_arctap_scale_x(logic_chart, taps[static_cast<size_t>(best)].logic_arctap, w);
+        }
+        AppliedWideArctapSpan entry{};
+        entry.logic_arctap = taps[static_cast<size_t>(best)].logic_arctap;
+        entry.center_x = taps[static_cast<size_t>(best)].world_x;
+        entry.half_width_px = 302.0f * w;
+        found.push_back(entry);
+    }
+
+    if (!found.empty()) {
+        applied_wide_spans_ = std::move(found);
+        wide_spans_pending_reapply_ = true;
+        apply_wide_arctap_spans_locked();
+    } else if (!applied_wide_spans_.empty()) {
+        if (input_pipeline_api_ && ARK_API_HAS_FIELD(input_pipeline_api_, ArkInputPipelineAPI, unregister_mod)
+            && input_pipeline_api_->unregister_mod) {
+            input_pipeline_api_->unregister_mod(kMetadata.id);
+        }
+        applied_wide_spans_.clear();
+        wide_spans_pending_reapply_ = false;
+    }
+}
+
+void StandaloneScenecontrolExtension::apply_wide_arctap_spans_locked() noexcept {
+    if (!input_pipeline_api_ || !ARK_API_HAS_FIELD(input_pipeline_api_, ArkInputPipelineAPI, set_arctap_horizontal_span)
+        || !input_pipeline_api_->set_arctap_horizontal_span) {
+        return;
+    }
+    for (const auto& e : applied_wide_spans_) {
+        if (e.logic_arctap) {
+            (void)input_pipeline_api_->set_arctap_horizontal_span(
+                kMetadata.id, e.logic_arctap, e.center_x, e.half_width_px);
+        }
+    }
 }
 
 void StandaloneScenecontrolExtension::activate(std::string id, std::optional<ark_scenecontrol::ScGraph> graph,
@@ -754,8 +926,24 @@ void StandaloneScenecontrolExtension::activate(std::string id, std::optional<ark
 }
 
 void StandaloneScenecontrolExtension::on_gameplay_frame_tick() noexcept {
+    try {
+        on_gameplay_frame_tick_impl();
+    } catch (const std::exception& e) {
+        log_callback_exception("on_gameplay_frame_tick", e.what());
+        clear_active();
+    } catch (...) {
+        log_callback_exception("on_gameplay_frame_tick", "non-standard exception");
+        clear_active();
+    }
+}
+
+void StandaloneScenecontrolExtension::on_gameplay_frame_tick_impl() {
     std::lock_guard lock(mutex_);
     if (!has_active_graph_ && !has_compiled_aff_) return;
+    if (wide_spans_pending_reapply_ && !applied_wide_spans_.empty()) {
+        apply_wide_arctap_spans_locked();
+        wide_spans_pending_reapply_ = false;
+    }
     ensure_visual_apis_imported();
     if (!visuals_api_ || !visuals_api_->get_source_time_snapshot || !sdk_.ctx()) return;
 
@@ -984,6 +1172,13 @@ void StandaloneScenecontrolExtension::clear_active_locked() noexcept {
     notegroup_adapter_.reset_all();
     layer_runtime_.reset_all();
     post_adapter_.reset_all();
+    if (!applied_wide_spans_.empty() && input_pipeline_api_
+        && ARK_API_HAS_FIELD(input_pipeline_api_, ArkInputPipelineAPI, unregister_mod)
+        && input_pipeline_api_->unregister_mod) {
+        input_pipeline_api_->unregister_mod(kMetadata.id);
+    }
+    applied_wide_spans_.clear();
+    wide_spans_pending_reapply_ = false;
     has_active_graph_ = false;
     has_compiled_aff_ = false;
     pending_discontinuity_ = true;
