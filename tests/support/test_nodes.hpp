@@ -15,17 +15,29 @@ struct MockNode {
     std::string tag;
     std::string text;
     ark::runtime::Vec2f pos{0.0f, 0.0f};
+    float pos_z = 0.0f;
     ark::runtime::Vec2f scale{1.0f, 1.0f};
+    float scale_z = 1.0f;
     ark::runtime::Vec2f anchor{0.5f, 0.5f};
     ark::runtime::Vec2f size{100.0f, 100.0f};
     float rotation = 0.0f;
+    ArkVec3 rot_3d{0.0f, 0.0f, 0.0f};
     bool visible = true;
     bool ignore_anchor = false;
     bool cascade_opacity = false;
+    bool cascade_color = false;
     uint8_t opacity = 255;
     ark::runtime::Color3u8 color{255, 255, 255};
     uint16_t camera_mask = 1;
     int z_order = 0;
+    float global_z = 0.0f;
+    uint32_t blend_src = 0x0302u;
+    uint32_t blend_dst = 0x0303u;
+    bool flip_x = false;
+    bool flip_y = false;
+    std::array<float, 4> texture_rect{0.0f, 0.0f, 0.0f, 0.0f};
+    bool clipping_inverted = false;
+    float clipping_alpha_threshold = 1.0f;
     int retained_refs = 0;
     bool detached = false;
     uint64_t native_click_cb_id = 0;
@@ -250,7 +262,27 @@ public:
     ark::runtime::Vec2f get_position(void* n) override { auto* m = as_mock(n); return m ? m->pos : ark::runtime::Vec2f{}; }
     void set_scale(void* n, float sx, float sy) override { if (auto* m = as_mock(n)) m->scale = {sx, sy}; }
     ark::runtime::Vec2f get_scale(void* n) override { auto* m = as_mock(n); return m ? m->scale : ark::runtime::Vec2f{1.0f, 1.0f}; }
-    void set_rotation(void* n, float deg) override { if (auto* m = as_mock(n)) m->rotation = deg; }
+    void set_rotation(void* n, float deg) override { if (auto* m = as_mock(n)) { m->rotation = deg; m->rot_3d.z = deg; } }
+    bool set_transform_3d(void* n, ArkNodeTransform3D kind, const ArkVec3& v) override {
+        auto* m = as_mock(n);
+        if (!m) return false;
+        if (kind == ARK_NODE_POSITION_3D) {
+            m->pos = {v.x, v.y};
+            m->pos_z = v.z;
+            return true;
+        }
+        if (kind == ARK_NODE_ROTATION_3D) {
+            m->rot_3d = v;
+            m->rotation = v.z;
+            return true;
+        }
+        if (kind == ARK_NODE_SCALE_3D) {
+            m->scale = {v.x, v.y};
+            m->scale_z = v.z;
+            return true;
+        }
+        return false;
+    }
     void set_anchor(void* n, float ax, float ay) override { if (auto* m = as_mock(n)) m->anchor = {ax, ay}; }
     ark::runtime::Vec2f get_anchor(void* n) override { auto* m = as_mock(n); return m ? m->anchor : ark::runtime::Vec2f{0.5f, 0.5f}; }
     bool is_ignore_anchor_point(void* n) override { auto* m = as_mock(n); return m ? m->ignore_anchor : true; }
@@ -270,10 +302,57 @@ public:
     bool is_visible(void* n) override { auto* m = as_mock(n); return m ? m->visible : true; }
     float get_rotation(void* n) override { auto* m = as_mock(n); return m ? m->rotation : 0; }
     void set_opacity(void* n, uint8_t o) override { if (auto* m = as_mock(n)) m->opacity = o; }
+    uint8_t get_opacity(void* n) override { auto* m = as_mock(n); return m ? m->opacity : 255u; }
     void set_cascade_opacity(void* n, bool en) override { if (auto* m = as_mock(n)) m->cascade_opacity = en; }
+    bool is_cascade_opacity(void* n) override { auto* m = as_mock(n); return m ? m->cascade_opacity : false; }
+    void set_cascade_color(void* n, bool en) override { if (auto* m = as_mock(n)) m->cascade_color = en; }
+    bool is_cascade_color(void* n) override { auto* m = as_mock(n); return m ? m->cascade_color : false; }
     void set_color(void* n, ark::runtime::Color3u8 c) override { if (auto* m = as_mock(n)) m->color = c; }
+    ark::runtime::Color3u8 get_color(void* n) override {
+        auto* m = as_mock(n);
+        return m ? m->color : ark::runtime::Color3u8{255u, 255u, 255u};
+    }
     void set_local_z_order(void* n, int z) override { if (auto* m = as_mock(n)) m->z_order = z; }
     int get_local_z_order(void* n) override { auto* m = as_mock(n); return m ? m->z_order : 0; }
+    void set_global_z_order(void* n, float z) override { if (auto* m = as_mock(n)) m->global_z = z; }
+    float get_global_z_order(void* n) override { auto* m = as_mock(n); return m ? m->global_z : 0.0f; }
+    bool set_sprite_blend_func(void* n, uint32_t src, uint32_t dst) override {
+        auto* m = as_mock(n);
+        if (!m) return false;
+        m->blend_src = src;
+        m->blend_dst = dst;
+        return true;
+    }
+    std::optional<std::array<uint32_t, 2>> get_sprite_blend_func(void* n) override {
+        auto* m = as_mock(n);
+        return m ? std::optional<std::array<uint32_t, 2>>{{m->blend_src, m->blend_dst}} : std::nullopt;
+    }
+    bool set_sprite_flipped(void* n, bool fx, bool fy) override {
+        auto* m = as_mock(n);
+        if (!m) return false;
+        m->flip_x = fx;
+        m->flip_y = fy;
+        return true;
+    }
+    bool set_sprite_texture_rect(void* n, float x, float y, float w, float h) override {
+        auto* m = as_mock(n);
+        if (!m) return false;
+        m->texture_rect = {x, y, w, h};
+        m->size = {w, h};
+        return true;
+    }
+    bool set_clipping_params(void* n, bool inv, float thr) override {
+        auto* m = as_mock(n);
+        if (!m) return false;
+        m->clipping_inverted = inv;
+        m->clipping_alpha_threshold = thr;
+        return true;
+    }
+    void* create_native_label(std::string_view text, std::string_view font_name, float /*font_size*/) override {
+        MockNode* n = alloc_node("native_label:" + std::string(font_name));
+        n->text = std::string(text);
+        return n;
+    }
     bool set_camera_mask(void* n, uint16_t mask, bool apply_children) override {
         auto* m = as_mock(n);
         if (!m) return false;

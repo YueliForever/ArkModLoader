@@ -2,6 +2,7 @@
 // Architectural invariant: ONLY public headers from `sdk/c_api/` and `sdk/cpp/` may be included here.
 #include "ark_audio_api.h"
 #include "ark_gameplay_visuals_api.h"
+#include "ark_graphics_post_api.h"
 #include "ark_live_catalog_api.h"
 #include "ark_note_group_render_api.h"
 #include "ark_sdk.hpp"
@@ -421,12 +422,41 @@ extern "C" int ark_test_cpp_p2_visuals_and_notegroup(const ArkHostAPI* host,
         ARK_NOTE_GROUP_RENDER_API_MOD_ID, ARK_NOTE_GROUP_RENDER_API_NAME, ARK_NOTE_GROUP_RENDER_API_VERSION);
     if (!visuals || !ngr) return 2;
     if (!ARK_API_HAS_FIELD(visuals, ArkGameplayVisualsAPI, unregister_mod)) return 3;
+    if (!ARK_API_HAS_FIELD(visuals, ArkGameplayVisualsAPI, release_native_visual_targets)) return 3;
     if (!ARK_API_HAS_FIELD(ngr, ArkNoteGroupRenderAPI, unregister_mod)) return 4;
     if (visuals->get_capabilities() == 0u || ngr->get_capabilities() == 0u) return 5;
     // In non-offline mode, write APIs must explicitly return OFFLINE_REQUIRED
     uint64_t lease = 0;
     if (visuals->acquire_camera_control(ctx, &lease) != ARK_GAMEPLAY_VISUALS_OFFLINE_REQUIRED) return 6;
+    ArkNativeVisualTargetHandle th{};
+    th.struct_size = static_cast<uint32_t>(sizeof(th));
+    if (visuals->attach_native_visual_target(ctx, ARK_VISUAL_TARGET_HUD, "hud", 0u, &th) !=
+        ARK_GAMEPLAY_VISUALS_OFFLINE_REQUIRED) {
+        return 8;
+    }
     uint64_t sess = 0;
     if (ngr->begin_group_session(ctx, 2u, &sess) != ARK_NOTE_GROUP_OFFLINE_REQUIRED) return 7;
+    return 0;
+}
+
+extern "C" int ark_test_cpp_p3_graphics_post(const ArkHostAPI* host,
+                                             const ArkModContext* ctx) {
+    ark::sdk::HostClient client;
+    if (!client.bind(ctx, host)) return 1;
+    const auto* post = client.import_api<ArkGraphicsPostAPI>(
+        ARK_GRAPHICS_POST_API_MOD_ID, ARK_GRAPHICS_POST_API_NAME, ARK_GRAPHICS_POST_API_VERSION);
+    if (!post) return 2;
+    if (!ARK_API_HAS_FIELD(post, ArkGraphicsPostAPI, unregister_mod)) return 3;
+    if (post->get_capabilities() == 0u) return 4;
+    uint64_t h = 0;
+    ArkSpriteCreateDesc desc{};
+    desc.struct_size = static_cast<uint32_t>(sizeof(desc));
+    if (post->create_textured_sprite(ctx, 1u, "img/white.png", &desc, &h) != ARK_GRAPHICS_POST_OFFLINE_REQUIRED) {
+        return 5;
+    }
+    if (post->compile_custom_program(ctx, "k", "void main(){}", "void main(){}") !=
+        ARK_GRAPHICS_POST_OFFLINE_REQUIRED) {
+        return 6;
+    }
     return 0;
 }

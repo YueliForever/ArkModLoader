@@ -127,10 +127,14 @@ public:
         bind(bindings::CocosFactorySignatures::kWidgetAddClickListener, widget_add_click_);
         bind(bindings::CocosFactorySignatures::kAudioPlaySfx, audio_play_sfx_);
         bind(bindings::CocosFactorySignatures::kDrawNodeCreate, draw_node_create_);
+        bind(bindings::CocosFactorySignatures::kSpriteSetFlippedX, sprite_set_flipped_x_);
+        bind(bindings::CocosFactorySignatures::kSpriteSetFlippedY, sprite_set_flipped_y_);
+        bind(bindings::CocosFactorySignatures::kLabelCreate, label_create_);
         if (transform_3d_supported_) bind(bindings::CocosFactorySignatures::kMat4Invert, mat4_invert_);
         if (rtti) {
             if (const auto* sprite = rtti->find_class("N7cocos2d6SpriteE")) sprite_vt_ = sprite->vtable_vaddr;
             if (const auto* def_sprite = rtti->find_class("DeformableSprite")) deformable_sprite_vt_ = def_sprite->vtable_vaddr;
+            if (const auto* clip = rtti->find_class("N7cocos2d12ClippingNodeE")) clipping_vt_ = clip->vtable_vaddr;
             if (const auto* image_view = rtti->find_class("N7cocos2d2ui9ImageViewE")) image_view_vt_ = image_view->vtable_vaddr;
             if (const auto* text = rtti->find_class("N7cocos2d2ui4TextE")) text_vt_ = text->vtable_vaddr;
             if (const auto* button = rtti->find_class("N7cocos2d2ui6ButtonE")) button_vt_ = button->vtable_vaddr;
@@ -595,14 +599,40 @@ public:
         bindings::CocosNodeView(node, *bindings_).set_opacity(opacity);
     }
 
+    uint8_t get_opacity(void* node) override {
+        if (!node) return 255u;
+        return bindings::CocosNodeView(node, *bindings_).opacity();
+    }
+
     void set_cascade_opacity(void* node, bool enabled) override {
         if (!node) return;
         bindings::CocosNodeView(node, *bindings_).set_cascade_opacity(enabled);
     }
 
+    bool is_cascade_opacity(void* node) override {
+        if (!node) return false;
+        return bindings::CocosNodeView(node, *bindings_).is_cascade_opacity();
+    }
+
+    void set_cascade_color(void* node, bool enabled) override {
+        if (!node) return;
+        bindings::CocosNodeView(node, *bindings_).set_cascade_color(enabled);
+    }
+
+    bool is_cascade_color(void* node) override {
+        if (!node) return false;
+        return bindings::CocosNodeView(node, *bindings_).is_cascade_color();
+    }
+
     void set_color(void* node, Color3u8 color) override {
         if (!node) return;
         bindings::CocosNodeView(node, *bindings_).set_color({color.r, color.g, color.b});
+    }
+
+    Color3u8 get_color(void* node) override {
+        if (!node) return {255u, 255u, 255u};
+        const auto c = bindings::CocosNodeView(node, *bindings_).color();
+        return {c.r, c.g, c.b};
     }
 
     void set_local_z_order(void* node, int z_order) override {
@@ -613,6 +643,85 @@ public:
     int get_local_z_order(void* node) override {
         if (!node) return 0;
         return bindings::CocosNodeView(node, *bindings_).get_local_z_order();
+    }
+
+    void set_global_z_order(void* node, float global_z) override {
+        if (!node) return;
+        bindings::CocosNodeView(node, *bindings_).set_global_z_order(global_z);
+    }
+
+    float get_global_z_order(void* node) override {
+        if (!node) return 0.0f;
+        return bindings::CocosNodeView(node, *bindings_).get_global_z_order();
+    }
+
+    bool set_sprite_blend_func(void* sprite, uint32_t src, uint32_t dst) override {
+        if (!sprite || !bindings_) return false;
+        const uintptr_t vt = canonical_vptr(sprite);
+        if (sprite_vt_ != 0 && vt != sprite_vt_ && (deformable_sprite_vt_ == 0 || vt != deformable_sprite_vt_)) {
+            return false;
+        }
+        bindings::CocosSpriteView(sprite, *bindings_).set_blend_func_vcall({src, dst});
+        return true;
+    }
+
+    std::optional<std::array<uint32_t, 2>> get_sprite_blend_func(void* sprite) override {
+        if (!sprite || !bindings_) return std::nullopt;
+        const uintptr_t vt = canonical_vptr(sprite);
+        if (sprite_vt_ != 0 && vt != sprite_vt_ && (deformable_sprite_vt_ == 0 || vt != deformable_sprite_vt_)) {
+            return std::nullopt;
+        }
+        const auto bf = bindings::CocosSpriteView(sprite, *bindings_).get_blend_func_vcall();
+        return std::array<uint32_t, 2>{bf.src, bf.dst};
+    }
+
+    bool set_sprite_flipped(void* sprite, bool flip_x, bool flip_y) override {
+        if (!sprite || (!sprite_set_flipped_x_ && !sprite_set_flipped_y_)) return false;
+        const uintptr_t vt = canonical_vptr(sprite);
+        if (sprite_vt_ != 0 && vt != sprite_vt_ && (deformable_sprite_vt_ == 0 || vt != deformable_sprite_vt_)) {
+            return false;
+        }
+        if (sprite_set_flipped_x_) sprite_set_flipped_x_(sprite, flip_x);
+        if (sprite_set_flipped_y_) sprite_set_flipped_y_(sprite, flip_y);
+        return true;
+    }
+
+    bool set_sprite_texture_rect(void* sprite, float x, float y, float w, float h) override {
+        if (!sprite || !bindings_) return false;
+        const uintptr_t vt = canonical_vptr(sprite);
+        if (sprite_vt_ != 0 && vt != sprite_vt_ && (deformable_sprite_vt_ == 0 || vt != deformable_sprite_vt_)) {
+            return false;
+        }
+        bindings::CocosSpriteView(sprite, *bindings_).set_texture_rect_vcall({x, y, w, h});
+        return true;
+    }
+
+    bool set_clipping_params(void* clipping_node, bool inverted, float alpha_threshold) override {
+        if (!clipping_node || !bindings_) return false;
+        if (clipping_vt_ != 0 && canonical_vptr(clipping_node) != clipping_vt_) return false;
+        const bindings::CocosClippingNodeView cv(clipping_node, *bindings_);
+        if (!cv.stencil_state_manager()) return false;
+        cv.set_inverted(inverted);
+        cv.set_alpha_threshold(alpha_threshold);
+        return true;
+    }
+
+    void* create_native_label(std::string_view text, std::string_view font_name, float font_size) override {
+        if (!label_create_ || !bindings_) {
+            return create_label(text);
+        }
+        void* label = label_create_();
+        if (!label) return create_label(text);
+        const bindings::CocosLabelView lv(label, *bindings_);
+        const std::string font_owned(font_name.empty() ? std::string_view(kPlatformSystemCjkFontName) : font_name);
+        auto font_gs = make_borrowed_game_string(font_owned);
+        lv.set_system_font_name(&font_gs);
+        lv.set_system_font_size(font_size > 1.0f ? font_size : 24.0f);
+        const std::string text_owned(text);
+        auto text_gs = make_borrowed_game_string(text_owned);
+        lv.set_string(&text_gs);
+        lv.request_system_font_refresh();
+        return label;
     }
 
     bool set_camera_mask(void* node, uint16_t mask, bool apply_children) override {
@@ -814,6 +923,7 @@ private:
     uintptr_t sprite_vt_ = 0;
     uintptr_t button_vt_ = 0;
     uintptr_t deformable_sprite_vt_ = 0;
+    uintptr_t clipping_vt_ = 0;
     uintptr_t image_view_vt_ = 0;
     uintptr_t text_vt_ = 0;
     uintptr_t main_menu_scene_vt_ = 0;
@@ -833,6 +943,9 @@ private:
     void (*widget_add_click_)(void*, const NativeStdFunctionBuf*) = nullptr;
     void (*audio_play_sfx_)(void*, int, int, int, int) = nullptr;
     void* (*draw_node_create_)(int) = nullptr;
+    void (*sprite_set_flipped_x_)(void*, bool) = nullptr;
+    void (*sprite_set_flipped_y_)(void*, bool) = nullptr;
+    void* (*label_create_)() = nullptr;
     bool (*mat4_invert_)(bindings::RawMat4*) = nullptr;
     bool logged_system_font_fallback_ = false;
 };

@@ -9,6 +9,7 @@
 #include "gameplay_service/gameplay_port.hpp"
 #include "host/runtime_module.hpp"
 #include "host/service_locator.hpp"
+#include "sandbox_service/isolation_port.hpp"
 #include "ui_service/ui_bridge_port.hpp"
 #include "vfs_service/vfs_port.hpp"
 
@@ -17,6 +18,7 @@ namespace ark::runtime {
 struct GfxDeps {
     IAudioPort* audio = nullptr;
     IGameplayPort* gameplay = nullptr;
+    ISandboxIsolationPort* sandbox_isolation = nullptr;
     IUiBridgePort* ui_bridge = nullptr;
     IVfsPort* vfs = nullptr;
     const core::IRttiFacet* rtti_facet = nullptr;
@@ -33,6 +35,7 @@ public:
         (void)facets;
         deps_.audio = services.get<IAudioPort>();
         deps_.gameplay = services.get<IGameplayPort>();
+        deps_.sandbox_isolation = services.get<ISandboxIsolationPort>();
         deps_.ui_bridge = services.get<IUiBridgePort>();
         deps_.vfs = services.get<IVfsPort>();
         deps_.rtti_facet = facets.rtti;

@@ -1,0 +1,140 @@
+#ifndef ARK_GRAPHICS_POST_API_H
+#define ARK_GRAPHICS_POST_API_H
+
+/* AUTO-GENERATED from sdk/idl/graphics_post.yaml via tools/sdk_idl.py (M8.6). */
+/* Do not edit manually; update the IDL and run `python tools/sdk_idl.py`. */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "ark_api.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * Import using `host->import_mod_api("ark", "graphics_post", ARK_GRAPHICS_POST_API_VERSION, &exp)`.
+ * Every write entry point requires an active `const ArkModContext* ctx` and enforces
+ * `OnlineSyncIsolator::protect_write()` (explicitly returning `ARK_GRAPHICS_POST_OFFLINE_REQUIRED`
+ * when the session is not in offline isolation).
+ */
+
+#define ARK_GRAPHICS_POST_API_MOD_ID "ark"
+#define ARK_GRAPHICS_POST_API_NAME "graphics_post"
+#define ARK_GRAPHICS_POST_API_VERSION 0x00010000u
+#define ARK_GRAPHICS_POST_CAP_TEXT_RASTER 0x0001u
+#define ARK_GRAPHICS_POST_CAP_CUSTOM_SHADER 0x0002u
+#define ARK_GRAPHICS_POST_CAP_BLEND_FUNC 0x0004u
+#define ARK_GRAPHICS_POST_CAP_BLEND_EQUATION 0x0008u
+#define ARK_GRAPHICS_POST_CAP_FB_FETCH 0x0010u
+#define ARK_GRAPHICS_POST_CAP_UV_REPEAT 0x0020u
+#define ARK_GRAPHICS_POST_CAP_GLOBAL_Z 0x0040u
+#define ARK_GRAPHICS_POST_CAP_NATIVE_LABEL 0x0080u
+#define ARK_GRAPHICS_POST_CAP_RENDERER_RECREATED 0x0100u
+#define ARK_TEX_WRAP_CLAMP 0u
+#define ARK_TEX_WRAP_REPEAT 1u
+#define ARK_BLEND_EQ_ADD 0x8006u
+#define ARK_BLEND_EQ_MIN 0x8007u
+#define ARK_BLEND_EQ_MAX 0x8008u
+#define ARK_BLEND_EQ_SUBTRACT 0x800Au
+#define ARK_SPRITE_CREATE_FLIP_X 0x0001u
+#define ARK_SPRITE_CREATE_FLIP_Y 0x0002u
+#define ARK_SPRITE_CREATE_CASCADE_COLOR 0x0004u
+#define ARK_SPRITE_CREATE_CASCADE_OPACITY 0x0008u
+#define ARK_SPRITE_CREATE_SOLID_COLOR 0x0010u
+#define ARK_RICH_TEXT_ALIGN_LEFT 0u
+#define ARK_RICH_TEXT_ALIGN_CENTER 1u
+#define ARK_RICH_TEXT_ALIGN_RIGHT 2u
+#define ARK_RICH_TEXT_VALIGN_TOP 0u
+#define ARK_RICH_TEXT_VALIGN_MIDDLE 1u
+#define ARK_RICH_TEXT_VALIGN_BOTTOM 2u
+#define ARK_RICH_TEXT_FLAG_PARSE_TMP 0x0001u
+#define ARK_RICH_TEXT_FLAG_WORD_WRAP 0x0002u
+#define ARK_RICH_TEXT_FLAG_BOLD 0x0004u
+#define ARK_RICH_TEXT_FLAG_ITALIC 0x0008u
+
+typedef enum ArkGraphicsPostStatus {
+    ARK_GRAPHICS_POST_OK = 0,
+    ARK_GRAPHICS_POST_INVALID_ARG = 1,
+    ARK_GRAPHICS_POST_UNAVAILABLE = 2,
+    ARK_GRAPHICS_POST_OFFLINE_REQUIRED = 3,
+    ARK_GRAPHICS_POST_NO_ACTIVE_SCENE = 4,
+    ARK_GRAPHICS_POST_NOT_FOUND = 5,
+    ARK_GRAPHICS_POST_UNSUPPORTED = 6,
+    ARK_GRAPHICS_POST_COMPILE_FAILED = 7,
+    ARK_GRAPHICS_POST_LIMIT_EXCEEDED = 8
+} ArkGraphicsPostStatus;
+
+typedef struct ArkSpriteCreateDesc {
+    uint32_t struct_size;
+    uint32_t flags;
+    float pivot_x;
+    float pivot_y;
+    uint32_t wrap_mode;
+    uint32_t camera_mask;
+    int32_t local_z;
+    float global_z;
+    uint32_t blend_src;
+    uint32_t blend_dst;
+    uint32_t blend_equation;
+    uint32_t solid_rgba;
+    float width;
+    float height;
+    uint32_t reserved0;
+    uint32_t reserved1;
+} ArkSpriteCreateDesc;
+
+typedef struct ArkRichTextDesc {
+    uint32_t struct_size;
+    uint32_t flags;
+    const char* text_utf8;
+    size_t text_len;
+    const char* font_vfs_path;
+    uint64_t text_revision;
+    float font_size;
+    float line_spacing;
+    float max_width;
+    float max_height;
+    uint32_t h_align;
+    uint32_t v_align;
+    uint32_t base_rgba;
+    uint32_t max_chars;
+} ArkRichTextDesc;
+
+typedef void (*ArkRendererRecreatedFn)(uint64_t generation, void* user_data);
+
+typedef struct ArkGraphicsPostAPI {
+    uint32_t api_version;
+    uint32_t struct_size;
+
+    uint32_t (*get_capabilities)(void);
+    ArkGraphicsPostStatus (*create_textured_sprite)(const ArkModContext* ctx, uint64_t parent_handle, const char* asset_vfs_path, const ArkSpriteCreateDesc* desc, uint64_t* out_handle);
+    ArkGraphicsPostStatus (*destroy_node)(const ArkModContext* ctx, uint64_t handle);
+    ArkGraphicsPostStatus (*set_node_blend_func)(const ArkModContext* ctx, uint64_t handle, uint32_t src, uint32_t dst);
+    ArkGraphicsPostStatus (*set_node_blend_equation)(const ArkModContext* ctx, uint64_t handle, uint32_t equation);
+    ArkGraphicsPostStatus (*set_node_global_z)(const ArkModContext* ctx, uint64_t handle, float global_z);
+    ArkGraphicsPostStatus (*set_node_cascade_color)(const ArkModContext* ctx, uint64_t handle, bool enabled);
+    ArkGraphicsPostStatus (*set_sprite_flipped)(const ArkModContext* ctx, uint64_t handle, bool flip_x, bool flip_y);
+    ArkGraphicsPostStatus (*set_sprite_texture_rect)(const ArkModContext* ctx, uint64_t handle, float x, float y, float w, float h);
+    ArkGraphicsPostStatus (*set_sprite_uv_transform)(const ArkModContext* ctx, uint64_t handle, float off_x, float off_y, float scale_x, float scale_y);
+    ArkGraphicsPostStatus (*set_clipping_params)(const ArkModContext* ctx, uint64_t handle, bool inverted, float alpha_threshold);
+    ArkGraphicsPostStatus (*compile_custom_program)(const ArkModContext* ctx, const char* key, const char* vert_src, const char* frag_src);
+    ArkGraphicsPostStatus (*apply_program_to_handle)(const ArkModContext* ctx, uint64_t handle, const char* key);
+    ArkGraphicsPostStatus (*set_handle_uniform_float)(const ArkModContext* ctx, uint64_t handle, const char* uniform_name, float value);
+    ArkGraphicsPostStatus (*set_handle_uniform_vec2)(const ArkModContext* ctx, uint64_t handle, const char* uniform_name, float x, float y);
+    ArkGraphicsPostStatus (*set_handle_uniform_vec4)(const ArkModContext* ctx, uint64_t handle, const char* uniform_name, float x, float y, float z, float w);
+    ArkGraphicsPostStatus (*set_handle_uniform_int)(const ArkModContext* ctx, uint64_t handle, const char* uniform_name, int32_t value);
+    ArkGraphicsPostStatus (*set_handle_uniform_texture)(const ArkModContext* ctx, uint64_t handle, const char* uniform_name, const char* vfs_path);
+    ArkGraphicsPostStatus (*rasterize_rich_text_to_sprite)(const ArkModContext* ctx, uint64_t handle, const ArkRichTextDesc* desc, uint32_t* out_pixel_w, uint32_t* out_pixel_h);
+    ArkGraphicsPostStatus (*register_renderer_recreated_callback)(const ArkModContext* ctx, ArkRendererRecreatedFn cb, void* user_data, uint64_t* out_token);
+    ArkGraphicsPostStatus (*unregister_renderer_recreated_callback)(const ArkModContext* ctx, uint64_t token);
+    void (*unregister_mod)(const char* mod_id);
+} ArkGraphicsPostAPI;
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* ARK_GRAPHICS_POST_API_H */

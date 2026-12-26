@@ -6,16 +6,16 @@
   "arch": "arm64-v8a",
   "build_id": "74c3213a586506c8178cce7b5e21e6abe2cc01df",
   "baseline_elf_sha256": "f1d9d0072ce318c3fef79d1aac0844dde0d77727b0822388924413c02a06d393",
-  "layout_digest_sha256": "dac8bd31c7ad3fcfefd8d4573c09c68dde9a614a5be3773095ec2f2688ba2ae4",
+  "layout_digest_sha256": "fcb1feb3f2658adc3df31bb4db0a4127f6b87b2f5e002910e9b6f9adcc62697b",
   "counts": {
     "total_rtti_classes": 909,
     "special_scene_count": 23,
     "core_target_names": 77,
     "vn_script_classes": 17,
-    "profile_symbols": 213,
+    "profile_symbols": 223,
     "code_patches": 4,
-    "vtable_slots": 175,
-    "struct_offsets": 388,
+    "vtable_slots": 186,
+    "struct_offsets": 410,
     "data_rvas": 23,
     "inline_hooked_entries": 12,
     "relocation_seeds": 3
@@ -708,6 +708,16 @@
       "prologue_sha256": "e64445e026287c16af95e1d2fa8abe0b55732a9e00d82692a36db32a8d52befd",
       "inline_safe": true
     },
+    "EventDispatcher::addCustomEventListener": {
+      "rva": "0x1146de0",
+      "prologue_sha256": "c96aeeac042245f35a58263b4a5d0a23ed780287543840897196f892288ac5aa",
+      "inline_safe": true
+    },
+    "EventDispatcher::removeEventListener": {
+      "rva": "0x7b564c",
+      "prologue_sha256": "a4b8e76f844fcd4c90e99c27f59c775c718088c04e6633edd2542e0a7676a1cc",
+      "inline_safe": true
+    },
     "FileUtils::getInstance": {
       "rva": "0x10731f0",
       "prologue_sha256": "a3c91da68e71abdb13e1cbc1ca76cae0a9a23be877c58ee7a1aa6504481f9cd6",
@@ -853,6 +863,11 @@
       "prologue_sha256": "a3376103921653a22240ef2a0d5c0efcd085723e393106d770f2206d1aed9f37",
       "inline_safe": true
     },
+    "Gfx::shader_set_int": {
+      "rva": "0x7c11f8",
+      "prologue_sha256": "a407dc0dde72b239636ad693e55cf00ace3c7db31541fa39ec172ab8ad733383",
+      "inline_safe": true
+    },
     "Gfx::shader_set_texture": {
       "rva": "0x1421ad0",
       "prologue_sha256": "0fdcd1973a86e4c082542a66bbe9ce145f643a14834e6257fac1e89d6b175e08",
@@ -926,6 +941,11 @@
     "InputPipeline::touch_start": {
       "rva": "0x157157c",
       "prologue_sha256": "73f1bd2a661ccfcfc81c8beb488d53d628ee598cf8e17c370aaaf0e7d6b36ef1",
+      "inline_safe": true
+    },
+    "Label::create": {
+      "rva": "0xb7f4cc",
+      "prologue_sha256": "fb9b5e35f00ad6363bc9e683b6aaaea3bf9de6559fc5bf6078c149e48ee3571c",
       "inline_safe": true
     },
     "LogicChart::create": {
@@ -1348,6 +1368,21 @@
       "prologue_sha256": "ea2ad6fc3e491ef98b7640009909d1b7e83881feb4dfda0754a3fa2edbf858b5",
       "inline_safe": true
     },
+    "Sprite::createWithTexture": {
+      "rva": "0xe9a1a4",
+      "prologue_sha256": "70fad2e638891abf4bd5b4808ed1384557506730b8c9e6da60f6363b6959d555",
+      "inline_safe": true
+    },
+    "Sprite::setFlippedX": {
+      "rva": "0x16f25b8",
+      "prologue_sha256": "afc35e2fc4072bb99f5b22c7b3c14a601700656c156b19943b2ad4de26a18252",
+      "inline_safe": true
+    },
+    "Sprite::setFlippedY": {
+      "rva": "0x1312ba0",
+      "prologue_sha256": "2f621fa32440fe099ec122e9824dde9919b13186415374455297eee11089b307",
+      "inline_safe": true
+    },
     "Sprite::setTexture(file)": {
       "rva": "0xcc70f0",
       "prologue_sha256": "a407dc0dde72b239636ad693e55cf00ace3c7db31541fa39ec172ab8ad733383",
@@ -1371,6 +1406,21 @@
     "StoryProgress::part_progress_gate": {
       "rva": "0x128b5c4",
       "prologue_sha256": "1c78f655e072b851a517ee273396cc58d48a72f42284cd75f3b3df924820b418",
+      "inline_safe": true
+    },
+    "Texture2D::Texture2D": {
+      "rva": "0xf34ae8",
+      "prologue_sha256": "c96aeeac042245f35a58263b4a5d0a23ed780287543840897196f892288ac5aa",
+      "inline_safe": true
+    },
+    "Texture2D::initWithData": {
+      "rva": "0xff75e4",
+      "prologue_sha256": "dfcf7cd9bb49b31c124c2f18152698518b85633c6e1b1e68eb0c964363f3e403",
+      "inline_safe": true
+    },
+    "Texture2D::setTexParameters": {
+      "rva": "0xcc1cd4",
+      "prologue_sha256": "c96aeeac042245f35a58263b4a5d0a23ed780287543840897196f892288ac5aa",
       "inline_safe": true
     },
     "TrackLayer::init": {

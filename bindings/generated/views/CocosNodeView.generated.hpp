@@ -13,6 +13,7 @@
     [[nodiscard]] RawVec2 anchor_point_field() const noexcept { return read<RawVec2>(layout().anchor_point_offset); }
     [[nodiscard]] RawVec2 content_size_field() const noexcept { return read<RawVec2>(layout().content_size_offset); }
     [[nodiscard]] uint32_t transform_dirty_field() const noexcept { return read<uint32_t>(layout().transform_dirty_offset); }
+    [[nodiscard]] float global_z_order_field() const noexcept { return read<float>(layout().global_z_order_offset); }
     [[nodiscard]] void* children_ptr_field() const noexcept { return read<void*>(layout().children_ptr_offset); }
     [[nodiscard]] void* parent_field() const noexcept { return read<void*>(layout().parent_offset); }
     [[nodiscard]] int32_t tag_field() const noexcept { return read<int32_t>(layout().tag_offset); }

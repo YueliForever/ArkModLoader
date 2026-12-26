@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "ark/core/activation.hpp"
@@ -20,6 +21,7 @@
 #include "ark_gameplay_visuals_api.h"
 #include "game/resolved_bindings.hpp"
 #include "game/views/cocos_views.hpp"
+#include "host/node_handle.hpp"
 
 namespace ark::runtime {
 
@@ -153,7 +155,24 @@ public:
                                                           ArkNativeVisualTargetId target_id,
                                                           const char* target_name,
                                                           ArkNativeVisualTargetHandle* out_handle);
+    ArkGameplayVisualsStatus attach_native_visual_target(const ArkModContext* ctx,
+                                                         ArkNativeVisualTargetId target_id,
+                                                         const char* target_name,
+                                                         uint32_t attach_flags,
+                                                         ArkNativeVisualTargetHandle* out_handle);
+    ArkGameplayVisualsStatus apply_native_target_state(const ArkModContext* ctx,
+                                                       const ArkNativeVisualTargetHandle* handle,
+                                                       const ArkNativeTargetState* state);
+    ArkGameplayVisualsStatus get_native_target_screen_rect(const ArkModContext* ctx,
+                                                           const ArkNativeVisualTargetHandle* handle,
+                                                           ArkScreenRect2D* out_rect);
+    ArkGameplayVisualsStatus set_pause_menu_suspended(const ArkModContext* ctx, bool paused);
+    ArkGameplayVisualsStatus reproject_track_targets(const ArkModContext* ctx);
+    ArkGameplayVisualsStatus release_native_visual_targets(const ArkModContext* ctx);
     void unregister_mod(const char* mod_id);
+
+    /* Lazy video background ready hook (replays deferred videobg state on bind) */
+    void notify_video_background_ready(ArkNodeHandle video_handle);
 
     /* Pure perspective helper (matches Cocos2d-x Mat4::createPerspective column-major layout) */
     static void compute_perspective_mat4(float fov_deg,
@@ -162,12 +181,17 @@ public:
                                          float z_far,
                                          bindings::RawMat4& out_mat) noexcept;
 
-    /* Host unit-test injection helpers */
+    /* Host unit-test injection & inspection helpers */
     void set_mock_camera_binding_for_test(std::optional<MockCameraBinding> mock);
     void set_mock_timing_groups_for_test(std::vector<std::vector<MockTimingPoint>> groups);
+    void set_mock_native_targets_for_test(std::unordered_map<uint32_t, ArkNodeHandle> targets);
     [[nodiscard]] bool has_active_camera_lease() const noexcept {
         return lease_active_.load(std::memory_order_acquire);
     }
+    [[nodiscard]] bool authors_pause() const noexcept { return authors_pause_; }
+    [[nodiscard]] bool pause_menu_suspended() const noexcept { return pause_menu_suspended_; }
+    [[nodiscard]] size_t hosted_target_count() const noexcept;
+    [[nodiscard]] size_t captured_baseline_count() const noexcept;
 
 private:
     struct CameraBaseline {
@@ -193,6 +217,77 @@ private:
         CameraBaseline sky{};
         bool captured = false;
     };
+
+    struct NativeBaselineState {
+        ArkNodeHandle handle = kInvalidNodeHandle;
+        void* raw_node = nullptr;
+        bool has_pos = false;
+        float pos_x = 0.0f;
+        float pos_y = 0.0f;
+        float pos_z = 0.0f;
+        bool has_rot3d = false;
+        float rot_x = 0.0f;
+        float rot_y = 0.0f;
+        float rot_z = 0.0f;
+        bool has_scale = false;
+        float scale_x = 1.0f;
+        float scale_y = 1.0f;
+        float scale_z = 1.0f;
+        bool has_anchor = false;
+        float anchor_x = 0.5f;
+        float anchor_y = 0.5f;
+        bool has_content_size = false;
+        float content_w = 0.0f;
+        float content_h = 0.0f;
+        bool has_visible = false;
+        bool visible = true;
+        bool has_opacity = false;
+        uint8_t opacity = 255u;
+        bool has_color = false;
+        uint8_t color_r = 255u;
+        uint8_t color_g = 255u;
+        uint8_t color_b = 255u;
+        bool has_cascade_color = false;
+        bool cascade_color = false;
+        bool has_cascade_opacity = false;
+        bool cascade_opacity = false;
+        bool has_local_z = false;
+        int32_t local_z = 0;
+        bool has_global_z = false;
+        float global_z = 0.0f;
+        bool has_text = false;
+        std::string text;
+        bool has_blend = false;
+        uint32_t blend_src = 0x0302u;
+        uint32_t blend_dst = 0x0303u;
+        void* gl_program_state = nullptr;
+        bool captured = false;
+    };
+
+    struct HostedNativeTarget {
+        uint32_t target_id = ARK_VISUAL_TARGET_NONE;
+        std::string owner_mod_id;
+        ArkNodeHandle handle = kInvalidNodeHandle;
+        uint64_t scene_generation = 0;
+        uint32_t handle_flags = 0;
+        bool owned_fallback = false;
+        bool deferred_video = false;
+        bool is_hud_target = false;
+        bool is_track_target = false;
+        bool has_authored_state = false;
+        ArkNativeTargetState last_state{};
+        std::string last_text_owned;
+    };
+
+    ArkNodeHandle resolve_target_handle_locked(ArkNativeVisualTargetId id,
+                                               bool allow_create_fallback,
+                                               std::string_view owner_mod_id,
+                                               bool& out_owned_fallback);
+    void capture_node_baseline_locked(ArkNodeHandle handle);
+    void restore_node_baseline_locked(const NativeBaselineState& base) noexcept;
+    void apply_state_to_hosted_locked(HostedNativeTarget& entry, const ArkNativeTargetState& state);
+    void reproject_track_targets_locked() noexcept;
+    void release_hosted_targets_locked(std::string_view owner_filter) noexcept;
 
     void init_api_table();
     ArkGameplayVisualsStatus authenticate(const ArkModContext* ctx,
@@ -247,6 +342,14 @@ private:
     bool has_last_source_ms_ = false;
     double last_source_ms_ = 0.0;
     uint64_t last_scene_gen_ = 0;
+
+    /* Native target baseline hosting (P3-2) */
+    std::unordered_map<uint64_t, NativeBaselineState> captured_baselines_;
+    std::vector<uint64_t> baseline_capture_order_;
+    std::vector<HostedNativeTarget> hosted_targets_;
+    bool authors_pause_ = false;
+    bool pause_menu_suspended_ = false;
+    std::unordered_map<uint32_t, ArkNodeHandle> mock_native_targets_;
 
     /* Optional host test mocks */
     std::optional<MockCameraBinding> mock_binding_;

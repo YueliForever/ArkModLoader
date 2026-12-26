@@ -95,6 +95,7 @@ constants targets GraphicsMediaSignatures {
     symbol kShaderSetFloat "Gfx::shader_set_float";
     symbol kShaderSetVec2 "Gfx::shader_set_vec2";
     symbol kShaderSetVec4 "Gfx::shader_set_vec4";
+    symbol kShaderSetInt "Gfx::shader_set_int";
     symbol kShaderSetTexture "Gfx::shader_set_texture";
     symbol kShaderRefresh "Gfx::shader_refresh";
     symbol kTextureCacheGet "Gfx::texture_cache_get";
@@ -108,9 +109,21 @@ constants targets GraphicsMediaSignatures {
     symbol kGameplayEffectRoot "Gfx::gameplay_effect_root";
     guard
     size_t kNodeSetGLProgramSlot = 93;
+    size_t kSpriteSetTextureSlot = 163;
+    size_t kSpriteGetTextureSlot = 165;
+    size_t kSpriteSetTextureRectSlot = 166;
+    size_t kSpriteSetBlendFuncSlot = 179;
+    size_t kSpriteGetBlendFuncSlot = 180;
     size_t kSpriteBlendFuncOffset = 0x304;
     size_t kSpriteTextureOffset = 0x310;
     size_t kSpriteQuadOffset = 0x3DC;
+    size_t kSpriteOpacityModifyRgbOffset = 0x488;
+    size_t kSpriteFlippedXOffset = 0x489;
+    size_t kSpriteFlippedYOffset = 0x48A;
+    size_t kClippingStencilOffset = 0x2A0;
+    size_t kClippingStencilStateMgrOffset = 0x2A8;
+    size_t kStencilMgrAlphaThresholdOffset = 0x00;
+    size_t kStencilMgrInvertedOffset = 0x04;
     size_t kGameSceneScreenFxHostOffset = 0x3D8;
     endguard
 }

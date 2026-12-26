@@ -16,7 +16,13 @@ inline ArkGameplayVisualsAPI make_ArkGameplayVisualsAPI(
     decltype(ArkGameplayVisualsAPI::set_camera_pose) set_camera_pose,
     decltype(ArkGameplayVisualsAPI::get_camera_plane) get_camera_plane,
     decltype(ArkGameplayVisualsAPI::resolve_native_visual_target) resolve_native_visual_target,
-    decltype(ArkGameplayVisualsAPI::unregister_mod) unregister_mod) noexcept {
+    decltype(ArkGameplayVisualsAPI::unregister_mod) unregister_mod,
+    decltype(ArkGameplayVisualsAPI::attach_native_visual_target) attach_native_visual_target,
+    decltype(ArkGameplayVisualsAPI::apply_native_target_state) apply_native_target_state,
+    decltype(ArkGameplayVisualsAPI::get_native_target_screen_rect) get_native_target_screen_rect,
+    decltype(ArkGameplayVisualsAPI::set_pause_menu_suspended) set_pause_menu_suspended,
+    decltype(ArkGameplayVisualsAPI::reproject_track_targets) reproject_track_targets,
+    decltype(ArkGameplayVisualsAPI::release_native_visual_targets) release_native_visual_targets) noexcept {
     return {
         .api_version = ARK_GAMEPLAY_VISUALS_API_VERSION,
         .struct_size = sizeof(ArkGameplayVisualsAPI),
@@ -30,6 +36,12 @@ inline ArkGameplayVisualsAPI make_ArkGameplayVisualsAPI(
         .get_camera_plane = get_camera_plane,
         .resolve_native_visual_target = resolve_native_visual_target,
         .unregister_mod = unregister_mod,
+        .attach_native_visual_target = attach_native_visual_target,
+        .apply_native_target_state = apply_native_target_state,
+        .get_native_target_screen_rect = get_native_target_screen_rect,
+        .set_pause_menu_suspended = set_pause_menu_suspended,
+        .reproject_track_targets = reproject_track_targets,
+        .release_native_visual_targets = release_native_visual_targets,
     };
 }
 

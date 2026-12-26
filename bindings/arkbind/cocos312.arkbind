@@ -13,6 +13,7 @@ layout CocosNodeLayout cocos_node {
     size_t anchor_point_offset offset CocosNodeOffsets.AnchorPoint;
     size_t content_size_offset offset CocosNodeOffsets.ContentSize;
     size_t transform_dirty_offset offset CocosNodeOffsets.TransformDirty;
+    size_t global_z_order_offset offset CocosNodeOffsets.GlobalZOrder;
     size_t children_ptr_offset offset CocosNodeOffsets.ChildrenPtr;
     size_t parent_offset offset CocosNodeOffsets.Parent;
     size_t tag_offset offset CocosNodeOffsets.Tag;
@@ -32,6 +33,7 @@ layout CocosNodeLayout cocos_node {
     size_t set_local_z_order_slot slot CocosNodeSlots.SetLocalZOrder;
     size_t get_local_z_order_slot slot CocosNodeSlots.GetLocalZOrder;
     size_t set_global_z_order_slot slot CocosNodeSlots.SetGlobalZOrder;
+    size_t get_global_z_order_slot slot CocosNodeSlots.GetGlobalZOrder;
     size_t set_scale_x_slot slot CocosNodeSlots.SetScaleX;
     size_t get_scale_x_slot slot CocosNodeSlots.GetScaleX;
     size_t set_scale_y_slot slot CocosNodeSlots.SetScaleY;
@@ -80,6 +82,7 @@ layout CocosNodeLayout cocos_node {
     size_t set_name_slot slot CocosNodeSlots.SetName;
     size_t set_user_object_slot slot CocosNodeSlots.SetUserObject;
     size_t set_gl_program_slot slot GraphicsMediaSignatures.NodeSetGLProgramSlot;
+    size_t set_gl_program_state_slot slot CocosNodeSlots.SetGLProgramState;
     size_t on_enter_slot slot CocosNodeSlots.OnEnter;
     size_t on_enter_trans_finish_slot slot CocosNodeSlots.OnEnterTransFinish;
     size_t on_exit_slot slot CocosNodeSlots.OnExit;
@@ -125,8 +128,12 @@ layout CocosWidgetLayout cocos_widget {
     size_t text_type_offset offset CocosWidgetSlots.TextTypeOffset;
     size_t button_title_renderer_offset offset CocosWidgetSlots.ButtonTitleRendererOffset;
     size_t label_current_type_offset offset CocosWidgetSlots.LabelCurrentTypeOffset;
+    size_t label_set_ttf_config_slot slot CocosWidgetSlots.LabelSetTTFConfigSlot;
+    size_t label_set_system_font_name_slot slot CocosWidgetSlots.LabelSetSystemFontNameSlot;
     size_t label_set_system_font_size_slot slot CocosWidgetSlots.LabelSetSystemFontSizeSlot;
     size_t label_request_system_font_refresh_slot slot CocosWidgetSlots.LabelRequestSystemFontRefreshSlot;
+    size_t label_set_string_slot slot CocosWidgetSlots.LabelSetStringSlot;
+    size_t label_get_string_slot slot CocosWidgetSlots.LabelGetStringSlot;
     size_t set_clipping_enabled_slot slot CocosLayoutSlots.SetClippingEnabled;
     size_t is_clipping_enabled_slot slot CocosLayoutSlots.IsClippingEnabled;
     size_t set_layout_type_slot slot CocosLayoutSlots.SetLayoutType;
@@ -135,6 +142,7 @@ layout CocosWidgetLayout cocos_widget {
 }
 
 layout DirectorLayout director {
+    size_t event_dispatcher_offset offset DirectorOffsets.EventDispatcher;
     size_t open_gl_view_offset offset DirectorOffsets.OpenGLView;
     size_t running_scene_offset offset DirectorOffsets.RunningScene;
     size_t next_scene_offset offset DirectorOffsets.NextScene;
@@ -192,6 +200,21 @@ layout CameraLayout camera {
     size_t view_projection_dirty_offset offset CocosCameraOffsets.ViewProjectionDirty;
     size_t camera_flag_offset offset CocosCameraOffsets.CameraFlag;
     size_t frustum_dirty_offset offset CocosCameraOffsets.FrustumDirty;
+}
+
+layout CocosSpriteLayout cocos_sprite {
+    size_t set_texture_slot slot GraphicsMediaSignatures.SpriteSetTextureSlot;
+    size_t get_texture_slot slot GraphicsMediaSignatures.SpriteGetTextureSlot;
+    size_t set_texture_rect_slot slot GraphicsMediaSignatures.SpriteSetTextureRectSlot;
+    size_t set_blend_func_slot slot GraphicsMediaSignatures.SpriteSetBlendFuncSlot;
+    size_t get_blend_func_slot slot GraphicsMediaSignatures.SpriteGetBlendFuncSlot;
+    size_t opacity_modify_rgb_offset offset GraphicsMediaSignatures.SpriteOpacityModifyRgbOffset;
+    size_t flipped_x_offset offset GraphicsMediaSignatures.SpriteFlippedXOffset;
+    size_t flipped_y_offset offset GraphicsMediaSignatures.SpriteFlippedYOffset;
+    size_t clipping_stencil_offset offset GraphicsMediaSignatures.ClippingStencilOffset;
+    size_t clipping_stencil_state_mgr_offset offset GraphicsMediaSignatures.ClippingStencilStateMgrOffset;
+    size_t stencil_mgr_alpha_threshold_offset offset GraphicsMediaSignatures.StencilMgrAlphaThresholdOffset;
+    size_t stencil_mgr_inverted_offset offset GraphicsMediaSignatures.StencilMgrInvertedOffset;
 }
 
 class cocos2d::Ref [rtti("N7cocos2d3RefE"), reflect(ro)] {
@@ -256,6 +279,7 @@ constants node_abi CocosNodeOffsets guarded {
     size_t kAnchorPoint = 0x54;
     size_t kContentSize = 0x5C;
     size_t kTransformDirty = 0x130;
+    size_t kGlobalZOrder = 0x138;
     size_t kChildrenPtr = 0x140;
     size_t kParent = 0x148;
     size_t kTag = 0x158;
@@ -278,6 +302,7 @@ constants node_abi CocosNodeSlots guarded {
     size_t kSetLocalZOrder = 3;
     size_t kGetLocalZOrder = 6;
     size_t kSetGlobalZOrder = 8;
+    size_t kGetGlobalZOrder = 9;
     size_t kSetScaleX = 10;
     size_t kGetScaleX = 11;
     size_t kSetScaleY = 12;
@@ -325,6 +350,7 @@ constants node_abi CocosNodeSlots guarded {
     size_t kGetName = 85;
     size_t kSetName = 86;
     size_t kSetUserObject = 92;
+    size_t kSetGLProgramState = 94;
     size_t kOnEnter = 96;
     size_t kOnEnterTransFinish = 97;
     size_t kOnExit = 98;
@@ -370,8 +396,12 @@ constants node_abi CocosWidgetSlots guarded {
     size_t kTextTypeOffset = 0x4C4;
     size_t kButtonTitleRendererOffset = 0x4A8;
     size_t kLabelCurrentTypeOffset = 0x2B0;
+    size_t kLabelSetTTFConfigSlot = 161;
+    size_t kLabelSetSystemFontNameSlot = 167;
     size_t kLabelSetSystemFontSizeSlot = 169;
     size_t kLabelRequestSystemFontRefreshSlot = 171;
+    size_t kLabelSetStringSlot = 172;
+    size_t kLabelGetStringSlot = 173;
 }
 
 constants node_abi CocosLayoutSlots guarded {
@@ -383,6 +413,7 @@ constants node_abi CocosLayoutSlots guarded {
 }
 
 constants node_abi DirectorOffsets guarded {
+    size_t kEventDispatcher = 0xB0;
     size_t kOpenGLView = 0xF0;
     size_t kRunningScene = 0x140;
     size_t kNextScene = 0x148;
@@ -503,6 +534,15 @@ constants node_abi CocosFactorySignatures {
     symbol kSprite3DCreate "Sprite3D::create()";
     symbol kSprite3DCreateFile "Sprite3D::create(modelPath)";
     symbol kAccelerometerOnSensorChanged "Cocos2dxAccelerometer::onSensorChanged";
+    symbol kSpriteCreateWithTexture "Sprite::createWithTexture";
+    symbol kSpriteSetFlippedX "Sprite::setFlippedX";
+    symbol kSpriteSetFlippedY "Sprite::setFlippedY";
+    symbol kTexture2DCtor "Texture2D::Texture2D";
+    symbol kTexture2DInitWithData "Texture2D::initWithData";
+    symbol kTexture2DSetTexParameters "Texture2D::setTexParameters";
+    symbol kLabelCreate "Label::create";
+    symbol kEventDispatcherAddCustomListener "EventDispatcher::addCustomEventListener";
+    symbol kEventDispatcherRemoveListener "EventDispatcher::removeEventListener";
 }
 
 view CocosNodeView {
@@ -520,6 +560,7 @@ view CocosNodeView {
     RawVec2 anchor_point_field = layout().anchor_point_offset;
     RawVec2 content_size_field = layout().content_size_offset;
     uint32_t transform_dirty_field = layout().transform_dirty_offset;
+    float global_z_order_field = layout().global_z_order_offset;
     void* children_ptr_field = layout().children_ptr_offset;
     void* parent_field = layout().parent_offset;
     int32_t tag_field = layout().tag_offset;
@@ -547,6 +588,7 @@ view GLViewView {
 }
 
 view DirectorView {
+    void* event_dispatcher = layout().event_dispatcher_offset;
     void* running_scene = layout().running_scene_offset;
     void* next_scene = layout().next_scene_offset;
     uint8_t send_cleanup_to_scene = layout().send_cleanup_to_scene_offset;

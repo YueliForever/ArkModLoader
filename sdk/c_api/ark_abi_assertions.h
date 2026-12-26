@@ -22,6 +22,7 @@
 #include "ark_gameplay_visuals_api.h"
 #include "ark_geometry_api.h"
 #include "ark_graphics_media_api.h"
+#include "ark_graphics_post_api.h"
 #include "ark_host_binding_api.h"
 #include "ark_host_binding_meta_api.h"
 #include "ark_host_hook_api.h"
@@ -126,6 +127,7 @@ ARK_STATIC_ASSERT(sizeof(ArkSongLaunchPhase) == 4, "ArkSongLaunchPhase size lock
 ARK_STATIC_ASSERT(sizeof(ArkGameplayVisualsStatus) == 4, "ArkGameplayVisualsStatus size lock");
 ARK_STATIC_ASSERT(sizeof(ArkNativeVisualTargetId) == 4, "ArkNativeVisualTargetId size lock");
 ARK_STATIC_ASSERT(sizeof(ArkNoteGroupRenderStatus) == 4, "ArkNoteGroupRenderStatus size lock");
+ARK_STATIC_ASSERT(sizeof(ArkGraphicsPostStatus) == 4, "ArkGraphicsPostStatus size lock");
 
 /* --- 3. Fixed-width architecture-independent POD struct locks --- */
 ARK_STATIC_ASSERT(sizeof(ArkGameplaySnapshot) == 36, "ArkGameplaySnapshot size lock");
@@ -231,11 +233,14 @@ ARK_STATIC_ASSERT(sizeof(ArkCameraPlane) == 88, "ArkCameraPlane size lock");
 ARK_STATIC_ASSERT(offsetof(ArkCameraPlane, units_per_point) == 72, "ArkCameraPlane::units_per_point offset lock");
 ARK_STATIC_ASSERT(sizeof(ArkNativeVisualTargetHandle) == 32, "ArkNativeVisualTargetHandle size lock");
 ARK_STATIC_ASSERT(offsetof(ArkNativeVisualTargetHandle, node_handle) == 8, "ArkNativeVisualTargetHandle::node_handle offset lock");
+ARK_STATIC_ASSERT(sizeof(ArkScreenRect2D) == 16, "ArkScreenRect2D size lock");
 ARK_STATIC_ASSERT(sizeof(ArkNoteGroupRenderState) == 176, "ArkNoteGroupRenderState size lock");
 ARK_STATIC_ASSERT(offsetof(ArkNoteGroupRenderState, individual) == 72, "ArkNoteGroupRenderState::individual offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkNoteGroupRenderState, color) == 136, "ArkNoteGroupRenderState::color offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkNoteGroupRenderState, visible) == 172, "ArkNoteGroupRenderState::visible offset lock");
 ARK_STATIC_ASSERT(sizeof(ArkArcColorEntry) == 16, "ArkArcColorEntry size lock");
+ARK_STATIC_ASSERT(sizeof(ArkSpriteCreateDesc) == 64, "ArkSpriteCreateDesc size lock");
+ARK_STATIC_ASSERT(offsetof(ArkSpriteCreateDesc, blend_src) == 32, "ArkSpriteCreateDesc::blend_src offset lock");
 
 /* --- 4. Uniform API table header contract (api_version @ 0, struct_size @ 4) --- */
 #define ARK_ASSERT_API_TABLE_HEADER(TableType)                                         \
@@ -259,6 +264,7 @@ ARK_ASSERT_API_TABLE_HEADER(ArkGeometryAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkChartPipelineAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkInputPipelineAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkGraphicsMediaAPI);
+ARK_ASSERT_API_TABLE_HEADER(ArkGraphicsPostAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkUiTreeAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkLiveArtAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkLiveCatalogAPI);
@@ -611,11 +617,20 @@ ARK_STATIC_ASSERT(sizeof(ArkSongLaunchStatus) == 592, "ArkSongLaunchStatus 64-bi
 ARK_STATIC_ASSERT(sizeof(ArkSongSelectAPI) == 152, "ArkSongSelectAPI v1.0 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkSongSelectAPI, get_last_launch_id) == 144, "ArkSongSelectAPI v1.0 tail offset lock");
 
-ARK_STATIC_ASSERT(sizeof(ArkGameplayVisualsAPI) == 88, "ArkGameplayVisualsAPI v1.0 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkNativeTargetState) == 80, "ArkNativeTargetState 64-bit size lock");
+ARK_STATIC_ASSERT(offsetof(ArkNativeTargetState, text_utf8) == 64, "ArkNativeTargetState::text_utf8 offset lock");
+ARK_STATIC_ASSERT(sizeof(ArkGameplayVisualsAPI) == 136, "ArkGameplayVisualsAPI v1.1 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkGameplayVisualsAPI, unregister_mod) == 80, "ArkGameplayVisualsAPI v1.0 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkGameplayVisualsAPI, attach_native_visual_target) == 88, "ArkGameplayVisualsAPI v1.1 attach_native_visual_target offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkGameplayVisualsAPI, release_native_visual_targets) == 128, "ArkGameplayVisualsAPI v1.1 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkNoteGroupRenderAPI) == 72, "ArkNoteGroupRenderAPI v1.0 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkNoteGroupRenderAPI, unregister_mod) == 64, "ArkNoteGroupRenderAPI v1.0 tail offset lock");
+
+ARK_STATIC_ASSERT(sizeof(ArkRichTextDesc) == 72, "ArkRichTextDesc 64-bit size lock");
+ARK_STATIC_ASSERT(offsetof(ArkRichTextDesc, text_revision) == 32, "ArkRichTextDesc::text_revision offset lock");
+ARK_STATIC_ASSERT(sizeof(ArkGraphicsPostAPI) == 184, "ArkGraphicsPostAPI v1.0 size lock");
+ARK_STATIC_ASSERT(offsetof(ArkGraphicsPostAPI, unregister_mod) == 176, "ArkGraphicsPostAPI v1.0 tail offset lock");
 #endif /* UINTPTR_MAX == UINT64_MAX */
 
 #undef ARK_ASSERT_API_TABLE_HEADER

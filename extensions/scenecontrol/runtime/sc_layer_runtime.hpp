@@ -1,0 +1,300 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "ark_gameplay_visuals_api.h"
+#include "ark_graphics_post_api.h"
+#include "ark_ui_tree_api.h"
+
+#include "../core/sc_graph.hpp"
+#include "sc_blend_modes.hpp"
+#include "sc_rect_transform.hpp"
+#include "sc_rich_text.hpp"
+
+namespace ark_scenecontrol_ext {
+
+enum class ScLayerNodeKind : uint8_t {
+    NativeTarget = 0,
+    SelfSprite,
+    SelfImage,
+    SelfText,
+    SelfCanvas,
+};
+
+enum class ScRenderSpace : uint8_t {
+    Screen = 0,
+    World = 1,
+    Camera = 2,
+};
+
+enum class ScSortLayer : uint8_t {
+    Default = 0,
+    Background,
+    Track,
+    Foreground,
+    UI,
+    Effect,
+    Topmost,
+};
+
+struct ScControllerDescriptor {
+    ScLayerNodeKind kind = ScLayerNodeKind::NativeTarget;
+    ArkNativeVisualTargetId native_target_id = ARK_VISUAL_TARGET_NONE;
+    std::string native_target_name;
+    bool is_clone = false;
+
+    // Self-created sprite/image/text/canvas attributes parsed from serialized type
+    std::string asset_or_font;
+    ScBlendMode blend_mode = ScBlendMode::Default;
+    bool blend_mode_known = true;
+    ScSortLayer initial_layer = ScSortLayer::Default;
+    ScRenderSpace render_space = ScRenderSpace::Screen;
+    float pivot_x = 0.5f;
+    float pivot_y = 0.5f;
+    uint32_t wrap_mode = ARK_TEX_WRAP_REPEAT;
+    float default_font_size = 40.0f;
+    float default_line_spacing = 1.0f;
+    uint32_t text_h_align = ARK_RICH_TEXT_ALIGN_CENTER;
+    uint32_t text_v_align = ARK_RICH_TEXT_VALIGN_MIDDLE;
+};
+
+struct ScLayerDiagnostic {
+    uint32_t node_id = ark_scenecontrol::kInvalidNode;
+    std::string controller_type;
+    ScBlendDiagnosticCode code = ScBlendDiagnosticCode::None;
+    std::string message;
+};
+
+/**
+ * Pure descriptor parser for ArcCreate controller serialized type strings:
+ *   - `sprite.<path>,<mat>,<layer>,<px>,<py>[,<wrap>]`
+ *   - `image.<path>,<mat>,<layer>,<px>,<py>[,<wrap>]`
+ *   - `text.<font>,<fontSize>,<lineSpacing>,<align>,<layer>`
+ *   - `canvas.<worldSpace>`
+ *   - All 35+ fixed native GameScene targets (`bg`, `videobg`, `darken`, `hud`, `pause`,
+ *     `info`, `combo`, `score`, `scoreTitle`, `predictedGrade`, `predictedGradeBg`,
+ *     `title`, `composer`, `diff`, `diffBg`, `jacket`, `jacketBg`, `track`,
+ *     `divline01..45`, `critline0..5`, `extraL`, `extraR`, `edgeextraL`, `edgeextraR`,
+ *     `singlelinel`, `singleliner`, `skyinputline`, `skyinputlabel`, `beatlines`,
+ *     `worldcanvas`, `screencanvas`, `cameracanvas`)
+ */
+[[nodiscard]] bool parse_controller_descriptor(std::string_view type,
+                                               ScControllerDescriptor& out);
+
+[[nodiscard]] ScSortLayer parse_sc_sort_layer(std::string_view name, bool* out_known = nullptr) noexcept;
+[[nodiscard]] ArkNativeVisualTargetId native_target_id_from_controller_name(std::string_view name) noexcept;
+[[nodiscard]] uint32_t camera_mask_for_space_and_layer(ScRenderSpace space, ScSortLayer layer) noexcept;
+[[nodiscard]] float global_z_for_space_and_layer(ScRenderSpace space, ScSortLayer layer, int32_t sort_order) noexcept;
+
+/**
+ * Phase 3 Runtime Coordinator (`ark.scenecontrol` standalone extension):
+ *
+ * Manages all 35+ native GameScene visual targets (via `ArkGameplayVisualsAPI` v1.1)
+ * and all self-created `sprite.*` / `image.*` / `text.*` / `canvas.*` controller trees
+ * (via `ArkGraphicsPostAPI` v1.0 + `ArkUiTreeAPI`).
+ *
+ * Invariants:
+ *  - Compiles strictly against public SDK headers ONLY.
+ *  - Enforces acyclic `SetParent` hierarchy with precomputed topological evaluation order.
+ *  - Performs ZERO heap allocations and ZERO redundant text rasterizations during
+ *    120Hz steady-state `update_frame()` ticks once attached.
+ *  - Destroys all self-created nodes in reverse topological order and restores 100% of
+ *    native target baselines on `teardown()` (scene exit / retry / song switch / unload).
+ */
+class ScLayerRuntime {
+public:
+    ScLayerRuntime() = default;
+    ~ScLayerRuntime();
+
+    ScLayerRuntime(const ScLayerRuntime&) = delete;
+    ScLayerRuntime& operator=(const ScLayerRuntime&) = delete;
+
+    void bind_host_apis(const ArkModContext* ctx,
+                        const ArkGameplayVisualsAPI* visuals_api,
+                        const ArkGraphicsPostAPI* graphics_post_api,
+                        const ArkUiTreeAPI* ui_api) noexcept;
+
+    /**
+     * Parses controllers from `graph`, validates parent hierarchy (cycle detection),
+     * computes topological order, evaluates `ScGraph::draws_disjoint()` for Tier-2
+     * blend modes, resolves blend plans & diagnostics, and preallocates all buffers.
+     */
+    bool bind_graph(const ark_scenecontrol::ScGraph* graph,
+                    const ScViewportMetrics& viewport = ScViewportMetrics::make_16_by_9());
+
+    /**
+     * Explicitly updates a self-created node's parent index with cycle detection.
+     * Rejects self-parenting, cycles, invalid indices, or reparenting persistent native targets.
+     */
+    bool set_parent(size_t child_entry_idx, int32_t parent_entry_idx);
+
+    /**
+     * Attaches all bound native targets and materializes self-created nodes onto the
+     * active scene (compiles needed Tier-2 shaders and registers renderer-recreated callback).
+     * Calling this once before the 120Hz frame loop keeps every subsequent `update_frame()`
+     * strictly zero-allocation.
+     */
+    bool attach_to_scene();
+
+    /**
+     * Updates viewport metrics (e.g. from `ArkSourceTimeSnapshot` screen/design dimensions).
+     */
+    void set_viewport(const ScViewportMetrics& viewport) noexcept { viewport_ = viewport; }
+
+    /**
+     * Notifies the host whether the pause menu is open so `authors_pause` restores
+     * native pause button accessibility cleanly.
+     */
+    void set_pause_menu_suspended(bool paused) noexcept;
+
+    /**
+     * Zero-allocation 120Hz per-frame evaluation & host synchronization step.
+     * Assumes `graph->sample(ctx)` has already run for the current frame.
+     */
+    bool update_frame(const ark_scenecontrol::ScGraph* graph, bool discontinuity) noexcept;
+
+    /**
+     * Reverse-order destruction of all self-created nodes and 100% baseline restoration
+     * of all attached native targets. Safe to call repeatedly.
+     */
+    void teardown() noexcept;
+
+    /**
+     * Full reset (teardown + clear bound graph plan).
+     */
+    void reset_all() noexcept;
+
+    [[nodiscard]] bool has_work() const noexcept { return !nodes_.empty(); }
+    [[nodiscard]] bool is_attached() const noexcept { return attached_; }
+    [[nodiscard]] size_t node_count() const noexcept { return nodes_.size(); }
+    [[nodiscard]] size_t native_node_count() const noexcept { return native_count_; }
+    [[nodiscard]] size_t self_created_node_count() const noexcept { return self_created_count_; }
+    [[nodiscard]] bool tier2_draws_disjoint() const noexcept { return tier2_draws_disjoint_; }
+    [[nodiscard]] bool has_authors_pause() const noexcept { return has_authors_pause_; }
+    [[nodiscard]] uint64_t text_rasterize_calls() const noexcept { return text_rasterize_calls_; }
+    [[nodiscard]] uint64_t renderer_recreated_events() const noexcept { return renderer_recreated_events_; }
+    [[nodiscard]] const std::vector<size_t>& topo_order() const noexcept { return topo_order_; }
+    [[nodiscard]] const std::vector<ScLayerDiagnostic>& diagnostics() const noexcept { return diagnostics_; }
+
+    struct NodeInspection {
+        uint32_t graph_node_id = ark_scenecontrol::kInvalidNode;
+        ScLayerNodeKind kind = ScLayerNodeKind::NativeTarget;
+        ArkNativeVisualTargetId native_target_id = ARK_VISUAL_TARGET_NONE;
+        int32_t parent_idx = -1;
+        uint64_t node_handle = 0;
+        ScSortLayer sort_layer = ScSortLayer::Default;
+        int32_t local_z = 0;
+        float global_z = 0.0f;
+        uint32_t camera_mask = 1u;
+        ScBlendPlan blend_plan{};
+        ScResolvedRect resolved_rect{};
+        bool active = true;
+        bool has_uv_dirty_applied = false;
+        uint64_t last_text_revision = 0;
+        uint64_t rasterize_count = 0;
+    };
+
+    [[nodiscard]] bool inspect_node(size_t entry_idx, NodeInspection& out) const noexcept;
+
+private:
+    struct LayerNode {
+        uint32_t graph_node_id = ark_scenecontrol::kInvalidNode;
+        ScControllerDescriptor desc{};
+        int32_t parent_idx = -1;
+
+        // Channel refs into ScGraph (kInvalidNode if absent/disabled)
+        uint32_t active_ref = ark_scenecontrol::kInvalidNode;
+        bool has_pos = false;
+        uint32_t pos_refs[9]{};
+        bool has_color = false;
+        uint32_t color_refs[7]{};
+        bool has_layer = false;
+        uint32_t layer_refs[3]{};
+        bool has_text = false;
+        uint32_t text_refs[3]{};
+        std::string custom_font;
+        bool has_rect = false;
+        uint32_t rect_refs[8]{};
+        bool has_texture = false;
+        uint32_t tex_refs[4]{};
+        bool has_track = false;
+        uint32_t track_refs[6]{};
+
+        // Resolved layer/sorting/blend plan
+        ScSortLayer sort_layer = ScSortLayer::Default;
+        int32_t local_z = 0;
+        float global_z = 0.0f;
+        uint32_t camera_mask = 1u;
+        ScBlendPlan blend_plan{};
+
+        // Live host handles
+        ArkNativeVisualTargetHandle native_handle{};
+        uint64_t self_handle = 0;
+
+        // Cached per-frame state for dirty-skip & zero-alloc updates
+        ScResolvedRect resolved_rect{};
+        bool active = true;
+        bool state_pushed = false;
+        bool text_initialized = false;
+        uint64_t last_active_rev = 0;
+        uint64_t last_pos_rev = 0;
+        uint64_t last_color_rev = 0;
+        uint64_t last_layer_rev = 0;
+        uint64_t last_rect_rev = 0;
+        uint64_t last_tex_rev = 0;
+        uint64_t last_text_rev = 0;
+        float last_font_size = 0.0f;
+        float last_line_spacing = 0.0f;
+        uint32_t last_text_rgba = 0xFFFFFFFFu;
+        float last_uv[4]{0.0f, 0.0f, 1.0f, 1.0f};
+        bool has_uv_applied = false;
+        uint64_t rasterize_count = 0;
+    };
+
+    static void on_renderer_recreated_trampoline(uint64_t generation, void* user_data) noexcept;
+    void on_renderer_recreated(uint64_t generation) noexcept;
+    bool rebuild_topo_order();
+    void ensure_blend_program_compiled(const ScBlendPlan& plan);
+    uint64_t resolve_parent_handle_for_node(const LayerNode& node) const noexcept;
+    void apply_native_node_frame(LayerNode& node, const ark_scenecontrol::ScGraph& graph, bool force) noexcept;
+    void apply_self_node_frame(LayerNode& node, const ark_scenecontrol::ScGraph& graph,
+                               const ScResolvedRect& parent_rect, bool force) noexcept;
+
+    const ArkModContext* ctx_ = nullptr;
+    const ArkGameplayVisualsAPI* visuals_api_ = nullptr;
+    const ArkGraphicsPostAPI* graphics_post_api_ = nullptr;
+    const ArkUiTreeAPI* ui_api_ = nullptr;
+
+    ScViewportMetrics viewport_ = ScViewportMetrics::make_16_by_9();
+    std::vector<LayerNode> nodes_;
+    std::vector<size_t> topo_order_;
+    std::vector<ScLayerDiagnostic> diagnostics_;
+    std::vector<char> text_scratch_; // Preallocated UTF-8 scratch buffer (zero alloc on hot path)
+
+    std::array<bool, kScBlendModeCount * 2u> compiled_programs_{};
+
+    uint64_t scene_root_handle_ = 0;
+    uint64_t world_canvas_handle_ = 0;
+    uint64_t screen_canvas_handle_ = 0;
+    uint64_t camera_canvas_handle_ = 0;
+    uint64_t renderer_cb_token_ = 0;
+
+    bool attached_ = false;
+    bool tier2_draws_disjoint_ = true;
+    bool has_authors_pause_ = false;
+    bool has_track_targets_ = false;
+    bool pending_renderer_rebuild_ = false;
+    bool pause_suspended_ = false;
+
+    size_t native_count_ = 0;
+    size_t self_created_count_ = 0;
+    uint64_t text_rasterize_calls_ = 0;
+    uint64_t renderer_recreated_events_ = 0;
+};
+
+} // namespace ark_scenecontrol_ext

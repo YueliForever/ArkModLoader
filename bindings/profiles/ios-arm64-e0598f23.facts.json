@@ -6,16 +6,16 @@
   "arch": "arm64",
   "build_id": "e0598f23b9ad36739b2f86feeeea682a",
   "baseline_elf_sha256": "81d1383f8ee4147c9cb18772153adbbf8596f5931bcf96beb67bde9360b16de7",
-  "layout_digest_sha256": "f7b20fb08a5918a6d716b246105b70b38676bb3fbd0084a171b4e223031cbdbb",
+  "layout_digest_sha256": "35911b42544c935b00e6dd4e6049473f71c7e0590c3af54a9975b585ca1603f6",
   "counts": {
     "total_rtti_classes": 1008,
     "special_scene_count": 30,
     "core_target_names": 77,
     "vn_script_classes": 17,
-    "profile_symbols": 273,
+    "profile_symbols": 283,
     "code_patches": 5,
-    "vtable_slots": 175,
-    "struct_offsets": 397,
+    "vtable_slots": 186,
+    "struct_offsets": 419,
     "data_rvas": 23,
     "inline_hooked_entries": 12,
     "relocation_seeds": 0
@@ -853,6 +853,16 @@
       "prologue_sha256": "dcf66c511662d9315675fbd956b355f470873f53e5a5caba7334f4f8a60eb3c4",
       "inline_safe": true
     },
+    "EventDispatcher::addCustomEventListener": {
+      "rva": "0xf6b6c0",
+      "prologue_sha256": "f88e8d41942497426475e4f18ba5ba0b98aea5e53955ef6ec30e4dc330dac254",
+      "inline_safe": true
+    },
+    "EventDispatcher::removeEventListener": {
+      "rva": "0xf6af1c",
+      "prologue_sha256": "f777240bbe3afae9b199e6d281914835dbf0c8c4dd956a6218915510332b2ff4",
+      "inline_safe": true
+    },
     "FMOD::Channel::getCurrentSound": {
       "rva": "0x10910f4",
       "prologue_sha256": "6336876818402887d3d600cc2407f9bed2637753aef3958b99f813ba8f69bfcd",
@@ -1138,6 +1148,11 @@
       "prologue_sha256": "13ca0047cce6b466ac92bc47ce66a0ef1c3f2251990db60a49d98d57c55eb431",
       "inline_safe": true
     },
+    "Gfx::shader_set_int": {
+      "rva": "0xe48efc",
+      "prologue_sha256": "902be7eb9e41eb4e206385a0f86ca96c6a70f6330e8138ed47b46a6c876f9926",
+      "inline_safe": true
+    },
     "Gfx::shader_set_texture": {
       "rva": "0xe4913c",
       "prologue_sha256": "10fb35f80d5b12d54e5c7d1aaa700a8bde56b3fbcbda40cf2ee4baef945112d2",
@@ -1211,6 +1226,11 @@
     "InputPipeline::touch_start": {
       "rva": "0x93f9c4",
       "prologue_sha256": "f35d1e83a835772155e14c576083efaf12b898823f504d1969ec4db7628cb198",
+      "inline_safe": true
+    },
+    "Label::create": {
+      "rva": "0xec2ae8",
+      "prologue_sha256": "4178d1f5bcbbdcd393a101162323722c47011440a3a3a2b98c2e497cbcbab71b",
       "inline_safe": true
     },
     "LogicChart::create": {
@@ -1633,6 +1653,21 @@
       "prologue_sha256": "dcf66c511662d9315675fbd956b355f470873f53e5a5caba7334f4f8a60eb3c4",
       "inline_safe": true
     },
+    "Sprite::createWithTexture": {
+      "rva": "0xefcca8",
+      "prologue_sha256": "dcf66c511662d9315675fbd956b355f470873f53e5a5caba7334f4f8a60eb3c4",
+      "inline_safe": true
+    },
+    "Sprite::setFlippedX": {
+      "rva": "0xefe7a0",
+      "prologue_sha256": "1410b80de3249c948fb7a6ae6e726569ab9ef27b491eda45bf323706639e252e",
+      "inline_safe": true
+    },
+    "Sprite::setFlippedY": {
+      "rva": "0xefe7f4",
+      "prologue_sha256": "a4645bdc79d3406247563651744592341c1126c9e9b09836d318681271cacbab",
+      "inline_safe": true
+    },
     "Sprite::setTexture(file)": {
       "rva": "0xefd674",
       "prologue_sha256": "008ba4ef5ff698ddddf9490d662e7a6d164083213f2dfe0230823fbb3c7dd396",
@@ -1646,6 +1681,21 @@
     "StoryProgress::act_selection_gate": {
       "rva": "0xb6b364",
       "prologue_sha256": "69451d3c6a457815187c4f9431d07c353a1764a779bb80ebc18efff66af44aba",
+      "inline_safe": true
+    },
+    "Texture2D::Texture2D": {
+      "rva": "0xf52c50",
+      "prologue_sha256": "f88e8d41942497426475e4f18ba5ba0b98aea5e53955ef6ec30e4dc330dac254",
+      "inline_safe": true
+    },
+    "Texture2D::initWithData": {
+      "rva": "0xf52e28",
+      "prologue_sha256": "c770ed3574eb326db0fade473e486699046ea581e11431073c06d0b685c4a941",
+      "inline_safe": true
+    },
+    "Texture2D::setTexParameters": {
+      "rva": "0xf54328",
+      "prologue_sha256": "10fb35f80d5b12d54e5c7d1aaa700a8bde56b3fbcbda40cf2ee4baef945112d2",
       "inline_safe": true
     },
     "TrackLayer::init": {

@@ -33,6 +33,20 @@ struct RawBlendFunc {
     uint32_t dst = 0;
 };
 
+struct RawRect {
+    float x = 0.0f;
+    float y = 0.0f;
+    float width = 0.0f;
+    float height = 0.0f;
+};
+
+struct RawTexParams {
+    uint32_t min_filter = 0x2601u; // GL_LINEAR
+    uint32_t mag_filter = 0x2601u; // GL_LINEAR
+    uint32_t wrap_s = 0x812Fu;     // GL_CLAMP_TO_EDGE
+    uint32_t wrap_t = 0x812Fu;     // GL_CLAMP_TO_EDGE
+};
+
 struct RawColor3B {
     uint8_t r = 255;
     uint8_t g = 255;
@@ -111,6 +125,10 @@ public:
     }
     void set_global_z_order(float z) const {
         if (auto fn = vslot<void (*)(void*, float)>(layout().set_global_z_order_slot)) fn(ptr_, z);
+    }
+    [[nodiscard]] float get_global_z_order() const {
+        if (auto fn = vslot<float (*)(void*)>(layout().get_global_z_order_slot)) return fn(ptr_);
+        return global_z_order_field();
     }
     void set_scale_x(float s) const {
         if (auto fn = vslot<void (*)(void*, float)>(layout().set_scale_x_slot)) fn(ptr_, s);
@@ -310,6 +328,13 @@ public:
         if (!fn) return false;
         fn(ptr_, prog);
         return true;
+    }
+    void set_gl_program_state_vcall(void* state) const {
+        if (auto fn = vslot<void (*)(void*, void*)>(layout().set_gl_program_state_slot)) {
+            fn(ptr_, state);
+        } else {
+            set_gl_program_state(state);
+        }
     }
     void set_node_to_parent_transform(const RawMat4& mat) const {
         if (auto fn = vslot<void (*)(void*, const RawMat4&)>(layout().set_node_to_parent_transform_slot)) {
@@ -547,6 +572,11 @@ public:
     [[nodiscard]] int32_t current_label_type_field() const noexcept {
         return read<int32_t>(wlayout().label_current_type_offset);
     }
+    void set_system_font_name(const GameStdString* font_name) const {
+        if (auto fn = vslot<void (*)(void*, const GameStdString*)>(wlayout().label_set_system_font_name_slot)) {
+            fn(ptr_, font_name);
+        }
+    }
     void set_system_font_size(float size) const {
         if (auto fn = vslot<void (*)(void*, float)>(wlayout().label_set_system_font_size_slot)) {
             fn(ptr_, size);
@@ -556,6 +586,15 @@ public:
         if (auto fn = vslot<void (*)(void*)>(wlayout().label_request_system_font_refresh_slot)) {
             fn(ptr_);
         }
+    }
+    void set_string(const GameStdString* text) const {
+        if (auto fn = vslot<void (*)(void*, const GameStdString*)>(wlayout().label_set_string_slot)) {
+            fn(ptr_, text);
+        }
+    }
+    [[nodiscard]] const GameStdString* get_string() const {
+        auto fn = vslot<const GameStdString* (*)(void*)>(wlayout().label_get_string_slot);
+        return fn ? fn(ptr_) : nullptr;
     }
 
 private:
@@ -725,6 +764,19 @@ public:
         const auto off = bindings().gameplay.sprite_blend_func_offset;
         if (off) write<RawBlendFunc>(off, bf);
     }
+    void set_blend_func_vcall(const RawBlendFunc& bf) const {
+        if (auto fn = vslot<void (*)(void*, const RawBlendFunc&)>(slayout().set_blend_func_slot)) {
+            fn(ptr_, bf);
+        } else {
+            set_blend_func(bf);
+        }
+    }
+    [[nodiscard]] RawBlendFunc get_blend_func_vcall() const {
+        if (auto fn = vslot<const RawBlendFunc& (*)(void*)>(slayout().get_blend_func_slot)) {
+            return fn(ptr_);
+        }
+        return blend_func();
+    }
     [[nodiscard]] void* texture() const noexcept {
         const auto off = bindings().gameplay.sprite_texture_offset;
         return off ? read<void*>(off) : nullptr;
@@ -732,6 +784,78 @@ public:
     void set_texture(void* tex) const noexcept {
         const auto off = bindings().gameplay.sprite_texture_offset;
         if (off) write<void*>(off, tex);
+    }
+    void set_texture_vcall(void* tex) const {
+        if (auto fn = vslot<void (*)(void*, void*)>(slayout().set_texture_slot)) {
+            fn(ptr_, tex);
+        } else {
+            set_texture(tex);
+        }
+    }
+    [[nodiscard]] void* get_texture_vcall() const {
+        if (auto fn = vslot<void* (*)(void*)>(slayout().get_texture_slot)) {
+            return fn(ptr_);
+        }
+        return texture();
+    }
+    void set_texture_rect_vcall(const RawRect& rect) const {
+        if (auto fn = vslot<void (*)(void*, const RawRect&)>(slayout().set_texture_rect_slot)) {
+            fn(ptr_, rect);
+        }
+    }
+    [[nodiscard]] bool opacity_modify_rgb_field() const noexcept {
+        const auto off = slayout().opacity_modify_rgb_offset;
+        return off ? (read<uint8_t>(off) != 0) : false;
+    }
+    [[nodiscard]] bool flipped_x_field() const noexcept {
+        const auto off = slayout().flipped_x_offset;
+        return off ? (read<uint8_t>(off) != 0) : false;
+    }
+    [[nodiscard]] bool flipped_y_field() const noexcept {
+        const auto off = slayout().flipped_y_offset;
+        return off ? (read<uint8_t>(off) != 0) : false;
+    }
+
+private:
+    [[nodiscard]] const ResolvedBindings::CocosSpriteLayout& slayout() const noexcept {
+        return bindings().cocos_sprite;
+    }
+};
+
+class CocosClippingNodeView : public CocosNodeView {
+public:
+    using CocosNodeView::CocosNodeView;
+
+    [[nodiscard]] CocosNodeView stencil() const noexcept {
+        const auto off = slayout().clipping_stencil_offset;
+        return CocosNodeView(off ? read<void*>(off) : nullptr, bindings());
+    }
+    [[nodiscard]] void* stencil_state_manager() const noexcept {
+        const auto off = slayout().clipping_stencil_state_mgr_offset;
+        return off ? read<void*>(off) : nullptr;
+    }
+    [[nodiscard]] float alpha_threshold() const noexcept {
+        auto* mgr = stencil_state_manager();
+        return mgr ? detail::read_mem<float>(mgr, slayout().stencil_mgr_alpha_threshold_offset) : 1.0f;
+    }
+    void set_alpha_threshold(float v) const noexcept {
+        if (auto* mgr = stencil_state_manager()) {
+            detail::write_mem<float>(mgr, slayout().stencil_mgr_alpha_threshold_offset, v);
+        }
+    }
+    [[nodiscard]] bool inverted() const noexcept {
+        auto* mgr = stencil_state_manager();
+        return mgr ? (detail::read_mem<uint8_t>(mgr, slayout().stencil_mgr_inverted_offset) != 0) : false;
+    }
+    void set_inverted(bool v) const noexcept {
+        if (auto* mgr = stencil_state_manager()) {
+            detail::write_mem<uint8_t>(mgr, slayout().stencil_mgr_inverted_offset, v ? 1u : 0u);
+        }
+    }
+
+private:
+    [[nodiscard]] const ResolvedBindings::CocosSpriteLayout& slayout() const noexcept {
+        return bindings().cocos_sprite;
     }
 };
 

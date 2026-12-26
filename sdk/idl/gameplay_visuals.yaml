@@ -15,7 +15,7 @@ c_api:
     - ark_api.h
   mod_id: ark
   api_name: gameplay_visuals
-  version: "1.0"
+  version: "1.1"
   doc: |-
     Import using `host->import_mod_api("ark", "gameplay_visuals", ARK_GAMEPLAY_VISUALS_API_VERSION, &exp)`.
     Every write entry point requires an active `const ArkModContext* ctx` and enforces
@@ -30,7 +30,7 @@ c_api:
       value: "\"gameplay_visuals\""
     - kind: macro
       name: ARK_GAMEPLAY_VISUALS_API_VERSION
-      value: "0x00010000u"
+      value: "0x00010001u"
     - kind: macro
       name: ARK_SOURCE_TIME_FLAG_ACTIVE
       value: "0x0001u"
@@ -103,6 +103,75 @@ c_api:
     - kind: macro
       name: ARK_GAMEPLAY_VISUALS_CAP_NATIVE_TARGETS
       value: "0x0020u"
+    - kind: macro
+      name: ARK_GAMEPLAY_VISUALS_CAP_TARGET_BASELINE
+      value: "0x0040u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_STATE_POS_X
+      value: "0x0001u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_STATE_POS_Y
+      value: "0x0002u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_STATE_POS_Z
+      value: "0x0004u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_STATE_ROT_X
+      value: "0x0008u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_STATE_ROT_Y
+      value: "0x0010u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_STATE_ROT_Z
+      value: "0x0020u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_STATE_SCALE_X
+      value: "0x0040u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_STATE_SCALE_Y
+      value: "0x0080u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_STATE_SCALE_Z
+      value: "0x0100u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_STATE_COLOR
+      value: "0x0200u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_STATE_OPACITY
+      value: "0x0400u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_STATE_VISIBLE
+      value: "0x0800u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_STATE_TEXT
+      value: "0x1000u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_STATE_BLEND
+      value: "0x2000u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_STATE_LOCAL_Z
+      value: "0x4000u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_STATE_GLOBAL_Z
+      value: "0x8000u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_FLAG_AUTHORS_PAUSE
+      value: "0x0001u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_FLAG_CREATE_FALLBACK
+      value: "0x0002u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_FLAG_LAZY_BIND
+      value: "0x0004u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_HANDLE_FLAG_OWNED_FALLBACK
+      value: "0x0002u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_HANDLE_FLAG_SCALE_X_ONLY
+      value: "0x0004u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_HANDLE_FLAG_DEFERRED_VIDEO
+      value: "0x0008u"
     - kind: enum
       name: ArkGameplayVisualsStatus
       values:
@@ -163,6 +232,58 @@ c_api:
           value: "17"
         - name: ARK_VISUAL_TARGET_INFO_PANEL
           value: "18"
+        - name: ARK_VISUAL_TARGET_VIDEO_BG
+          value: "19"
+        - name: ARK_VISUAL_TARGET_DARKEN
+          value: "20"
+        - name: ARK_VISUAL_TARGET_SCORE_TITLE
+          value: "21"
+        - name: ARK_VISUAL_TARGET_PREDICTED_GRADE
+          value: "22"
+        - name: ARK_VISUAL_TARGET_PREDICTED_GRADE_BG
+          value: "23"
+        - name: ARK_VISUAL_TARGET_JACKET_BG
+          value: "24"
+        - name: ARK_VISUAL_TARGET_DIFF_BG
+          value: "25"
+        - name: ARK_VISUAL_TARGET_DIVLINE_01
+          value: "26"
+        - name: ARK_VISUAL_TARGET_DIVLINE_12
+          value: "27"
+        - name: ARK_VISUAL_TARGET_DIVLINE_23
+          value: "28"
+        - name: ARK_VISUAL_TARGET_DIVLINE_34
+          value: "29"
+        - name: ARK_VISUAL_TARGET_DIVLINE_45
+          value: "30"
+        - name: ARK_VISUAL_TARGET_CRITLINE_0
+          value: "31"
+        - name: ARK_VISUAL_TARGET_CRITLINE_1
+          value: "32"
+        - name: ARK_VISUAL_TARGET_CRITLINE_2
+          value: "33"
+        - name: ARK_VISUAL_TARGET_CRITLINE_3
+          value: "34"
+        - name: ARK_VISUAL_TARGET_CRITLINE_4
+          value: "35"
+        - name: ARK_VISUAL_TARGET_CRITLINE_5
+          value: "36"
+        - name: ARK_VISUAL_TARGET_EXTRA_L
+          value: "37"
+        - name: ARK_VISUAL_TARGET_EXTRA_R
+          value: "38"
+        - name: ARK_VISUAL_TARGET_EDGE_EXTRA_L
+          value: "39"
+        - name: ARK_VISUAL_TARGET_EDGE_EXTRA_R
+          value: "40"
+        - name: ARK_VISUAL_TARGET_BEATLINES
+          value: "41"
+        - name: ARK_VISUAL_TARGET_WORLD_CANVAS
+          value: "42"
+        - name: ARK_VISUAL_TARGET_SCREEN_CANVAS
+          value: "43"
+        - name: ARK_VISUAL_TARGET_CAMERA_CANVAS
+          value: "44"
         - name: ARK_VISUAL_TARGET_RESERVED_MAX
           value: "64"
     - kind: struct
@@ -284,6 +405,64 @@ c_api:
           type: uint32_t
         - name: reserved0
           type: uint32_t
+    - kind: struct
+      name: ArkScreenRect2D
+      fields:
+        - name: x
+          type: float
+        - name: y
+          type: float
+        - name: width
+          type: float
+        - name: height
+          type: float
+    - kind: struct
+      name: ArkNativeTargetState
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: state_mask
+          type: uint32_t
+        - name: pos_x
+          type: float
+        - name: pos_y
+          type: float
+        - name: pos_z
+          type: float
+        - name: rot_x
+          type: float
+        - name: rot_y
+          type: float
+        - name: rot_z
+          type: float
+        - name: scale_x
+          type: float
+        - name: scale_y
+          type: float
+        - name: scale_z
+          type: float
+        - name: color_rgba
+          type: uint32_t
+        - name: blend_src
+          type: uint32_t
+        - name: blend_dst
+          type: uint32_t
+        - name: local_z
+          type: int32_t
+        - name: global_z
+          type: float
+        - name: text_utf8
+          type: "const char*"
+        - name: visible
+          type: uint8_t
+        - name: cascade_color
+          type: uint8_t
+        - name: cascade_opacity
+          type: uint8_t
+        - name: reserved0
+          type: uint8_t
+        - name: reserved1
+          type: uint32_t
     - kind: api_table
       name: ArkGameplayVisualsAPI
       runtime_export: ARK_GAMEPLAY_VISUALS_API
@@ -318,5 +497,23 @@ c_api:
         - name: unregister_mod
           return_type: void
           params: "const char* mod_id"
+        - name: attach_native_visual_target
+          return_type: ArkGameplayVisualsStatus
+          params: "const ArkModContext* ctx, ArkNativeVisualTargetId target_id, const char* target_name, uint32_t attach_flags, ArkNativeVisualTargetHandle* out_handle"
+        - name: apply_native_target_state
+          return_type: ArkGameplayVisualsStatus
+          params: "const ArkModContext* ctx, const ArkNativeVisualTargetHandle* handle, const ArkNativeTargetState* state"
+        - name: get_native_target_screen_rect
+          return_type: ArkGameplayVisualsStatus
+          params: "const ArkModContext* ctx, const ArkNativeVisualTargetHandle* handle, ArkScreenRect2D* out_rect"
+        - name: set_pause_menu_suspended
+          return_type: ArkGameplayVisualsStatus
+          params: "const ArkModContext* ctx, bool paused"
+        - name: reproject_track_targets
+          return_type: ArkGameplayVisualsStatus
+          params: "const ArkModContext* ctx"
+        - name: release_native_visual_targets
+          return_type: ArkGameplayVisualsStatus
+          params: "const ArkModContext* ctx"
 lua:
   namespaces: []

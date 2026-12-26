@@ -50,6 +50,7 @@ struct ResolvedBindings {
         size_t anchor_point_offset = 0;
         size_t content_size_offset = 0;
         size_t transform_dirty_offset = 0;
+        size_t global_z_order_offset = 0;
         size_t children_ptr_offset = 0;
         size_t parent_offset = 0;
         size_t tag_offset = 0;
@@ -69,6 +70,7 @@ struct ResolvedBindings {
         size_t set_local_z_order_slot = 0;
         size_t get_local_z_order_slot = 0;
         size_t set_global_z_order_slot = 0;
+        size_t get_global_z_order_slot = 0;
         size_t set_scale_x_slot = 0;
         size_t get_scale_x_slot = 0;
         size_t set_scale_y_slot = 0;
@@ -117,6 +119,7 @@ struct ResolvedBindings {
         size_t set_name_slot = 0;
         size_t set_user_object_slot = 0;
         size_t set_gl_program_slot = 0;
+        size_t set_gl_program_state_slot = 0;
         size_t on_enter_slot = 0;
         size_t on_enter_trans_finish_slot = 0;
         size_t on_exit_slot = 0;
@@ -162,8 +165,12 @@ struct ResolvedBindings {
         size_t text_type_offset = 0;
         size_t button_title_renderer_offset = 0;
         size_t label_current_type_offset = 0;
+        size_t label_set_ttf_config_slot = 0;
+        size_t label_set_system_font_name_slot = 0;
         size_t label_set_system_font_size_slot = 0;
         size_t label_request_system_font_refresh_slot = 0;
+        size_t label_set_string_slot = 0;
+        size_t label_get_string_slot = 0;
         size_t set_clipping_enabled_slot = 0;
         size_t is_clipping_enabled_slot = 0;
         size_t set_layout_type_slot = 0;
@@ -171,7 +178,23 @@ struct ResolvedBindings {
         size_t force_do_layout_slot = 0;
     };
 
+    struct CocosSpriteLayout {
+        size_t set_texture_slot = 0;
+        size_t get_texture_slot = 0;
+        size_t set_texture_rect_slot = 0;
+        size_t set_blend_func_slot = 0;
+        size_t get_blend_func_slot = 0;
+        size_t opacity_modify_rgb_offset = 0;
+        size_t flipped_x_offset = 0;
+        size_t flipped_y_offset = 0;
+        size_t clipping_stencil_offset = 0;
+        size_t clipping_stencil_state_mgr_offset = 0;
+        size_t stencil_mgr_alpha_threshold_offset = 0;
+        size_t stencil_mgr_inverted_offset = 0;
+    };
+
     struct DirectorLayout {
+        size_t event_dispatcher_offset = 0;
         size_t open_gl_view_offset = 0;
         size_t running_scene_offset = 0;
         size_t next_scene_offset = 0;
@@ -298,9 +321,18 @@ struct ResolvedBindings {
         size_t game_scene_size_bytes = 0;
         size_t ui_layer_song_offset = 0;
         size_t ui_layer_difficulty_offset = 0;
+        size_t ui_layer_combo_node_offset = 0;
+        size_t ui_layer_recollection_offset = 0;
+        size_t ui_layer_info_panel_offset = 0;
+        size_t ui_layer_score_label_offset = 0;
         size_t ui_layer_pause_button_offset = 0;
         size_t background_hp_bar_offset = 0;
+        size_t track_base_dividers_vec_offset = 0;
+        size_t track_base_critlines_vec_offset = 0;
+        size_t track_base_extra_lanes_vec_offset = 0;
         size_t track_base_sprite_offset = 0;
+        size_t track_base_edges_vec_offset = 0;
+        size_t background_image_primary_sprite_offset = 0;
         size_t background_image_sprite_offset = 0;
         size_t sprite_quad_offset = 0;
         size_t sprite_blend_func_offset = 0;
@@ -318,7 +350,11 @@ struct ResolvedBindings {
         size_t track_layer_visit_slot = 0;
         size_t track_layer_camera_offset = 0;
         size_t track_layer_tracks_vec_begin_offset = 0;
+        size_t track_layer_sky_guide_parent_offset = 0;
+        size_t track_layer_beatlines_vec_begin_offset = 0;
         size_t track_layer_arc_caps_container_offset = 0;
+        size_t track_layer_sky_input_line_offset = 0;
+        size_t track_layer_sky_input_label_offset = 0;
         size_t track_layer_flag_3c0_offset = 0;
         size_t track_layer_tail_3c4_offset = 0;
         size_t game_camera_controller_offset = 0;
@@ -658,6 +694,7 @@ struct ResolvedBindings {
     FileUtilsLayout file_utils{};
     CocosNodeLayout cocos_node{};
     CocosWidgetLayout cocos_widget{};
+    CocosSpriteLayout cocos_sprite{};
     DirectorLayout director{};
     GLViewLayout gl_view{};
     DrawNodeLayout draw_node{};

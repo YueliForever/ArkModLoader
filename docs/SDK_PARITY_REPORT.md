@@ -6,7 +6,7 @@
 ## Summary
 
 - **C-ABI Contract Version**: `v2.2` (FROZEN)
-- **Total C-ABI Table Methods**: `685` (`344` mapped to Lua = **50.2%**; `341` native-only ABI/hook/binary-event primitives)
+- **Total C-ABI Table Methods**: `713` (`344` mapped to Lua = **48.2%**; `369` native-only ABI/hook/binary-event primitives)
 - **Total Lua SDK Functions**: `959` (`267` mapped directly to C-ABI = **27.8%**; `692` Lua-only ergonomics & kernel services)
 
 ## Per-Domain Parity Matrix
@@ -25,7 +25,7 @@
 | [`audio`](../sdk/idl/audio.yaml) | `ArkAudioAPI` | 16 | 15 | 0 | 0 |
 | [`timing`](../sdk/idl/timing.yaml) | `ArkTimingAPI` | 12 | 10 | 0 | 0 |
 | [`gameplay`](../sdk/idl/gameplay.yaml) | `ArkGameplayAPI` | 32 | 23 | 98 | 30 |
-| [`gameplay_visuals`](../sdk/idl/gameplay_visuals.yaml) | `ArkGameplayVisualsAPI` | 10 | 0 | 0 | 0 |
+| [`gameplay_visuals`](../sdk/idl/gameplay_visuals.yaml) | `ArkGameplayVisualsAPI` | 16 | 0 | 0 | 0 |
 | [`note_group_render`](../sdk/idl/note_group_render.yaml) | `ArkNoteGroupRenderAPI` | 8 | 0 | 0 | 0 |
 | [`scene`](../sdk/idl/scene.yaml) | `ArkSceneAPI` | 12 | 12 | 0 | 0 |
 | [`song_select`](../sdk/idl/song_select.yaml) | `ArkSongSelectAPI` | 18 | 16 | 0 | 0 |
@@ -35,6 +35,7 @@
 | [`input_pipeline`](../sdk/idl/input_pipeline.yaml) | `ArkInputPipelineAPI` | 20 | 6 | 14 | 6 |
 | [`ui_tree`](../sdk/idl/ui_tree.yaml) | `ArkUiTreeAPI` | 80 | 45 | 166 | 34 |
 | [`graphics_media`](../sdk/idl/graphics_media.yaml) | `ArkGraphicsMediaAPI` | 25 | 8 | 21 | 7 |
+| [`graphics_post`](../sdk/idl/graphics_post.yaml) | `ArkGraphicsPostAPI` | 22 | 0 | 0 | 0 |
 | [`platform_bridge`](../sdk/idl/platform_bridge.yaml) | `ArkPlatformBridgeAPI` | 28 | 18 | 51 | 18 |
 | [`webview`](../sdk/idl/webview.yaml) | `ArkWebViewAPI` | 12 | 9 | 14 | 9 |
 | [`i18n_theme`](../sdk/idl/i18n_theme.yaml) | `ArkI18nThemeAPI` | 11 | 6 | 21 | 6 |
@@ -117,8 +118,8 @@
 
 ### Domain: `gameplay_visuals` — Dual Perspective Camera Composition, Source-Time Snapshot & Native Visual Targets
 
-- **C-ABI Table**: `ArkGameplayVisualsAPI` (0/10 methods mapped to Lua)
-  - Native/C-only (10): `get_capabilities`, `get_source_time_snapshot`, `query_timing`, `set_chart_end_time_ms`, `acquire_camera_control`, `release_camera_control`, `set_camera_pose`, `get_camera_plane`, `resolve_native_visual_target`, `unregister_mod`
+- **C-ABI Table**: `ArkGameplayVisualsAPI` (0/16 methods mapped to Lua)
+  - Native/C-only (16): `get_capabilities`, `get_source_time_snapshot`, `query_timing`, `set_chart_end_time_ms`, `acquire_camera_control`, `release_camera_control`, `set_camera_pose`, `get_camera_plane`, `resolve_native_visual_target`, `unregister_mod`, `attach_native_visual_target`, `apply_native_target_state`, `get_native_target_screen_rect`, `set_pause_menu_suspended`, `reproject_track_targets`, `release_native_visual_targets`
 
 ### Domain: `note_group_render` — Lock-Free 120Hz TimingGroup Note Rendering, ArcPalette & Depth Clip C-ABI
 
@@ -168,6 +169,11 @@
 - **C-ABI Table**: `ArkGraphicsMediaAPI` (8/25 methods mapped to Lua)
   - Native/C-only (17): `compile_shader_source`, `apply_shader_to_node`, `set_node_uniform_float`, `set_node_uniform_vec2`, `set_node_uniform_vec4`, `set_node_uniform_texture`, `set_screen_uniform_float`, `set_screen_uniform_vec2`, `set_screen_uniform_vec4`, `set_screen_uniform_texture`, `set_sprite_quad_vertices`, `get_sprite_quad_vertices`, `register_render_pass`, `unregister_render_pass`, `unregister_mod`, `play_video_on_node`, `get_capabilities_status`
 - **Lua Functions**: 7/21 mapped directly to C-ABI methods
+
+### Domain: `graphics_post` — Managed Scene Nodes, Custom Shaders, Blend State, Rich-Text Rasterization & Renderer Recreation C-ABI
+
+- **C-ABI Table**: `ArkGraphicsPostAPI` (0/22 methods mapped to Lua)
+  - Native/C-only (22): `get_capabilities`, `create_textured_sprite`, `destroy_node`, `set_node_blend_func`, `set_node_blend_equation`, `set_node_global_z`, `set_node_cascade_color`, `set_sprite_flipped`, `set_sprite_texture_rect`, `set_sprite_uv_transform`, `set_clipping_params`, `compile_custom_program`, `apply_program_to_handle`, `set_handle_uniform_float`, `set_handle_uniform_vec2`, `set_handle_uniform_vec4`, `set_handle_uniform_int`, `set_handle_uniform_texture`, `rasterize_rich_text_to_sprite`, `register_renderer_recreated_callback`, `unregister_renderer_recreated_callback`, `unregister_mod`
 
 ### Domain: `platform_bridge` — Native OS Dialogs, SAF Pickers, Asset Import & Key-Value Storage
 

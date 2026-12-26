@@ -6,16 +6,16 @@
   "arch": "arm64-v8a",
   "build_id": "bddf738970cd6fb180628876195edd550cf1f763",
   "baseline_elf_sha256": "ea78fd08ce5e84294e5f71253871d4e7680650523901f299998b7908848db51c",
-  "layout_digest_sha256": "dc8c1f81480c1c9df5eccc32b08f695f02a6de926691f3c0feba06a56636599e",
+  "layout_digest_sha256": "7192747b008de632456873703fdd9e6c8435c6e64bb6ec8a90fb9b57e4abf7e6",
   "counts": {
     "total_rtti_classes": 1082,
     "special_scene_count": 30,
     "core_target_names": 77,
     "vn_script_classes": 17,
-    "profile_symbols": 235,
+    "profile_symbols": 245,
     "code_patches": 6,
-    "vtable_slots": 175,
-    "struct_offsets": 397,
+    "vtable_slots": 186,
+    "struct_offsets": 419,
     "data_rvas": 23,
     "inline_hooked_entries": 12,
     "relocation_seeds": 3
@@ -793,6 +793,16 @@
       "prologue_sha256": "05193a11167164e34613fcc3e03963a2ee549542309c1b8b77078b7f3056b121",
       "inline_safe": true
     },
+    "EventDispatcher::addCustomEventListener": {
+      "rva": "0x12ea718",
+      "prologue_sha256": "c96aeeac042245f35a58263b4a5d0a23ed780287543840897196f892288ac5aa",
+      "inline_safe": true
+    },
+    "EventDispatcher::removeEventListener": {
+      "rva": "0x1a2741c",
+      "prologue_sha256": "a4b8e76f844fcd4c90e99c27f59c775c718088c04e6633edd2542e0a7676a1cc",
+      "inline_safe": true
+    },
     "FileUtils::getInstance": {
       "rva": "0x11f9064",
       "prologue_sha256": "3cf26dbc98beb77a6efb61ccd3c09f527a8f4241ecb35805af269ef369cd123c",
@@ -938,6 +948,11 @@
       "prologue_sha256": "a3376103921653a22240ef2a0d5c0efcd085723e393106d770f2206d1aed9f37",
       "inline_safe": true
     },
+    "Gfx::shader_set_int": {
+      "rva": "0xfc1f80",
+      "prologue_sha256": "a407dc0dde72b239636ad693e55cf00ace3c7db31541fa39ec172ab8ad733383",
+      "inline_safe": true
+    },
     "Gfx::shader_set_texture": {
       "rva": "0x9d78a8",
       "prologue_sha256": "0fdcd1973a86e4c082542a66bbe9ce145f643a14834e6257fac1e89d6b175e08",
@@ -1011,6 +1026,11 @@
     "InputPipeline::touch_start": {
       "rva": "0x1758098",
       "prologue_sha256": "73f1bd2a661ccfcfc81c8beb488d53d628ee598cf8e17c370aaaf0e7d6b36ef1",
+      "inline_safe": true
+    },
+    "Label::create": {
+      "rva": "0x16db400",
+      "prologue_sha256": "df39423cfade7075a27edf1aea5c39237a25c8ad604c66bb3759f9016708b7bf",
       "inline_safe": true
     },
     "LogicChart::create": {
@@ -1433,6 +1453,21 @@
       "prologue_sha256": "619aee332093aaa404e0520b83602f5bb1be0869c5f4a76c74c81621e7670fe7",
       "inline_safe": true
     },
+    "Sprite::createWithTexture": {
+      "rva": "0xf60158",
+      "prologue_sha256": "3bb114cfbaa6e469b9eee2f6eeb20318daa559e30d050394328db80e220a9ec6",
+      "inline_safe": true
+    },
+    "Sprite::setFlippedX": {
+      "rva": "0x11dab28",
+      "prologue_sha256": "afc35e2fc4072bb99f5b22c7b3c14a601700656c156b19943b2ad4de26a18252",
+      "inline_safe": true
+    },
+    "Sprite::setFlippedY": {
+      "rva": "0x151aaf0",
+      "prologue_sha256": "2f621fa32440fe099ec122e9824dde9919b13186415374455297eee11089b307",
+      "inline_safe": true
+    },
     "Sprite::setTexture(file)": {
       "rva": "0x19bcc94",
       "prologue_sha256": "a407dc0dde72b239636ad693e55cf00ace3c7db31541fa39ec172ab8ad733383",
@@ -1456,6 +1491,21 @@
     "StoryProgress::part_progress_gate": {
       "rva": "0x9c92b0",
       "prologue_sha256": "2772198de4092657a17e64b230b228b319d681a6fc4df65659900d45d90c35e7",
+      "inline_safe": true
+    },
+    "Texture2D::Texture2D": {
+      "rva": "0xe75e28",
+      "prologue_sha256": "c96aeeac042245f35a58263b4a5d0a23ed780287543840897196f892288ac5aa",
+      "inline_safe": true
+    },
+    "Texture2D::initWithData": {
+      "rva": "0x1a57120",
+      "prologue_sha256": "dfcf7cd9bb49b31c124c2f18152698518b85633c6e1b1e68eb0c964363f3e403",
+      "inline_safe": true
+    },
+    "Texture2D::setTexParameters": {
+      "rva": "0x1657bb0",
+      "prologue_sha256": "c96aeeac042245f35a58263b4a5d0a23ed780287543840897196f892288ac5aa",
       "inline_safe": true
     },
     "TrackLayer::init": {

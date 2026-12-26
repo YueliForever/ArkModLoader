@@ -58,6 +58,7 @@
     "CocosNodeSlots.GetColor": 146,
     "CocosNodeSlots.GetDisplayedColor": 147,
     "CocosNodeSlots.GetDisplayedOpacity": 141,
+    "CocosNodeSlots.GetGlobalZOrder": 9,
     "CocosNodeSlots.GetLocalZOrder": 6,
     "CocosNodeSlots.GetName": 85,
     "CocosNodeSlots.GetNodeToWorldTransform": 130,
@@ -93,6 +94,7 @@
     "CocosNodeSlots.SetCascadeColor": 151,
     "CocosNodeSlots.SetCascadeOpacity": 145,
     "CocosNodeSlots.SetColor": 148,
+    "CocosNodeSlots.SetGLProgramState": 94,
     "CocosNodeSlots.SetGlobalZOrder": 8,
     "CocosNodeSlots.SetIgnoreAnchor": 58,
     "CocosNodeSlots.SetLocalZOrder": 3,
@@ -124,8 +126,12 @@
     "CocosWidgetSlots.CreateCloneInstance": 201,
     "CocosWidgetSlots.IsSwallowTouches": 177,
     "CocosWidgetSlots.IsTouchEnabled": 175,
+    "CocosWidgetSlots.LabelGetStringSlot": 173,
     "CocosWidgetSlots.LabelRequestSystemFontRefreshSlot": 171,
+    "CocosWidgetSlots.LabelSetStringSlot": 172,
+    "CocosWidgetSlots.LabelSetSystemFontNameSlot": 167,
     "CocosWidgetSlots.LabelSetSystemFontSizeSlot": 169,
+    "CocosWidgetSlots.LabelSetTTFConfigSlot": 161,
     "CocosWidgetSlots.SetEnabled": 171,
     "CocosWidgetSlots.SetSwallowTouches": 176,
     "CocosWidgetSlots.SetTouchEnabled": 174,
@@ -193,6 +199,11 @@
     "GameplaySeams.SpecialSceneModifierBaseSlots": 173,
     "GameplaySeams.TrackLayerVisitSlot": 103,
     "GraphicsMediaSignatures.NodeSetGLProgramSlot": 93,
+    "GraphicsMediaSignatures.SpriteGetBlendFuncSlot": 180,
+    "GraphicsMediaSignatures.SpriteGetTextureSlot": 165,
+    "GraphicsMediaSignatures.SpriteSetBlendFuncSlot": 179,
+    "GraphicsMediaSignatures.SpriteSetTextureRectSlot": 166,
+    "GraphicsMediaSignatures.SpriteSetTextureSlot": 163,
     "PartnerAbilitySeams.AbilityGetDrainIntervalSlot": 31,
     "PartnerAbilitySeams.AbilityGetExtraLostDamageSlot": 18,
     "PartnerAbilitySeams.AbilityGetGaugeTypeSlot": 11,
@@ -257,6 +268,7 @@
     "CocosNodeOffsets.DisplayedColor": 466,
     "CocosNodeOffsets.DisplayedOpacity": 464,
     "CocosNodeOffsets.GLProgramState": 400,
+    "CocosNodeOffsets.GlobalZOrder": 312,
     "CocosNodeOffsets.IgnoreAnchorPoint": 450,
     "CocosNodeOffsets.Name": 352,
     "CocosNodeOffsets.Parent": 328,
@@ -302,6 +314,7 @@
     "CustomSceneFactorySignatures.SceneAllocSize": 680,
     "CustomSceneFactorySignatures.SongSelectSceneAllocSize": 1352,
     "CustomSceneFactorySignatures.StartSceneAllocSize": 992,
+    "DirectorOffsets.EventDispatcher": 176,
     "DirectorOffsets.NextScene": 328,
     "DirectorOffsets.NotificationNode": 400,
     "DirectorOffsets.OpenGLView": 240,
@@ -346,6 +359,7 @@
     "GameplaySeams.ArcSegmentShadowOffset": 624,
     "GameplaySeams.ArcSegmentStartPositionOffset": 692,
     "GameplaySeams.BackgroundHpBarOffset": 648,
+    "GameplaySeams.BackgroundImagePrimarySpriteOffset": 664,
     "GameplaySeams.BackgroundImageSpriteOffset": 672,
     "GameplaySeams.GameActiveTouchAliveOffset": 32,
     "GameplaySeams.GameActiveTouchStride": 40,
@@ -527,16 +541,28 @@
     "GameplaySeams.TimelineUseOverrideOffset": 45,
     "GameplaySeams.TimingGroupHiddenFlagOffset": 2,
     "GameplaySeams.TimingGroupRenderEndMsOffset": 4,
+    "GameplaySeams.TrackBaseCritlinesVecOffset": 656,
+    "GameplaySeams.TrackBaseDividersVecOffset": 632,
+    "GameplaySeams.TrackBaseEdgesVecOffset": 712,
+    "GameplaySeams.TrackBaseExtraLanesVecOffset": 680,
     "GameplaySeams.TrackBaseSpriteOffset": 704,
     "GameplaySeams.TrackLayerArcCapsContainerOffset": 776,
+    "GameplaySeams.TrackLayerBeatlinesVecBeginOffset": 752,
     "GameplaySeams.TrackLayerCameraOffset": 696,
     "GameplaySeams.TrackLayerFlag3C0Offset": 920,
     "GameplaySeams.TrackLayerRenderTimeMsOffset": 680,
     "GameplaySeams.TrackLayerSizeBytes": 944,
+    "GameplaySeams.TrackLayerSkyGuideParentOffset": 744,
+    "GameplaySeams.TrackLayerSkyInputLabelOffset": 848,
+    "GameplaySeams.TrackLayerSkyInputLineOffset": 840,
     "GameplaySeams.TrackLayerTail3C4Offset": 924,
     "GameplaySeams.TrackLayerTracksVecBeginOffset": 704,
+    "GameplaySeams.UILayerComboNodeOffset": 800,
     "GameplaySeams.UILayerDifficultyOffset": 752,
+    "GameplaySeams.UILayerInfoPanelOffset": 832,
     "GameplaySeams.UILayerPauseButtonOffset": 856,
+    "GameplaySeams.UILayerRecollectionOffset": 824,
+    "GameplaySeams.UILayerScoreLabelOffset": 848,
     "GameplaySeams.UILayerSongOffset": 744,
     "GameplaySeams.VisualHandlerCameraCtrlOffset": 616,
     "GameplaySeams.VisualHandlerGameModelOffset": 608,
@@ -551,10 +577,17 @@
     "GameplayTimelineOffsets.ClockReferenceOffset": 36,
     "GameplayTimelineOffsets.ClockSeekOffset": 52,
     "GameplayTimelineOffsets.GameSceneMidStartMsOffset": 1140,
+    "GraphicsMediaSignatures.ClippingStencilOffset": 608,
+    "GraphicsMediaSignatures.ClippingStencilStateMgrOffset": 616,
     "GraphicsMediaSignatures.GameSceneScreenFxHostOffset": 920,
     "GraphicsMediaSignatures.SpriteBlendFuncOffset": 708,
+    "GraphicsMediaSignatures.SpriteFlippedXOffset": 1097,
+    "GraphicsMediaSignatures.SpriteFlippedYOffset": 1098,
+    "GraphicsMediaSignatures.SpriteOpacityModifyRgbOffset": 1096,
     "GraphicsMediaSignatures.SpriteQuadOffset": 924,
     "GraphicsMediaSignatures.SpriteTextureOffset": 720,
+    "GraphicsMediaSignatures.StencilMgrAlphaThresholdOffset": 0,
+    "GraphicsMediaSignatures.StencilMgrInvertedOffset": 4,
     "HttpClientOffsets.RequestTypeOffset": 12,
     "HttpClientOffsets.RequestUrlOffset": 16,
     "HttpClientOffsets.ResponseCodeOffset": 80,
@@ -926,6 +959,14 @@
       "rva": "0xeaa3f4",
       "bytes": "f4 4f be a9 fd 7b 01 a9 fd 43 00 91 f4 03 00 aa"
     },
+    "EventDispatcher::addCustomEventListener": {
+      "rva": "0xf6b6c0",
+      "bytes": "f4 4f be a9 fd 7b 01 a9 fd 43 00 91 f3 03 00 aa"
+    },
+    "EventDispatcher::removeEventListener": {
+      "rva": "0xf6af1c",
+      "bytes": "41 16 00 b4 ff c3 01 d1 fc 6f 01 a9 fa 67 02 a9"
+    },
     "FMOD::Channel::getCurrentSound": {
       "rva": "0x10910f4",
       "bytes": "ff 43 05 d1 f6 57 12 a9 f4 4f 13 a9 fd 7b 14 a9"
@@ -1154,6 +1195,10 @@
       "rva": "0xe48e80",
       "bytes": "e9 23 be 6d fd 7b 01 a9 fd 43 00 91 08 40 20 1e"
     },
+    "Gfx::shader_set_int": {
+      "rva": "0xe48efc",
+      "bytes": "f4 4f be a9 fd 7b 01 a9 fd 43 00 91 f3 03 02 aa"
+    },
     "Gfx::shader_set_texture": {
       "rva": "0xe4913c",
       "bytes": "f4 4f be a9 fd 7b 01 a9 fd 43 00 91 f3 03 01 aa"
@@ -1213,6 +1258,10 @@
     "InputPipeline::touch_start": {
       "rva": "0x93f9c4",
       "bytes": "ff c3 05 d1 ed 33 0e 6d eb 2b 0f 6d e9 23 10 6d"
+    },
+    "Label::create": {
+      "rva": "0xec2ae8",
+      "bytes": "f4 4f be a9 fd 7b 01 a9 fd 43 00 91 81 30 00 d0"
     },
     "LogicChart::create": {
       "rva": "0xcb1484",
@@ -1550,6 +1599,18 @@
       "rva": "0xefcde8",
       "bytes": "f4 4f be a9 fd 7b 01 a9 fd 43 00 91 f4 03 00 aa"
     },
+    "Sprite::createWithTexture": {
+      "rva": "0xefcca8",
+      "bytes": "f4 4f be a9 fd 7b 01 a9 fd 43 00 91 f4 03 00 aa"
+    },
+    "Sprite::setFlippedX": {
+      "rva": "0xefe7a0",
+      "bytes": "08 24 51 39 1f 01 01 6b 40 02 00 54 01 24 11 39"
+    },
+    "Sprite::setFlippedY": {
+      "rva": "0xefe7f4",
+      "bytes": "08 28 51 39 1f 01 01 6b 60 02 00 54 01 28 11 39"
+    },
     "Sprite::setTexture(file)": {
       "rva": "0xefd674",
       "bytes": "ff 43 01 d1 f6 57 02 a9 f4 4f 03 a9 fd 7b 04 a9"
@@ -1567,6 +1628,18 @@
     },
     "StoryProgress::part_progress_gate": {
       "disabled": true
+    },
+    "Texture2D::Texture2D": {
+      "rva": "0xf52c50",
+      "bytes": "f4 4f be a9 fd 7b 01 a9 fd 43 00 91 f3 03 00 aa"
+    },
+    "Texture2D::initWithData": {
+      "rva": "0xf52e28",
+      "bytes": "ff 83 00 d1 fd 7b 01 a9 fd 43 00 91 e1 03 00 f9"
+    },
+    "Texture2D::setTexParameters": {
+      "rva": "0xf54328",
+      "bytes": "f4 4f be a9 fd 7b 01 a9 fd 43 00 91 f3 03 01 aa"
     },
     "TrackLayer::init": {
       "rva": "0xb499bc",

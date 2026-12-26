@@ -1,0 +1,286 @@
+# ArkModLoader SDK Contract IDL — Domain: graphics_post
+# Authoritative source for C-ABI header & runtime ModBus table generation.
+
+domain: graphics_post
+summary: "Managed Scene Nodes, Custom Shaders, Blend State, Rich-Text Rasterization & Renderer Recreation C-ABI"
+stability: stable
+c_api:
+  header: ark_graphics_post_api.h
+  guard: ARK_GRAPHICS_POST_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  local_includes:
+    - ark_api.h
+  mod_id: ark
+  api_name: graphics_post
+  version: "1.0"
+  doc: |-
+    Import using `host->import_mod_api("ark", "graphics_post", ARK_GRAPHICS_POST_API_VERSION, &exp)`.
+    Every write entry point requires an active `const ArkModContext* ctx` and enforces
+    `OnlineSyncIsolator::protect_write()` (explicitly returning `ARK_GRAPHICS_POST_OFFLINE_REQUIRED`
+    when the session is not in offline isolation).
+  declarations:
+    - kind: macro
+      name: ARK_GRAPHICS_POST_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_GRAPHICS_POST_API_NAME
+      value: "\"graphics_post\""
+    - kind: macro
+      name: ARK_GRAPHICS_POST_API_VERSION
+      value: "0x00010000u"
+    - kind: macro
+      name: ARK_GRAPHICS_POST_CAP_TEXT_RASTER
+      value: "0x0001u"
+    - kind: macro
+      name: ARK_GRAPHICS_POST_CAP_CUSTOM_SHADER
+      value: "0x0002u"
+    - kind: macro
+      name: ARK_GRAPHICS_POST_CAP_BLEND_FUNC
+      value: "0x0004u"
+    - kind: macro
+      name: ARK_GRAPHICS_POST_CAP_BLEND_EQUATION
+      value: "0x0008u"
+    - kind: macro
+      name: ARK_GRAPHICS_POST_CAP_FB_FETCH
+      value: "0x0010u"
+    - kind: macro
+      name: ARK_GRAPHICS_POST_CAP_UV_REPEAT
+      value: "0x0020u"
+    - kind: macro
+      name: ARK_GRAPHICS_POST_CAP_GLOBAL_Z
+      value: "0x0040u"
+    - kind: macro
+      name: ARK_GRAPHICS_POST_CAP_NATIVE_LABEL
+      value: "0x0080u"
+    - kind: macro
+      name: ARK_GRAPHICS_POST_CAP_RENDERER_RECREATED
+      value: "0x0100u"
+    - kind: macro
+      name: ARK_TEX_WRAP_CLAMP
+      value: "0u"
+    - kind: macro
+      name: ARK_TEX_WRAP_REPEAT
+      value: "1u"
+    - kind: macro
+      name: ARK_BLEND_EQ_ADD
+      value: "0x8006u"
+    - kind: macro
+      name: ARK_BLEND_EQ_MIN
+      value: "0x8007u"
+    - kind: macro
+      name: ARK_BLEND_EQ_MAX
+      value: "0x8008u"
+    - kind: macro
+      name: ARK_BLEND_EQ_SUBTRACT
+      value: "0x800Au"
+    - kind: macro
+      name: ARK_SPRITE_CREATE_FLIP_X
+      value: "0x0001u"
+    - kind: macro
+      name: ARK_SPRITE_CREATE_FLIP_Y
+      value: "0x0002u"
+    - kind: macro
+      name: ARK_SPRITE_CREATE_CASCADE_COLOR
+      value: "0x0004u"
+    - kind: macro
+      name: ARK_SPRITE_CREATE_CASCADE_OPACITY
+      value: "0x0008u"
+    - kind: macro
+      name: ARK_SPRITE_CREATE_SOLID_COLOR
+      value: "0x0010u"
+    - kind: macro
+      name: ARK_RICH_TEXT_ALIGN_LEFT
+      value: "0u"
+    - kind: macro
+      name: ARK_RICH_TEXT_ALIGN_CENTER
+      value: "1u"
+    - kind: macro
+      name: ARK_RICH_TEXT_ALIGN_RIGHT
+      value: "2u"
+    - kind: macro
+      name: ARK_RICH_TEXT_VALIGN_TOP
+      value: "0u"
+    - kind: macro
+      name: ARK_RICH_TEXT_VALIGN_MIDDLE
+      value: "1u"
+    - kind: macro
+      name: ARK_RICH_TEXT_VALIGN_BOTTOM
+      value: "2u"
+    - kind: macro
+      name: ARK_RICH_TEXT_FLAG_PARSE_TMP
+      value: "0x0001u"
+    - kind: macro
+      name: ARK_RICH_TEXT_FLAG_WORD_WRAP
+      value: "0x0002u"
+    - kind: macro
+      name: ARK_RICH_TEXT_FLAG_BOLD
+      value: "0x0004u"
+    - kind: macro
+      name: ARK_RICH_TEXT_FLAG_ITALIC
+      value: "0x0008u"
+    - kind: enum
+      name: ArkGraphicsPostStatus
+      values:
+        - name: ARK_GRAPHICS_POST_OK
+          value: "0"
+        - name: ARK_GRAPHICS_POST_INVALID_ARG
+          value: "1"
+        - name: ARK_GRAPHICS_POST_UNAVAILABLE
+          value: "2"
+        - name: ARK_GRAPHICS_POST_OFFLINE_REQUIRED
+          value: "3"
+        - name: ARK_GRAPHICS_POST_NO_ACTIVE_SCENE
+          value: "4"
+        - name: ARK_GRAPHICS_POST_NOT_FOUND
+          value: "5"
+        - name: ARK_GRAPHICS_POST_UNSUPPORTED
+          value: "6"
+        - name: ARK_GRAPHICS_POST_COMPILE_FAILED
+          value: "7"
+        - name: ARK_GRAPHICS_POST_LIMIT_EXCEEDED
+          value: "8"
+    - kind: struct
+      name: ArkSpriteCreateDesc
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: flags
+          type: uint32_t
+        - name: pivot_x
+          type: float
+        - name: pivot_y
+          type: float
+        - name: wrap_mode
+          type: uint32_t
+        - name: camera_mask
+          type: uint32_t
+        - name: local_z
+          type: int32_t
+        - name: global_z
+          type: float
+        - name: blend_src
+          type: uint32_t
+        - name: blend_dst
+          type: uint32_t
+        - name: blend_equation
+          type: uint32_t
+        - name: solid_rgba
+          type: uint32_t
+        - name: width
+          type: float
+        - name: height
+          type: float
+        - name: reserved0
+          type: uint32_t
+        - name: reserved1
+          type: uint32_t
+    - kind: struct
+      name: ArkRichTextDesc
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: flags
+          type: uint32_t
+        - name: text_utf8
+          type: "const char*"
+        - name: text_len
+          type: size_t
+        - name: font_vfs_path
+          type: "const char*"
+        - name: text_revision
+          type: uint64_t
+        - name: font_size
+          type: float
+        - name: line_spacing
+          type: float
+        - name: max_width
+          type: float
+        - name: max_height
+          type: float
+        - name: h_align
+          type: uint32_t
+        - name: v_align
+          type: uint32_t
+        - name: base_rgba
+          type: uint32_t
+        - name: max_chars
+          type: uint32_t
+    - kind: callback
+      name: ArkRendererRecreatedFn
+      return_type: void
+      params: "uint64_t generation, void* user_data"
+    - kind: api_table
+      name: ArkGraphicsPostAPI
+      runtime_export: ARK_GRAPHICS_POST_API
+      methods:
+        - name: get_capabilities
+          return_type: uint32_t
+          params: void
+        - name: create_textured_sprite
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t parent_handle, const char* asset_vfs_path, const ArkSpriteCreateDesc* desc, uint64_t* out_handle"
+        - name: destroy_node
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t handle"
+        - name: set_node_blend_func
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t handle, uint32_t src, uint32_t dst"
+        - name: set_node_blend_equation
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t handle, uint32_t equation"
+        - name: set_node_global_z
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t handle, float global_z"
+        - name: set_node_cascade_color
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t handle, bool enabled"
+        - name: set_sprite_flipped
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t handle, bool flip_x, bool flip_y"
+        - name: set_sprite_texture_rect
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t handle, float x, float y, float w, float h"
+        - name: set_sprite_uv_transform
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t handle, float off_x, float off_y, float scale_x, float scale_y"
+        - name: set_clipping_params
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t handle, bool inverted, float alpha_threshold"
+        - name: compile_custom_program
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, const char* key, const char* vert_src, const char* frag_src"
+        - name: apply_program_to_handle
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t handle, const char* key"
+        - name: set_handle_uniform_float
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t handle, const char* uniform_name, float value"
+        - name: set_handle_uniform_vec2
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t handle, const char* uniform_name, float x, float y"
+        - name: set_handle_uniform_vec4
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t handle, const char* uniform_name, float x, float y, float z, float w"
+        - name: set_handle_uniform_int
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t handle, const char* uniform_name, int32_t value"
+        - name: set_handle_uniform_texture
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t handle, const char* uniform_name, const char* vfs_path"
+        - name: rasterize_rich_text_to_sprite
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t handle, const ArkRichTextDesc* desc, uint32_t* out_pixel_w, uint32_t* out_pixel_h"
+        - name: register_renderer_recreated_callback
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, ArkRendererRecreatedFn cb, void* user_data, uint64_t* out_token"
+        - name: unregister_renderer_recreated_callback
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t token"
+        - name: unregister_mod
+          return_type: void
+          params: "const char* mod_id"
+lua:
+  namespaces: []

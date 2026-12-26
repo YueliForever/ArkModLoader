@@ -410,8 +410,9 @@ function(ark_define_kernel_modules)
         INCLUDES runtime/graphics_service/include
         SOURCES
             runtime/graphics_service/graphics_media_service.cpp
+            runtime/graphics_service/graphics_post_service.cpp
             runtime/graphics_service/gfx_module.cpp
-        DEPENDS anomaly audio gameplay ui_bridge vfs
+        DEPENDS anomaly audio gameplay isolation ui_bridge vfs
         PUBLIC_LINKS ark_arcaea_bindings
     )
 

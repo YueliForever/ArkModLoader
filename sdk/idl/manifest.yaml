@@ -30,6 +30,7 @@ modules:
   - input_pipeline.yaml
   - ui_tree.yaml
   - graphics_media.yaml
+  - graphics_post.yaml
   - platform_bridge.yaml
   - webview.yaml
   - i18n_theme.yaml

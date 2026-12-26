@@ -18,17 +18,20 @@
 #include "ark_extension_lifetime.hpp"
 #include "ark_gameplay_api.h"
 #include "ark_gameplay_visuals_api.h"
+#include "ark_graphics_post_api.h"
 #include "ark_host_lua_bridge_api.h"
 #include "ark_note_group_render_api.h"
 #include "ark_platform_bridge_api.h"
 #include "ark_scenecontrol_api.h"
 #include "ark_sdk.hpp"
+#include "ark_ui_tree_api.h"
 
 #include "compiler/sc_lua_compiler.hpp"
 #include "core/sc_graph.hpp"
 #include "importer/arccreate_aff.hpp"
 #include "importer/arccreate_package.hpp"
 #include "runtime/sc_camera_adapter.hpp"
+#include "runtime/sc_layer_runtime.hpp"
 #include "runtime/sc_notegroup_adapter.hpp"
 
 namespace ark_scenecontrol_ext {
@@ -91,6 +94,8 @@ private:
     ark::sdk::ScopedModApiExport api_export_;
     const ArkPlatformBridgeAPI* platform_ = nullptr;
     const ArkGameplayVisualsAPI* visuals_api_ = nullptr;
+    const ArkGraphicsPostAPI* graphics_post_api_ = nullptr;
+    const ArkUiTreeAPI* ui_api_ = nullptr;
     const ArkNoteGroupRenderAPI* notegroup_api_ = nullptr;
     bool lua_registered_ = false;
     std::string cache_dir_;
@@ -105,6 +110,7 @@ private:
     AcAffCompileResult active_aff_;
     ScCameraAdapter camera_adapter_;
     ScNoteGroupAdapter notegroup_adapter_;
+    ScLayerRuntime layer_runtime_;
 };
 
 ark::sdk::ExtensionCallGate<StandaloneScenecontrolExtension>::Lease active_extension() noexcept;

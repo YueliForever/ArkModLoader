@@ -854,8 +854,28 @@ public:
         const auto off = gl().track_layer_tracks_vec_begin_offset;
         return off ? read<void* const*>(off + sizeof(void*)) : nullptr;
     }
+    [[nodiscard]] CocosNodeView sky_guide_parent() const noexcept {
+        const auto off = gl().track_layer_sky_guide_parent_offset;
+        return CocosNodeView(off ? read<void*>(off) : nullptr, bindings());
+    }
+    [[nodiscard]] void* const* beatlines_begin() const noexcept {
+        const auto off = gl().track_layer_beatlines_vec_begin_offset;
+        return off ? read<void* const*>(off) : nullptr;
+    }
+    [[nodiscard]] void* const* beatlines_end() const noexcept {
+        const auto off = gl().track_layer_beatlines_vec_begin_offset;
+        return off ? read<void* const*>(off + sizeof(void*)) : nullptr;
+    }
     [[nodiscard]] CocosNodeView arc_caps_container() const noexcept {
         const auto off = gl().track_layer_arc_caps_container_offset;
+        return CocosNodeView(off ? read<void*>(off) : nullptr, bindings());
+    }
+    [[nodiscard]] CocosNodeView sky_input_line() const noexcept {
+        const auto off = gl().track_layer_sky_input_line_offset;
+        return CocosNodeView(off ? read<void*>(off) : nullptr, bindings());
+    }
+    [[nodiscard]] CocosNodeView sky_input_label() const noexcept {
+        const auto off = gl().track_layer_sky_input_label_offset;
         return CocosNodeView(off ? read<void*>(off) : nullptr, bindings());
     }
     [[nodiscard]] uint8_t flag_3c0() const noexcept { return read<uint8_t>(gl().track_layer_flag_3c0_offset); }
@@ -871,15 +891,54 @@ class TrackBaseView : public CocosNodeView {
 public:
     using CocosNodeView::CocosNodeView;
 
-    [[nodiscard]] CocosSpriteView track_sprite() const noexcept {
-        return CocosSpriteView(read<void*>(bindings().gameplay.track_base_sprite_offset), bindings());
+    [[nodiscard]] void* const* dividers_begin() const noexcept {
+        const auto off = gl().track_base_dividers_vec_offset;
+        return off ? read<void* const*>(off) : nullptr;
     }
+    [[nodiscard]] void* const* dividers_end() const noexcept {
+        const auto off = gl().track_base_dividers_vec_offset;
+        return off ? read<void* const*>(off + sizeof(void*)) : nullptr;
+    }
+    [[nodiscard]] void* const* critlines_begin() const noexcept {
+        const auto off = gl().track_base_critlines_vec_offset;
+        return off ? read<void* const*>(off) : nullptr;
+    }
+    [[nodiscard]] void* const* critlines_end() const noexcept {
+        const auto off = gl().track_base_critlines_vec_offset;
+        return off ? read<void* const*>(off + sizeof(void*)) : nullptr;
+    }
+    [[nodiscard]] void* const* extra_lanes_begin() const noexcept {
+        const auto off = gl().track_base_extra_lanes_vec_offset;
+        return off ? read<void* const*>(off) : nullptr;
+    }
+    [[nodiscard]] void* const* extra_lanes_end() const noexcept {
+        const auto off = gl().track_base_extra_lanes_vec_offset;
+        return off ? read<void* const*>(off + sizeof(void*)) : nullptr;
+    }
+    [[nodiscard]] CocosSpriteView track_sprite() const noexcept {
+        return CocosSpriteView(read<void*>(gl().track_base_sprite_offset), bindings());
+    }
+    [[nodiscard]] void* const* edges_begin() const noexcept {
+        const auto off = gl().track_base_edges_vec_offset;
+        return off ? read<void* const*>(off) : nullptr;
+    }
+    [[nodiscard]] void* const* edges_end() const noexcept {
+        const auto off = gl().track_base_edges_vec_offset;
+        return off ? read<void* const*>(off + sizeof(void*)) : nullptr;
+    }
+
+private:
+    [[nodiscard]] const ResolvedBindings::GameplayLayout& gl() const noexcept { return bindings().gameplay; }
 };
 
 class BackgroundImageView : public CocosNodeView {
 public:
     using CocosNodeView::CocosNodeView;
 
+    [[nodiscard]] CocosSpriteView primary_sprite() const noexcept {
+        const auto off = bindings().gameplay.background_image_primary_sprite_offset;
+        return CocosSpriteView(off ? read<void*>(off) : nullptr, bindings());
+    }
     [[nodiscard]] CocosSpriteView bg_sprite() const noexcept {
         return CocosSpriteView(read<void*>(bindings().gameplay.background_image_sprite_offset), bindings());
     }
@@ -892,6 +951,9 @@ public:
     [[nodiscard]] CocosNodeView hp_bar() const noexcept {
         return CocosNodeView(read<void*>(bindings().gameplay.background_hp_bar_offset), bindings());
     }
+    [[nodiscard]] BackgroundImageView background_image() const noexcept {
+        return BackgroundImageView(read<void*>(bindings().gameplay.background_hp_bar_offset), bindings());
+    }
 };
 
 class UILayerView : public CocosNodeView {
@@ -899,6 +961,22 @@ public:
     using CocosNodeView::CocosNodeView;
 
 #include "generated/views/UILayerView.generated.hpp"
+    [[nodiscard]] CocosNodeView combo_node() const noexcept {
+        const auto off = bindings().gameplay.ui_layer_combo_node_offset;
+        return CocosNodeView(off ? read<void*>(off) : nullptr, bindings());
+    }
+    [[nodiscard]] CocosNodeView recollection_node() const noexcept {
+        const auto off = bindings().gameplay.ui_layer_recollection_offset;
+        return CocosNodeView(off ? read<void*>(off) : nullptr, bindings());
+    }
+    [[nodiscard]] CocosNodeView info_panel() const noexcept {
+        const auto off = bindings().gameplay.ui_layer_info_panel_offset;
+        return CocosNodeView(off ? read<void*>(off) : nullptr, bindings());
+    }
+    [[nodiscard]] CocosNodeView score_label() const noexcept {
+        const auto off = bindings().gameplay.ui_layer_score_label_offset;
+        return CocosNodeView(off ? read<void*>(off) : nullptr, bindings());
+    }
     [[nodiscard]] CocosWidgetView pause_button() const noexcept {
         return CocosWidgetView(read<void*>(bindings().gameplay.ui_layer_pause_button_offset), bindings());
     }

@@ -132,6 +132,7 @@ public:
     virtual ~IUiBridgePort() = default;
 
     [[nodiscard]] virtual bool is_valid(ArkNodeHandle h) const = 0;
+    [[nodiscard]] virtual bool has_native_cocos_nodes() const noexcept { return false; }
     [[nodiscard]] virtual void* owner_scene_of(ArkNodeHandle h) const = 0;
     [[nodiscard]] virtual bool is_owned_by_mod(ArkNodeHandle h, std::string_view mod_id) const = 0;
     [[nodiscard]] virtual void* raw_node_of(ArkNodeHandle h) const = 0;
@@ -287,14 +288,87 @@ public:
     virtual bool set_scale(ArkNodeHandle h, float sx, float sy) = 0;
     [[nodiscard]] virtual std::optional<Vec2f> get_scale(ArkNodeHandle h) const = 0;
     virtual bool set_rotation(ArkNodeHandle h, float degrees) = 0;
+    [[nodiscard]] virtual std::optional<float> get_rotation(ArkNodeHandle h) const {
+        (void)h;
+        return std::nullopt;
+    }
     virtual bool set_visible(ArkNodeHandle h, bool visible) = 0;
     [[nodiscard]] virtual std::optional<bool> is_visible(ArkNodeHandle h) const = 0;
     [[nodiscard]] virtual bool is_visible_in_hierarchy(ArkNodeHandle h) const = 0;
     virtual bool set_opacity(ArkNodeHandle h, uint8_t opacity) = 0;
+    [[nodiscard]] virtual std::optional<uint8_t> get_opacity(ArkNodeHandle h) const {
+        (void)h;
+        return std::nullopt;
+    }
     virtual bool set_color(ArkNodeHandle h, Color3u8 color) = 0;
+    [[nodiscard]] virtual std::optional<Color3u8> get_color(ArkNodeHandle h) const {
+        (void)h;
+        return std::nullopt;
+    }
     virtual bool set_cascade_opacity(ArkNodeHandle h, bool enabled) = 0;
+    [[nodiscard]] virtual std::optional<bool> is_cascade_opacity(ArkNodeHandle h) const {
+        (void)h;
+        return std::nullopt;
+    }
+    virtual bool set_cascade_color(ArkNodeHandle h, bool enabled) {
+        (void)h;
+        (void)enabled;
+        return false;
+    }
+    [[nodiscard]] virtual std::optional<bool> is_cascade_color(ArkNodeHandle h) const {
+        (void)h;
+        return std::nullopt;
+    }
     virtual bool set_local_z_order(ArkNodeHandle h, int z_order) = 0;
     [[nodiscard]] virtual std::optional<int> get_local_z_order(ArkNodeHandle h) const = 0;
+    virtual bool set_global_z_order(ArkNodeHandle h, float global_z) {
+        (void)h;
+        (void)global_z;
+        return false;
+    }
+    [[nodiscard]] virtual std::optional<float> get_global_z_order(ArkNodeHandle h) const {
+        (void)h;
+        return std::nullopt;
+    }
+    virtual bool set_sprite_blend_func(ArkNodeHandle h, uint32_t src, uint32_t dst) {
+        (void)h;
+        (void)src;
+        (void)dst;
+        return false;
+    }
+    [[nodiscard]] virtual std::optional<std::array<uint32_t, 2>> get_sprite_blend_func(ArkNodeHandle h) const {
+        (void)h;
+        return std::nullopt;
+    }
+    virtual bool set_sprite_flipped(ArkNodeHandle h, bool flip_x, bool flip_y) {
+        (void)h;
+        (void)flip_x;
+        (void)flip_y;
+        return false;
+    }
+    virtual bool set_sprite_texture_rect(ArkNodeHandle h, float x, float y, float w, float h_rect) {
+        (void)h;
+        (void)x;
+        (void)y;
+        (void)w;
+        (void)h_rect;
+        return false;
+    }
+    virtual bool set_clipping_params(ArkNodeHandle h, bool inverted, float alpha_threshold) {
+        (void)h;
+        (void)inverted;
+        (void)alpha_threshold;
+        return false;
+    }
+    virtual ArkNodeHandle create_native_label(std::string_view mod_id,
+                                              ArkNodeHandle parent,
+                                              std::string_view text,
+                                              std::string_view font_name = {},
+                                              float font_size = 24.0f,
+                                              int z_order = 10) {
+        (void)font_name;
+        return create_label(mod_id, parent, text, font_size > 0.0f ? (font_size / 24.0f) : 1.0f, z_order);
+    }
     virtual bool set_camera_mask(ArkNodeHandle h, uint16_t mask, bool apply_children = false) = 0;
     [[nodiscard]] virtual std::optional<uint16_t> get_camera_mask(ArkNodeHandle h) const = 0;
     virtual bool set_shader_float(ArkNodeHandle h, std::string_view uniform_name, float value) = 0;

@@ -30,6 +30,13 @@ uint32_t ark_c11_layered_host_abi_smoke_check(const ArkHostVfsAPI* vfs_api,
 uint32_t ark_c11_phase2_visuals_abi_smoke_check(const ArkGameplayVisualsAPI* visuals_api,
                                                 const ArkNoteGroupRenderAPI* notegroup_api) {
     if (visuals_api && !ARK_API_HAS_FIELD(visuals_api, ArkGameplayVisualsAPI, unregister_mod)) return 0u;
+    if (visuals_api && !ARK_API_HAS_FIELD(visuals_api, ArkGameplayVisualsAPI, release_native_visual_targets)) return 0u;
     if (notegroup_api && !ARK_API_HAS_FIELD(notegroup_api, ArkNoteGroupRenderAPI, unregister_mod)) return 0u;
     return ARK_GAMEPLAY_VISUALS_API_VERSION | ARK_NOTE_GROUP_RENDER_API_VERSION;
+}
+
+uint32_t ark_c11_phase3_graphics_post_abi_smoke_check(const ArkGraphicsPostAPI* post_api) {
+    if (post_api && !ARK_API_HAS_FIELD(post_api, ArkGraphicsPostAPI, rasterize_rich_text_to_sprite)) return 0u;
+    if (post_api && !ARK_API_HAS_FIELD(post_api, ArkGraphicsPostAPI, unregister_mod)) return 0u;
+    return ARK_GRAPHICS_POST_API_VERSION;
 }

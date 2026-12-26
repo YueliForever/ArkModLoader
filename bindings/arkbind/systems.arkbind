@@ -1,5 +1,5 @@
 // Keep the aggregate member order used by existing native views.
-layout_order app_delegate file_utils cocos_node cocos_widget director gl_view draw_node camera audio gameplay song_select live_catalog online_isolation native_menu http_client story partner course_mode;
+layout_order app_delegate file_utils cocos_node cocos_widget cocos_sprite director gl_view draw_node camera audio gameplay song_select live_catalog online_isolation native_menu http_client story partner course_mode;
 
 layout AppDelegateLayout app_delegate {
     size_t did_finish_launching_slot slot AppDelegateSlots.ApplicationDidFinishLaunching;

@@ -436,6 +436,30 @@ bool CocosBridge::set_opacity(ArkNodeHandle h, uint8_t opacity) {
     return true;
 }
 
+std::optional<uint8_t> CocosBridge::get_opacity(ArkNodeHandle h) const {
+    if (!ops_) return std::nullopt;
+    void* ptr = nullptr;
+    {
+        std::lock_guard lock(mutex_);
+        const auto* s = resolve_slot_locked(h);
+        if (!s) return std::nullopt;
+        ptr = s->native_ptr;
+    }
+    return ops_->get_opacity(ptr);
+}
+
+std::optional<float> CocosBridge::get_rotation(ArkNodeHandle h) const {
+    if (!ops_) return std::nullopt;
+    void* ptr = nullptr;
+    {
+        std::lock_guard lock(mutex_);
+        const auto* s = resolve_slot_locked(h);
+        if (!s) return std::nullopt;
+        ptr = s->native_ptr;
+    }
+    return ops_->get_rotation(ptr);
+}
+
 bool CocosBridge::set_cascade_opacity(ArkNodeHandle h, bool enabled) {
     if (!ops_) return false;
     void* ptr = nullptr;
@@ -449,6 +473,43 @@ bool CocosBridge::set_cascade_opacity(ArkNodeHandle h, bool enabled) {
     return true;
 }
 
+std::optional<bool> CocosBridge::is_cascade_opacity(ArkNodeHandle h) const {
+    if (!ops_) return std::nullopt;
+    void* ptr = nullptr;
+    {
+        std::lock_guard lock(mutex_);
+        const auto* s = resolve_slot_locked(h);
+        if (!s) return std::nullopt;
+        ptr = s->native_ptr;
+    }
+    return ops_->is_cascade_opacity(ptr);
+}
+
+bool CocosBridge::set_cascade_color(ArkNodeHandle h, bool enabled) {
+    if (!ops_) return false;
+    void* ptr = nullptr;
+    {
+        std::lock_guard lock(mutex_);
+        auto* s = resolve_slot_locked(h);
+        if (!s) return false;
+        ptr = s->native_ptr;
+    }
+    ops_->set_cascade_color(ptr, enabled);
+    return true;
+}
+
+std::optional<bool> CocosBridge::is_cascade_color(ArkNodeHandle h) const {
+    if (!ops_) return std::nullopt;
+    void* ptr = nullptr;
+    {
+        std::lock_guard lock(mutex_);
+        const auto* s = resolve_slot_locked(h);
+        if (!s) return std::nullopt;
+        ptr = s->native_ptr;
+    }
+    return ops_->is_cascade_color(ptr);
+}
+
 bool CocosBridge::set_color(ArkNodeHandle h, Color3u8 color) {
     if (!ops_) return false;
     void* ptr = nullptr;
@@ -460,6 +521,18 @@ bool CocosBridge::set_color(ArkNodeHandle h, Color3u8 color) {
     }
     ops_->set_color(ptr, color);
     return true;
+}
+
+std::optional<Color3u8> CocosBridge::get_color(ArkNodeHandle h) const {
+    if (!ops_) return std::nullopt;
+    void* ptr = nullptr;
+    {
+        std::lock_guard lock(mutex_);
+        const auto* s = resolve_slot_locked(h);
+        if (!s) return std::nullopt;
+        ptr = s->native_ptr;
+    }
+    return ops_->get_color(ptr);
 }
 
 bool CocosBridge::set_local_z_order(ArkNodeHandle h, int z_order) {
@@ -485,6 +558,127 @@ std::optional<int> CocosBridge::get_local_z_order(ArkNodeHandle h) const {
         ptr = s->native_ptr;
     }
     return ops_->get_local_z_order(ptr);
+}
+
+bool CocosBridge::set_global_z_order(ArkNodeHandle h, float global_z) {
+    if (!ops_ || !std::isfinite(global_z)) return false;
+    void* ptr = nullptr;
+    {
+        std::lock_guard lock(mutex_);
+        auto* s = resolve_slot_locked(h);
+        if (!s) return false;
+        ptr = s->native_ptr;
+    }
+    ops_->set_global_z_order(ptr, global_z);
+    return true;
+}
+
+std::optional<float> CocosBridge::get_global_z_order(ArkNodeHandle h) const {
+    if (!ops_) return std::nullopt;
+    void* ptr = nullptr;
+    {
+        std::lock_guard lock(mutex_);
+        const auto* s = resolve_slot_locked(h);
+        if (!s) return std::nullopt;
+        ptr = s->native_ptr;
+    }
+    return ops_->get_global_z_order(ptr);
+}
+
+bool CocosBridge::set_sprite_blend_func(ArkNodeHandle h, uint32_t src, uint32_t dst) {
+    if (!ops_) return false;
+    void* ptr = nullptr;
+    {
+        std::lock_guard lock(mutex_);
+        auto* s = resolve_slot_locked(h);
+        if (!s) return false;
+        ptr = s->native_ptr;
+    }
+    return ops_->set_sprite_blend_func(ptr, src, dst);
+}
+
+std::optional<std::array<uint32_t, 2>> CocosBridge::get_sprite_blend_func(ArkNodeHandle h) const {
+    if (!ops_) return std::nullopt;
+    void* ptr = nullptr;
+    {
+        std::lock_guard lock(mutex_);
+        const auto* s = resolve_slot_locked(h);
+        if (!s) return std::nullopt;
+        ptr = s->native_ptr;
+    }
+    return ops_->get_sprite_blend_func(ptr);
+}
+
+bool CocosBridge::set_sprite_flipped(ArkNodeHandle h, bool flip_x, bool flip_y) {
+    if (!ops_) return false;
+    void* ptr = nullptr;
+    {
+        std::lock_guard lock(mutex_);
+        auto* s = resolve_slot_locked(h);
+        if (!s) return false;
+        ptr = s->native_ptr;
+    }
+    return ops_->set_sprite_flipped(ptr, flip_x, flip_y);
+}
+
+bool CocosBridge::set_sprite_texture_rect(ArkNodeHandle h, float x, float y, float w, float h_rect) {
+    if (!ops_ || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h_rect) ||
+        w < 0.0f || h_rect < 0.0f) {
+        return false;
+    }
+    void* ptr = nullptr;
+    {
+        std::lock_guard lock(mutex_);
+        auto* s = resolve_slot_locked(h);
+        if (!s) return false;
+        ptr = s->native_ptr;
+    }
+    return ops_->set_sprite_texture_rect(ptr, x, y, w, h_rect);
+}
+
+bool CocosBridge::set_clipping_params(ArkNodeHandle h, bool inverted, float alpha_threshold) {
+    if (!ops_ || !std::isfinite(alpha_threshold)) return false;
+    void* ptr = nullptr;
+    {
+        std::lock_guard lock(mutex_);
+        auto* s = resolve_slot_locked(h);
+        if (!s) return false;
+        ptr = s->native_ptr;
+    }
+    return ops_->set_clipping_params(ptr, inverted, alpha_threshold);
+}
+
+ArkNodeHandle CocosBridge::create_native_label(std::string_view mod_id,
+                                               ArkNodeHandle parent,
+                                               std::string_view text,
+                                               std::string_view font_name,
+                                               float font_size,
+                                               int z_order) {
+    if (!track_nodes(mod_id)) return kInvalidNodeHandle;
+    if (!ops_) return kInvalidNodeHandle;
+    void* parent_ptr = nullptr;
+    void* scene_ptr = nullptr;
+    {
+        std::lock_guard lock(mutex_);
+        auto* s = resolve_slot_locked(parent);
+        if (!s) return kInvalidNodeHandle;
+        parent_ptr = s->native_ptr;
+        scene_ptr = s->owner_scene;
+    }
+    void* label = ops_->create_native_label(text, font_name, font_size > 0.0f ? font_size : 24.0f);
+    if (!label) return kInvalidNodeHandle;
+    ops_->add_child(parent_ptr, label, z_order);
+    ArkNodeHandle h = kInvalidNodeHandle;
+    {
+        std::lock_guard lock(mutex_);
+        h = alloc_handle_locked(label, scene_ptr, true, mod_id, parent);
+    }
+    if (!h) {
+        ops_->remove_from_parent(label);
+        return kInvalidNodeHandle;
+    }
+    notify_children_changed(parent);
+    return h;
 }
 
 bool CocosBridge::set_camera_mask(ArkNodeHandle h, uint16_t mask, bool apply_children) {

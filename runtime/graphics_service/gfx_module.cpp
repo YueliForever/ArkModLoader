@@ -8,6 +8,7 @@
 #include "gameplay_service/gameplay_events.hpp"
 #include "generated/gfx_deps.generated.hpp"
 #include "graphics_service/graphics_media_service.hpp"
+#include "graphics_service/graphics_post_service.hpp"
 
 namespace ark::runtime {
 namespace {
@@ -30,6 +31,12 @@ public:
         auto* bus = deps().mod_bus_facet ? &deps().mod_bus_facet->mod_bus() : nullptr;
         const auto* rtti = deps().rtti_facet ? &deps().rtti_facet->rtti_resolver() : nullptr;
         (void)gfx_service_->bind_host(*ctx.image, bus, rtti);
+
+        gfx_post_service_ = std::make_unique<GraphicsPostService>(
+            cocos_bridge_, gameplay_ctx_, deps().sandbox_isolation, deps().mod_bus_facet, ctx.logger);
+        gfx_post_service_->set_bindings(ctx.bindings);
+        (void)gfx_post_service_->bind_host(*ctx.image, bus, rtti);
+
         specialscene_timeline_->set_action_dispatcher(
             [this](std::string_view song_id, const SpecialSceneAction& act) {
                 dispatch_specialscene_action(song_id, act);
@@ -38,6 +45,7 @@ public:
         ctx.publish->provide_service(specialscene_timeline_.get());
         ctx.publish->provide_port<ISpecialSceneTimelinePort>(specialscene_timeline_.get());
         ctx.publish->provide_service(gfx_service_.get());
+        ctx.publish->provide_service(gfx_post_service_.get());
         if (ctx.events) {
             subs_.subscribe<PreFrameEvent>(*ctx.events, [this](const PreFrameEvent& ev) {
                 if (gfx_service_) gfx_service_->dispatch_render_passes(ARK_RENDER_PASS_PRE_FRAME, ev.dt);
@@ -55,6 +63,7 @@ public:
                 if (!ev.exit || !ev.exit->scene.active_game) return;
                 if (specialscene_timeline_) specialscene_timeline_->end_song();
                 if (gfx_service_) gfx_service_->on_gameplay_exit();
+                if (gfx_post_service_) gfx_post_service_->on_gameplay_exit();
             });
         }
         return true;
@@ -64,6 +73,9 @@ public:
         events_ = nullptr;
         subs_.clear();
         if (specialscene_timeline_) specialscene_timeline_->set_action_dispatcher({});
+        if (gfx_post_service_) {
+            gfx_post_service_->unexport_from_mod_bus();
+        }
         if (gfx_service_) {
             gfx_service_->unexport_from_mod_bus();
             gfx_service_->set_asset_reader({});
@@ -73,6 +85,7 @@ public:
     std::vector<std::string> provided_capabilities() const override {
         std::vector<std::string> out;
         if (gfx_service_ && gfx_service_->is_ready()) out.emplace_back("graphics_media");
+        if (gfx_post_service_ && gfx_post_service_->get_capabilities() != 0u) out.emplace_back("graphics_post");
         if (specialscene_timeline_) out.emplace_back("specialscene_runtime");
         return out;
     }
@@ -212,6 +225,7 @@ private:
     IVfsPort* vfs_hooks_ = nullptr;
     std::unique_ptr<SpecialSceneTimelineEngine> specialscene_timeline_;
     std::unique_ptr<GraphicsMediaService> gfx_service_;
+    std::unique_ptr<GraphicsPostService> gfx_post_service_;
 };
 
 } // namespace

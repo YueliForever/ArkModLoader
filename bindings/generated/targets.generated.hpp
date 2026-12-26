@@ -58,6 +58,10 @@ struct GameplaySeams {
     static constexpr size_t kGameSceneUILayerOffset = 0x3c0;
     static constexpr size_t kUILayerSongOffset = 0x328;
     static constexpr size_t kUILayerDifficultyOffset = 0x330;
+    static constexpr size_t kUILayerComboNodeOffset = 0x360;
+    static constexpr size_t kUILayerRecollectionOffset = 0x378;
+    static constexpr size_t kUILayerInfoPanelOffset = 0x380;
+    static constexpr size_t kUILayerScoreLabelOffset = 0x390;
     static constexpr size_t kUILayerPauseButtonOffset = 0x398;
     static constexpr size_t kGameSceneGameModelOffset = 0x3e0;
     static constexpr size_t kGameSceneLogicChartOffset = 0x3e8;
@@ -82,7 +86,11 @@ struct GameplaySeams {
     static constexpr size_t kTrackLayerVisitSlot = 103;
     static constexpr size_t kTrackLayerCameraOffset = 0x2f8;
     static constexpr size_t kTrackLayerTracksVecBeginOffset = 0x300;
+    static constexpr size_t kTrackLayerSkyGuideParentOffset = 0x328;
+    static constexpr size_t kTrackLayerBeatlinesVecBeginOffset = 0x330;
     static constexpr size_t kTrackLayerArcCapsContainerOffset = 0x348;
+    static constexpr size_t kTrackLayerSkyInputLineOffset = 0x388;
+    static constexpr size_t kTrackLayerSkyInputLabelOffset = 0x390;
     static constexpr size_t kTrackLayerFlag3C0Offset = 0x3d8;
     static constexpr size_t kTrackLayerTail3C4Offset = 0x3dc;
     static constexpr size_t kGameCameraControllerOffset = 0x20;
@@ -250,7 +258,12 @@ struct GameplaySeams {
     static constexpr size_t kTimelineRawAudioMsOffset = 0x34;
     static constexpr size_t kTimelineAudioStartChartMsOffset = 0x38;
     static constexpr size_t kTimelineMusicStartOffset = 0x30;
+    static constexpr size_t kTrackBaseDividersVecOffset = 0x2b8;
+    static constexpr size_t kTrackBaseCritlinesVecOffset = 0x2d0;
+    static constexpr size_t kTrackBaseExtraLanesVecOffset = 0x2e8;
     static constexpr size_t kTrackBaseSpriteOffset = 0x300;
+    static constexpr size_t kTrackBaseEdgesVecOffset = 0x308;
+    static constexpr size_t kBackgroundImagePrimarySpriteOffset = 0x2d8;
     static constexpr size_t kBackgroundImageSpriteOffset = 0x2e0;
     static constexpr size_t kGameStateMaxComboOffset = 0x10;
     static constexpr size_t kGameStateScoreOffset = 0x14;
@@ -461,6 +474,7 @@ struct GraphicsMediaSignatures {
     static constexpr core::VerifiedEntry kShaderSetFloat{"Gfx::shader_set_float"};
     static constexpr core::VerifiedEntry kShaderSetVec2{"Gfx::shader_set_vec2"};
     static constexpr core::VerifiedEntry kShaderSetVec4{"Gfx::shader_set_vec4"};
+    static constexpr core::VerifiedEntry kShaderSetInt{"Gfx::shader_set_int"};
     static constexpr core::VerifiedEntry kShaderSetTexture{"Gfx::shader_set_texture"};
     static constexpr core::VerifiedEntry kShaderRefresh{"Gfx::shader_refresh"};
     static constexpr core::VerifiedEntry kTextureCacheGet{"Gfx::texture_cache_get"};
@@ -474,9 +488,21 @@ struct GraphicsMediaSignatures {
     static constexpr core::VerifiedEntry kGameplayEffectRoot{"Gfx::gameplay_effect_root"};
 #ifndef ARK_RUNTIME_FORBID_RAW_BINDING_OFFSETS
     static constexpr size_t kNodeSetGLProgramSlot = 93;
+    static constexpr size_t kSpriteSetTextureSlot = 163;
+    static constexpr size_t kSpriteGetTextureSlot = 165;
+    static constexpr size_t kSpriteSetTextureRectSlot = 166;
+    static constexpr size_t kSpriteSetBlendFuncSlot = 179;
+    static constexpr size_t kSpriteGetBlendFuncSlot = 180;
     static constexpr size_t kSpriteBlendFuncOffset = 0x304;
     static constexpr size_t kSpriteTextureOffset = 0x310;
     static constexpr size_t kSpriteQuadOffset = 0x3DC;
+    static constexpr size_t kSpriteOpacityModifyRgbOffset = 0x488;
+    static constexpr size_t kSpriteFlippedXOffset = 0x489;
+    static constexpr size_t kSpriteFlippedYOffset = 0x48A;
+    static constexpr size_t kClippingStencilOffset = 0x2A0;
+    static constexpr size_t kClippingStencilStateMgrOffset = 0x2A8;
+    static constexpr size_t kStencilMgrAlphaThresholdOffset = 0x00;
+    static constexpr size_t kStencilMgrInvertedOffset = 0x04;
     static constexpr size_t kGameSceneScreenFxHostOffset = 0x3D8;
 #endif
 };

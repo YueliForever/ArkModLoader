@@ -26,6 +26,7 @@ struct CocosNodeOffsets {
     static constexpr size_t kAnchorPoint = 0x54;
     static constexpr size_t kContentSize = 0x5C;
     static constexpr size_t kTransformDirty = 0x130;
+    static constexpr size_t kGlobalZOrder = 0x138;
     static constexpr size_t kChildrenPtr = 0x140;
     static constexpr size_t kParent = 0x148;
     static constexpr size_t kTag = 0x158;
@@ -50,6 +51,7 @@ struct CocosNodeSlots {
     static constexpr size_t kSetLocalZOrder = 3;
     static constexpr size_t kGetLocalZOrder = 6;
     static constexpr size_t kSetGlobalZOrder = 8;
+    static constexpr size_t kGetGlobalZOrder = 9;
     static constexpr size_t kSetScaleX = 10;
     static constexpr size_t kGetScaleX = 11;
     static constexpr size_t kSetScaleY = 12;
@@ -97,6 +99,7 @@ struct CocosNodeSlots {
     static constexpr size_t kGetName = 85;
     static constexpr size_t kSetName = 86;
     static constexpr size_t kSetUserObject = 92;
+    static constexpr size_t kSetGLProgramState = 94;
     static constexpr size_t kOnEnter = 96;
     static constexpr size_t kOnEnterTransFinish = 97;
     static constexpr size_t kOnExit = 98;
@@ -144,8 +147,12 @@ struct CocosWidgetSlots {
     static constexpr size_t kTextTypeOffset = 0x4C4;
     static constexpr size_t kButtonTitleRendererOffset = 0x4A8;
     static constexpr size_t kLabelCurrentTypeOffset = 0x2B0;
+    static constexpr size_t kLabelSetTTFConfigSlot = 161;
+    static constexpr size_t kLabelSetSystemFontNameSlot = 167;
     static constexpr size_t kLabelSetSystemFontSizeSlot = 169;
     static constexpr size_t kLabelRequestSystemFontRefreshSlot = 171;
+    static constexpr size_t kLabelSetStringSlot = 172;
+    static constexpr size_t kLabelGetStringSlot = 173;
 };
 #endif
 
@@ -161,6 +168,7 @@ struct CocosLayoutSlots {
 
 #ifndef ARK_RUNTIME_FORBID_RAW_BINDING_OFFSETS
 struct DirectorOffsets {
+    static constexpr size_t kEventDispatcher = 0xB0;
     static constexpr size_t kOpenGLView = 0xF0;
     static constexpr size_t kRunningScene = 0x140;
     static constexpr size_t kNextScene = 0x148;
@@ -296,6 +304,15 @@ struct CocosFactorySignatures {
     static constexpr core::VerifiedEntry kSprite3DCreate{"Sprite3D::create()"};
     static constexpr core::VerifiedEntry kSprite3DCreateFile{"Sprite3D::create(modelPath)"};
     static constexpr core::VerifiedEntry kAccelerometerOnSensorChanged{"Cocos2dxAccelerometer::onSensorChanged"};
+    static constexpr core::VerifiedEntry kSpriteCreateWithTexture{"Sprite::createWithTexture"};
+    static constexpr core::VerifiedEntry kSpriteSetFlippedX{"Sprite::setFlippedX"};
+    static constexpr core::VerifiedEntry kSpriteSetFlippedY{"Sprite::setFlippedY"};
+    static constexpr core::VerifiedEntry kTexture2DCtor{"Texture2D::Texture2D"};
+    static constexpr core::VerifiedEntry kTexture2DInitWithData{"Texture2D::initWithData"};
+    static constexpr core::VerifiedEntry kTexture2DSetTexParameters{"Texture2D::setTexParameters"};
+    static constexpr core::VerifiedEntry kLabelCreate{"Label::create"};
+    static constexpr core::VerifiedEntry kEventDispatcherAddCustomListener{"EventDispatcher::addCustomEventListener"};
+    static constexpr core::VerifiedEntry kEventDispatcherRemoveListener{"EventDispatcher::removeEventListener"};
 };
 
 } // namespace ark::bindings

@@ -123,10 +123,52 @@ public:
     virtual void set_visible(void* node, bool visible) = 0;
     virtual bool is_visible(void* node) = 0;
     virtual void set_opacity(void* node, uint8_t opacity) = 0;
+    virtual uint8_t get_opacity(void* node) { (void)node; return 255u; }
     virtual void set_cascade_opacity(void* node, bool enabled) { (void)node; (void)enabled; }
+    virtual bool is_cascade_opacity(void* node) { (void)node; return false; }
+    virtual void set_cascade_color(void* node, bool enabled) { (void)node; (void)enabled; }
+    virtual bool is_cascade_color(void* node) { (void)node; return false; }
     virtual void set_color(void* node, Color3u8 color) = 0;
+    virtual Color3u8 get_color(void* node) { (void)node; return Color3u8{255u, 255u, 255u}; }
     virtual void set_local_z_order(void* node, int z_order) = 0;
     virtual int get_local_z_order(void* node) { (void)node; return 0; }
+    virtual void set_global_z_order(void* node, float global_z) { (void)node; (void)global_z; }
+    virtual float get_global_z_order(void* node) { (void)node; return 0.0f; }
+    virtual bool set_sprite_blend_func(void* sprite, uint32_t src, uint32_t dst) {
+        (void)sprite;
+        (void)src;
+        (void)dst;
+        return false;
+    }
+    virtual std::optional<std::array<uint32_t, 2>> get_sprite_blend_func(void* sprite) {
+        (void)sprite;
+        return std::nullopt;
+    }
+    virtual bool set_sprite_flipped(void* sprite, bool flip_x, bool flip_y) {
+        (void)sprite;
+        (void)flip_x;
+        (void)flip_y;
+        return false;
+    }
+    virtual bool set_sprite_texture_rect(void* sprite, float x, float y, float w, float h) {
+        (void)sprite;
+        (void)x;
+        (void)y;
+        (void)w;
+        (void)h;
+        return false;
+    }
+    virtual bool set_clipping_params(void* clipping_node, bool inverted, float alpha_threshold) {
+        (void)clipping_node;
+        (void)inverted;
+        (void)alpha_threshold;
+        return false;
+    }
+    virtual void* create_native_label(std::string_view text, std::string_view font_name, float font_size) {
+        (void)font_name;
+        (void)font_size;
+        return create_label(text);
+    }
     virtual bool set_camera_mask(void* node, uint16_t mask, bool apply_children) {
         (void)node;
         (void)mask;
@@ -193,7 +235,7 @@ public:
     ~CocosBridge() override;
 
     [[nodiscard]] bool has_node_ops() const noexcept { return static_cast<bool>(ops_); }
-    [[nodiscard]] bool has_native_cocos_nodes() const noexcept {
+    [[nodiscard]] bool has_native_cocos_nodes() const noexcept override {
         return ops_ && ops_->is_native_cocos_node_ops();
     }
 
@@ -358,6 +400,7 @@ public:
     bool set_scale(ArkNodeHandle h, float sx, float sy) override;
     std::optional<Vec2f> get_scale(ArkNodeHandle h) const override;
     bool set_rotation(ArkNodeHandle h, float degrees) override;
+    [[nodiscard]] std::optional<float> get_rotation(ArkNodeHandle h) const override;
     bool set_transform_3d(ArkNodeHandle h, ArkNodeTransform3D transform, const ArkVec3& value) override;
     bool set_anchor(ArkNodeHandle h, float ax, float ay) override;
     std::optional<Vec2f> get_anchor(ArkNodeHandle h) const override;
@@ -367,10 +410,28 @@ public:
     std::optional<bool> is_visible(ArkNodeHandle h) const override;
     [[nodiscard]] bool is_visible_in_hierarchy(ArkNodeHandle h) const override;
     bool set_opacity(ArkNodeHandle h, uint8_t opacity) override;
+    [[nodiscard]] std::optional<uint8_t> get_opacity(ArkNodeHandle h) const override;
     bool set_cascade_opacity(ArkNodeHandle h, bool enabled) override;
+    [[nodiscard]] std::optional<bool> is_cascade_opacity(ArkNodeHandle h) const override;
+    bool set_cascade_color(ArkNodeHandle h, bool enabled) override;
+    [[nodiscard]] std::optional<bool> is_cascade_color(ArkNodeHandle h) const override;
     bool set_color(ArkNodeHandle h, Color3u8 color) override;
+    [[nodiscard]] std::optional<Color3u8> get_color(ArkNodeHandle h) const override;
     bool set_local_z_order(ArkNodeHandle h, int z_order) override;
     [[nodiscard]] std::optional<int> get_local_z_order(ArkNodeHandle h) const override;
+    bool set_global_z_order(ArkNodeHandle h, float global_z) override;
+    [[nodiscard]] std::optional<float> get_global_z_order(ArkNodeHandle h) const override;
+    bool set_sprite_blend_func(ArkNodeHandle h, uint32_t src, uint32_t dst) override;
+    [[nodiscard]] std::optional<std::array<uint32_t, 2>> get_sprite_blend_func(ArkNodeHandle h) const override;
+    bool set_sprite_flipped(ArkNodeHandle h, bool flip_x, bool flip_y) override;
+    bool set_sprite_texture_rect(ArkNodeHandle h, float x, float y, float w, float h_rect) override;
+    bool set_clipping_params(ArkNodeHandle h, bool inverted, float alpha_threshold) override;
+    ArkNodeHandle create_native_label(std::string_view mod_id,
+                                      ArkNodeHandle parent,
+                                      std::string_view text,
+                                      std::string_view font_name = {},
+                                      float font_size = 24.0f,
+                                      int z_order = 10) override;
     bool set_camera_mask(ArkNodeHandle h, uint16_t mask, bool apply_children = false) override;
     [[nodiscard]] std::optional<uint16_t> get_camera_mask(ArkNodeHandle h) const override;
     bool set_shader_float(ArkNodeHandle h, std::string_view uniform_name, float value) override;

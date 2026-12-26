@@ -21,7 +21,23 @@ static_assert(sizeof(ArkQuadVertex3D) == 24, "ArkQuadVertex3D must match Cocos2d
 
 namespace {
 
-using ShaderCreateFn     = void* (*)(void* cache, const char* fsh_src, bool with_vsh, bool flag);
+using ShaderCreateFn     = void* (*)(const char* vsh_src, const char* fsh_src, bool with_vsh, bool flag);
+constexpr const char* kDefaultSpriteVertexShader =
+    "attribute vec4 a_position;\n"
+    "attribute vec2 a_texCoord;\n"
+    "attribute vec4 a_color;\n"
+    "#ifdef GL_ES\n"
+    "varying lowp vec4 v_fragmentColor;\n"
+    "varying mediump vec2 v_texCoord;\n"
+    "#else\n"
+    "varying vec4 v_fragmentColor;\n"
+    "varying vec2 v_texCoord;\n"
+    "#endif\n"
+    "void main() {\n"
+    "    gl_Position = CC_PMatrix * a_position;\n"
+    "    v_fragmentColor = a_color;\n"
+    "    v_texCoord = a_texCoord;\n"
+    "}\n";
 using ShaderCacheInstFn  = void* (*)();
 using ShaderCacheFindFn  = void* (*)(void* cache, const bindings::GameStdString* key);
 using NodeShaderStateFn  = void* (*)(void* node);
@@ -349,16 +365,14 @@ bool GraphicsMediaService::compile_shader_source(std::string_view key, std::stri
         std::lock_guard lock(mutex_);
         shader_sources_[std::string(key)] = std::string(fragment_source);
     }
-    if (!shader_create_addr_ || !shader_cache_inst_addr_) {
+    if (!shader_create_addr_) {
         // Record source on host/non-native environments cleanly
         return true;
     }
 
-    void* cache = reinterpret_cast<ShaderCacheInstFn>(shader_cache_inst_addr_)();
-    if (!cache) return false;
     std::string src_owned(fragment_source);
     void* program = reinterpret_cast<ShaderCreateFn>(shader_create_addr_)(
-        cache, src_owned.c_str(), true, false);
+        kDefaultSpriteVertexShader, src_owned.c_str(), true, false);
     if (!program) {
         log(ARK_LOG_WARN, "Dynamic GLSL shader compile failed for key '" + std::string(key) + "'");
         return false;

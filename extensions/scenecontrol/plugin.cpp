@@ -282,8 +282,19 @@ bool StandaloneScenecontrolExtension::init(const ArkModContext* ctx, const ArkHo
 void StandaloneScenecontrolExtension::ensure_visual_apis_imported() noexcept {
     if (!visuals_api_) {
         visuals_api_ = sdk_.import_api<ArkGameplayVisualsAPI>(
-            ARK_GAMEPLAY_VISUALS_API_MOD_ID, ARK_GAMEPLAY_VISUALS_API_NAME, ARK_GAMEPLAY_VISUALS_API_VERSION);
+            ARK_GAMEPLAY_VISUALS_API_MOD_ID, ARK_GAMEPLAY_VISUALS_API_NAME, 0x00010000u);
         if (visuals_api_) camera_adapter_.bind_host_api(sdk_.ctx(), visuals_api_);
+    }
+    if (!graphics_post_api_) {
+        graphics_post_api_ = sdk_.import_api<ArkGraphicsPostAPI>(
+            ARK_GRAPHICS_POST_API_MOD_ID, ARK_GRAPHICS_POST_API_NAME, ARK_GRAPHICS_POST_API_VERSION);
+    }
+    if (!ui_api_) {
+        ui_api_ = sdk_.import_api<ArkUiTreeAPI>(
+            ARK_UI_TREE_API_MOD_ID, ARK_UI_TREE_API_NAME, 0x00010000u);
+    }
+    if (visuals_api_ || graphics_post_api_ || ui_api_) {
+        layer_runtime_.bind_host_apis(sdk_.ctx(), visuals_api_, graphics_post_api_, ui_api_);
     }
     if (!notegroup_api_) {
         notegroup_api_ = sdk_.import_api<ArkNoteGroupRenderAPI>(
@@ -302,7 +313,10 @@ void StandaloneScenecontrolExtension::shutdown() {
     api_export_.reset();
     camera_adapter_.bind_host_api(nullptr, nullptr);
     notegroup_adapter_.bind_host_api(nullptr, nullptr);
+    layer_runtime_.bind_host_apis(nullptr, nullptr, nullptr, nullptr);
     visuals_api_ = nullptr;
+    graphics_post_api_ = nullptr;
+    ui_api_ = nullptr;
     notegroup_api_ = nullptr;
     platform_ = nullptr;
     sdk_.reset();
@@ -461,6 +475,7 @@ bool StandaloneScenecontrolExtension::load_sc_json(
     ensure_visual_apis_imported();
     camera_adapter_.release();
     notegroup_adapter_.end_session();
+    layer_runtime_.teardown();
     active_graph_ = std::move(graph);
     active_caps_ = caps;
     active_source_id_ = std::string(source_id);
@@ -471,6 +486,7 @@ bool StandaloneScenecontrolExtension::load_sc_json(
                                &active_graph_,
                                1u,
                                /*player_forced_theme=*/false);
+    (void)layer_runtime_.bind_graph(&active_graph_);
     return true;
 }
 
@@ -522,6 +538,7 @@ bool StandaloneScenecontrolExtension::compile_lua_dir(
     ensure_visual_apis_imported();
     camera_adapter_.release();
     notegroup_adapter_.end_session();
+    layer_runtime_.teardown();
     active_graph_ = std::move(compiled.graph);
     active_caps_ = caps;
     active_source_id_ = std::string(source_id);
@@ -536,6 +553,7 @@ bool StandaloneScenecontrolExtension::compile_lua_dir(
                                &active_graph_,
                                1u,
                                /*player_forced_theme=*/false);
+    (void)layer_runtime_.bind_graph(&active_graph_);
     pending_discontinuity_ = true;
     return true;
 }
@@ -651,6 +669,14 @@ void StandaloneScenecontrolExtension::on_gameplay_frame_tick() noexcept {
             has_active_graph_ ? &active_graph_ : nullptr,
             discontinuity);
     }
+    if (has_active_graph_ && layer_runtime_.has_work()) {
+        ScViewportMetrics vp = ScViewportMetrics::make_16_by_9(
+            snap.design_width > 1.0f ? snap.design_width : (snap.screen_width > 1.0f ? snap.screen_width : 1280.0f),
+            snap.design_height > 1.0f ? snap.design_height : (snap.screen_height > 1.0f ? snap.screen_height : 720.0f));
+        layer_runtime_.set_viewport(vp);
+        layer_runtime_.set_pause_menu_suspended((snap.flags & ARK_SOURCE_TIME_FLAG_PAUSED) != 0);
+        (void)layer_runtime_.update_frame(&active_graph_, discontinuity);
+    }
 }
 
 void StandaloneScenecontrolExtension::on_gameplay_teardown() noexcept {
@@ -679,6 +705,9 @@ bool StandaloneScenecontrolExtension::sample_active(
         if (notegroup_api_ && notegroup_adapter_.has_work()) {
             (void)notegroup_adapter_.sample_and_push(&active_graph_, disc);
         }
+        if ((visuals_api_ || graphics_post_api_) && layer_runtime_.has_work()) {
+            (void)layer_runtime_.update_frame(&active_graph_, disc);
+        }
     }
     return ok;
 }
@@ -695,6 +724,7 @@ void StandaloneScenecontrolExtension::clear_active() noexcept {
     std::lock_guard lock(mutex_);
     camera_adapter_.reset_state();
     notegroup_adapter_.reset_all();
+    layer_runtime_.reset_all();
     has_active_graph_ = false;
     has_compiled_aff_ = false;
     pending_discontinuity_ = true;
@@ -709,6 +739,7 @@ void StandaloneScenecontrolExtension::unregister_mod(std::string_view mod_id) no
     if ((has_active_graph_ || has_compiled_aff_) && !mod_id.empty() && active_source_id_ == mod_id) {
         camera_adapter_.reset_state();
         notegroup_adapter_.reset_all();
+        layer_runtime_.reset_all();
         has_active_graph_ = false;
         has_compiled_aff_ = false;
         pending_discontinuity_ = true;

@@ -23,7 +23,7 @@ extern "C" {
 
 #define ARK_GAMEPLAY_VISUALS_API_MOD_ID "ark"
 #define ARK_GAMEPLAY_VISUALS_API_NAME "gameplay_visuals"
-#define ARK_GAMEPLAY_VISUALS_API_VERSION 0x00010000u
+#define ARK_GAMEPLAY_VISUALS_API_VERSION 0x00010001u
 #define ARK_SOURCE_TIME_FLAG_ACTIVE 0x0001u
 #define ARK_SOURCE_TIME_FLAG_DISCONTINUITY 0x0002u
 #define ARK_SOURCE_TIME_FLAG_MIRROR 0x0004u
@@ -48,6 +48,29 @@ extern "C" {
 #define ARK_GAMEPLAY_VISUALS_CAP_DUAL_CAMERA 0x0008u
 #define ARK_GAMEPLAY_VISUALS_CAP_CAMERA_PLANE 0x0010u
 #define ARK_GAMEPLAY_VISUALS_CAP_NATIVE_TARGETS 0x0020u
+#define ARK_GAMEPLAY_VISUALS_CAP_TARGET_BASELINE 0x0040u
+#define ARK_VISUAL_TARGET_STATE_POS_X 0x0001u
+#define ARK_VISUAL_TARGET_STATE_POS_Y 0x0002u
+#define ARK_VISUAL_TARGET_STATE_POS_Z 0x0004u
+#define ARK_VISUAL_TARGET_STATE_ROT_X 0x0008u
+#define ARK_VISUAL_TARGET_STATE_ROT_Y 0x0010u
+#define ARK_VISUAL_TARGET_STATE_ROT_Z 0x0020u
+#define ARK_VISUAL_TARGET_STATE_SCALE_X 0x0040u
+#define ARK_VISUAL_TARGET_STATE_SCALE_Y 0x0080u
+#define ARK_VISUAL_TARGET_STATE_SCALE_Z 0x0100u
+#define ARK_VISUAL_TARGET_STATE_COLOR 0x0200u
+#define ARK_VISUAL_TARGET_STATE_OPACITY 0x0400u
+#define ARK_VISUAL_TARGET_STATE_VISIBLE 0x0800u
+#define ARK_VISUAL_TARGET_STATE_TEXT 0x1000u
+#define ARK_VISUAL_TARGET_STATE_BLEND 0x2000u
+#define ARK_VISUAL_TARGET_STATE_LOCAL_Z 0x4000u
+#define ARK_VISUAL_TARGET_STATE_GLOBAL_Z 0x8000u
+#define ARK_VISUAL_TARGET_FLAG_AUTHORS_PAUSE 0x0001u
+#define ARK_VISUAL_TARGET_FLAG_CREATE_FALLBACK 0x0002u
+#define ARK_VISUAL_TARGET_FLAG_LAZY_BIND 0x0004u
+#define ARK_VISUAL_TARGET_HANDLE_FLAG_OWNED_FALLBACK 0x0002u
+#define ARK_VISUAL_TARGET_HANDLE_FLAG_SCALE_X_ONLY 0x0004u
+#define ARK_VISUAL_TARGET_HANDLE_FLAG_DEFERRED_VIDEO 0x0008u
 
 typedef enum ArkGameplayVisualsStatus {
     ARK_GAMEPLAY_VISUALS_OK = 0,
@@ -80,6 +103,32 @@ typedef enum ArkNativeVisualTargetId {
     ARK_VISUAL_TARGET_DIFFICULTY = 16,
     ARK_VISUAL_TARGET_TOP_BAR = 17,
     ARK_VISUAL_TARGET_INFO_PANEL = 18,
+    ARK_VISUAL_TARGET_VIDEO_BG = 19,
+    ARK_VISUAL_TARGET_DARKEN = 20,
+    ARK_VISUAL_TARGET_SCORE_TITLE = 21,
+    ARK_VISUAL_TARGET_PREDICTED_GRADE = 22,
+    ARK_VISUAL_TARGET_PREDICTED_GRADE_BG = 23,
+    ARK_VISUAL_TARGET_JACKET_BG = 24,
+    ARK_VISUAL_TARGET_DIFF_BG = 25,
+    ARK_VISUAL_TARGET_DIVLINE_01 = 26,
+    ARK_VISUAL_TARGET_DIVLINE_12 = 27,
+    ARK_VISUAL_TARGET_DIVLINE_23 = 28,
+    ARK_VISUAL_TARGET_DIVLINE_34 = 29,
+    ARK_VISUAL_TARGET_DIVLINE_45 = 30,
+    ARK_VISUAL_TARGET_CRITLINE_0 = 31,
+    ARK_VISUAL_TARGET_CRITLINE_1 = 32,
+    ARK_VISUAL_TARGET_CRITLINE_2 = 33,
+    ARK_VISUAL_TARGET_CRITLINE_3 = 34,
+    ARK_VISUAL_TARGET_CRITLINE_4 = 35,
+    ARK_VISUAL_TARGET_CRITLINE_5 = 36,
+    ARK_VISUAL_TARGET_EXTRA_L = 37,
+    ARK_VISUAL_TARGET_EXTRA_R = 38,
+    ARK_VISUAL_TARGET_EDGE_EXTRA_L = 39,
+    ARK_VISUAL_TARGET_EDGE_EXTRA_R = 40,
+    ARK_VISUAL_TARGET_BEATLINES = 41,
+    ARK_VISUAL_TARGET_WORLD_CANVAS = 42,
+    ARK_VISUAL_TARGET_SCREEN_CANVAS = 43,
+    ARK_VISUAL_TARGET_CAMERA_CANVAS = 44,
     ARK_VISUAL_TARGET_RESERVED_MAX = 64
 } ArkNativeVisualTargetId;
 
@@ -149,6 +198,38 @@ typedef struct ArkNativeVisualTargetHandle {
     uint32_t reserved0;
 } ArkNativeVisualTargetHandle;
 
+typedef struct ArkScreenRect2D {
+    float x;
+    float y;
+    float width;
+    float height;
+} ArkScreenRect2D;
+
+typedef struct ArkNativeTargetState {
+    uint32_t struct_size;
+    uint32_t state_mask;
+    float pos_x;
+    float pos_y;
+    float pos_z;
+    float rot_x;
+    float rot_y;
+    float rot_z;
+    float scale_x;
+    float scale_y;
+    float scale_z;
+    uint32_t color_rgba;
+    uint32_t blend_src;
+    uint32_t blend_dst;
+    int32_t local_z;
+    float global_z;
+    const char* text_utf8;
+    uint8_t visible;
+    uint8_t cascade_color;
+    uint8_t cascade_opacity;
+    uint8_t reserved0;
+    uint32_t reserved1;
+} ArkNativeTargetState;
+
 typedef struct ArkGameplayVisualsAPI {
     uint32_t api_version;
     uint32_t struct_size;
@@ -163,6 +244,12 @@ typedef struct ArkGameplayVisualsAPI {
     ArkGameplayVisualsStatus (*get_camera_plane)(const ArkModContext* ctx, float half_w, float half_h, ArkCameraPlane* out_plane);
     ArkGameplayVisualsStatus (*resolve_native_visual_target)(const ArkModContext* ctx, ArkNativeVisualTargetId target_id, const char* target_name, ArkNativeVisualTargetHandle* out_handle);
     void (*unregister_mod)(const char* mod_id);
+    ArkGameplayVisualsStatus (*attach_native_visual_target)(const ArkModContext* ctx, ArkNativeVisualTargetId target_id, const char* target_name, uint32_t attach_flags, ArkNativeVisualTargetHandle* out_handle);
+    ArkGameplayVisualsStatus (*apply_native_target_state)(const ArkModContext* ctx, const ArkNativeVisualTargetHandle* handle, const ArkNativeTargetState* state);
+    ArkGameplayVisualsStatus (*get_native_target_screen_rect)(const ArkModContext* ctx, const ArkNativeVisualTargetHandle* handle, ArkScreenRect2D* out_rect);
+    ArkGameplayVisualsStatus (*set_pause_menu_suspended)(const ArkModContext* ctx, bool paused);
+    ArkGameplayVisualsStatus (*reproject_track_targets)(const ArkModContext* ctx);
+    ArkGameplayVisualsStatus (*release_native_visual_targets)(const ArkModContext* ctx);
 } ArkGameplayVisualsAPI;
 
 #ifdef __cplusplus
