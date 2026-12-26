@@ -761,6 +761,7 @@ struct ParsedFileUnit {
 };
 
 struct ParseSession {
+    explicit ParseSession(const AcAffParseOptions& opts) : options(opts) {}
     const AcAffParseOptions& options;
     int max_depth = kHardMaxIncludeDepth;
     bool can_resolve = false;

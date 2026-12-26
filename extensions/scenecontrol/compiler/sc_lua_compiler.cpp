@@ -49,7 +49,6 @@ constexpr const char* kMtStrBuilder = "ark.sc.str_builder";
 constexpr const char* kMtTxtBuilder = "ark.sc.txt_builder";
 constexpr const char* kMtTrigBuilder = "ark.sc.trig_builder";
 constexpr const char* kMtTrigChanBuilder = "ark.sc.tchan_builder";
-constexpr const char* kMtScEvent = "ark.sc.event";
 
 constexpr uint64_t kHookStep = 100u;
 
