@@ -61,6 +61,9 @@ public:
                  uint32_t min_group_count,
                  bool player_forced_theme);
 
+    void stage_build_palette(std::string_view song_id, int32_t difficulty, uint64_t scene_generation) noexcept;
+    void clear_build_palette() noexcept;
+    void set_player_forced_theme(bool forced) noexcept;
     void set_arc_palette_entries(std::span<const ArkArcColorEntry> entries);
     void set_depth_clip_config(uint32_t clip_mask, const float entrance_plane[4]) noexcept;
 
@@ -133,6 +136,7 @@ private:
     uint32_t group_count_ = 0;
     bool has_any_work_ = false;
     bool palette_uploaded_ = false;
+    bool forced_theme_ = false;
     bool depth_clip_uploaded_ = false;
     bool has_depth_clip_ = false;
     uint32_t depth_clip_mask_ = 0;

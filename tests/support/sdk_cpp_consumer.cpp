@@ -426,6 +426,7 @@ extern "C" int ark_test_cpp_p2_visuals_and_notegroup(const ArkHostAPI* host,
     if (!ARK_API_HAS_FIELD(visuals, ArkGameplayVisualsAPI, attach_video_background)) return 3;
     if (!ARK_API_HAS_FIELD(visuals, ArkGameplayVisualsAPI, inspect_active_anomaly)) return 3;
     if (!ARK_API_HAS_FIELD(ngr, ArkNoteGroupRenderAPI, unregister_mod)) return 4;
+    if (!ARK_API_HAS_FIELD(ngr, ArkNoteGroupRenderAPI, stage_chart_build_palette)) return 4;
     if (visuals->get_capabilities() == 0u || ngr->get_capabilities() == 0u) return 5;
     // In non-offline mode, write APIs must explicitly return OFFLINE_REQUIRED
     uint64_t lease = 0;
@@ -445,6 +446,12 @@ extern "C" int ark_test_cpp_p2_visuals_and_notegroup(const ArkHostAPI* host,
     }
     uint64_t sess = 0;
     if (ngr->begin_group_session(ctx, 2u, &sess) != ARK_NOTE_GROUP_OFFLINE_REQUIRED) return 7;
+    ArkChartBuildPaletteDesc pdesc{};
+    pdesc.struct_size = static_cast<uint32_t>(sizeof(pdesc));
+    pdesc.difficulty = 2;
+    pdesc.song_id = "test_song";
+    ArkArcColorEntry pe{2, 0xFF00AAFFu, 0xAA00FFFFu, ARK_ARC_COLOR_FLAG_HAS_HIGH};
+    if (ngr->stage_chart_build_palette(ctx, &pdesc, &pe, 1u) != ARK_NOTE_GROUP_OFFLINE_REQUIRED) return 11;
     return 0;
 }
 
@@ -504,4 +511,10 @@ extern "C" int ark_test_cpp_p4_audio_fft(const ArkHostAPI* host,
     const int32_t rc = audio->get_bgm_dsp_time_ms(ctx, &dsp_ms);
     if (rc != ARK_AUDIO_OK && rc != ARK_AUDIO_ERR_UNAVAILABLE) return 7;
     return 0;
+}
+
+#include "ark_chart_pipeline_api.h"
+bool ark_cpp_aff_source_abi_smoke_check(const ArkChartPipelineAPI* api) {
+    return api && ARK_API_HAS_FIELD(api, ArkChartPipelineAPI, register_aff_source_preprocessor)
+        && api->register_aff_source_preprocessor;
 }

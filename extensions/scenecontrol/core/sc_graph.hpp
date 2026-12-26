@@ -260,6 +260,7 @@ struct ScContext {
     const ScJudgementEvent* judgements = nullptr;
     size_t judgement_count = 0;
     bool judgement_history_available = false;
+    bool discontinuity = false;
 
     // Default false = fixed group filter (group == targetTimingGroup).
     // Set true only if explicitly emulating legacy ArcCreate timingGrouop != timing quirk.
@@ -377,6 +378,9 @@ struct ScRandomState {
 };
 
 struct ScObserveState {
+    uint64_t evaluated_step = 0;
+    ScDispatchEvent event{};
+    unsigned crossings = 0;
     float last_diff_above = 0.0f;
     float last_diff_below = 0.0f;
     bool initialized = false;
@@ -555,6 +559,11 @@ private:
     std::vector<uint32_t> active_eval_order_;
     std::vector<uint32_t> history_eval_order_;
     std::vector<int32_t> observe_landmarks_;
+    bool needs_fixed_steps_ = false;
+    bool fixed_step_unbounded_ = false;
+    double fixed_step_start_ = 0.0;
+    double fixed_step_end_ = 0.0;
+    uint64_t evaluation_step_ = 0;
 
     // Stateful runtime arrays (flat, zero-alloc during sample()).
     std::vector<ScRandomState> random_states_;

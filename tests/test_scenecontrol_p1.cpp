@@ -19,6 +19,8 @@
 #include "ark/core/mod_bus.hpp"
 #include "ark_scenecontrol_api.h"
 #include "chart_service/aff_document.hpp"
+#include "chart_pipeline/chart_compilation_service.hpp"
+#include "note_pipeline/note_group_render_service.hpp"
 #include "data/zip_archive.hpp"
 #include "extensions/first_party_extensions.hpp"
 #include "host/runtime_host.hpp"
@@ -672,6 +674,222 @@ void test_p1_2_sc_graph_easings_math_and_folding() {
 // P1-2b: ObserveTrigger, JudgementTrigger, all 4 TriggerChannels, rewind replay,
 //        String/Text channels (UTF-8, revision tracking), and .sc.json roundtrip
 // -----------------------------------------------------------------------------
+void test_observe_shared_and_seek() {
+    using namespace ark_scenecontrol;
+    for (bool reverse : {false, true}) {
+        std::string graph = R"([
+          {"Type":"versioning","Properties":[7]},
+          {"Type":"channel.const","Properties":[10]},
+          {"Type":"channel.const","Properties":[100]},
+          {"Type":"channel.const","Properties":[5]},
+          {"Type":"channel.key","Properties":["0,0,l","1000,10,l","2000,0,l"]},
+          {"Type":"trigger.observe","Properties":[4,3,3,1,2,"linear"]},
+          {"Type":"channel.trigger.set","Properties":[5]},
+          {"Type":"channel.trigger.loop","Properties":[5]},
+          {"Type":"channel.trigger.set","Properties":[5]},
+          {"Type":"channel.trigger.accumulate","Properties":[5]},
+          {"Type":"channel.context.currentscore","Properties":[]},
+          {"Type":"channel.context.currentcombo","Properties":[]}
+        ])";
+        if (reverse) {
+            graph.replace(graph.find("trigger.set"), 11, "trigger.accumulate");
+            graph.replace(graph.rfind("trigger.accumulate"), 18, "trigger.set");
+        }
+        const unsigned set_id = reverse ? 9u : 6u, sum_id = reverse ? 6u : 9u;
+        ScGraph g;
+        std::string error;
+        ARK_CHECK(ScGraph::parse_sc_json(graph, &g, &error));
+        ScContext ctx{};
+        ctx.score = 1234;
+        ctx.combo = 8;
+        auto check = [&](int ms, float set, float loop, float sum) {
+            ctx.timing = ms;
+            ARK_CHECK(g.sample(ctx));
+            ARK_CHECK(g.number_value_or(set_id) == set && g.number_value_or(8) == set);
+            ARK_CHECK(std::fabs(g.number_value_or(7) - loop) < 1e-4f);
+            ARK_CHECK(std::fabs(g.number_value_or(sum_id) - sum) < 1e-4f);
+            ARK_CHECK(g.number_value_or(10) == 1234 && g.number_value_or(11) == 8);
+        };
+        // Steady-state & rewind replay MUST perform ZERO heap allocations!
+        sc_test_begin_alloc_counting();
+        check(600, 10, 10, 10);
+        check(499, 0, 0, 0);
+        check(500, 10, 0, 0);
+        check(501, 10, 0.1f, 0.1f);
+        check(600, 10, 10, 10);
+        check(600, 10, 10, 10);
+        check(1600, 10, 10, 20);
+        check(600, 10, 10, 10);
+        ctx.discontinuity = true;
+        check(600, 10, 10, 10);
+        ctx.discontinuity = false;
+        ctx.judgement_history_available = true;
+        check(1550, 10, 5, 15);
+        ARK_CHECK(sc_test_end_alloc_counting() == 0u);
+    }
+
+    // Same-millisecond multiple events: two independent ObserveTriggers both crossing at t=500ms
+    {
+        const std::string multi_same_ms = R"([
+          {"Type":"versioning","Properties":[7]},
+          {"Type":"channel.const","Properties":[10]},
+          {"Type":"channel.const","Properties":[100]},
+          {"Type":"channel.const","Properties":[5]},
+          {"Type":"channel.key","Properties":["0,0,l","1000,10,l","2000,0,l"]},
+          {"Type":"channel.key","Properties":["0,10,l","1000,0,l","2000,10,l"]},
+          {"Type":"trigger.observe","Properties":[4,3,3,1,2,"linear"]},
+          {"Type":"trigger.observe","Properties":[5,3,3,1,2,"linear"]},
+          {"Type":"channel.trigger.stack","Properties":[6,7]},
+          {"Type":"channel.trigger.set","Properties":[6]},
+          {"Type":"channel.trigger.set","Properties":[7]},
+          {"Type":"channel.trigger.accumulate","Properties":[6,7]}
+        ])";
+        ScGraph g;
+        std::string error;
+        ARK_CHECK(ScGraph::parse_sc_json(multi_same_ms, &g, &error));
+        ScContext ctx{};
+        // 1. Direct jump to 600ms
+        ctx.timing = 600.0;
+        ARK_CHECK(g.sample(ctx));
+        const float jump_stack = g.number_value_or(8);
+        const float jump_acc = g.number_value_or(11);
+        ARK_CHECK(std::fabs(jump_stack - 20.0f) < 1e-4f);
+        ARK_CHECK(std::fabs(jump_acc - 10.0f) < 1e-4f);
+        ARK_CHECK(g.number_value_or(9) == 10.0f && g.number_value_or(10) == 10.0f);
+        // 2. Smooth play across 499 -> 500 -> 501 -> 600
+        g.reset_triggers();
+        sc_test_begin_alloc_counting();
+        ctx.timing = 499.0; ARK_CHECK(g.sample(ctx));
+        ARK_CHECK(std::fabs(g.number_value_or(8)) < 1e-4f);
+        ctx.timing = 500.0; ARK_CHECK(g.sample(ctx));
+        ARK_CHECK(std::fabs(g.number_value_or(8)) < 1e-4f);
+        ctx.timing = 501.0; ARK_CHECK(g.sample(ctx));
+        ARK_CHECK(std::fabs(g.number_value_or(8) - 0.2f) < 1e-3f);
+        ARK_CHECK(std::fabs(g.number_value_or(11) - 0.1f) < 1e-3f);
+        ctx.timing = 600.0; ARK_CHECK(g.sample(ctx));
+        ARK_CHECK(std::fabs(g.number_value_or(8) - jump_stack) < 1e-4f);
+        ARK_CHECK(std::fabs(g.number_value_or(11) - jump_acc) < 1e-4f);
+        // 3. Past 1000ms (1600ms -> 4 total crossings = 40 stack / 20 acc), then rewind to 600ms
+        ctx.timing = 1600.0; ARK_CHECK(g.sample(ctx));
+        ARK_CHECK(std::fabs(g.number_value_or(8) - 40.0f) < 1e-4f);
+        ARK_CHECK(std::fabs(g.number_value_or(11) - 20.0f) < 1e-4f);
+        ctx.timing = 600.0; ARK_CHECK(g.sample(ctx));
+        ARK_CHECK(std::fabs(g.number_value_or(8) - jump_stack) < 1e-4f);
+        ARK_CHECK(std::fabs(g.number_value_or(11) - jump_acc) < 1e-4f);
+        ARK_CHECK(sc_test_end_alloc_counting() == 0u);
+    }
+
+    // Non-linear eased keyframe on a long song (>200,000ms): bounded fixed-stepping succeeds & matches seek/rewind
+    {
+        const std::string nonlinear = R"([
+          {"Type":"versioning","Properties":[7]},
+          {"Type":"channel.const","Properties":[10]},
+          {"Type":"channel.const","Properties":[100]},
+          {"Type":"channel.const","Properties":[5]},
+          {"Type":"channel.key","Properties":["0,0,inoutsine","1000,10,l"]},
+          {"Type":"trigger.observe","Properties":[4,3,3,1,2,"linear"]},
+          {"Type":"channel.trigger.accumulate","Properties":[5]}
+        ])";
+        ScGraph g;
+        std::string error;
+        ARK_CHECK(ScGraph::parse_sc_json(nonlinear, &g, &error));
+        ScContext ctx{};
+        ctx.timing = 250000.0;
+        ARK_CHECK(g.sample(ctx));
+        ARK_CHECK(std::fabs(g.number_value_or(6) - 10.0f) < 1e-4f);
+        ctx.timing = 600.0;
+        ARK_CHECK(g.sample(ctx));
+        ARK_CHECK(std::fabs(g.number_value_or(6) - 10.0f) < 1e-4f);
+    }
+}
+
+void test_lua_protected_oom_and_dependencies() {
+    using namespace ark_scenecontrol;
+    namespace fs = std::filesystem;
+    using Stage = ScLuaAllocationStage;
+    const auto root = fs::temp_directory_path() / "ark_sc_deps_test";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+
+    // 1. OOM fault injection across all 4 stages with cache enabled: fails cleanly, writes NO cache, recovers!
+    const auto oom_cache = root / "oom_cache";
+    ScLuaCompileOptions opts;
+    opts.init_lua_source = "addScenecontrol('paint', 1, function(e) Scene.background.translationX=7 end)";
+    opts.aff_events = {{0, 0, "paint", {}, {{true, std::string(2048, 'a'), 0}}}};
+    opts.cache_dir = core::path_to_utf8(oom_cache);
+    opts.enable_cache = true;
+    static Stage denied;
+    for (auto stage : {Stage::Setup, Stage::EventTable, Stage::EventString, Stage::Script}) {
+        denied = stage;
+        opts.allow_growth = +[](Stage at) noexcept { return at != denied; };
+        auto result = ScenecontrolLuaCompiler::compile(opts);
+        ARK_CHECK(!result.ok && !result.error.empty() && result.graph.node_count() == 0);
+        ARK_CHECK(!fs::exists(oom_cache) || fs::is_empty(oom_cache));
+    }
+    opts.allow_growth = nullptr;
+    {
+        auto ok_res = ScenecontrolLuaCompiler::compile(opts);
+        ARK_CHECK(ok_res.ok && !ok_res.cache_hit);
+        auto hit_res = ScenecontrolLuaCompiler::compile(opts);
+        ARK_CHECK(hit_res.ok && hit_res.cache_hit);
+    }
+    opts.enable_cache = false;
+    opts.init_lua_source = "addScenecontrol('paint', 9999999, function() end)";
+    ARK_CHECK(!ScenecontrolLuaCompiler::compile(opts).ok);
+    // Event byte budget guard before VM creation
+    opts.init_lua_source = "addScenecontrol('paint', 1, function() end)";
+    opts.memory_limit_bytes = 1024;
+    opts.aff_events = {{0, 0, "paint", {}, {{true, std::string(2048, 'x'), 0}}}};
+    ARK_CHECK(!ScenecontrolLuaCompiler::compile(opts).ok);
+
+    // 2. Disk require() nested dependency invalidation (`init -> a -> b`)
+    opts = {};
+    opts.cache_dir = core::path_to_utf8(root / "cache");
+    opts.enable_cache = opts.export_json = true;
+    auto prepare = [&](const char* id, int value) {
+        const auto dir = root / id;
+        fs::create_directories(dir);
+        opts.scenecontrol_dir = core::path_to_utf8(dir);
+        std::ofstream(dir / "init.lua") << "Scene.background.translationX=require('a')";
+        std::ofstream(dir / "a.lua") << "return require('b')";
+        std::ofstream(dir / "b.lua") << "return " << value;
+    };
+    auto compile = [&](bool hit, int value, std::string* out_hash = nullptr) {
+        auto r = ScenecontrolLuaCompiler::compile(opts);
+        ARK_CHECK(r.ok && r.cache_hit == hit);
+        const auto& controllers = r.graph.controller_nodes();
+        ARK_CHECK(!controllers.empty());
+        ScModuleSpan span{};
+        int32_t id = -1;
+        ARK_CHECK(r.graph.module_span(controllers[0], ScModuleId::Position, &span));
+        ARK_CHECK(r.graph.property_ref(controllers[0], span.first_prop, &id) && id >= 0);
+        ARK_CHECK(r.graph.number_value_or(static_cast<uint32_t>(id)) == value);
+        if (out_hash) *out_hash = r.content_hash;
+    };
+    prepare("one", 12);
+    std::string hash1;
+    compile(false, 12, &hash1);
+    compile(true, 12);
+    std::ofstream(root / "one/b.lua") << "return 23";
+    compile(false, 23);
+    compile(true, 23);
+    // Corrupt / legacy cache entry without SC2 dependency manifest MUST miss & recompile
+    std::ofstream(root / "cache" / (hash1 + ".sc-cache"), std::ios::binary | std::ios::trunc)
+        << "[{\"Type\":\"versioning\",\"Properties\":[7]}]";
+    compile(false, 23);
+    compile(true, 23);
+    fs::remove(root / "one/b.lua");
+    ARK_CHECK(!ScenecontrolLuaCompiler::compile(opts).ok);
+    // Two packages with identical entry (`init.lua` & `a.lua`) and different `b.lua` never cross-contaminate
+    prepare("two", 37);
+    compile(false, 37);
+    compile(true, 37);
+    prepare("one", 23);
+    compile(false, 23);
+    compile(true, 23);
+    fs::remove_all(root, ec);
+}
+
 void test_p1_2_sc_graph_triggers_text_and_rewind() {
     using namespace ark_scenecontrol;
 
@@ -1433,6 +1651,9 @@ void test_p1_4_standalone_extension_cabi_and_lua() {
             << "  - chartPath: 2.aff\n"
             << "    audioPath: base.ogg\n"
             << "    jacketPath: base.jpg\n"
+            << "    colors:\n"
+            << "      arc: [\"#ff0000\", \"#00ff0080\", \"#336699\"]\n"
+            << "      arcLow: [\"#880000\", \"#00880080\", \"#113355\"]\n"
             << "    title: Ext Demo Song\n"
             << "    composer: Ext Composer\n"
             << "    charter: Ext Charter\n"
@@ -1509,6 +1730,63 @@ void test_p1_4_standalone_extension_cabi_and_lua() {
     ARK_CHECK(fs::is_regular_file(fs::path(sum.first_output_dir) / "2.aff"));
     ARK_CHECK(fs::is_regular_file(fs::path(sum.first_output_dir) / ".source" / "2.aff"));
     ARK_CHECK(fs::is_regular_file(fs::path(sum.first_output_dir) / "arccreate-source.zip"));
+
+    // Drive the actual extension through the host preprocessing chain before the first frame.
+    auto* pipe = host.service<ChartCompilationService>();
+    auto* groups = host.service<NoteGroupRenderService>();
+    ARK_CHECK(pipe && groups && pipe->has_aff_source_preprocessors() && !pipe->has_aff_preprocessors());
+    host.module_registry().notify_sandbox_changed(ARK_SANDBOX_OFFLINE);
+    host.lua_host()->set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    host.loader()->set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    const auto selected = fs::path(sum.first_output_dir) / "2.aff";
+    const auto path = core::path_to_utf8(selected);
+    const auto text = files::read_text_file(selected);
+    std::string transformed;
+    AffPreprocessContext pass{.origin = "scene_probe", .song_id = sum.first_song_id,
+        .difficulty = 2, .scene_generation = 1, .aff_path = path};
+    (void)pipe->run_aff_preprocessors(text, transformed, pass);
+    ARK_CHECK(api->get_status(&st) && !st.has_active_graph && !groups->has_active_session());
+    pass.origin = "native_parse";
+    (void)pipe->run_aff_preprocessors(text, transformed, pass);
+    ARK_CHECK(api->get_status(&st) && st.has_active_graph);
+    int32_t safe_id = -1;
+    ARK_CHECK(groups->map_authored_arc_color(0, safe_id) && safe_id == 0);
+    ARK_CHECK(groups->map_authored_arc_color(1, safe_id) && safe_id == 1);
+    ARK_CHECK(groups->map_authored_arc_color(2, safe_id) && safe_id == 0);
+    // Leaving offline mode clears build-staged ArcPalette and blocks activation.
+    host.module_registry().notify_sandbox_changed(ARK_SANDBOX_STANDARD);
+    ARK_CHECK(!groups->map_authored_arc_color(2, safe_id));
+    ARK_CHECK(!pipe->run_aff_preprocessors(text, transformed, pass));
+    host.module_registry().notify_sandbox_changed(ARK_SANDBOX_OFFLINE);
+    // Pure AFF with include() subchart and nohead/noshadow + camera activates without .sc.json/Lua
+    // and clears prior song's ArcPalette!
+    const auto pure_dir = root / "pure_song";
+    ARK_CHECK(fs::create_directories(pure_dir));
+    std::ofstream(pure_dir / "sub.aff") << "AudioOffset:0\n-\ncamera(100,200,0,0,0,0,0,l,100);\n";
+    const auto other = pure_dir / "pure.aff";
+    std::ofstream(other) << "AudioOffset:0\n-\ntiming(0,120,4);\ninclude(sub.aff);\ntiminggroup(nohead,noshadow){\n(20,1);\n};\n";
+    const auto other_path = core::path_to_utf8(other);
+    pass.aff_path = other_path;
+    pass.song_id = "pure";
+    pass.scene_generation = 2;
+    transformed.clear();
+    ARK_CHECK(pipe->run_aff_preprocessors(files::read_text_file(other), transformed, pass));
+    ARK_CHECK(transformed.find("camera(100,200.00,0.00,0.00,0.00,0.00,0.00,l,100)") != std::string::npos);
+    ARK_CHECK(api->get_status(&st) && !st.has_active_graph && std::string_view(st.active_source_id) == "pure");
+    ARK_CHECK(!groups->map_authored_arc_color(2, safe_id));
+    ARK_CHECK(api->sample_active(150.0, 0.0, 0.0, 120.0, false));
+    // Same-session supplemental JSON retains source identity; broken JSON retains previous good graph!
+    const std::string minimal_json = R"([{"Type":"versioning","Properties":[7]}])";
+    ARK_CHECK(api->load_sc_json("pure", minimal_json.data(), minimal_json.size(), 0u, err_buf, sizeof(err_buf)));
+    ARK_CHECK(api->get_status(&st) && st.has_active_graph && std::string_view(st.active_source_id) == "pure");
+    const std::string broken_json = "{broken";
+    ARK_CHECK(!api->load_sc_json("broken", broken_json.data(), broken_json.size(), 0u, err_buf, sizeof(err_buf)));
+    ARK_CHECK(api->get_status(&st) && st.has_active_graph && std::string_view(st.active_source_id) == "pure");
+    // Switching to an untracked vanilla chart clears previous session state completely.
+    AffPreprocessContext vanilla_pass{.origin = "native_parse", .song_id = "", .difficulty = -1, .scene_generation = 3};
+    (void)pipe->run_aff_preprocessors("AudioOffset:0\n-\ntiming(0,120,4);\n", transformed, vanilla_pass);
+    ARK_CHECK(api->get_status(&st) && !st.has_active_graph && std::string_view(st.active_source_id).empty());
+    api->clear_active();
 
     // 3b. Exercise ArcCreate AFF lowering over C-ABI
     const std::string dialect_aff =
@@ -1587,6 +1865,8 @@ void test_p1_4_standalone_extension_cabi_and_lua() {
         ARK_SCENECONTROL_API_MOD_ID, ARK_SCENECONTROL_API_NAME, ARK_SCENECONTROL_API_VERSION, &after_exp));
 }
 
+ARK_REGISTER_TEST(scenecontrol_p1, test_lua_protected_oom_and_dependencies);
+ARK_REGISTER_TEST(scenecontrol_p1, test_observe_shared_and_seek);
 ARK_REGISTER_TEST(scenecontrol_p1, test_p1_1_kernel_aff_fixes);
 ARK_REGISTER_TEST(scenecontrol_p1, test_p1_1_safe_yaml_and_bomb_rejection);
 ARK_REGISTER_TEST(scenecontrol_p1, test_p1_1_arccreate_aff_compiler);

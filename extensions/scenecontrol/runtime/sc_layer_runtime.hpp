@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstring>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -147,7 +148,12 @@ public:
     /**
      * Updates viewport metrics (e.g. from `ArkSourceTimeSnapshot` screen/design dimensions).
      */
-    void set_viewport(const ScViewportMetrics& viewport) noexcept { viewport_ = viewport; }
+    void set_viewport(const ScViewportMetrics& viewport) noexcept {
+        if (viewport_ != viewport) {
+            viewport_ = viewport;
+            ++viewport_revision_;
+        }
+    }
 
     /**
      * Notifies the host whether the pause menu is open so `authors_pause` restores
@@ -253,6 +259,10 @@ private:
         uint64_t last_rect_rev = 0;
         uint64_t last_tex_rev = 0;
         uint64_t last_text_rev = 0;
+        uint64_t layout_revision = 0;
+        uint64_t last_parent_layout = 0;
+        uint64_t last_viewport = 0;
+        float last_text_width = 0, last_text_height = 0;
         float last_font_size = 0.0f;
         float last_line_spacing = 0.0f;
         uint32_t last_text_rgba = 0xFFFFFFFFu;
@@ -276,6 +286,22 @@ private:
     const ArkGraphicsPostAPI* graphics_post_api_ = nullptr;
     const ArkUiTreeAPI* ui_api_ = nullptr;
 
+    template <class T>
+    struct FrameGeometry {
+        T value{};
+        uint64_t revision = 0;
+        bool queried = false;
+        bool valid = false;
+        void update(const T& next, bool ok) noexcept {
+            if (valid != ok || (ok && std::memcmp(&value, &next, sizeof(T)) != 0)) ++revision;
+            value = next;
+            valid = ok;
+            queried = true;
+        }
+    };
+    std::array<FrameGeometry<ArkScreenRect2D>, 2> jackets_{};
+    FrameGeometry<ArkCameraPlane> camera_plane_{};
+    uint64_t viewport_revision_ = 1;
     ScViewportMetrics viewport_ = ScViewportMetrics::make_16_by_9();
     std::vector<LayerNode> nodes_;
     std::vector<size_t> topo_order_;

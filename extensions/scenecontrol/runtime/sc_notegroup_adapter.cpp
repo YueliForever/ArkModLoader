@@ -267,6 +267,7 @@ void ScNoteGroupAdapter::prepare(const AcAffCompileResult* aff,
     end_session();
     static_groups_.clear();
     entries_.clear();
+    forced_theme_ = player_forced_theme;
     has_any_work_ = !palette_.empty() || has_depth_clip_;
     uint32_t max_gid = min_group_count > 0 ? (min_group_count - 1u) : 0u;
 
@@ -276,7 +277,9 @@ void ScNoteGroupAdapter::prepare(const AcAffCompileResult* aff,
             if (tg.id < 0 || static_cast<uint32_t>(tg.id) >= ARK_NOTE_GROUP_MAX_GROUPS) continue;
             const uint32_t gid = static_cast<uint32_t>(tg.id);
             max_gid = std::max(max_gid, gid);
-            const uint32_t sflags = build_static_notegroup_flags(tg.props, player_forced_theme);
+            const uint32_t sflags = build_static_notegroup_flags(tg.props, /*player_forced_theme=*/false);
+            const uint32_t theme_mask = player_forced_theme
+                ? ~(ARK_NOTE_GROUP_STATIC_LIGHT | ARK_NOTE_GROUP_STATIC_CONFLICT) : ~0u;
             const bool has_ang = tg.props.has_angle_x || tg.props.has_angle_y;
             const bool has_dr = tg.props.has_drop_rate && tg.props.drop_rate > 0.0f;
             if (sflags != 0 || has_ang || has_dr) {
@@ -289,7 +292,9 @@ void ScNoteGroupAdapter::prepare(const AcAffCompileResult* aff,
                 se.has_angle = has_ang;
                 se.has_drop_rate = has_dr;
                 static_groups_.push_back(se);
-                has_any_work_ = true;
+                if ((sflags & theme_mask) != 0 || has_ang || has_dr) {
+                    has_any_work_ = true;
+                }
             }
         }
     }
@@ -441,6 +446,44 @@ void ScNoteGroupAdapter::prepare(const AcAffCompileResult* aff,
     group_count_ = std::min<uint32_t>(max_gid + 1u, ARK_NOTE_GROUP_MAX_GROUPS);
 }
 
+void ScNoteGroupAdapter::stage_build_palette(std::string_view song_id,
+                                             int32_t difficulty,
+                                             uint64_t scene_generation) noexcept {
+    if (!api_ || !ctx_) return;
+    if (ARK_API_HAS_FIELD(api_, ArkNoteGroupRenderAPI, stage_chart_build_palette) &&
+        api_->stage_chart_build_palette) {
+        ArkChartBuildPaletteDesc desc{};
+        desc.struct_size = static_cast<uint32_t>(sizeof(desc));
+        desc.difficulty = difficulty;
+        desc.scene_generation = scene_generation;
+        std::string id_copy(song_id);
+        desc.song_id = id_copy.empty() ? nullptr : id_copy.c_str();
+        const ArkNoteGroupRenderStatus st = api_->stage_chart_build_palette(
+            ctx_, &desc, palette_.empty() ? nullptr : palette_.data(), palette_.size());
+        if (st == ARK_NOTE_GROUP_OK) {
+            palette_uploaded_ = !palette_.empty();
+        }
+        return;
+    }
+    if (!palette_.empty()) ensure_session_started_and_upload_static();
+}
+
+void ScNoteGroupAdapter::clear_build_palette() noexcept {
+    if (!api_ || !ctx_) return;
+    if (ARK_API_HAS_FIELD(api_, ArkNoteGroupRenderAPI, stage_chart_build_palette) &&
+        api_->stage_chart_build_palette) {
+        (void)api_->stage_chart_build_palette(ctx_, nullptr, nullptr, 0u);
+    }
+}
+
+void ScNoteGroupAdapter::set_player_forced_theme(bool forced) noexcept {
+    if (forced_theme_ == forced) return;
+    forced_theme_ = forced;
+    if (!static_groups_.empty()) has_any_work_ = true;
+    for (auto& group : static_groups_) group.pushed = false;
+    for (auto& entry : entries_) entry.sampled = false;
+}
+
 void ScNoteGroupAdapter::ensure_session_started_and_upload_static() noexcept {
     if (!api_ || !ctx_) return;
     if (session_id_ == 0 && api_->begin_group_session) {
@@ -488,6 +531,9 @@ ArkNoteGroupRenderStatus ScNoteGroupAdapter::sample_and_push(const ark_scenecont
 
     if (!api_->set_group_render_state) return ARK_NOTE_GROUP_UNAVAILABLE;
 
+    const uint32_t theme_mask = forced_theme_
+        ? ~(ARK_NOTE_GROUP_STATIC_LIGHT | ARK_NOTE_GROUP_STATIC_CONFLICT) : ~0u;
+
     // 1. Push static-only AFF timing groups (zero-alloc, pushed once or on discontinuity)
     for (auto& se : static_groups_) {
         if (se.has_dynamic_controller) continue;
@@ -501,7 +547,7 @@ ArkNoteGroupRenderStatus ScNoteGroupAdapter::sample_and_push(const ark_scenecont
         st.visible = 1u;
         if (se.static_flags != 0) {
             st.flags |= ARK_NOTE_GROUP_STATE_STATIC_FLAGS;
-            st.static_flags = se.static_flags;
+            st.static_flags = se.static_flags & theme_mask;
         }
         if (se.has_angle) {
             st.flags |= ARK_NOTE_GROUP_STATE_ANGLE;
@@ -619,8 +665,10 @@ ArkNoteGroupRenderStatus ScNoteGroupAdapter::sample_and_push(const ark_scenecont
             }
         }
 
+        auto pushed = dst;
+        pushed.static_flags &= theme_mask;
         const ArkNoteGroupRenderStatus pst =
-            api_->set_group_render_state(ctx_, session_id_, e.group_id, &dst);
+            api_->set_group_render_state(ctx_, session_id_, e.group_id, &pushed);
         if (pst != ARK_NOTE_GROUP_OK) return pst;
         ++last_pushed_count_;
     }
@@ -646,12 +694,14 @@ void ScNoteGroupAdapter::end_session() noexcept {
 }
 
 void ScNoteGroupAdapter::reset_all() noexcept {
+    clear_build_palette();
     end_session();
     static_groups_.clear();
     entries_.clear();
     palette_.clear();
     group_count_ = 0;
     has_any_work_ = false;
+    forced_theme_ = false;
     has_depth_clip_ = false;
     depth_clip_mask_ = 0;
     entrance_plane_ = {0.0f, 0.0f, 0.0f, 0.0f};

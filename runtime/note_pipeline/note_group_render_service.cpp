@@ -256,6 +256,13 @@ void NoteGroupRenderService::init_api_table() {
     auto fn_unregister = +[](const char* mod_id) {
         if (auto* self = active_instance()) self->unregister_mod(mod_id);
     };
+    auto fn_stage_palette = +[](const ArkModContext* ctx,
+                                const ArkChartBuildPaletteDesc* desc,
+                                const ArkArcColorEntry* entries,
+                                size_t count) -> ArkNoteGroupRenderStatus {
+        auto* self = active_instance();
+        return self ? self->stage_chart_build_palette(ctx, desc, entries, count) : ARK_NOTE_GROUP_UNAVAILABLE;
+    };
 
     api_ = idl::make_ArkNoteGroupRenderAPI(
         fn_get_caps,
@@ -265,7 +272,8 @@ void NoteGroupRenderService::init_api_table() {
         fn_set_palette,
         fn_set_clip,
         fn_reproject,
-        fn_unregister);
+        fn_unregister,
+        fn_stage_palette);
 }
 
 bool NoteGroupRenderService::export_to_mod_bus(core::ModBus& bus) {
@@ -456,7 +464,19 @@ void NoteGroupRenderService::on_sandbox_mode_changed(ArkSandboxMode mode) noexce
         std::lock_guard lock(control_mutex_);
         write_latched_ = false;
         clear_session_state_locked();
+        clear_staged_palette_locked();
     }
+}
+
+void NoteGroupRenderService::clear_staged_palette_locked() noexcept {
+    staged_palette_active_.store(false, std::memory_order_release);
+    staged_palette_pending_ = false;
+    staged_palette_owner_mod_.clear();
+    staged_song_id_.clear();
+    staged_difficulty_ = -1;
+    staged_scene_generation_ = 0;
+    staged_arc_palette_.clear();
+    staged_arc_color_states_.clear();
 }
 
 void NoteGroupRenderService::clear_session_state_locked() noexcept {
@@ -518,9 +538,16 @@ ArkNoteGroupRenderStatus NoteGroupRenderService::begin_group_session(const ArkMo
 
     // One-time contiguous allocation for all TimingGroups in this session
     groups_.assign(group_count, TimingGroupRenderState{});
-    arc_palette_.clear();
+    if (staged_palette_active_.load(std::memory_order_acquire) && staged_palette_owner_mod_ == mod_id) {
+        // Adopt build-stage palette and LogicChart color-state mappings recorded before scene enter.
+        arc_palette_ = std::move(staged_arc_palette_);
+        arc_color_states_ = std::move(staged_arc_color_states_);
+        clear_staged_palette_locked();
+    } else {
+        arc_palette_.clear();
+        arc_color_states_.clear();
+    }
     if (arc_palette_.capacity() < 64u) arc_palette_.reserve(64u);
-    arc_color_states_.clear();
     if (arc_color_states_.capacity() < 64u) arc_color_states_.reserve(64u);
     depth_clip_mask_ = 0;
     entrance_plane_ = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -775,11 +802,77 @@ ArkNoteGroupRenderStatus NoteGroupRenderService::reproject_groups(const ArkModCo
     return ARK_NOTE_GROUP_OK;
 }
 
+ArkNoteGroupRenderStatus NoteGroupRenderService::stage_chart_build_palette(
+    const ArkModContext* ctx,
+    const ArkChartBuildPaletteDesc* desc,
+    const ArkArcColorEntry* entries,
+    size_t count) {
+    if (count > ARK_ARC_PALETTE_MAX_ENTRIES || (count > 0 && !entries)) {
+        return ARK_NOTE_GROUP_INVALID_ARG;
+    }
+    if (desc && desc->struct_size != 0 && desc->struct_size < sizeof(ArkChartBuildPaletteDesc)) {
+        return ARK_NOTE_GROUP_INVALID_ARG;
+    }
+    std::string_view mod_id;
+    core::OwnerToken owner;
+    if (const auto st = authenticate(ctx, mod_id, owner); st != ARK_NOTE_GROUP_OK) return st;
+
+    std::lock_guard lock(control_mutex_);
+    if (!cfg_.isolator || cfg_.isolator->sandbox_mode() != ARK_SANDBOX_OFFLINE) {
+        return ARK_NOTE_GROUP_OFFLINE_REQUIRED;
+    }
+    if (count == 0) {
+        if (staged_palette_owner_mod_.empty() || staged_palette_owner_mod_ == mod_id) {
+            clear_staged_palette_locked();
+        }
+        if (session_active_.load(std::memory_order_acquire) && session_owner_mod_ == mod_id) {
+            arc_palette_.clear();
+            arc_color_states_.clear();
+        }
+        return ARK_NOTE_GROUP_OK;
+    }
+
+    const bool iso_ready = cfg_.isolator->result_isolation_ready(cfg_.isolator->runtime_status());
+    if (iso_ready) {
+        if (!cfg_.isolator->protect_build("note_group_render.arc_palette") &&
+            !cfg_.isolator->protect_write(active_scene_, active_run_id_, "note_group_render.arc_palette")) {
+            cfg_.isolator->latch_chart_not_saved("note_group_render.arc_palette");
+        }
+    } else {
+        if (visit_hooks_installed_ || active_scene_ != nullptr || cfg_.isolator->has_result_session()) {
+            return ARK_NOTE_GROUP_OFFLINE_REQUIRED;
+        }
+        cfg_.isolator->latch_chart_not_saved("note_group_render.arc_palette");
+    }
+
+    if (owner && !ownership_.track(mod_id, [this](std::string_view id) {
+            std::string copy(id);
+            unregister_mod(copy.c_str());
+        }, 620, core::ResourceThread::Any)) {
+        return ARK_NOTE_GROUP_UNAVAILABLE;
+    }
+
+    staged_arc_palette_.assign(entries, entries + count);
+    if (staged_arc_palette_.capacity() < 64u) staged_arc_palette_.reserve(64u);
+    staged_arc_color_states_.clear();
+    if (staged_arc_color_states_.capacity() < 64u) staged_arc_color_states_.reserve(64u);
+    staged_palette_owner_mod_.assign(mod_id.data(), mod_id.size());
+    staged_song_id_ = (desc && desc->song_id) ? std::string(desc->song_id) : std::string{};
+    staged_difficulty_ = desc ? desc->difficulty : -1;
+    staged_scene_generation_ = desc ? desc->scene_generation : 0u;
+    staged_palette_pending_ = true;
+    staged_palette_active_.store(true, std::memory_order_release);
+    return ARK_NOTE_GROUP_OK;
+}
+
 void NoteGroupRenderService::unregister_mod(const char* mod_id) {
     if (!mod_id || !*mod_id) return;
     std::lock_guard lock(control_mutex_);
     if (session_active_.load(std::memory_order_acquire) && session_owner_mod_ == mod_id) {
         clear_session_state_locked();
+    }
+    if (staged_palette_owner_mod_ == mod_id) {
+        clear_staged_palette_locked();
     }
 }
 
@@ -811,24 +904,54 @@ std::optional<float> NoteGroupRenderService::held_arc_x_snapshot() const noexcep
 }
 
 const ArkArcColorEntry* NoteGroupRenderService::find_palette_entry(int32_t authored_id) const noexcept {
-    for (const auto& entry : arc_palette_) {
+    const auto& palette = staged_palette_active_.load(std::memory_order_acquire) ? staged_arc_palette_ : arc_palette_;
+    for (const auto& entry : palette) {
         if (entry.color_id == authored_id) return &entry;
     }
     return nullptr;
 }
 
-std::optional<int32_t> NoteGroupRenderService::find_authored_color_id_for_state(
-    const void* color_state) const noexcept {
-    if (!color_state) return std::nullopt;
-    for (const auto& m : arc_color_states_) {
-        if (m.color_state == color_state) return m.authored_id;
+const ArkArcColorEntry* NoteGroupRenderService::palette_for_arc(const void* logic_arc) const noexcept {
+    const bool use_staged = staged_palette_active_.load(std::memory_order_acquire);
+    if (!use_staged && !session_active_.load(std::memory_order_acquire)) return nullptr;
+    const auto& palette = use_staged ? staged_arc_palette_ : arc_palette_;
+    const auto& states = use_staged ? staged_arc_color_states_ : arc_color_states_;
+    if (palette.empty()) return nullptr;
+    const auto find_in = [&](int32_t authored_id) noexcept -> const ArkArcColorEntry* {
+        for (const auto& entry : palette) {
+            if (entry.color_id == authored_id) return &entry;
+        }
+        return nullptr;
+    };
+    const auto& b = bindings_.get();
+    const bindings::LogicArcNoteView arc(const_cast<void*>(logic_arc), b);
+    const void* state = arc.color_state();
+    if (!state) return nullptr;
+    const int32_t state_color_id = bindings::LogicColorView(const_cast<void*>(state), b).color_id();
+    for (const auto& mapping : states) {
+        if (mapping.color_state != state) continue;
+        // Mirror and modulo remapping can share one native state across several
+        // authored colours: native 0/1 follow the mirrored state color_id while
+        // custom IDs (>= 2 or < 0) stay pinned to their authored palette entry.
+        if (mapping.shared) {
+            const int32_t note_color = arc.color();
+            const int32_t eff_id = (note_color >= 2 || note_color < 0) ? note_color : state_color_id;
+            return find_in(eff_id);
+        }
+        const int32_t eff_id = (mapping.authored_id >= 2 || mapping.authored_id < 0)
+                                   ? mapping.authored_id
+                                   : state_color_id;
+        return find_in(eff_id);
     }
-    return std::nullopt;
+    return find_in(state_color_id);
 }
 
 bool NoteGroupRenderService::map_authored_arc_color(int32_t authored_id,
                                                     int32_t& out_safe_id) const noexcept {
-    if (!session_active_.load(std::memory_order_acquire) || arc_palette_.empty()) return false;
+    const bool use_staged = staged_palette_active_.load(std::memory_order_acquire);
+    if (!use_staged && !session_active_.load(std::memory_order_acquire)) return false;
+    const auto& palette = use_staged ? staged_arc_palette_ : arc_palette_;
+    if (palette.empty()) return false;
     if (!find_palette_entry(authored_id)) return false;
     // Remap arbitrary author color IDs (>= 2 or negative) onto safe native slots [0, 1]
     // so native fixed-size arc color lookup arrays never index out of bounds.
@@ -837,15 +960,18 @@ bool NoteGroupRenderService::map_authored_arc_color(int32_t authored_id,
 }
 
 void NoteGroupRenderService::record_arc_color_state(void* color_state, int32_t authored_id) noexcept {
-    if (!color_state || !session_active_.load(std::memory_order_acquire)) return;
-    for (auto& m : arc_color_states_) {
+    if (!color_state) return;
+    const bool use_staged = staged_palette_active_.load(std::memory_order_acquire);
+    if (!use_staged && !session_active_.load(std::memory_order_acquire)) return;
+    auto& states = use_staged ? staged_arc_color_states_ : arc_color_states_;
+    for (auto& m : states) {
         if (m.color_state == color_state) {
-            m.authored_id = authored_id;
+            m.shared |= (m.authored_id != authored_id);
             return;
         }
     }
-    if (arc_color_states_.size() < ARK_ARC_PALETTE_MAX_ENTRIES) {
-        arc_color_states_.push_back(ArcColorStateMapping{color_state, authored_id});
+    if (states.size() < ARK_ARC_PALETTE_MAX_ENTRIES) {
+        states.push_back(ArcColorStateMapping{color_state, authored_id});
     }
 }
 
@@ -856,22 +982,8 @@ bool NoteGroupRenderService::resolve_arc_palette_rgb(const void* logic_arc,
                                                      bool& out_has_low) const noexcept {
     out_has_high = false;
     out_has_low = false;
-    if (!logic_arc || !session_active_.load(std::memory_order_acquire) || arc_palette_.empty()) {
-        return false;
-    }
-    const auto& b = bindings_.get();
-    const bindings::LogicArcNoteView arc_view(const_cast<void*>(logic_arc), b);
-    const void* color_state = arc_view.color_state();
-    int32_t authored_id = 0;
-    if (auto mapped = find_authored_color_id_for_state(color_state)) {
-        authored_id = *mapped;
-    } else if (color_state) {
-        authored_id = bindings::LogicColorView(const_cast<void*>(color_state), b).color_id();
-    } else {
-        return false;
-    }
-
-    const ArkArcColorEntry* entry = find_palette_entry(authored_id);
+    if (!logic_arc) return false;
+    const ArkArcColorEntry* entry = palette_for_arc(logic_arc);
     if (!entry) return false;
 
     // Convert 0xRRGGBBAA into Cocos ArcMaterial packed RGB (R | (G << 8) | (B << 16))
@@ -1124,22 +1236,9 @@ void NoteGroupRenderService::handle_arc_segment_visit(void* arc_segment,
     // Optional ArcPalette alpha override on faces
     float alpha_mult = st.color[3];
     if (!arc_palette_.empty()) {
-        const void* color_state = bindings::LogicArcNoteView(logic_arc, b).color_state();
-        int32_t authored_id = 0;
-        bool have_id = false;
-        if (auto mapped = find_authored_color_id_for_state(color_state)) {
-            authored_id = *mapped;
-            have_id = true;
-        } else if (color_state) {
-            authored_id = bindings::LogicColorView(const_cast<void*>(color_state), b).color_id();
-            have_id = true;
-        }
-        if (have_id) {
-            if (const auto* entry = find_palette_entry(authored_id);
-                entry && (entry->flags & ARK_ARC_COLOR_FLAG_HAS_ALPHA) != 0) {
-                const float pal_a = static_cast<float>(entry->high_rgba & 0xFFu) / 255.0f;
-                alpha_mult *= pal_a;
-            }
+        if (const auto* entry = palette_for_arc(logic_arc);
+            entry && (entry->flags & ARK_ARC_COLOR_FLAG_HAS_ALPHA) != 0) {
+            alpha_mult *= static_cast<float>(entry->high_rgba & 0xFFu) / 255.0f;
         }
     }
     const bool tint_faces = apply_color || std::fabs(alpha_mult - 1.0f) > kMatrixEpsilon;

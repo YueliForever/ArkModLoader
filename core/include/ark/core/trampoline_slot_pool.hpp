@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <utility>
 
@@ -30,11 +31,49 @@ namespace ark::core {
  *   // Pass `lease.fn_ptr()` and `lease.next_slot_sink()` to NativeHookRegistry.
  *   // On uninstall / destruction, `lease.release()` atomically detaches the slot for reuse.
  */
-template <typename Tag, typename Signature, size_t Capacity = 8>
-class TrampolineSlotPool;
+// One atomic transition closes admission without waiting on a callback that
+// may itself be requesting shutdown. A closed generation is never reopened
+// until every admitted reader has left.
+class TrampolineAdmission {
+public:
+    static constexpr uint32_t closed = 1u << 31;
+    explicit TrampolineAdmission(uint32_t initial = 0) noexcept : state_(initial) {}
+    bool enter() noexcept {
+        auto n = state_.load(std::memory_order_relaxed);
+        while (n < closed - 1) {
+            if (state_.compare_exchange_weak(n, n + 1, std::memory_order_acquire)) return true;
+        }
+        return false;
+    }
+    void leave() noexcept { state_.fetch_sub(1, std::memory_order_release); }
+    void close() noexcept { state_.fetch_or(closed, std::memory_order_acq_rel); }
+    uint32_t readers() const noexcept { return state_.load(std::memory_order_acquire) & ~closed; }
+    void open() noexcept { state_.store(0, std::memory_order_release); }
+private:
+    std::atomic<uint32_t> state_;
+};
 
-template <typename Tag, typename Ret, typename... Args, size_t Capacity>
-class TrampolineSlotPool<Tag, Ret(Args...), Capacity> {
+// Hooks installed during host assembly share its shutdown boundary. Nested
+// hosts restore the preceding boundary, and a restart gets a fresh one.
+class TrampolineInstallScope {
+public:
+    explicit TrampolineInstallScope(std::shared_ptr<TrampolineAdmission> gate)
+        : previous_(std::exchange(current(), std::move(gate))) {}
+    ~TrampolineInstallScope() { current() = std::move(previous_); }
+    TrampolineInstallScope(const TrampolineInstallScope&) = delete;
+    static std::shared_ptr<TrampolineAdmission>& current() {
+        static thread_local std::shared_ptr<TrampolineAdmission> gate;
+        return gate;
+    }
+private:
+    std::shared_ptr<TrampolineAdmission> previous_;
+};
+
+template <typename Tag, typename Signature, size_t Capacity, bool WithCaller>
+class BasicTrampolineSlotPool;
+
+template <typename Tag, typename Ret, typename... Args, size_t Capacity, bool WithCaller>
+class BasicTrampolineSlotPool<Tag, Ret(Args...), Capacity, WithCaller> {
 public:
     static_assert(Capacity > 0, "TrampolineSlotPool Capacity must be >= 1");
 
@@ -89,15 +128,13 @@ public:
             // any racing detour still forwards safely and never dereferences a freed slot.
             void* current_next = load_chained_next<void*>(slot.next_fn_slot);
             slot.retired_next.store(current_next, std::memory_order_release);
-            slot.next_fn_slot.store(reinterpret_cast<void* const*>(&slot.retired_next),
-                                    std::memory_order_release);
-            slot.service.store(nullptr, std::memory_order_release);
+            slot.admission.close();
             slot.in_use.store(false, std::memory_order_release);
             index_ = kInvalidIndex;
         }
 
     private:
-        friend class TrampolineSlotPool;
+        friend class BasicTrampolineSlotPool;
         static constexpr size_t kInvalidIndex = Capacity;
         explicit Lease(size_t idx) noexcept : index_(idx) {}
         size_t index_ = kInvalidIndex;
@@ -106,15 +143,20 @@ public:
     [[nodiscard]] static Lease acquire(Service* service, void* const* next_fn_slot = nullptr) noexcept {
         auto& pool = slots();
         for (size_t i = 0; i < Capacity; ++i) {
-            if (pool[i].in_flight.load(std::memory_order_acquire) != 0) continue;
             bool expected = false;
             if (pool[i].in_use.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
-                if (pool[i].in_flight.load(std::memory_order_acquire) != 0) {
+                if (pool[i].admission.readers() != 0) {
                     pool[i].in_use.store(false, std::memory_order_release);
                     continue;
                 }
                 pool[i].next_fn_slot.store(next_fn_slot, std::memory_order_release);
-                pool[i].service.store(service, std::memory_order_release);
+                pool[i].service = service;
+                pool[i].host = TrampolineInstallScope::current();
+                if constexpr (requires(Service* s) { s->weak_from_this(); }) {
+                    pool[i].owner = service ? service->weak_from_this() : std::weak_ptr<Service>{};
+                    pool[i].managed = !pool[i].owner.expired();
+                }
+                pool[i].admission.open();
                 return Lease(i);
             }
         }
@@ -132,7 +174,7 @@ public:
     [[nodiscard]] static size_t in_flight_count() noexcept {
         size_t n = 0;
         for (const auto& s : slots()) {
-            n += s.in_flight.load(std::memory_order_acquire);
+            n += s.admission.readers();
         }
         return n;
     }
@@ -142,20 +184,18 @@ public:
 private:
     struct Slot {
         std::atomic<bool> in_use{false};
-        std::atomic<uint32_t> in_flight{0};
-        std::atomic<Service*> service{nullptr};
+        TrampolineAdmission admission{TrampolineAdmission::closed};
+        Service* service = nullptr;
+        std::shared_ptr<TrampolineAdmission> host;
+        std::weak_ptr<Service> owner;
+        bool managed = false;
         std::atomic<void* const*> next_fn_slot{nullptr};
         std::atomic<void*> retired_next{nullptr};
     };
 
     struct InFlightGuard {
-        std::atomic<uint32_t>& counter;
-        explicit InFlightGuard(std::atomic<uint32_t>& c) noexcept : counter(c) {
-            counter.fetch_add(1, std::memory_order_acq_rel);
-        }
-        ~InFlightGuard() {
-            counter.fetch_sub(1, std::memory_order_release);
-        }
+        TrampolineAdmission* gate;
+        ~InFlightGuard() { if (gate) gate->leave(); }
     };
 
     static std::array<Slot, Capacity>& slots() noexcept {
@@ -166,175 +206,31 @@ private:
     template <size_t Index>
     static Ret entry(Args... args) {
         auto& slot = slots()[Index];
-        InFlightGuard guard(slot.in_flight);
-        Service* svc = slot.service.load(std::memory_order_acquire);
-        FnPtr next = load_chained_next<FnPtr>(slot.next_fn_slot);
-        return Tag::invoke(svc, next, std::forward<Args>(args)...);
-    }
-
-    template <size_t... Is>
-    static const std::array<FnPtr, Capacity>& build_table(std::index_sequence<Is...>) noexcept {
-        static constexpr std::array<FnPtr, Capacity> kTable{&entry<Is>...};
-        return kTable;
-    }
-
-    static const std::array<FnPtr, Capacity>& entry_table() noexcept {
-        return build_table(std::make_index_sequence<Capacity>{});
-    }
-};
-
-/**
- * Caller-Aware W^X-Safe Compile-Time Detour Trampoline Slot Pool.
- *
- * Identical to TrampolineSlotPool, except the top-level static entry function captures
- * the direct native return address (`__builtin_return_address(0)` on Clang/GCC) before
- * forwarding `(Service* self, FnPtr next, uintptr_t caller_addr, Args... args)` to
- * `Tag::invoke`. This preserves exact caller PC checks (e.g. SettingsLayerV2 call-site
- * disambiguation in NativeMenuService) without any file-scope `g_*` globals or JIT code.
- */
-template <typename Tag, typename Signature, size_t Capacity = 8>
-class CallerTrampolineSlotPool;
-
-template <typename Tag, typename Ret, typename... Args, size_t Capacity>
-class CallerTrampolineSlotPool<Tag, Ret(Args...), Capacity> {
-public:
-    static_assert(Capacity > 0, "CallerTrampolineSlotPool Capacity must be >= 1");
-
-    using Service = typename Tag::Service;
-    using FnPtr = Ret (*)(Args...);
-
-    class Lease {
-    public:
-        Lease() = default;
-        ~Lease() { release(); }
-
-        Lease(const Lease&) = delete;
-        Lease& operator=(const Lease&) = delete;
-
-        Lease(Lease&& other) noexcept : index_(other.index_) {
-            other.index_ = kInvalidIndex;
+        const bool admitted = slot.admission.enter();
+        InFlightGuard guard{admitted ? &slot.admission : nullptr};
+        auto* host = admitted ? slot.host.get() : nullptr;
+        const bool active = admitted && (!host || host->enter());
+        InFlightGuard host_guard{active ? host : nullptr};
+        // Borrowed services are covered by the host drain. Standalone shared
+        // services also pin their own lifetime across next(), including self-unload.
+        std::shared_ptr<Service> pin;
+        Service* svc = active ? slot.service : nullptr;
+        if (active && slot.managed) {
+            pin = slot.owner.lock();
+            svc = pin.get();
         }
-
-        Lease& operator=(Lease&& other) noexcept {
-            if (this != &other) {
-                release();
-                index_ = other.index_;
-                other.index_ = kInvalidIndex;
-            }
-            return *this;
-        }
-
-        [[nodiscard]] bool valid() const noexcept { return index_ < Capacity; }
-        explicit operator bool() const noexcept { return valid(); }
-
-        [[nodiscard]] FnPtr fn() const noexcept {
-            return valid() ? entry_table()[index_] : nullptr;
-        }
-
-        [[nodiscard]] void* fn_ptr() const noexcept {
-            return reinterpret_cast<void*>(fn());
-        }
-
-        [[nodiscard]] std::atomic<void* const*>* next_slot_sink() noexcept {
-            return valid() ? &slots()[index_].next_fn_slot : nullptr;
-        }
-
-        [[nodiscard]] FnPtr load_next() const noexcept {
-            if (!valid()) return nullptr;
-            return load_chained_next<FnPtr>(slots()[index_].next_fn_slot);
-        }
-
-        void release() noexcept {
-            if (!valid()) return;
-            auto& slot = slots()[index_];
-            void* current_next = load_chained_next<void*>(slot.next_fn_slot);
-            slot.retired_next.store(current_next, std::memory_order_release);
-            slot.next_fn_slot.store(reinterpret_cast<void* const*>(&slot.retired_next),
-                                    std::memory_order_release);
-            slot.service.store(nullptr, std::memory_order_release);
-            slot.in_use.store(false, std::memory_order_release);
-            index_ = kInvalidIndex;
-        }
-
-    private:
-        friend class CallerTrampolineSlotPool;
-        static constexpr size_t kInvalidIndex = Capacity;
-        explicit Lease(size_t idx) noexcept : index_(idx) {}
-        size_t index_ = kInvalidIndex;
-    };
-
-    [[nodiscard]] static Lease acquire(Service* service, void* const* next_fn_slot = nullptr) noexcept {
-        auto& pool = slots();
-        for (size_t i = 0; i < Capacity; ++i) {
-            if (pool[i].in_flight.load(std::memory_order_acquire) != 0) continue;
-            bool expected = false;
-            if (pool[i].in_use.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
-                if (pool[i].in_flight.load(std::memory_order_acquire) != 0) {
-                    pool[i].in_use.store(false, std::memory_order_release);
-                    continue;
-                }
-                pool[i].next_fn_slot.store(next_fn_slot, std::memory_order_release);
-                pool[i].service.store(service, std::memory_order_release);
-                return Lease(i);
-            }
-        }
-        return Lease{};
-    }
-
-    [[nodiscard]] static size_t active_count() noexcept {
-        size_t n = 0;
-        for (const auto& s : slots()) {
-            if (s.in_use.load(std::memory_order_acquire)) ++n;
-        }
-        return n;
-    }
-
-    [[nodiscard]] static size_t in_flight_count() noexcept {
-        size_t n = 0;
-        for (const auto& s : slots()) {
-            n += s.in_flight.load(std::memory_order_acquire);
-        }
-        return n;
-    }
-
-    static constexpr size_t capacity() noexcept { return Capacity; }
-
-private:
-    struct Slot {
-        std::atomic<bool> in_use{false};
-        std::atomic<uint32_t> in_flight{0};
-        std::atomic<Service*> service{nullptr};
-        std::atomic<void* const*> next_fn_slot{nullptr};
-        std::atomic<void*> retired_next{nullptr};
-    };
-
-    struct InFlightGuard {
-        std::atomic<uint32_t>& counter;
-        explicit InFlightGuard(std::atomic<uint32_t>& c) noexcept : counter(c) {
-            counter.fetch_add(1, std::memory_order_acq_rel);
-        }
-        ~InFlightGuard() {
-            counter.fetch_sub(1, std::memory_order_release);
-        }
-    };
-
-    static std::array<Slot, Capacity>& slots() noexcept {
-        static std::array<Slot, Capacity> storage{};
-        return storage;
-    }
-
-    template <size_t Index>
-    static Ret entry(Args... args) {
+        FnPtr next = admitted ? load_chained_next<FnPtr>(slot.next_fn_slot)
+                              : reinterpret_cast<FnPtr>(slot.retired_next.load(std::memory_order_acquire));
+        if constexpr (WithCaller) {
 #if defined(__GNUC__) || defined(__clang__)
-        const auto caller = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
+            const auto caller = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
 #else
-        const uintptr_t caller = 0;
+            const uintptr_t caller = 0;
 #endif
-        auto& slot = slots()[Index];
-        InFlightGuard guard(slot.in_flight);
-        Service* svc = slot.service.load(std::memory_order_acquire);
-        FnPtr next = load_chained_next<FnPtr>(slot.next_fn_slot);
-        return Tag::invoke(svc, next, caller, std::forward<Args>(args)...);
+            return Tag::invoke(svc, next, caller, std::forward<Args>(args)...);
+        } else {
+            return Tag::invoke(svc, next, std::forward<Args>(args)...);
+        }
     }
 
     template <size_t... Is>
@@ -347,6 +243,12 @@ private:
         return build_table(std::make_index_sequence<Capacity>{});
     }
 };
+
+template <typename Tag, typename Signature, size_t Capacity = 8>
+using TrampolineSlotPool = BasicTrampolineSlotPool<Tag, Signature, Capacity, false>;
+
+template <typename Tag, typename Signature, size_t Capacity = 8>
+using CallerTrampolineSlotPool = BasicTrampolineSlotPool<Tag, Signature, Capacity, true>;
 
 /**
  * Stack-Safe RAII Active Service Slot for Context-Free C-ABI VTables.

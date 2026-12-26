@@ -74,6 +74,8 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
         stop_requested_ = false;
         assembling_ = true;
         state_ = State::Starting;
+        hook_admission_ = std::make_shared<core::TrampolineAdmission>();
+        core::TrampolineInstallScope hook_scope(hook_admission_);
         auto result = start_impl(std::move(config));
         assembling_ = false;
         if (!stop_requested_) return result;
@@ -432,6 +434,13 @@ void RuntimeHost::shutdown() {
     }
     if (dispatching_frame_ || (main_thread_ && !main_thread_->workers_drained()) ||
         (lua_host() && !lua_host()->calls_drained()) || (wasm_ && !wasm_->get()->calls_drained())) return;
+    // Keep the whole dependency graph alive across callbacks into native code.
+    // A stop requested by a callback resumes on the next shutdown pump.
+    if (hook_admission_) {
+        hook_admission_->close();
+        if (!destroying_ && hook_admission_->readers()) return;
+        while (destroying_ && hook_admission_->readers()) std::this_thread::yield();
+    }
     if (loader_ && !loader_->shutdown_native_mods()) {
         if (loader_->native_restart_required()) {
             summary_.error = "Native backend still resident. Restart required before reactivation";
@@ -573,6 +582,7 @@ void RuntimeHost::handle_gl_ready() {
     state_ = State::NotifyingGl;
     const auto t0 = std::chrono::steady_clock::now();
     try {
+        core::TrampolineInstallScope hook_scope(hook_admission_);
         auto platform = std::move(on_gl_ready_platform_cb_);
         if (platform) platform();
         if (stop_requested_) { shutdown(); return; }

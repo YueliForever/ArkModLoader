@@ -6,7 +6,7 @@
 ## Summary
 
 - **C-ABI Contract Version**: `v2.2` (FROZEN)
-- **Total C-ABI Table Methods**: `728` (`344` mapped to Lua = **47.3%**; `384` native-only ABI/hook/binary-event primitives)
+- **Total C-ABI Table Methods**: `730` (`344` mapped to Lua = **47.1%**; `386` native-only ABI/hook/binary-event primitives)
 - **Total Lua SDK Functions**: `959` (`267` mapped directly to C-ABI = **27.8%**; `692` Lua-only ergonomics & kernel services)
 
 ## Per-Domain Parity Matrix
@@ -26,11 +26,11 @@
 | [`timing`](../sdk/idl/timing.yaml) | `ArkTimingAPI` | 12 | 10 | 0 | 0 |
 | [`gameplay`](../sdk/idl/gameplay.yaml) | `ArkGameplayAPI` | 32 | 23 | 98 | 30 |
 | [`gameplay_visuals`](../sdk/idl/gameplay_visuals.yaml) | `ArkGameplayVisualsAPI` | 21 | 0 | 0 | 0 |
-| [`note_group_render`](../sdk/idl/note_group_render.yaml) | `ArkNoteGroupRenderAPI` | 8 | 0 | 0 | 0 |
+| [`note_group_render`](../sdk/idl/note_group_render.yaml) | `ArkNoteGroupRenderAPI` | 9 | 0 | 0 | 0 |
 | [`scene`](../sdk/idl/scene.yaml) | `ArkSceneAPI` | 12 | 12 | 0 | 0 |
 | [`song_select`](../sdk/idl/song_select.yaml) | `ArkSongSelectAPI` | 18 | 16 | 0 | 0 |
 | [`geometry`](../sdk/idl/geometry.yaml) | `ArkGeometryAPI` | 21 | 13 | 0 | 0 |
-| [`chart_pipeline`](../sdk/idl/chart_pipeline.yaml) | `ArkChartPipelineAPI` | 24 | 5 | 54 | 3 |
+| [`chart_pipeline`](../sdk/idl/chart_pipeline.yaml) | `ArkChartPipelineAPI` | 25 | 5 | 54 | 3 |
 | [`live_catalog`](../sdk/idl/live_catalog.yaml) | `ArkLiveCatalogAPI` | 28 | 20 | 57 | 20 |
 | [`input_pipeline`](../sdk/idl/input_pipeline.yaml) | `ArkInputPipelineAPI` | 20 | 6 | 14 | 6 |
 | [`ui_tree`](../sdk/idl/ui_tree.yaml) | `ArkUiTreeAPI` | 80 | 45 | 166 | 34 |
@@ -123,8 +123,8 @@
 
 ### Domain: `note_group_render` — Lock-Free 120Hz TimingGroup Note Rendering, ArcPalette & Depth Clip C-ABI
 
-- **C-ABI Table**: `ArkNoteGroupRenderAPI` (0/8 methods mapped to Lua)
-  - Native/C-only (8): `get_capabilities`, `begin_group_session`, `end_group_session`, `set_group_render_state`, `set_arc_palette`, `set_note_depth_clip`, `reproject_groups`, `unregister_mod`
+- **C-ABI Table**: `ArkNoteGroupRenderAPI` (0/9 methods mapped to Lua)
+  - Native/C-only (9): `get_capabilities`, `begin_group_session`, `end_group_session`, `set_group_render_state`, `set_arc_palette`, `set_note_depth_clip`, `reproject_groups`, `unregister_mod`, `stage_chart_build_palette`
 
 ### Domain: `scene` — ArkSceneAPI v1.0
 
@@ -142,8 +142,8 @@
 
 ### Domain: `chart_pipeline` — 4-Stage Native Chart Compilation Pipeline, AFF AST & Unlocks
 
-- **C-ABI Table**: `ArkChartPipelineAPI` (5/24 methods mapped to Lua)
-  - Native/C-only (19): `register_note_parser`, `register_timinggroup_hook`, `register_logic_pre_build`, `register_logic_post_build`, `register_ast_destroy`, `register_chart_destroy`, `register_render_arctap_hook`, `register_note_opacity_hook`, `unregister_callback`, `unregister_mod`, `set_ast_flag`, `get_chart_flag`, `set_note_props`, `set_note_maya_hidden`, `set_note_arctap_scale_x`, `inject_timing_events`, `resolve_note_position`, `parse_synthetic_aff`, `destroy_synthetic_ast`
+- **C-ABI Table**: `ArkChartPipelineAPI` (5/25 methods mapped to Lua)
+  - Native/C-only (20): `register_note_parser`, `register_timinggroup_hook`, `register_logic_pre_build`, `register_logic_post_build`, `register_ast_destroy`, `register_chart_destroy`, `register_render_arctap_hook`, `register_note_opacity_hook`, `unregister_callback`, `unregister_mod`, `set_ast_flag`, `get_chart_flag`, `set_note_props`, `set_note_maya_hidden`, `set_note_arctap_scale_x`, `inject_timing_events`, `resolve_note_position`, `parse_synthetic_aff`, `destroy_synthetic_ast`, `register_aff_source_preprocessor`
 - **Lua Functions**: 3/54 mapped directly to C-ABI methods
 
 ### Domain: `live_catalog` — Live SongDatabase & PackList Hot Registration

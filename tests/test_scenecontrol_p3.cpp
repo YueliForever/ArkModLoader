@@ -19,6 +19,8 @@
 #include "ark_graphics_post_api.h"
 #include "ark_note_group_render_api.h"
 #include "ark_ui_tree_api.h"
+#include "game/resolved_bindings.hpp"
+#include "game/views/cocos_views.hpp"
 #include "gameplay_service/gameplay_visuals_service.hpp"
 #include "graphics_service/graphics_post_service.hpp"
 #include "host/runtime_host.hpp"
@@ -1012,11 +1014,278 @@ void test_p3_layer_tree_set_parent_cycle_uv_and_120hz_zero_alloc_steady_frame() 
     ARK_CHECK(near_f(combo_node->pos.x, 640.0f) && near_f(combo_node->pos.y, 540.0f));
 }
 
+// -----------------------------------------------------------------------------
+// FIX-14: Parent layout, 16:9->4:3 viewport, JacketAnchor bounds, CameraCanvas
+//         pose, shared per-frame geometry queries, no double translation, and
+//         text wrap-width invalidation (1 re-raster + 1,000 frames 0 allocs/0 raster)
+// -----------------------------------------------------------------------------
+void test_p3_fix14_layout_invalidation_and_text_wrap_dirty() {
+    using namespace ark::runtime;
+    using namespace ark_scenecontrol;
+    using namespace ark_scenecontrol_ext;
+
+    // Graph with static child nodes under animated parent canvas, JacketAnchor, CameraCanvas,
+    // and a text container whose rectW narrows at t=4000ms while text string & style stay constant.
+    const std::string lua_src =
+        "local parent_canvas = Scene.createCanvas(false)\n"
+        "parent_canvas.rectW = Channel.keyframe():addKey(0, 600, 'inconst'):addKey(1000, 300, 'inconst')\n"
+        "parent_canvas.rectH = Channel.constant(200)\n"
+        "parent_canvas.translationX = Channel.keyframe():addKey(0, 0, 'inconst'):addKey(2000, 150, 'inconst')\n"
+        "local child_img = Scene.createImage('badge.png', 'normal', 'overlay')\n"
+        "child_img:setParent(parent_canvas)\n"
+        "child_img.anchorMinX = Channel.constant(1)\n"
+        "child_img.anchorMaxX = Channel.constant(1)\n"
+        "child_img.rectW = Channel.constant(120)\n"
+        "child_img.rectH = Channel.constant(60)\n"
+        "local wrap_text = Scene.createText('default', 36, 1.1, 'middlecenter', 'overlay')\n"
+        "wrap_text:setParent(parent_canvas)\n"
+        "wrap_text.rectW = Channel.keyframe():addKey(0, 600, 'inconst'):addKey(4000, 180, 'inconst')\n"
+        "wrap_text.rectH = Channel.constant(120)\n"
+        "wrap_text.text = TextChannel.create():addKey(0, 'A long wrapping lyric line for FIX-14', 'cn')\n"
+        "local j1 = Scene.createImage('j1.png', 'normal', 'overlay')\n"
+        "j1:setParent(Scene.jacket)\n"
+        "j1.anchorMinX = Channel.constant(1)\n"
+        "j1.anchorMaxX = Channel.constant(1)\n"
+        "j1.rectW = Channel.constant(40)\n"
+        "j1.rectH = Channel.constant(40)\n"
+        "local j2 = Scene.createImage('j2.png', 'normal', 'overlay')\n"
+        "j2:setParent(Scene.jacket)\n"
+        "j2.anchorMinX = Channel.constant(0.5)\n"
+        "j2.anchorMaxX = Channel.constant(0.5)\n"
+        "j2.rectW = Channel.constant(30)\n"
+        "j2.rectH = Channel.constant(30)\n"
+        "local cam_panel = Scene.createImage('cam1.png', 'normal', 'overlay')\n"
+        "cam_panel:setParent(Scene.cameraCanvas)\n"
+        "cam_panel.rectW = Channel.constant(200)\n"
+        "cam_panel.rectH = Channel.constant(100)\n"
+        "local cam_child = Scene.createImage('cam2.png', 'normal', 'overlay')\n"
+        "cam_child:setParent(cam_panel)\n"
+        "cam_child.anchorMinX = Channel.constant(0.5)\n"
+        "cam_child.anchorMaxX = Channel.constant(0.5)\n"
+        "cam_child.rectW = Channel.constant(50)\n"
+        "cam_child.rectH = Channel.constant(50)\n"
+        "local cam_panel2 = Scene.createImage('cam3.png', 'normal', 'overlay')\n"
+        "cam_panel2:setParent(Scene.cameraCanvas)\n"
+        "cam_panel2.rectW = Channel.constant(100)\n"
+        "cam_panel2.rectH = Channel.constant(50)\n";
+
+    const std::string temp_dir = "build/test_tmp_p3_fix14";
+    std::error_code ec;
+    std::filesystem::remove_all(temp_dir, ec);
+    std::filesystem::create_directories(temp_dir, ec);
+    {
+        std::ofstream ofs(temp_dir + "/init.lua", std::ios::binary);
+        ofs << lua_src;
+    }
+    ScLuaCompileOptions copts{};
+    copts.scenecontrol_dir = temp_dir;
+    auto compiled = ScenecontrolLuaCompiler::compile(copts);
+    std::filesystem::remove_all(temp_dir, ec);
+    ARK_CHECK(compiled.ok);
+
+    const auto bindings_ptr = std::make_shared<bindings::ResolvedBindings>(bindings::ResolvedBindings::baseline());
+    const auto& b = *bindings_ptr;
+
+    auto ops_owned = std::make_unique<MockNodeOps>();
+    auto* ops = ops_owned.get();
+    CocosBridge bridge(std::move(ops_owned));
+    P3UiApiHarness ui_harness(&bridge);
+
+    P3TestOnlineSyncIsolator isolator;
+    isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    int fake_scene = 88;
+    isolator.begin_gameplay_session("test_p3_fix14", &fake_scene);
+    isolator.bind_result_run(&fake_scene, 1001u, 88u, 2, 1u);
+
+    MockNode* scene_node = ops->alloc_node("GameScene");
+    MockNode* screen_canvas = ops->alloc_node("ScreenCanvas");
+    MockNode* jacket_node = ops->alloc_node("Jacket");
+    jacket_node->pos = {120.0f, 520.0f};
+    jacket_node->size = {160.0f, 160.0f};
+    jacket_node->anchor = {0.5f, 0.5f};
+
+    const ArkNodeHandle scene_h = bridge.wrap_borrowed_node(scene_node, &fake_scene);
+    const ArkNodeHandle screen_h = bridge.wrap_borrowed_node(screen_canvas, &fake_scene);
+    const ArkNodeHandle jacket_h = bridge.wrap_borrowed_node(jacket_node, &fake_scene);
+
+    // Synthetic Cocos Camera buffer so GameplayVisualsService::get_camera_plane returns live pose
+    struct alignas(16) P3CameraBuf {
+        std::array<uint8_t, 2048> bytes{};
+        void* ptr() noexcept { return bytes.data(); }
+        void set_pose(const bindings::ResolvedBindings& rb, float fov, float x, float y, float z) {
+            std::memset(bytes.data(), 0, bytes.size());
+            const bindings::CocosCameraView cv(ptr(), rb);
+            cv.set_field_of_view(fov);
+            cv.set_aspect_ratio(16.0f / 9.0f);
+            cv.set_near_plane(10.0f);
+            cv.set_far_plane(10000.0f);
+            cv.set_position_3d_or_field(bindings::RawVec3{x, y, z});
+            cv.set_rotation_quat(bindings::RawQuat{0.0f, 0.0f, 0.0f, 1.0f});
+        }
+    } cam_buf;
+    cam_buf.set_pose(b, 50.0f, 0.0f, 900.0f, 900.0f);
+
+    GameplayVisualsServiceConfig vcfg{};
+    vcfg.isolator = &isolator;
+    vcfg.cocos_bridge = &bridge;
+    GameplayVisualsService visuals(vcfg);
+    visuals.set_bindings(bindings_ptr);
+    GameplayVisualsService::MockCameraBinding mock{};
+    mock.ground_camera = cam_buf.ptr();
+    mock.scene = &fake_scene;
+    mock.run_id = 1001u;
+    visuals.set_mock_camera_binding_for_test(mock);
+    visuals.set_mock_native_targets_for_test({
+        {ARK_VISUAL_TARGET_SCENE, scene_h},
+        {ARK_VISUAL_TARGET_SCREEN_CANVAS, screen_h},
+        {ARK_VISUAL_TARGET_WORLD_CANVAS, scene_h},
+        {ARK_VISUAL_TARGET_CAMERA_CANVAS, scene_h},
+        {ARK_VISUAL_TARGET_JACKET, jacket_h},
+    });
+
+    // Wrap ArkGameplayVisualsAPI to verify per-frame shared geometry query counts (<= 1 per frame!)
+    static const ArkGameplayVisualsAPI* s_real_vapi = nullptr;
+    static uint32_t s_jacket_queries = 0;
+    static uint32_t s_plane_queries = 0;
+    s_real_vapi = &visuals.api_table();
+    ArkGameplayVisualsAPI wrapped_vapi = visuals.api_table();
+    wrapped_vapi.get_native_target_screen_rect =
+        [](const ArkModContext* c, const ArkNativeVisualTargetHandle* h, ArkScreenRect2D* out) {
+            ++s_jacket_queries;
+            return s_real_vapi->get_native_target_screen_rect(c, h, out);
+        };
+    wrapped_vapi.get_camera_plane =
+        [](const ArkModContext* c, float hw, float hh, ArkCameraPlane* out) {
+            ++s_plane_queries;
+            return s_real_vapi->get_camera_plane(c, hw, hh, out);
+        };
+
+    GraphicsPostService post(&bridge, nullptr, &isolator, nullptr, nullptr);
+    post.set_gpu_feature_flags(true, true);
+
+    P3DummyModCtx dummy_ctx{};
+    const auto* ctx = reinterpret_cast<const ArkModContext*>(&dummy_ctx);
+
+    ScLayerRuntime layer_rt;
+    layer_rt.bind_host_apis(ctx, &wrapped_vapi, &post.api_table(), &ui_harness.table);
+    ARK_CHECK(layer_rt.bind_graph(&compiled.graph, ScViewportMetrics::make_16_by_9(1280.0f, 720.0f)));
+    ARK_CHECK(layer_rt.attach_to_scene());
+
+    auto find_handle_by_kind_and_asset = [&](ScLayerNodeKind kind, int nth = 0) -> uint64_t {
+        int seen = 0;
+        for (size_t i = 0; i < layer_rt.node_count(); ++i) {
+            ScLayerRuntime::NodeInspection ni{};
+            if (!layer_rt.inspect_node(i, ni)) return 0u;
+            if (ni.kind == kind) {
+                if (seen == nth) return ni.node_handle;
+                ++seen;
+            }
+        }
+        return 0u;
+    };
+    const uint64_t h_canvas = find_handle_by_kind_and_asset(ScLayerNodeKind::SelfCanvas, 0);
+    const uint64_t h_child = find_handle_by_kind_and_asset(ScLayerNodeKind::SelfImage, 0);
+    const uint64_t h_j1 = find_handle_by_kind_and_asset(ScLayerNodeKind::SelfImage, 1);
+    const uint64_t h_cam1 = find_handle_by_kind_and_asset(ScLayerNodeKind::SelfImage, 3);
+    const uint64_t h_cam_child = find_handle_by_kind_and_asset(ScLayerNodeKind::SelfImage, 4);
+    const uint64_t h_text = find_handle_by_kind_and_asset(ScLayerNodeKind::SelfText, 0);
+    ARK_CHECK(h_canvas && h_child && h_j1 && h_cam1 && h_cam_child && h_text);
+
+    auto node_of = [&](uint64_t h) -> MockNode* {
+        return static_cast<MockNode*>(bridge.raw_node_of(h));
+    };
+
+    // Frame 0 (t=0, 16:9 -> cscale = 720/1080 = 2/3): parent width=400 -> child_img at local x=400, size=80x40
+    ScContext sc_ctx{};
+    s_jacket_queries = s_plane_queries = 0;
+    sc_ctx.timing = 0.0;
+    ARK_CHECK(compiled.graph.sample(sc_ctx));
+    ARK_CHECK(layer_rt.update_frame(&compiled.graph, true));
+    ARK_CHECK(s_jacket_queries == 1u); // Shared across j1 & j2!
+    ARK_CHECK(s_plane_queries == 1u);  // Shared across cam_panel & cam_panel2!
+    const float sc169 = 720.0f / 1080.0f;
+    ARK_CHECK(near_f(node_of(h_child)->pos.x, 600.0f * sc169));
+    ARK_CHECK(near_f(node_of(h_child)->size.x, 120.0f * sc169));
+    ARK_CHECK(near_f(node_of(h_j1)->pos.x, 160.0f));
+    const float cam1_x0 = node_of(h_cam1)->pos.x;
+    const float cam_child_x0 = node_of(h_cam_child)->pos.x;
+    ARK_CHECK(layer_rt.text_rasterize_calls() == 1u && post.total_text_rasterizations() == 1u);
+
+    // 1. Parent width changes (600 -> 300 at t=1000ms), child channels UNCHANGED -> child moves 400 -> 200!
+    sc_ctx.timing = 1000.0;
+    ARK_CHECK(compiled.graph.sample(sc_ctx));
+    ARK_CHECK(layer_rt.update_frame(&compiled.graph, false));
+    ARK_CHECK(near_f(node_of(h_child)->pos.x, 300.0f * sc169));
+
+    // 2. Parent pure translation (tx: 0 -> 150 at t=2000ms, width stays 300) -> parent moves, child stays local 200 (NO double translation!)
+    const float canvas_x_before = node_of(h_canvas)->pos.x;
+    sc_ctx.timing = 2000.0;
+    ARK_CHECK(compiled.graph.sample(sc_ctx));
+    ARK_CHECK(layer_rt.update_frame(&compiled.graph, false));
+    ARK_CHECK(std::fabs(node_of(h_canvas)->pos.x - canvas_x_before) > 10.0f);
+    ARK_CHECK(near_f(node_of(h_child)->pos.x, 300.0f * sc169));
+
+    // 3. Viewport changes 16:9 (1280x720) -> 4:3 (1024x768), child channels UNCHANGED -> position & size update!
+    const float sc43 = 768.0f / 1080.0f;
+    layer_rt.set_viewport(ScViewportMetrics::make_4_by_3(1024.0f, 768.0f));
+    ARK_CHECK(layer_rt.update_frame(&compiled.graph, false));
+    ARK_CHECK(near_f(node_of(h_child)->pos.x, 300.0f * sc43));
+    ARK_CHECK(near_f(node_of(h_child)->size.x, 120.0f * sc43));
+    // Restore 16:9 before testing Jacket & Camera independently
+    layer_rt.set_viewport(ScViewportMetrics::make_16_by_9(1280.0f, 720.0f));
+    ARK_CHECK(layer_rt.update_frame(&compiled.graph, false));
+    ARK_CHECK(near_f(node_of(h_child)->pos.x, 300.0f * sc169));
+
+    // 4. Jacket bounds: moving jacket does NOT double-translate child; resizing jacket (160 -> 240) moves child 160 -> 240!
+    jacket_node->pos = {260.0f, 520.0f};
+    s_jacket_queries = 0;
+    ARK_CHECK(layer_rt.update_frame(&compiled.graph, false));
+    ARK_CHECK(s_jacket_queries == 1u);
+    ARK_CHECK(near_f(node_of(h_j1)->pos.x, 160.0f));
+    jacket_node->size = {240.0f, 160.0f};
+    s_jacket_queries = 0;
+    ARK_CHECK(layer_rt.update_frame(&compiled.graph, false));
+    ARK_CHECK(s_jacket_queries == 1u);
+    ARK_CHECK(near_f(node_of(h_j1)->pos.x, 240.0f));
+
+    // 5. Camera pose changes (X: 0 -> 175, FOV: 50 -> 65): cam_panel moves with camera plane, cam_child does NOT double-translate!
+    cam_buf.set_pose(b, 65.0f, 175.0f, 900.0f, 900.0f);
+    s_plane_queries = 0;
+    ARK_CHECK(layer_rt.update_frame(&compiled.graph, false));
+    ARK_CHECK(s_plane_queries == 1u);
+    ARK_CHECK(near_f(node_of(h_cam1)->pos.x, cam1_x0 + 175.0f, 1e-1f));
+    ARK_CHECK(near_f(node_of(h_cam_child)->pos.x, cam_child_x0, 1e-2f));
+
+    // 6. Narrow ONLY the text container width (600 -> 180 at t=4000ms, text/font/color unchanged):
+    //    MUST re-rasterize EXACTLY ONCE, then 1,000 steady frames with 0 re-rasterizations AND 0 heap allocations!
+    const uint64_t rasters_before_narrow = layer_rt.text_rasterize_calls();
+    const uint64_t svc_rasters_before_narrow = post.total_text_rasterizations();
+    sc_ctx.timing = 4000.0;
+    ARK_CHECK(compiled.graph.sample(sc_ctx));
+    ARK_CHECK(layer_rt.update_frame(&compiled.graph, false));
+    ARK_CHECK(layer_rt.text_rasterize_calls() == rasters_before_narrow + 1u);
+    ARK_CHECK(post.total_text_rasterizations() == svc_rasters_before_narrow + 1u);
+
+    sc_test_begin_alloc_counting();
+    for (int f = 1; f <= 1000; ++f) {
+        sc_ctx.timing = 4000.0 + static_cast<double>(f);
+        ARK_CHECK(compiled.graph.sample(sc_ctx));
+        ARK_CHECK(layer_rt.update_frame(&compiled.graph, false));
+    }
+    ARK_CHECK(sc_test_end_alloc_counting() == 0u);
+    ARK_CHECK(layer_rt.text_rasterize_calls() == rasters_before_narrow + 1u);
+    ARK_CHECK(post.total_text_rasterizations() == svc_rasters_before_narrow + 1u);
+
+    layer_rt.teardown();
+    s_real_vapi = nullptr;
+}
+
 ARK_REGISTER_TEST(scenecontrol_p3, test_p3_rect_transform_multi_resolution);
 ARK_REGISTER_TEST(scenecontrol_p3, test_p3_tmp_rich_text_parser_edge_cases);
 ARK_REGISTER_TEST(scenecontrol_p3, test_p3_blend_modes_tiering_fbfetch_grabpass_and_degradation);
 ARK_REGISTER_TEST(scenecontrol_p3, test_p3_native_targets_35_baseline_and_zero_residue_restore);
 ARK_REGISTER_TEST(scenecontrol_p3, test_p3_graphics_post_and_visuals_offline_isolation_gates);
 ARK_REGISTER_TEST(scenecontrol_p3, test_p3_layer_tree_set_parent_cycle_uv_and_120hz_zero_alloc_steady_frame);
+ARK_REGISTER_TEST(scenecontrol_p3, test_p3_fix14_layout_invalidation_and_text_wrap_dirty);
 
 } // namespace ark::tests

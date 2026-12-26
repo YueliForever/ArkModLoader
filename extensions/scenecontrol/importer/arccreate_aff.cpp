@@ -302,10 +302,14 @@ void merge_child_doc(ParsedAcDoc& parent, ParsedAcDoc&& child, bool is_fragment,
     }
 
     size_t child_base_events = 0;
+    bool child_base_has_non_timing = false;
     for (const auto& ev : child.events) {
-        if (ev.timing_group == 0) ++child_base_events;
+        if (ev.timing_group == 0) {
+            ++child_base_events;
+            if (ev.kind != AcEventKind::Timing) child_base_has_non_timing = true;
+        }
     }
-    const bool drop_base = (child_base_events <= 1u);
+    const bool drop_base = (child_base_events == 0u) || (child_base_events == 1u && !child_base_has_non_timing);
 
     int32_t next_id = 1;
     for (const auto& tg : parent.timing_groups) next_id = std::max(next_id, tg.id + 1);
@@ -851,6 +855,16 @@ std::string AcTimingGroupProps::to_native_attributes() const {
         out += parts[i];
     }
     return out;
+}
+
+std::optional<std::string> ArcCreateAffCompiler::read_song_file(
+    const std::string& base_dir, std::string_view relative_path) {
+    if (relative_path.empty() || relative_path.find_first_of(":\\") != std::string_view::npos ||
+        relative_path.front() == '/' || relative_path.find('\0') != std::string_view::npos) return std::nullopt;
+    for (const auto& part : path_from_utf8(relative_path)) {
+        if (part == "." || part == "..") return std::nullopt;
+    }
+    return read_confined_file(base_dir, relative_path);
 }
 
 std::optional<std::string> ArcCreateAffCompiler::sanitize_include_path(std::string_view raw_path) {

@@ -144,6 +144,7 @@ void GameplayContext::attach_game_scene(void* game_scene, std::string_view song_
             chart_identity_ = {std::string(song_id), difficulty};
             chart_revision_ = 1;
             run_ = {};
+            forced_theme_ = false;
             run_.phase = RunPhase::Preparing;
             run_.game_generation = generation;
             preview_active_ = false;
@@ -408,6 +409,7 @@ LiveGameplayState GameplayContext::read_state() const {
     {
         std::lock_guard lock(mutex_);
         scene = active_scene_;
+        st.forced_theme = forced_theme_;
     }
     if (!scene) return st;
     if (frame && frame == sampled_frame_) return frame_state_;

@@ -23,7 +23,7 @@ extern "C" {
 
 #define ARK_NOTE_GROUP_RENDER_API_MOD_ID "ark"
 #define ARK_NOTE_GROUP_RENDER_API_NAME "note_group_render"
-#define ARK_NOTE_GROUP_RENDER_API_VERSION 0x00010000u
+#define ARK_NOTE_GROUP_RENDER_API_VERSION 0x00010001u
 #define ARK_NOTE_GROUP_STATE_MATRIX 0x0001u
 #define ARK_NOTE_GROUP_STATE_COLOR 0x0002u
 #define ARK_NOTE_GROUP_STATE_VISIBILITY 0x0004u
@@ -98,6 +98,13 @@ typedef struct ArkArcColorEntry {
     uint32_t flags;
 } ArkArcColorEntry;
 
+typedef struct ArkChartBuildPaletteDesc {
+    uint32_t struct_size;
+    int32_t difficulty;
+    uint64_t scene_generation;
+    const char* song_id;
+} ArkChartBuildPaletteDesc;
+
 typedef struct ArkNoteGroupRenderAPI {
     uint32_t api_version;
     uint32_t struct_size;
@@ -110,6 +117,7 @@ typedef struct ArkNoteGroupRenderAPI {
     ArkNoteGroupRenderStatus (*set_note_depth_clip)(const ArkModContext* ctx, uint64_t session_id, uint32_t clip_mask, const float entrance_plane[4]);
     ArkNoteGroupRenderStatus (*reproject_groups)(const ArkModContext* ctx, uint64_t session_id);
     void (*unregister_mod)(const char* mod_id);
+    ArkNoteGroupRenderStatus (*stage_chart_build_palette)(const ArkModContext* ctx, const ArkChartBuildPaletteDesc* desc, const ArkArcColorEntry* entries, size_t count);
 } ArkNoteGroupRenderAPI;
 
 #ifdef __cplusplus

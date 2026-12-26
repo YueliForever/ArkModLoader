@@ -15,6 +15,7 @@
 #include <string_view>
 
 #include "ark_api.h"
+#include "ark_chart_pipeline_api.h"
 #include "ark_audio_api.h"
 #include "ark_extension_lifetime.hpp"
 #include "ark_gameplay_api.h"
@@ -83,7 +84,8 @@ public:
     void reset_active(bool reset_random) noexcept;
     void clear_active() noexcept;
     void unregister_mod(std::string_view mod_id) noexcept;
-    void bind_compiled_aff_session(const AcAffCompileResult& aff, bool player_forced_theme);
+    bool prepare_chart(const ArkAffSourceInfo& info, std::string_view text,
+                       ArkAffWriteFn writer, void* writer_ctx);
     void on_gameplay_frame_tick() noexcept;
     void on_gameplay_teardown() noexcept;
 
@@ -94,6 +96,19 @@ private:
     ArcCreateZipOps make_zip_ops() const noexcept;
     void ensure_visual_apis_imported() noexcept;
 
+    void clear_active_locked() noexcept;
+    void activate(std::string id, std::optional<ark_scenecontrol::ScGraph> graph,
+                  std::optional<AcAffCompileResult> aff, uint32_t mask,
+                  int32_t difficulty = -1, uint64_t generation = 0,
+                  std::span<const ArkArcColorEntry> palette = {},
+                  bool from_chart_build = false);
+
+    const ArkChartPipelineAPI* chart_api_ = nullptr;
+    uint64_t chart_hook_ = 0;
+    int32_t active_difficulty_ = -1;
+    uint64_t active_generation_ = 0;
+    bool awaiting_first_frame_ = false;
+    std::vector<ArkArcColorEntry> active_palette_;
     ark::sdk::HostClient sdk_;
     ark::sdk::SubscriptionBag subs_;
     ark::sdk::ScopedModApiExport api_export_;

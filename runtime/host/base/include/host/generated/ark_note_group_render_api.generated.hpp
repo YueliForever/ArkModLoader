@@ -14,7 +14,8 @@ inline ArkNoteGroupRenderAPI make_ArkNoteGroupRenderAPI(
     decltype(ArkNoteGroupRenderAPI::set_arc_palette) set_arc_palette,
     decltype(ArkNoteGroupRenderAPI::set_note_depth_clip) set_note_depth_clip,
     decltype(ArkNoteGroupRenderAPI::reproject_groups) reproject_groups,
-    decltype(ArkNoteGroupRenderAPI::unregister_mod) unregister_mod) noexcept {
+    decltype(ArkNoteGroupRenderAPI::unregister_mod) unregister_mod,
+    decltype(ArkNoteGroupRenderAPI::stage_chart_build_palette) stage_chart_build_palette) noexcept {
     return {
         .api_version = ARK_NOTE_GROUP_RENDER_API_VERSION,
         .struct_size = sizeof(ArkNoteGroupRenderAPI),
@@ -26,6 +27,7 @@ inline ArkNoteGroupRenderAPI make_ArkNoteGroupRenderAPI(
         .set_note_depth_clip = set_note_depth_clip,
         .reproject_groups = reproject_groups,
         .unregister_mod = unregister_mod,
+        .stage_chart_build_palette = stage_chart_build_palette,
     };
 }
 

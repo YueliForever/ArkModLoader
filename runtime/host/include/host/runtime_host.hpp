@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "ark/core/hal.hpp"
+#include "ark/core/trampoline_slot_pool.hpp"
 #include "ark/core/loader.hpp"
 #include "ark/core/loader_facets.hpp"
 #include "host/c_abi_event_projection.hpp"
@@ -197,6 +198,7 @@ private:
     enum class State { Stopped, Starting, Running, NotifyingGl, GlReady, Stopping };
     std::thread::id assembly_thread_{};
     std::atomic<State> state_{State::Stopped};
+    std::shared_ptr<core::TrampolineAdmission> hook_admission_;
     std::atomic_flag advancing_stop_ = ATOMIC_FLAG_INIT;
     std::atomic<bool> stop_requested_{false};
     bool assembling_ = false;

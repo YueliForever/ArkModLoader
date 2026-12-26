@@ -436,7 +436,8 @@ bool GameplayContext::perform_chart_hot_swap(const ChartEdit& edit,
     }
 
     std::string preprocessed_aff;
-    if (chart_pipeline_ && chart_pipeline_->has_aff_preprocessors()) {
+    if (chart_pipeline_ &&
+        (chart_pipeline_->has_aff_preprocessors() || chart_pipeline_->has_aff_source_preprocessors())) {
         const auto ident = chart_identity();
         const AffPreprocessContext context{
             .origin = "rebuild", .song_id = ident.song_id, .difficulty = ident.difficulty,

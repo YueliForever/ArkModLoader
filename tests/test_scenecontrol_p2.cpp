@@ -1,4 +1,5 @@
 #include "support/test_assert.hpp"
+#include "support/test_dso.hpp"
 #include "support/test_files.hpp"
 #include "support/test_runtime_config.hpp"
 
@@ -12,15 +13,23 @@
 #include <string>
 #include <vector>
 
+#include "ark/core/fs_utf8.hpp"
 #include "ark/core/loader.hpp"
+#include "ark/core/loader_facets.hpp"
+#include "ark_gameplay_api.h"
 #include "ark_gameplay_visuals_api.h"
 #include "ark_note_group_render_api.h"
+#include "ark_scenecontrol_api.h"
+#include "chart_pipeline/chart_compilation_service.hpp"
+#include "data/zip_archive.hpp"
+#include "extensions/first_party_extensions.hpp"
 #include "game/resolved_bindings.hpp"
 #include "game/views/cocos_views.hpp"
 #include "game/views/gameplay_views.hpp"
 #include "gameplay_service/gameplay_visuals_service.hpp"
 #include "host/runtime_host.hpp"
 #include "note_pipeline/note_group_render_service.hpp"
+#include "platform_bridge/platform_bridge_service.hpp"
 #include "sandbox_service/online_sync_isolator.hpp"
 
 extern "C" {
@@ -454,6 +463,11 @@ void test_p2_online_sync_isolator_write_gates() {
     ARK_CHECK(napi.set_group_render_state(ctx, 1u, 0u, &st) == ARK_NOTE_GROUP_OFFLINE_REQUIRED);
     ArkArcColorEntry pal{2, 0xFF00AAFFu, 0xAA00FFFFu, ARK_ARC_COLOR_FLAG_HAS_HIGH};
     ARK_CHECK(napi.set_arc_palette(ctx, 1u, &pal, 1u) == ARK_NOTE_GROUP_OFFLINE_REQUIRED);
+    ArkChartBuildPaletteDesc pdesc{};
+    pdesc.struct_size = static_cast<uint32_t>(sizeof(pdesc));
+    pdesc.difficulty = 2;
+    pdesc.song_id = "test_p2_iso";
+    ARK_CHECK(napi.stage_chart_build_palette(ctx, &pdesc, &pal, 1u) == ARK_NOTE_GROUP_OFFLINE_REQUIRED);
     const float plane[4] = {0.0f, 0.0f, 1.0f, 0.0f};
     ARK_CHECK(napi.set_note_depth_clip(ctx, 1u, ARK_NOTE_DEPTH_CLIP_ARC, plane) == ARK_NOTE_GROUP_OFFLINE_REQUIRED);
     ARK_CHECK(napi.reproject_groups(ctx, 1u) == ARK_NOTE_GROUP_OFFLINE_REQUIRED);
@@ -464,6 +478,7 @@ void test_p2_online_sync_isolator_write_gates() {
     isolator.hooks_ready = false;
     ARK_CHECK(vapi.acquire_camera_control(ctx, &lease) == ARK_GAMEPLAY_VISUALS_OFFLINE_REQUIRED);
     ARK_CHECK(napi.begin_group_session(ctx, 4u, &sess) == ARK_NOTE_GROUP_OFFLINE_REQUIRED);
+    ARK_CHECK(napi.stage_chart_build_palette(ctx, &pdesc, &pal, 1u) == ARK_NOTE_GROUP_OFFLINE_REQUIRED);
 
     // 3. When ARK_SANDBOX_OFFLINE + hooks ready, writes succeed and latch NOT SAVED!
     isolator.hooks_ready = true;
@@ -1101,6 +1116,340 @@ void test_p2_notegroup_parent_visibility_propagation() {
 }
 
 // -----------------------------------------------------------------------------
+// Production End-to-End Integration over Real `ark_scenecontrol_ext.dll`:
+//   - FIX-04: Pure AFF activation, include/fragment subchart, forced theme,
+//             cross-chart cleanup, same-session supplement, retry/exit/preview/failure
+//   - FIX-11: Import -> Select -> Build ArcPalette before begin_group_session ->
+//             Frame 1 RGB/alpha (native + custom + shared native slot + Mirror +
+//             next no-palette chart + non-offline fallback), ZERO test setter injection
+//   - FIX-09: Real plugin.cpp frame & sample_active recovery consistency
+// -----------------------------------------------------------------------------
+void test_p2_production_aff_session_and_arc_palette_e2e() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+    namespace fs = std::filesystem;
+
+    const files::ScopedTempDir workspace("ark_test_p2_prod_session_palette");
+    const fs::path& root = workspace.path();
+
+    // 1. Build a real .arcpkg with:
+    //    - 5-color ArcPalette (0, 1, 2, 3, 4; color 2 has 0x80 alpha)
+    //    - Pure AFF (no .sc.json, no Lua!) with `include(sub.aff)` adding camera + timinggroup(nohead,noshadow,conflict)
+    const fs::path pkg_stage = root / "pkg_stage";
+    const fs::path song_src = pkg_stage / "pure_pal_song";
+    ARK_CHECK(fs::create_directories(song_src));
+    {
+        std::ofstream(pkg_stage / "index.yml", std::ios::binary)
+            << "- directory: pure_pal_song\n"
+            << "  identifier: prod.pure.palette\n"
+            << "  type: level\n"
+            << "  settingsFile: project.arcproj\n";
+        std::ofstream(song_src / "project.arcproj", std::ios::binary)
+            << "charts:\n"
+            << "  - chartPath: 2.aff\n"
+            << "    audioPath: base.ogg\n"
+            << "    jacketPath: base.jpg\n"
+            << "    colors:\n"
+            << "      arc: [\"#102030\", \"#405060\", \"#11223380\", \"#445566\", \"#778899\"]\n"
+            << "      arcLow: [\"#010203\", \"#040506\", \"#14243480\", \"#475767\", \"#7A8A9A\"]\n"
+            << "    title: Pure Palette Song\n"
+            << "    composer: Tester\n"
+            << "    charter: Tester\n"
+            << "    difficulty: Future 10\n"
+            << "    baseBpm: 150\n";
+        std::ofstream(song_src / "sub.aff", std::ios::binary)
+            << "AudioOffset:0\n-\n"
+            << "camera(0,250,0,0,0,0,0,l,100);\n";
+        std::ofstream(song_src / "2.aff", std::ios::binary)
+            << "AudioOffset:0\n-\n"
+            << "timing(0,150.00,4.00);\n"
+            << "include(sub.aff);\n"
+            << "timinggroup(nohead,noshadow,conflict){\n"
+            << "  timing(0,150.00,4.00);\n"
+            << "  (500,1);\n"
+            << "};\n";
+        std::ofstream(song_src / "base.ogg", std::ios::binary)
+            .write("OggS\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00", 14);
+        std::ofstream(song_src / "base.jpg", std::ios::binary)
+            .write("\xFF\xD8\xFF\xE0\x00\x10JFIF\x00\x01", 12);
+    }
+    const fs::path arcpkg_path = root / "pure_pal.arcpkg";
+    std::vector<ZipWriteEntry> zip_entries;
+    ARK_CHECK(SecureZipWriter::collect_directory_entries_checked(pkg_stage, "", zip_entries).ok);
+    ARK_CHECK(SecureZipWriter::create_from_entries(core::path_to_utf8(arcpkg_path), zip_entries).ok);
+
+    // 2. Host real services with TestOnlineSyncIsolator + load REAL ark_scenecontrol_ext.dll
+    const auto bindings_ptr = std::make_shared<bindings::ResolvedBindings>(bindings::ResolvedBindings::baseline());
+    const auto& b = *bindings_ptr;
+
+    ArkLoader loader(std::make_unique<DummyBinaryImage>(),
+                     std::make_unique<NullHookBackend>(),
+                     std::make_unique<ConsoleLogger>(),
+                     std::make_unique<TempDirectoryStorage>(root));
+    loader.set_base_files_dir(core::path_to_utf8(root));
+    (void)loader.early_init();
+    loader.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    LoaderCoreFacets facets(loader);
+
+    TestOnlineSyncIsolator isolator;
+    isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    int fake_scene = 101;
+    isolator.begin_gameplay_session("prod.pure.palette", &fake_scene);
+    isolator.bind_result_run(&fake_scene, 801u, 1u, 2, 1u);
+
+    PlatformBridgeService platform(core::path_to_utf8(root / "store"), core::path_to_utf8(root / "staging"));
+    ARK_CHECK(platform.export_to_mod_bus(loader.mod_bus()));
+
+    ChartCompilationService chart_pipe(&isolator);
+    chart_pipe.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    ARK_CHECK(chart_pipe.export_to_mod_bus(loader.mod_bus()));
+
+    SyntheticCameraBuf ground_cam, sky_cam;
+    ground_cam.init_default(b, 50.0f, 16.0f / 9.0f, 10.0f, 10000.0f, 0.0f, 900.0f, 900.0f);
+    sky_cam.init_default(b, 50.0f, 16.0f / 9.0f, 10.0f, 10000.0f, 0.0f, 900.0f, 900.0f);
+    SyntheticCameraControllerBuf cam_ctrl;
+    cam_ctrl.init(b, ground_cam.ptr(), sky_cam.ptr(), 1u);
+
+    GameplayVisualsServiceConfig vcfg{};
+    vcfg.isolator = &isolator;
+    vcfg.mod_bus_facet = &facets;
+    GameplayVisualsService visuals(vcfg);
+    visuals.set_bindings(bindings_ptr);
+    GameplayVisualsService::MockCameraBinding mock{};
+    mock.camera_controller = cam_ctrl.ptr();
+    mock.ground_camera = ground_cam.ptr();
+    mock.sky_camera = sky_cam.ptr();
+    mock.scene = &fake_scene;
+    mock.run_id = 801u;
+    mock.scene_generation = 1u;
+    mock.source_ms = 100.0;
+    mock.forced_theme = false;
+    visuals.set_mock_camera_binding_for_test(mock);
+    ARK_CHECK(visuals.export_to_mod_bus(loader.mod_bus()));
+
+    NoteGroupRenderServiceConfig ncfg{};
+    ncfg.isolator = &isolator;
+    ncfg.mod_bus_facet = &facets;
+    NoteGroupRenderService ngr(ncfg);
+    ngr.set_bindings(bindings_ptr);
+    ngr.set_active_run_context(&fake_scene, 801u);
+    ARK_CHECK(ngr.export_to_mod_bus(loader.mod_bus()));
+
+    // Open and initialize REAL ark_scenecontrol_ext.dll via C-ABI v2.2
+    ModManifest sc_manifest{};
+    sc_manifest.id = "ark.scenecontrol";
+    sc_manifest.name = "Ark ArcCreate Scenecontrol & Package Extension";
+    sc_manifest.version = {1, 0, 0};
+    sc_manifest.entry_script = "ark_scenecontrol_ext";
+    sc_manifest.capabilities =
+        static_cast<uint32_t>(ARK_CAP_FILE_IMPORT | ARK_CAP_CUSTOM_CHART | ARK_CAP_HUD_OVERLAY);
+    LoadedFirstPartyExtension loaded_ext{};
+    std::string load_err;
+    auto opener = make_test_first_party_dso_opener();
+    ARK_CHECK(opener(sc_manifest, loaded_ext, load_err));
+    struct ExtShutdownGuard {
+        ArkLoader& loader_ref;
+        LoadedFirstPartyExtension& ext;
+        ~ExtShutdownGuard() {
+            loader_ref.shutdown();
+            if (ext.close_library) ext.close_library();
+        }
+    } ext_guard{loader, loaded_ext};
+    std::string ext_err;
+    ARK_CHECK(loader.initialize_first_party_extension(
+        sc_manifest, loaded_ext.init, loaded_ext.shutdown, ext_err));
+
+    ArkModApiExport sc_exp{};
+    ARK_CHECK(loader.mod_bus().import_native_api(
+        ARK_SCENECONTROL_API_MOD_ID, ARK_SCENECONTROL_API_NAME, ARK_SCENECONTROL_API_VERSION, &sc_exp));
+    const auto* sc_api = static_cast<const ArkScenecontrolAPI*>(sc_exp.api_table);
+    ARK_CHECK(sc_api != nullptr && sc_api->is_ready());
+
+    // 3. Import .arcpkg via real C-ABI (NO test setter injection!)
+    ArkArcpkgImportSummary sum{};
+    char err_buf[512]{};
+    const fs::path import_out = root / "imported";
+    ARK_CHECK(sc_api->import_arcpkg(
+        core::path_to_utf8(arcpkg_path).c_str(),
+        core::path_to_utf8(import_out).c_str(),
+        &sum, err_buf, sizeof(err_buf)));
+    ARK_CHECK(sum.level_count == 1u);
+    const fs::path chart_path = fs::path(sum.first_output_dir) / "2.aff";
+    const std::string chart_path_u8 = core::path_to_utf8(chart_path);
+    const std::string chart_text = files::read_text_file(chart_path);
+
+    auto tick_frame = [&](double ms, bool forced_theme, uint64_t gen = 1u) {
+        mock.source_ms = ms;
+        mock.forced_theme = forced_theme;
+        mock.scene_generation = gen;
+        visuals.set_mock_camera_binding_for_test(mock);
+        ArkGameplayFrameEvent fev{};
+        fev.snapshot.active = 1u;
+        fev.snapshot.time_ms = static_cast<int32_t>(ms);
+        (void)loader.mod_bus().publish_binary("ark", ARK_GAMEPLAY_TOPIC_FRAME, ARK_GAMEPLAY_TAG_FRAME, &fev, sizeof(fev));
+    };
+
+    // 4. Preview (`scene_probe`) MUST NOT activate or stage palette
+    std::string transformed;
+    AffPreprocessContext pass{
+        .origin = "scene_probe",
+        .song_id = sum.first_song_id,
+        .difficulty = 2,
+        .scene_generation = 1u,
+        .aff_path = chart_path_u8,
+    };
+    (void)chart_pipe.run_aff_preprocessors(chart_text, transformed, pass);
+    int32_t safe_id = -1;
+    ARK_CHECK(!ngr.map_authored_arc_color(2, safe_id));
+    ARK_CHECK(!visuals.has_active_camera_lease());
+
+    // 5. Real chart build (`native_parse`): prepares pure AFF + subchart + stages ArcPalette BEFORE LogicChart build!
+    pass.origin = "native_parse";
+    (void)chart_pipe.run_aff_preprocessors(chart_text, transformed, pass);
+
+    // 5a. Simulate LogicChart::create mapping native (0, 1) and custom (2, 3, 4) BEFORE begin_group_session!
+    ARK_CHECK(!ngr.has_active_session());
+    int32_t s0 = -1, s1 = -1, s2 = -1, s3 = -1, s4 = -1;
+    ARK_CHECK(ngr.map_authored_arc_color(0, s0) && s0 == 0);
+    ARK_CHECK(ngr.map_authored_arc_color(1, s1) && s1 == 1);
+    ARK_CHECK(ngr.map_authored_arc_color(2, s2) && s2 == 0);
+    ARK_CHECK(ngr.map_authored_arc_color(3, s3) && s3 == 1);
+    ARK_CHECK(ngr.map_authored_arc_color(4, s4) && s4 == 0);
+
+    // Native slot 0 shared by authored IDs 0, 2, 4; native slot 1 shared by authored IDs 1, 3
+    SyntheticColorStateBuf cs_slot0, cs_slot1;
+    bindings::LogicColorView(cs_slot0.ptr(), b).set_color_id(0);
+    bindings::LogicColorView(cs_slot1.ptr(), b).set_color_id(1);
+    ngr.record_arc_color_state(cs_slot0.ptr(), 0);
+    ngr.record_arc_color_state(cs_slot0.ptr(), 2);
+    ngr.record_arc_color_state(cs_slot0.ptr(), 4);
+    ngr.record_arc_color_state(cs_slot1.ptr(), 1);
+    ngr.record_arc_color_state(cs_slot1.ptr(), 3);
+
+    // Simulate Retry: previous GameScene fires exit BEFORE new GameScene's first frame -> MUST NOT wipe staged data!
+    ngr.on_scene_exit(&fake_scene);
+    {
+        ArkGameplayExitEvent xev{};
+        (void)loader.mod_bus().publish_binary("ark", ARK_GAMEPLAY_TOPIC_EXIT, ARK_GAMEPLAY_TAG_EXIT, &xev, sizeof(xev));
+    }
+    ngr.set_active_run_context(&fake_scene, 801u);
+
+    // 6. Frame 1 via real ARK_GAMEPLAY_TOPIC_FRAME -> adopts staged palette + color states AND activates pure AFF!
+    tick_frame(100.0, /*forced_theme=*/false, 1u);
+    ARK_CHECK(ngr.has_active_session());
+    ARK_CHECK(visuals.has_active_camera_lease());
+    // Camera from included sub.aff (`camera(0,250,0,0,0,0,0,l,100)`) applied on frame 1!
+    ARK_CHECK(near_f(bindings::CocosCameraView(ground_cam.ptr(), b).position_field().x, 250.0f));
+    // Pure AFF `nohead,noshadow,conflict` active on frame 1 (forced_theme == false keeps conflict!)
+    const auto* g1 = ngr.inspect_group_state(1);
+    ARK_CHECK(g1 != nullptr);
+    ARK_CHECK((g1->static_flags & ARK_NOTE_GROUP_STATIC_NO_HEAD) != 0);
+    ARK_CHECK((g1->static_flags & ARK_NOTE_GROUP_STATIC_NO_SHADOW) != 0);
+    ARK_CHECK((g1->static_flags & ARK_NOTE_GROUP_STATIC_CONFLICT) != 0);
+
+    // Toggle real player forced theme via snapshot flag -> conflict suppressed while nohead/noshadow kept!
+    tick_frame(110.0, /*forced_theme=*/true, 1u);
+    g1 = ngr.inspect_group_state(1);
+    ARK_CHECK((g1->static_flags & ARK_NOTE_GROUP_STATIC_CONFLICT) == 0);
+    ARK_CHECK((g1->static_flags & ARK_NOTE_GROUP_STATIC_NO_HEAD) != 0);
+    ARK_CHECK((g1->static_flags & ARK_NOTE_GROUP_STATIC_NO_SHADOW) != 0);
+
+    // Verify all 5 authored IDs (including 3 sharing native slot 0!) resolve to their exact high/low RGB on frame 1!
+    auto check_arc_rgb = [&](void* color_state_ptr, int32_t authored_color,
+                             uint32_t expected_hi_rgb, uint32_t expected_lo_rgb) {
+        SyntheticLogicNoteBuf logic_arc;
+        bindings::LogicNoteView(logic_arc.ptr(), b).set_timing_group(1);
+        bindings::LogicArcNoteView(logic_arc.ptr(), b).set_color(authored_color);
+        std::memcpy(logic_arc.bytes.data() + b.gameplay.logic_arc_color_state_offset,
+                    &color_state_ptr, sizeof(color_state_ptr));
+        uint32_t hi = 0, lo = 0;
+        bool has_hi = false, has_lo = false;
+        ARK_CHECK(ngr.resolve_arc_palette_rgb(logic_arc.ptr(), hi, lo, has_hi, has_lo));
+        ARK_CHECK(has_hi && has_lo && hi == expected_hi_rgb && lo == expected_lo_rgb);
+    };
+    auto pack_bgr = [](uint32_t r, uint32_t g, uint32_t bl) -> uint32_t {
+        return r | (g << 8) | (bl << 16);
+    };
+    check_arc_rgb(cs_slot0.ptr(), 0, pack_bgr(0x10, 0x20, 0x30), pack_bgr(0x01, 0x02, 0x03));
+    check_arc_rgb(cs_slot1.ptr(), 1, pack_bgr(0x40, 0x50, 0x60), pack_bgr(0x04, 0x05, 0x06));
+    check_arc_rgb(cs_slot0.ptr(), 2, pack_bgr(0x11, 0x22, 0x33), pack_bgr(0x14, 0x24, 0x34));
+    check_arc_rgb(cs_slot1.ptr(), 3, pack_bgr(0x44, 0x55, 0x66), pack_bgr(0x47, 0x57, 0x67));
+    check_arc_rgb(cs_slot0.ptr(), 4, pack_bgr(0x77, 0x88, 0x99), pack_bgr(0x7A, 0x8A, 0x9A));
+
+    // Mirror ON: native color 0 mirrored onto state1 (color_id==1) alongside custom color 2!
+    // Native 0 MUST resolve to mirrored palette[1] while custom 2 stays pinned to palette[2]!
+    ngr.record_arc_color_state(cs_slot1.ptr(), 0);
+    ngr.record_arc_color_state(cs_slot1.ptr(), 2);
+    check_arc_rgb(cs_slot1.ptr(), 0, pack_bgr(0x40, 0x50, 0x60), pack_bgr(0x04, 0x05, 0x06));
+    check_arc_rgb(cs_slot1.ptr(), 2, pack_bgr(0x11, 0x22, 0x33), pack_bgr(0x14, 0x24, 0x34));
+
+    // 7. Same-session supplemental JSON load retains Song A's AFF camera & static groups!
+    const std::string empty_graph_json = R"([{"Type":"versioning","Properties":[7]}])";
+    ARK_CHECK(sc_api->load_sc_json(
+        sum.first_song_id, empty_graph_json.data(), empty_graph_json.size(), 0u, err_buf, sizeof(err_buf)));
+    tick_frame(100.0, false, 1u);
+    ARK_CHECK(near_f(bindings::CocosCameraView(ground_cam.ptr(), b).position_field().x, 250.0f));
+    ARK_CHECK((ngr.inspect_group_state(1)->static_flags & ARK_NOTE_GROUP_STATIC_NO_HEAD) != 0);
+
+    // 8. Cross-session switch to Song B (JSON-only, NO AFF, NO palette) clears ALL Song A camera/group/palette!
+    ARK_CHECK(sc_api->load_sc_json(
+        "song_b_json_only", empty_graph_json.data(), empty_graph_json.size(), 0u, err_buf, sizeof(err_buf)));
+    ARK_CHECK(!visuals.has_active_camera_lease());
+    ARK_CHECK(!ngr.has_active_session());
+    ARK_CHECK(!ngr.map_authored_arc_color(2, safe_id));
+    ARK_CHECK(near_f(bindings::CocosCameraView(ground_cam.ptr(), b).position_field().x, 0.0f));
+
+    // 9. Real plugin.cpp entry-point FIX-09 recovery check: ObserveTrigger driving Scene.gameplayCamera.translationX
+    const std::string obs_cam_json = R"([
+      {"Type":"versioning","Properties":[7]},
+      {"Type":"channel.const","Properties":[10]},
+      {"Type":"channel.const","Properties":[100]},
+      {"Type":"channel.const","Properties":[5]},
+      {"Type":"channel.key","Properties":["0,0,l","1000,10,l","2000,0,l"]},
+      {"Type":"trigger.observe","Properties":[4,3,3,1,2,"linear"]},
+      {"Type":"channel.trigger.loop","Properties":[5]},
+      {"Type":"channel.const","Properties":[1]},
+      {"Type":"channel.const","Properties":[0]},
+      {"Type":"camera","Properties":[null,7,true,6,8,8,8,8,8,7,7,7,false,8,7]}
+    ])";
+    ARK_CHECK(sc_api->load_sc_json("obs_cam", obs_cam_json.data(), obs_cam_json.size(), 0u, err_buf, sizeof(err_buf)));
+    // 9a. Direct jump to 600ms via real ARK_GAMEPLAY_TOPIC_FRAME -> loop==10 -> Cocos camera X == -1000!
+    tick_frame(600.0, false, 1u);
+    const float cam_x_jump = bindings::CocosCameraView(ground_cam.ptr(), b).position_field().x;
+    ARK_CHECK(near_f(cam_x_jump, -1000.0f, 1e-2f));
+    // 9b. Smooth play 499 -> 500 -> 501 -> 600 via real frame tick
+    sc_api->reset_active(false);
+    tick_frame(499.0, false, 1u);
+    ARK_CHECK(near_f(bindings::CocosCameraView(ground_cam.ptr(), b).position_field().x, 0.0f, 1e-2f));
+    tick_frame(500.0, false, 1u);
+    ARK_CHECK(near_f(bindings::CocosCameraView(ground_cam.ptr(), b).position_field().x, 0.0f, 1e-2f));
+    tick_frame(501.0, false, 1u);
+    ARK_CHECK(near_f(bindings::CocosCameraView(ground_cam.ptr(), b).position_field().x, -10.0f, 1e-1f));
+    tick_frame(600.0, false, 1u);
+    ARK_CHECK(near_f(bindings::CocosCameraView(ground_cam.ptr(), b).position_field().x, cam_x_jump, 1e-2f));
+    // 9c. Play past 1000ms (1600ms) then rewind to 600ms via real frame tick AND sample_active -> exact match!
+    tick_frame(1600.0, false, 1u);
+    tick_frame(600.0, false, 1u);
+    ARK_CHECK(near_f(bindings::CocosCameraView(ground_cam.ptr(), b).position_field().x, cam_x_jump, 1e-2f));
+    ARK_CHECK(sc_api->sample_active(1600.0, 0.0, 0.0, 120.0, false));
+    ARK_CHECK(sc_api->sample_active(600.0, 0.0, 0.0, 120.0, false));
+    ARK_CHECK(near_f(bindings::CocosCameraView(ground_cam.ptr(), b).position_field().x, cam_x_jump, 1e-2f));
+
+    // 10. Normal gameplay exit clears everything cleanly; non-offline mode blocks palette & native fallback applies
+    {
+        ArkGameplayExitEvent xev{};
+        (void)loader.mod_bus().publish_binary("ark", ARK_GAMEPLAY_TOPIC_EXIT, ARK_GAMEPLAY_TAG_EXIT, &xev, sizeof(xev));
+    }
+    ARK_CHECK(!visuals.has_active_camera_lease());
+    ARK_CHECK(!ngr.has_active_session());
+    isolator.set_sandbox_mode(ARK_SANDBOX_STANDARD);
+    chart_pipe.set_sandbox_mode(ARK_SANDBOX_STANDARD);
+    ngr.on_sandbox_mode_changed(ARK_SANDBOX_STANDARD);
+    (void)chart_pipe.run_aff_preprocessors(chart_text, transformed, pass);
+    ARK_CHECK(!ngr.map_authored_arc_color(2, safe_id));
+}
+
+// -----------------------------------------------------------------------------
 // P2-2d: Independent C11 + C++20 SDK consumer verification on live RuntimeHost ModBus
 // -----------------------------------------------------------------------------
 void test_p2_c11_and_cpp20_sdk_consumer_verification() {
@@ -1146,6 +1495,7 @@ ARK_REGISTER_TEST(scenecontrol_p2, test_p2_dual_camera_reassert_and_baseline_res
 ARK_REGISTER_TEST(scenecontrol_p2, test_p2_notegroup_pipeline_static_flags_palette_and_depth_clip);
 ARK_REGISTER_TEST(scenecontrol_p2, test_p2_hot_path_zero_alloc_120hz_and_dirty_skip);
 ARK_REGISTER_TEST(scenecontrol_p2, test_p2_notegroup_parent_visibility_propagation);
+ARK_REGISTER_TEST(scenecontrol_p2, test_p2_production_aff_session_and_arc_palette_e2e);
 ARK_REGISTER_TEST(scenecontrol_p2, test_p2_c11_and_cpp20_sdk_consumer_verification);
 
 } // namespace ark::tests

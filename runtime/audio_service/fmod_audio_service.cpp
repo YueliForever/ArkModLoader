@@ -889,6 +889,19 @@ bool FmodAudioService::install_essential_vfs_redirect_hooks(core::NativeHookRegi
 }
 
 void FmodAudioService::uninstall_provider_hooks() {
+    // Close trampoline admission first so no new callback enters the service while unhooking,
+    // while retaining retired_next forwarding for any already-dispatched detour.
+    if (slots_) {
+        slots_->load_bgm_lease.release();
+        slots_->play_bgm_lease.release();
+        slots_->unload_bgm_lease.release();
+        slots_->set_bgm_paused_lease.release();
+        slots_->set_bgm_volume_lease.release();
+        slots_->preload_sfx_lease.release();
+        slots_->schedule_sfx_lease.release();
+        slots_->mixer_resume_lease.release();
+        slots_->mixer_resume_c_lease.release();
+    }
     if (registry_) {
         if (load_bgm_hook_) registry_->unhook(load_bgm_hook_, "ark:fmod_audio");
         if (play_bgm_hook_) registry_->unhook(play_bgm_hook_, "ark:fmod_audio");
@@ -921,17 +934,6 @@ void FmodAudioService::uninstall_provider_hooks() {
     sdk_owned_bgm_slots_.store(0, std::memory_order_release);
     clear_scheduled_sfx();
     registry_ = nullptr;
-    if (slots_) {
-        slots_->load_bgm_lease.release();
-        slots_->play_bgm_lease.release();
-        slots_->unload_bgm_lease.release();
-        slots_->set_bgm_paused_lease.release();
-        slots_->set_bgm_volume_lease.release();
-        slots_->preload_sfx_lease.release();
-        slots_->schedule_sfx_lease.release();
-        slots_->mixer_resume_lease.release();
-        slots_->mixer_resume_c_lease.release();
-    }
 }
 
 bool FmodAudioService::is_song_audio_path(std::string_view path) noexcept {

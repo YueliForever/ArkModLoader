@@ -18,6 +18,7 @@ struct AffPreprocessContext {
     uint64_t revision = 0;
     std::optional<uint32_t> parse_mode{};
     uint64_t pass_id = 0;
+    std::string_view aff_path{};
 };
 
 /**
@@ -31,6 +32,7 @@ public:
 
     [[nodiscard]] virtual std::optional<float> authored_arctap_width(const void* logic_arctap) const = 0;
     [[nodiscard]] virtual bool has_aff_preprocessors() const noexcept = 0;
+    [[nodiscard]] virtual bool has_aff_source_preprocessors() const noexcept { return false; }
     [[nodiscard]] virtual bool run_aff_preprocessors(std::string_view input, std::string& out_transformed,
                                                      AffPreprocessContext context = {}) const = 0;
     virtual uint64_t register_native_logic_post_build(std::string_view mod_id,

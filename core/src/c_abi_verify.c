@@ -34,6 +34,7 @@ uint32_t ark_c11_phase2_visuals_abi_smoke_check(const ArkGameplayVisualsAPI* vis
     if (visuals_api && !ARK_API_HAS_FIELD(visuals_api, ArkGameplayVisualsAPI, attach_video_background)) return 0u;
     if (visuals_api && !ARK_API_HAS_FIELD(visuals_api, ArkGameplayVisualsAPI, inspect_active_anomaly)) return 0u;
     if (notegroup_api && !ARK_API_HAS_FIELD(notegroup_api, ArkNoteGroupRenderAPI, unregister_mod)) return 0u;
+    if (notegroup_api && !ARK_API_HAS_FIELD(notegroup_api, ArkNoteGroupRenderAPI, stage_chart_build_palette)) return 0u;
     return ARK_GAMEPLAY_VISUALS_API_VERSION | ARK_NOTE_GROUP_RENDER_API_VERSION;
 }
 
@@ -51,4 +52,8 @@ uint32_t ark_c11_phase4_audio_fft_abi_smoke_check(const ArkAudioAPI* audio_api) 
     if (audio_api && !ARK_API_HAS_FIELD(audio_api, ArkAudioAPI, acquire_bgm_fft)) return 0u;
     if (audio_api && !ARK_API_HAS_FIELD(audio_api, ArkAudioAPI, get_bgm_dsp_time_ms)) return 0u;
     return ARK_AUDIO_API_VERSION;
+}
+
+uint32_t ark_c11_aff_source_abi_smoke_check(const ArkChartPipelineAPI* api) {
+    return api && ARK_API_HAS_FIELD(api, ArkChartPipelineAPI, register_aff_source_preprocessor);
 }

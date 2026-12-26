@@ -136,6 +136,10 @@ public:
                                                  uint32_t clip_mask,
                                                  const float entrance_plane[4]);
     ArkNoteGroupRenderStatus reproject_groups(const ArkModContext* ctx, uint64_t session_id);
+    ArkNoteGroupRenderStatus stage_chart_build_palette(const ArkModContext* ctx,
+                                                       const ArkChartBuildPaletteDesc* desc,
+                                                       const ArkArcColorEntry* entries,
+                                                       size_t count);
     void unregister_mod(const char* mod_id);
 
     /* Hot-path visit handlers (invoked from vtable slot 103 hooks & host unit tests) */
@@ -178,6 +182,7 @@ private:
     struct ArcColorStateMapping {
         const void* color_state = nullptr;
         int32_t authored_id = 0;
+        bool shared = false;
     };
 
     enum class VisitClassKind : uint8_t {
@@ -195,8 +200,9 @@ private:
                                           core::OwnerToken& out_owner) const noexcept;
     ArkNoteGroupRenderStatus enforce_offline_write(std::string_view reason, bool hot_path) noexcept;
     void clear_session_state_locked() noexcept;
+    void clear_staged_palette_locked() noexcept;
     [[nodiscard]] const ArkArcColorEntry* find_palette_entry(int32_t authored_id) const noexcept;
-    [[nodiscard]] std::optional<int32_t> find_authored_color_id_for_state(const void* color_state) const noexcept;
+    [[nodiscard]] const ArkArcColorEntry* palette_for_arc(const void* logic_arc) const noexcept;
 
     NoteGroupRenderServiceConfig cfg_;
     bindings::BindingsHolder bindings_{};
@@ -224,6 +230,14 @@ private:
     std::vector<TimingGroupRenderState> groups_;
     std::vector<ArkArcColorEntry> arc_palette_;
     std::vector<ArcColorStateMapping> arc_color_states_;
+    std::atomic<bool> staged_palette_active_{false};
+    bool staged_palette_pending_ = false;
+    std::string staged_palette_owner_mod_;
+    std::string staged_song_id_;
+    int32_t staged_difficulty_ = -1;
+    uint64_t staged_scene_generation_ = 0;
+    std::vector<ArkArcColorEntry> staged_arc_palette_;
+    std::vector<ArcColorStateMapping> staged_arc_color_states_;
     uint32_t depth_clip_mask_ = 0;
     std::array<float, 4> entrance_plane_{0.0f, 0.0f, 0.0f, 0.0f};
     NoteDepthClipBackend depth_clip_backend_{};

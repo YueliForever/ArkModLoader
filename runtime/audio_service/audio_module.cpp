@@ -18,7 +18,7 @@ class AudioModule final : public AudioModuleBase {
 public:
     bool on_init(RuntimeContext& ctx) override {
         const auto* vfs = deps().vfs_facet ? &deps().vfs_facet->vfs() : nullptr;
-        fmod_audio_ = std::make_unique<FmodAudioService>(ctx.logger, ctx.main_thread, vfs);
+        fmod_audio_ = std::make_shared<FmodAudioService>(ctx.logger, ctx.main_thread, vfs);
         fmod_audio_->bind_isolation(deps().sandbox_isolation);
         if (ctx.effective_sandbox_mode) fmod_audio_->set_sandbox_mode(ctx.effective_sandbox_mode());
         fmod_ok_ = fmod_audio_->bind_game_image(*ctx.image);
@@ -164,7 +164,7 @@ public:
 
 private:
     EventSubscriptionScope subs_;
-    std::unique_ptr<FmodAudioService> fmod_audio_;
+    std::shared_ptr<FmodAudioService> fmod_audio_;
     std::unique_ptr<AudioCAbiBridge> c_abi_;
     bool fmod_ok_ = false;
 };

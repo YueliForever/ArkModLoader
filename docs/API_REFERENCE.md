@@ -4,7 +4,7 @@
 > Runtime reflection is also available directly inside Lua via `ark.registry.api_metadata([namespace], [stability])`.
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
-- **C-ABI Version**: `v2.2` (frozen) — `39` versioned tables, `728` C functions
+- **C-ABI Version**: `v2.2` (frozen) — `39` versioned tables, `730` C functions
 - **Lua SDK**: `50` namespaces (including root `ark`), `959` functions (`826` stable / `133` experimental / `0` deprecated), `17` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
@@ -27,11 +27,11 @@
 | `ArkTimingAPI` | [`ark_timing_api.h`](../sdk/c_api/ark_timing_api.h) | `ark:timing` | `1.0` | 12 |
 | `ArkGameplayAPI` | [`ark_gameplay_api.h`](../sdk/c_api/ark_gameplay_api.h) | `ark:gameplay` | `1.6` | 32 |
 | `ArkGameplayVisualsAPI` | [`ark_gameplay_visuals_api.h`](../sdk/c_api/ark_gameplay_visuals_api.h) | `ark:gameplay_visuals` | `1.2` | 21 |
-| `ArkNoteGroupRenderAPI` | [`ark_note_group_render_api.h`](../sdk/c_api/ark_note_group_render_api.h) | `ark:note_group_render` | `1.0` | 8 |
+| `ArkNoteGroupRenderAPI` | [`ark_note_group_render_api.h`](../sdk/c_api/ark_note_group_render_api.h) | `ark:note_group_render` | `1.1` | 9 |
 | `ArkSceneAPI` | [`ark_scene_api.h`](../sdk/c_api/ark_scene_api.h) | `ark:scene` | `1.0` | 12 |
 | `ArkSongSelectAPI` | [`ark_song_select_api.h`](../sdk/c_api/ark_song_select_api.h) | `ark:song_select` | `1.0` | 18 |
 | `ArkGeometryAPI` | [`ark_geometry_api.h`](../sdk/c_api/ark_geometry_api.h) | `ark:geometry` | `1.1` | 21 |
-| `ArkChartPipelineAPI` | [`ark_chart_pipeline_api.h`](../sdk/c_api/ark_chart_pipeline_api.h) | `ark:chart_pipeline` | `1.1` | 24 |
+| `ArkChartPipelineAPI` | [`ark_chart_pipeline_api.h`](../sdk/c_api/ark_chart_pipeline_api.h) | `ark:chart_pipeline` | `1.2` | 25 |
 | `ArkLiveCatalogAPI` | [`ark_live_catalog_api.h`](../sdk/c_api/ark_live_catalog_api.h) | `ark:live_catalog` | `1.3` | 28 |
 | `ArkInputPipelineAPI` | [`ark_input_pipeline_api.h`](../sdk/c_api/ark_input_pipeline_api.h) | `ark:input_pipeline` | `1.3` | 20 |
 | `ArkUiTreeAPI` | [`ark_ui_tree_api.h`](../sdk/c_api/ark_ui_tree_api.h) | `ark:ui_tree` | `1.8` | 80 |

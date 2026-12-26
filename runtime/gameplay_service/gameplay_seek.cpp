@@ -2046,6 +2046,13 @@ bool GameplayContext::set_side(int32_t side,
         }
     }
 
+    if (track_ok) {
+        std::lock_guard lock(mutex_);
+        if (scene == active_scene_) {
+            forced_theme_ = true;
+            frame_state_.forced_theme = true;
+        }
+    }
     return track_ok && (custom_bg_tex.empty() || set_background_texture(custom_bg_tex));
 }
 

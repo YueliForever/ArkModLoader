@@ -193,6 +193,8 @@ struct AcAffCompileResult {
  */
 class ArcCreateAffCompiler {
 public:
+    [[nodiscard]] static std::optional<std::string> read_song_file(
+        const std::string& base_dir, std::string_view relative_path);
     [[nodiscard]] static std::optional<std::string> sanitize_include_path(std::string_view raw_path);
     [[nodiscard]] static AcScenecontrolArg parse_scenecontrol_arg(std::string_view raw_token);
     [[nodiscard]] static AcAffCompileResult compile(std::string_view aff_text,

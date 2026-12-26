@@ -410,7 +410,7 @@ bool ScLayerRuntime::bind_graph(const ark_scenecontrol::ScGraph* graph,
     topo_order_.clear();
     diagnostics_.clear();
     compiled_programs_.fill(false);
-    viewport_ = viewport;
+    set_viewport(viewport);
     native_count_ = 0;
     self_created_count_ = 0;
     tier2_draws_disjoint_ = true;
@@ -816,6 +816,8 @@ bool ScLayerRuntime::attach_to_scene() {
     if (attached_) return true;
     if (!ctx_ || nodes_.empty()) return false;
 
+    for (auto& cache : jackets_) cache = {};
+    camera_plane_ = {};
     scene_root_handle_ = 0;
     world_canvas_handle_ = 0;
     screen_canvas_handle_ = 0;
@@ -1059,7 +1061,38 @@ void ScLayerRuntime::apply_self_node_frame(LayerNode& node,
     }
 
     // 1. Transform + RectTransform resolution
-    if (force || !node.state_pushed || pos_rev != node.last_pos_rev || rect_rev != node.last_rect_rev) {
+    const auto* parent = node.parent_idx >= 0 ? &nodes_[static_cast<size_t>(node.parent_idx)] : nullptr;
+    const auto target = parent ? parent->desc.native_target_id : ARK_VISUAL_TARGET_NONE;
+    uint64_t parent_layout = parent ? parent->layout_revision : 0;
+    const ArkScreenRect2D* jacket = nullptr;
+    const ArkCameraPlane* plane = nullptr;
+    if ((target == ARK_VISUAL_TARGET_JACKET || target == ARK_VISUAL_TARGET_JACKET_BG) &&
+        visuals_api_ && ctx_ && ARK_API_HAS_FIELD(visuals_api_, ArkGameplayVisualsAPI, get_native_target_screen_rect) &&
+        visuals_api_->get_native_target_screen_rect) {
+        auto& cache = jackets_[target == ARK_VISUAL_TARGET_JACKET ? 0 : 1];
+        if (!cache.queried) {
+            ArkScreenRect2D rect{};
+            const bool ok = visuals_api_->get_native_target_screen_rect(ctx_, &parent->native_handle, &rect)
+                            == ARK_GAMEPLAY_VISUALS_OK;
+            cache.update(rect, ok);
+        }
+        if (cache.valid) jacket = &cache.value;
+        parent_layout = cache.revision;
+    } else if (target == ARK_VISUAL_TARGET_CAMERA_CANVAS && visuals_api_ && ctx_ && visuals_api_->get_camera_plane) {
+        if (!camera_plane_.queried) {
+            ArkCameraPlane next{};
+            next.struct_size = sizeof(next);
+            const bool ok = visuals_api_->get_camera_plane(ctx_, viewport_.design_width * 0.5f,
+                                                          viewport_.design_height * 0.5f, &next)
+                            == ARK_GAMEPLAY_VISUALS_OK;
+            camera_plane_.update(next, ok);
+        }
+        if (camera_plane_.valid) plane = &camera_plane_.value;
+        parent_layout = camera_plane_.revision;
+    }
+    if (active_changed || pos_rev != node.last_pos_rev || rect_rev != node.last_rect_rev ||
+        node.last_parent_layout != parent_layout || node.last_viewport != viewport_revision_) {
+        const auto previous = node.resolved_rect;
         const float tx = node.has_pos ? graph.number_value_or(node.pos_refs[0], 0.0f) : 0.0f;
         const float ty = node.has_pos ? graph.number_value_or(node.pos_refs[1], 0.0f) : 0.0f;
         const float tz = node.has_pos ? graph.number_value_or(node.pos_refs[2], 0.0f) : 0.0f;
@@ -1101,33 +1134,20 @@ void ScLayerRuntime::apply_self_node_frame(LayerNode& node,
             ri.scale_y = sy;
             ri.scale_z = sz;
 
-            bool resolved = false;
-            if (node.parent_idx >= 0 &&
-                (nodes_[static_cast<size_t>(node.parent_idx)].desc.native_target_id == ARK_VISUAL_TARGET_JACKET ||
-                 nodes_[static_cast<size_t>(node.parent_idx)].desc.native_target_id == ARK_VISUAL_TARGET_JACKET_BG) &&
-                visuals_api_ && ctx_ &&
-                ARK_API_HAS_FIELD(visuals_api_, ArkGameplayVisualsAPI, get_native_target_screen_rect) &&
-                visuals_api_->get_native_target_screen_rect) {
-                ArkScreenRect2D jr{};
-                if (visuals_api_->get_native_target_screen_rect(
-                        ctx_, &nodes_[static_cast<size_t>(node.parent_idx)].native_handle, &jr) ==
-                    ARK_GAMEPLAY_VISUALS_OK) {
-                    resolve_jacket_anchor_rect(jr, viewport_, ri, node.resolved_rect);
-                    resolved = true;
-                }
-            }
-            if (!resolved && node.desc.render_space == ScRenderSpace::Camera &&
-                visuals_api_ && ctx_ && visuals_api_->get_camera_plane) {
-                ArkCameraPlane plane{};
-                plane.struct_size = static_cast<uint32_t>(sizeof(plane));
-                if (visuals_api_->get_camera_plane(ctx_, viewport_.design_width * 0.5f,
-                                                   viewport_.design_height * 0.5f, &plane) ==
-                    ARK_GAMEPLAY_VISUALS_OK) {
-                    resolve_camera_canvas_rect(plane, viewport_, ri, node.resolved_rect);
-                    resolved = true;
-                }
-            }
-            if (!resolved) {
+            if (jacket) {
+                // Jacket children already inherit the native parent's translation.
+                resolve_jacket_anchor_rect(*jacket, viewport_, ri, node.resolved_rect);
+            } else if (plane) {
+                resolve_camera_canvas_rect(*plane, viewport_, ri, node.resolved_rect);
+                // The camera canvas maps to the scene root. Transform its direct
+                // children once, leaving deeper descendants in parent space.
+                auto& rect = node.resolved_rect;
+                const float x = rect.pos_x, y = rect.pos_y, z = rect.pos_z;
+                const auto& m = plane->world_matrix;
+                rect.pos_x = m[0]*x + m[4]*y + m[8]*z + m[12];
+                rect.pos_y = m[1]*x + m[5]*y + m[9]*z + m[13];
+                rect.pos_z = m[2]*x + m[6]*y + m[10]*z + m[14];
+            } else {
                 resolve_rect_transform(parent_rect, viewport_, ri, node.resolved_rect);
             }
 
@@ -1158,6 +1178,11 @@ void ScLayerRuntime::apply_self_node_frame(LayerNode& node,
                 }
             }
         }
+        const auto& rect = node.resolved_rect;
+        if (rect.width != previous.width || rect.height != previous.height ||
+            rect.canvas_scale != previous.canvas_scale) ++node.layout_revision;
+        node.last_viewport = viewport_revision_;
+        node.last_parent_layout = parent_layout;
         node.last_pos_rev = pos_rev;
         node.last_rect_rev = rect_rev;
     }
@@ -1243,7 +1268,10 @@ void ScLayerRuntime::apply_self_node_frame(LayerNode& node,
                               ? graph.number_value_or(node.text_refs[1], node.desc.default_line_spacing)
                               : node.desc.default_line_spacing;
 
+        const float width = node.resolved_rect.width > 1.0f ? node.resolved_rect.width : 1024.0f;
+        const float height = node.resolved_rect.height > 1.0f ? node.resolved_rect.height : 512.0f;
         const bool text_dirty = !node.text_initialized ||
+                                width != node.last_text_width || height != node.last_text_height ||
                                 trev != node.last_text_rev ||
                                 fsz != node.last_font_size ||
                                 lsp != node.last_line_spacing ||
@@ -1265,8 +1293,8 @@ void ScLayerRuntime::apply_self_node_frame(LayerNode& node,
             rdesc.text_revision = combined_rev;
             rdesc.font_size = std::clamp(fsz, 4.0f, 256.0f);
             rdesc.line_spacing = lsp;
-            rdesc.max_width = node.resolved_rect.width > 1.0f ? node.resolved_rect.width : 1024.0f;
-            rdesc.max_height = node.resolved_rect.height > 1.0f ? node.resolved_rect.height : 512.0f;
+            rdesc.max_width = width;
+            rdesc.max_height = height;
             rdesc.h_align = node.desc.text_h_align;
             rdesc.v_align = node.desc.text_v_align;
             rdesc.base_rgba = current_rgba;
@@ -1279,6 +1307,8 @@ void ScLayerRuntime::apply_self_node_frame(LayerNode& node,
                 ++node.rasterize_count;
                 node.text_initialized = true;
                 node.last_text_rev = trev;
+                node.last_text_width = width;
+                node.last_text_height = height;
                 node.last_font_size = fsz;
                 node.last_line_spacing = lsp;
                 node.last_text_rgba = current_rgba;
@@ -1299,6 +1329,8 @@ bool ScLayerRuntime::update_frame(const ark_scenecontrol::ScGraph* graph, bool d
     const bool force = discontinuity || renderer_rebuilt;
     pending_renderer_rebuild_ = false;
 
+    for (auto& cache : jackets_) cache.queried = false;
+    camera_plane_.queried = false;
     ScResolvedRect root_rect{};
     resolve_root_canvas_rect(viewport_, /*use_safe_area=*/false, root_rect);
 
@@ -1361,6 +1393,8 @@ void ScLayerRuntime::teardown() noexcept {
         ln.has_uv_applied = false;
     }
 
+    for (auto& cache : jackets_) cache = {};
+    camera_plane_ = {};
     scene_root_handle_ = 0;
     world_canvas_handle_ = 0;
     screen_canvas_handle_ = 0;

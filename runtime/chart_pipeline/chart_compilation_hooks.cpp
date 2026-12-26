@@ -1,3 +1,4 @@
+#include "host/native_aff_source.hpp"
 #include "chart_pipeline/chart_compilation_service.hpp"
 #include "chart_pipeline/chart_compilation_internal.hpp"
 #include "host/generated/ark_chart_pipeline_api.generated.hpp"
@@ -280,15 +281,19 @@ void* hooked_aff_parse(const bindings::GameStdString* text, uint32_t mode) {
 
     auto* svc = pipeline_hook_state().instance.load(std::memory_order_acquire);
     INotePipelinePort* notes = svc ? svc->note_pipeline() : nullptr;
+    const auto source = t_in_synthetic_aff_parse ? NativeAffSource{} : NativeAffSource::take();
     if (!t_in_synthetic_aff_parse && svc && text &&
         svc->sandbox_mode() == ARK_SANDBOX_OFFLINE &&
-        (svc->has_aff_preprocessors() || (notes && notes->has_registered_aff_carriers()))) {
+        (svc->has_aff_preprocessors() || svc->has_aff_source_preprocessors() ||
+         (notes && notes->has_registered_aff_carriers()))) {
         const std::string_view aff_view = text->view();
         if (!aff_view.empty()) {
             std::string preprocessed_aff;
             const bool preprocessed =
-                svc->has_aff_preprocessors() && svc->run_aff_preprocessors(
-                    aff_view, preprocessed_aff, {.origin = "native_parse", .parse_mode = mode});
+                (svc->has_aff_preprocessors() || svc->has_aff_source_preprocessors()) && svc->run_aff_preprocessors(
+                    aff_view, preprocessed_aff, {.origin = "native_parse", .song_id = source.song_id,
+                        .difficulty = source.difficulty, .revision = source.revision,
+                        .parse_mode = mode, .aff_path = source.path});
             const std::string_view working_view = preprocessed ? std::string_view(preprocessed_aff) : aff_view;
 
             std::string lowered_aff;

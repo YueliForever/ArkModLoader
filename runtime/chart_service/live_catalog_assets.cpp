@@ -1,3 +1,4 @@
+#include "host/native_aff_source.hpp"
 #include "chart_service/live_catalog_service.hpp"
 
 #include <algorithm>
@@ -221,6 +222,7 @@ bool LiveCatalogService::handle_pack_image_path(void* pack, std::string* out_pat
 }
 
 bool LiveCatalogService::handle_aff_path(void* song, uint32_t rating_class, std::string* out_path) const {
+    NativeAffSource::pending() = {};
     if (!song || !out_path || !has_retained_songs_.load(std::memory_order_acquire)) return false;
     std::lock_guard lock(data_mutex_);
     auto it = retained_songs_by_ptr_.find(song);
@@ -228,10 +230,12 @@ bool LiveCatalogService::handle_aff_path(void* song, uint32_t rating_class, std:
     if (auto pinned = active_run_pinned_snapshot_locked(it->second->spec.song_id);
         pinned && !pinned->aff_path.empty()) {
         *out_path = pinned->aff_path;
+        NativeAffSource::pending() = {pinned->song_id, *out_path, pinned->difficulty, pinned->catalog_revision};
         return true;
     }
     const auto& s = it->second->spec;
     *out_path = join_path(s.directory, resolve_aff_file_for_rc(s, static_cast<int32_t>(rating_class)));
+    if (!out_path->empty()) NativeAffSource::pending() = {s.song_id, *out_path, static_cast<int32_t>(rating_class)};
     return !out_path->empty();
 }
 

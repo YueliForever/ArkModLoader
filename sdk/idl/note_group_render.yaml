@@ -15,7 +15,7 @@ c_api:
     - ark_api.h
   mod_id: ark
   api_name: note_group_render
-  version: "1.0"
+  version: "1.1"
   doc: |-
     Import using `host->import_mod_api("ark", "note_group_render", ARK_NOTE_GROUP_RENDER_API_VERSION, &exp)`.
     Every write entry point requires an active `const ArkModContext* ctx` and enforces
@@ -30,7 +30,7 @@ c_api:
       value: "\"note_group_render\""
     - kind: macro
       name: ARK_NOTE_GROUP_RENDER_API_VERSION
-      value: "0x00010000u"
+      value: "0x00010001u"
     - kind: macro
       name: ARK_NOTE_GROUP_STATE_MATRIX
       value: "0x0001u"
@@ -212,6 +212,17 @@ c_api:
           type: uint32_t
         - name: flags
           type: uint32_t
+    - kind: struct
+      name: ArkChartBuildPaletteDesc
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: difficulty
+          type: int32_t
+        - name: scene_generation
+          type: uint64_t
+        - name: song_id
+          type: "const char*"
     - kind: api_table
       name: ArkNoteGroupRenderAPI
       runtime_export: ARK_NOTE_GROUP_RENDER_API
@@ -240,5 +251,9 @@ c_api:
         - name: unregister_mod
           return_type: void
           params: "const char* mod_id"
+        - name: stage_chart_build_palette
+          return_type: ArkNoteGroupRenderStatus
+          params: "const ArkModContext* ctx, const ArkChartBuildPaletteDesc* desc, const ArkArcColorEntry* entries, size_t count"
+          description: "Stages read-only chart-build ArcPalette entries before LogicChart creation and preserves mapped color states across begin_group_session."
 lua:
   namespaces: []

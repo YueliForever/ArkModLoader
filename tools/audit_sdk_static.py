@@ -1066,7 +1066,7 @@ def audit_domain_layering_and_di(errors: List[str]) -> None:
     # Sandbox & mod-unload wiring verification
     member_types = {
         ty: mvar
-        for ty, mvar in re.findall(r"std::unique_ptr<(?:ark::(?:runtime|core)::)?(\w+)>\s+(\w+_)\s*;", all_module_cpp)
+        for ty, mvar in re.findall(r"std::(?:unique|shared)_ptr<(?:ark::(?:runtime|core)::)?(\w+)>\s+(\w+_)\s*;", all_module_cpp)
     }
     if re.search(r"std::unique_ptr<LuaScriptHost>\s+lua_host_\s*;", host_hpp):
         member_types["LuaScriptHost"] = "lua_host_"

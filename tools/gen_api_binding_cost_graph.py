@@ -88,7 +88,7 @@ HOST_C_ABI_BACKING: dict[str, tuple[str, ...]] = {
     "ark:gameplay_visuals": ("gameplay", "timing", "audio", "isolation"),
     "ark:note_group_render": ("note_pipeline", "chart_pipeline", "isolation"),
     "ark:geometry": ("gameplay", "chart_pipeline"),
-    "ark:chart_pipeline": ("chart_pipeline", "catalog"),
+    "ark:chart_pipeline": ("chart_pipeline", "catalog", "isolation"),
     "ark:live_catalog": ("live_catalog", "catalog"),
     "ark:input_pipeline": ("input_pipeline", "touch"),
     "ark:ui_tree": ("ui_bridge", "native_menu", "scene_lifecycle"),

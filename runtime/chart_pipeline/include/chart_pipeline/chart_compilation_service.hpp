@@ -244,7 +244,8 @@ public:
     uint64_t register_native_aff_preprocessor(std::string_view mod_id,
                                               int32_t priority,
                                               ArkAffPreprocessFn fn,
-                                              void* user_data);
+                                              void* user_data,
+                                              ArkAffSourcePreprocessFn source_fn = nullptr);
     uint64_t register_native_sky_ranges(std::string_view mod_id,
                                         ArkSkyRangesFn fn,
                                         void* user_data);
@@ -266,6 +267,9 @@ public:
         if (has_aff_preprocessors_.load(std::memory_order_acquire)) return true;
         auto* pext = parser_ext_.load(std::memory_order_acquire);
         return pext && pext->has_hooks_for("aff");
+    }
+    [[nodiscard]] bool has_aff_source_preprocessors() const noexcept override {
+        return has_aff_source_preprocessors_.load(std::memory_order_acquire);
     }
     [[nodiscard]] bool run_aff_preprocessors(std::string_view input, std::string& out_transformed,
                                              AffPreprocessContext context = {}) const override;
@@ -470,6 +474,7 @@ private:
     std::atomic<bool> has_directives_{false};
     std::atomic<bool> has_note_parsers_{false};
     std::atomic<bool> has_aff_preprocessors_{false};
+    std::atomic<bool> has_aff_source_preprocessors_{false};
     std::atomic<bool> has_timinggroup_hooks_{false};
     std::atomic<bool> has_render_arctap_hooks_{false};
     std::atomic<bool> has_render_note_effects_{false};
@@ -495,6 +500,7 @@ private:
     std::vector<LogicPostEntry> logic_post_hooks_;
     std::vector<SkyRangesEntry> sky_ranges_hooks_;
     std::vector<AffPreprocessEntry> aff_preprocess_hooks_;
+    std::vector<AffPreprocessEntry> aff_source_preprocess_hooks_;
     std::vector<LifetimeEntry> ast_destroy_hooks_;
     std::vector<LifetimeEntry> chart_destroy_hooks_;
     std::vector<RenderArcTapEntry> render_arctap_hooks_;

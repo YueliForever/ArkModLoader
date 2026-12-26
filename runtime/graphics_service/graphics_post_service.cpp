@@ -2123,7 +2123,8 @@ ArkGraphicsPostStatus GraphicsPostService::rasterize_rich_text_to_sprite(const A
         std::lock_guard lock(mutex_);
         upload_hook = test_text_upload_hook_;
         if (auto it = handles_.find(handle); it != handles_.end()) {
-            if (it->second.has_text_revision && it->second.last_text_revision == desc->text_revision) {
+            if (it->second.has_text_revision && it->second.last_text_revision == desc->text_revision &&
+                it->second.text_max_width == desc->max_width && it->second.text_max_height == desc->max_height) {
                 if (it->second.text_upload_generation == cur_gen) {
                     // Pure fast path: same text_revision AND already uploaded on current renderer generation!
                     if (out_pixel_w) *out_pixel_w = it->second.last_text_pixel_w;
@@ -2200,6 +2201,9 @@ ArkGraphicsPostStatus GraphicsPostService::rasterize_rich_text_to_sprite(const A
         }
         rec.has_text_revision = true;
         rec.last_text_revision = desc->text_revision;
+        rec.text_max_width = desc->max_width;
+        rec.text_max_height = desc->max_height;
+        rec.text_upload_generation = 0;
         rec.last_text_pixel_w = bmp.width;
         rec.last_text_pixel_h = bmp.height;
         ++rec.text_rasterize_count;
@@ -2222,6 +2226,8 @@ ArkGraphicsPostStatus GraphicsPostService::rasterize_rich_text_to_sprite(const A
         rec.owned_texture = new_tex;
         rec.has_text_revision = true;
         rec.last_text_revision = desc->text_revision;
+        rec.text_max_width = desc->max_width;
+        rec.text_max_height = desc->max_height;
         rec.text_upload_generation = cur_gen;
         ++rec.text_upload_count;
         rec.last_text_pixel_w = out_w;

@@ -825,7 +825,22 @@ ArcCreateImportResult ArcCreatePackageImporter::import_package(
             }
             AcAffParseOptions aff_opts;
             aff_opts.base_dir = path_to_generic_utf8(level_stage_dir);
+            // Preserve only files actually resolved by the confined AFF parser.
+            // A separate directory per difficulty avoids collisions with other charts.
+            aff_opts.resolve_file = [&](std::string_view relative) -> std::optional<std::string> {
+                auto data = ArcCreateAffCompiler::read_song_file(aff_opts.base_dir, relative);
+                if (data && !write_string_file(song_dir / ".source" / stem / path_from_utf8(relative), *data, lerr)) {
+                    level_ok = false;
+                    return std::nullopt;
+                }
+                return data;
+            };
             const AcAffCompileResult compiled_aff = ArcCreateAffCompiler::compile(src_aff, aff_opts);
+            if (!compiled_aff.ok || !level_ok) {
+                if (lerr.empty()) lerr = compiled_aff.error;
+                level_ok = false;
+                break;
+            }
             for (const auto& w : compiled_aff.warnings) imported.warnings.push_back(w);
             if (!write_string_file(song_dir / (stem + ".aff"), compiled_aff.native_aff, lerr)) {
                 level_ok = false;

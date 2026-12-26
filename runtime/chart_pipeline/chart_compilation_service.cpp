@@ -242,6 +242,12 @@ void ChartCompilationService::init_exported_api_table() {
         auto* svc = chart_writer();
         return (svc && mod) ? svc->register_native_aff_preprocessor(mod, priority, fn, ud) : 0;
     };
+    const auto register_source = [](const char* mod, int32_t priority,
+                                    ArkAffSourcePreprocessFn fn, void* ud) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
+        auto* svc = chart_writer();
+        return (svc && mod && fn) ? svc->register_native_aff_preprocessor(mod, priority, nullptr, ud, fn) : 0;
+    };
     const auto chart_pipeline_register_sky_ranges = [](const char* mod,
                                                        ArkSkyRangesFn fn, void* ud) -> uint64_t {
         core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
@@ -273,7 +279,8 @@ void ChartCompilationService::init_exported_api_table() {
         chart_pipeline_parse_synthetic_aff,
         chart_pipeline_destroy_synthetic_ast,
         chart_pipeline_register_aff_preprocessor,
-        chart_pipeline_register_sky_ranges);
+        chart_pipeline_register_sky_ranges,
+        register_source);
 }
 
 
@@ -512,10 +519,11 @@ uint64_t ChartCompilationService::register_native_note_opacity_hook(std::string_
 uint64_t ChartCompilationService::register_native_aff_preprocessor(std::string_view mod_id,
                                                                    int32_t priority,
                                                                    ArkAffPreprocessFn fn,
-                                                                   void* user_data) {
-    if (mod_id.empty() || !fn) return 0;
-    return register_aff_preprocess(mod_id, priority, [fn, user_data](
-        std::string_view input, const AffPreprocessContext&) -> std::optional<std::string> {
+                                                                   void* user_data,
+                                                                   ArkAffSourcePreprocessFn source_fn) {
+    if (mod_id.empty() || (!fn && !source_fn)) return 0;
+    AffPreprocessFn wrapper = [fn, user_data, source_fn](
+        std::string_view input, const AffPreprocessContext& pass) -> std::optional<std::string> {
         std::string out;
         bool wrote = false;
         struct WriteCtx {
@@ -529,11 +537,31 @@ uint64_t ChartCompilationService::register_native_aff_preprocessor(std::string_v
             *w->wrote = true;
             return true;
         };
-        if (fn(input.data(), input.size(), writer, &ctx, user_data) && wrote) {
-            return out;
+        bool accepted = false;
+        if (source_fn) {
+            const std::string origin(pass.origin), song(pass.song_id), path(pass.aff_path);
+            const ArkAffSourceInfo info{sizeof(ArkAffSourceInfo), pass.difficulty, pass.scene_generation,
+                                        pass.revision, origin.c_str(), song.c_str(), path.c_str()};
+            accepted = source_fn(&info, input.data(), input.size(), writer, &ctx, user_data);
+        } else {
+            accepted = fn(input.data(), input.size(), writer, &ctx, user_data);
         }
+        if (accepted && wrote) return out;
         return std::nullopt;
-    });
+    };
+    if (!source_fn) {
+        return register_aff_preprocess(mod_id, priority, std::move(wrapper));
+    }
+    if (!track_owner(mod_id)) return 0;
+    std::lock_guard lock(mutex_);
+    const uint64_t handle = next_handle_++;
+    aff_source_preprocess_hooks_.push_back({handle, std::string(mod_id), priority, std::move(wrapper)});
+    std::stable_sort(aff_source_preprocess_hooks_.begin(), aff_source_preprocess_hooks_.end(),
+                     [](const AffPreprocessEntry& a, const AffPreprocessEntry& b) {
+                         return a.priority > b.priority;
+                     });
+    has_aff_source_preprocessors_.store(true, std::memory_order_release);
+    return handle;
 }
 
 uint64_t ChartCompilationService::register_native_sky_ranges(std::string_view mod_id,
@@ -648,11 +676,22 @@ bool ChartCompilationService::protect_chart_build(std::string_view reason) const
 bool ChartCompilationService::run_aff_preprocessors(std::string_view input,
                                                     std::string& out_transformed,
                                                     AffPreprocessContext context) const {
-    if (sandbox_mode() != ARK_SANDBOX_OFFLINE || input.empty() || !has_aff_preprocessors()) return false;
+    if (sandbox_mode() != ARK_SANDBOX_OFFLINE || input.empty() ||
+        (!has_aff_preprocessors() && !has_aff_source_preprocessors())) {
+        return false;
+    }
     std::vector<AffPreprocessEntry> snapshot;
     {
         std::lock_guard lock(mutex_);
-        snapshot = aff_preprocess_hooks_;
+        snapshot.reserve(aff_source_preprocess_hooks_.size() + aff_preprocess_hooks_.size());
+        snapshot.insert(snapshot.end(), aff_source_preprocess_hooks_.begin(), aff_source_preprocess_hooks_.end());
+        snapshot.insert(snapshot.end(), aff_preprocess_hooks_.begin(), aff_preprocess_hooks_.end());
+        if (!aff_source_preprocess_hooks_.empty() && !aff_preprocess_hooks_.empty()) {
+            std::stable_sort(snapshot.begin(), snapshot.end(),
+                             [](const AffPreprocessEntry& a, const AffPreprocessEntry& b) {
+                                 return a.priority > b.priority;
+                             });
+        }
         context.pass_id = next_aff_pass_id_++;
     }
     auto* pext = parser_ext_.load(std::memory_order_acquire);
@@ -712,12 +751,13 @@ bool ChartCompilationService::unregister_callback(std::string_view mod_id, uint6
     const bool erased =
         erase_from(note_parsers_) || erase_from(directives_) || erase_from(timinggroup_hooks_) ||
         erase_from(logic_pre_hooks_) || erase_from(logic_post_hooks_) || erase_from(sky_ranges_hooks_) ||
-        erase_from(aff_preprocess_hooks_) || erase_from(ast_destroy_hooks_) ||
+        erase_from(aff_preprocess_hooks_) || erase_from(aff_source_preprocess_hooks_) || erase_from(ast_destroy_hooks_) ||
         erase_from(chart_destroy_hooks_) || erase_from(render_arctap_hooks_) || erase_from(opacity_hooks_);
     if (erased) render_effects_version_.fetch_add(1, std::memory_order_release);
     has_note_parsers_.store(!note_parsers_.empty(), std::memory_order_release);
     has_directives_.store(!directives_.empty(), std::memory_order_release);
     has_aff_preprocessors_.store(!aff_preprocess_hooks_.empty(), std::memory_order_release);
+    has_aff_source_preprocessors_.store(!aff_source_preprocess_hooks_.empty(), std::memory_order_release);
     has_timinggroup_hooks_.store(!timinggroup_hooks_.empty(), std::memory_order_release);
     has_render_arctap_hooks_.store(!render_arctap_hooks_.empty(), std::memory_order_release);
     has_render_note_effects_.store(
@@ -746,6 +786,7 @@ size_t ChartCompilationService::unregister_mod(std::string_view mod_id) {
     erase_mod(logic_post_hooks_);
     erase_mod(sky_ranges_hooks_);
     erase_mod(aff_preprocess_hooks_);
+    erase_mod(aff_source_preprocess_hooks_);
     erase_mod(ast_destroy_hooks_);
     erase_mod(chart_destroy_hooks_);
     erase_mod(render_arctap_hooks_);
@@ -757,6 +798,7 @@ size_t ChartCompilationService::unregister_mod(std::string_view mod_id) {
     has_note_parsers_.store(!note_parsers_.empty(), std::memory_order_release);
     has_directives_.store(!directives_.empty(), std::memory_order_release);
     has_aff_preprocessors_.store(!aff_preprocess_hooks_.empty(), std::memory_order_release);
+    has_aff_source_preprocessors_.store(!aff_source_preprocess_hooks_.empty(), std::memory_order_release);
     has_timinggroup_hooks_.store(!timinggroup_hooks_.empty(), std::memory_order_release);
     has_render_arctap_hooks_.store(!render_arctap_hooks_.empty(), std::memory_order_release);
     has_render_note_effects_.store(

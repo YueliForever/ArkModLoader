@@ -2013,26 +2013,108 @@ bool ScGraph::finalize(std::string* out_error) {
 
     // Collect observe trigger keyframe landmarks for deterministic seek/rewind replay.
     observe_landmarks_.clear();
+    needs_fixed_steps_ = false;
+    fixed_step_unbounded_ = false;
+    fixed_step_start_ = 0.0;
+    fixed_step_end_ = 0.0;
+    bool has_fixed_span = false;
+    std::vector<uint32_t> visited(n, kInvalidNode);
     for (uint32_t uid : topo_order_) {
         const Node& node = nodes_[uid];
         if (node.op != ScNodeOp::TriggerObserve) continue;
         // Walk transitive dependencies of observed target/above/below to collect keyframe timings.
         std::vector<uint32_t> stack{node.arg[0], node.arg[1], node.arg[2]};
-        std::vector<uint8_t> seen(n, 0);
+        std::vector<int32_t> knots;
+        bool linear = true;
+        bool unbounded_time = false;
+        for (const auto id : stack) {
+            if (nodes_[id].varies && nodes_[id].op != ScNodeOp::Key) linear = false;
+        }
         while (!stack.empty()) {
             const uint32_t cur = stack.back();
             stack.pop_back();
-            if (cur >= n || seen[cur]) continue;
-            seen[cur] = 1;
+            if (cur >= n || visited[cur] == uid) continue;
+            visited[cur] = uid;
             const Node& cn = nodes_[cur];
             if (cn.op == ScNodeOp::Key) {
                 for (uint32_t k = 0; k < cn.slice_count; ++k) {
                     const int32_t kt = value_keys_[cn.slice_offset + k].timing;
+                    knots.push_back(kt);
+                    if (k + 1 < cn.slice_count &&
+                        (value_keys_[cn.slice_offset + k].easing != ScEasing::Linear ||
+                         value_keys_[cn.slice_offset + k + 1].timing == kt)) linear = false;
                     observe_landmarks_.push_back(kt);
                     if (kt > INT32_MIN) observe_landmarks_.push_back(kt - 1);
                 }
+            } else if (cn.varies &&
+                       (cn.op == ScNodeOp::Sine || cn.op == ScNodeOp::Cos || cn.op == ScNodeOp::Noise ||
+                        cn.op == ScNodeOp::Saw || cn.op == ScNodeOp::Random || cn.op == ScNodeOp::Fft ||
+                        cn.op == ScNodeOp::CtxTiming || cn.op == ScNodeOp::TriggerLoop ||
+                        cn.op == ScNodeOp::TriggerAccumulate || cn.op == ScNodeOp::TriggerStack ||
+                        cn.op == ScNodeOp::TriggerSet)) {
+                unbounded_time = true;
             }
             for (uint32_t dep_id : dependencies[cur]) stack.push_back(dep_id);
+        }
+        if (!linear) {
+            // A time-only expression can be replayed at integer chart milliseconds.
+            // Never fabricate samples of live score, FFT or random inputs.
+            constexpr uint32_t replayable = SC_CTX_TRIGGER | SC_CTX_OBSERVE_TRIGGER | SC_CTX_TIMING;
+            if ((node.required_context & ~replayable) == 0) {
+                needs_fixed_steps_ = true;
+                if (unbounded_time || knots.empty()) {
+                    fixed_step_unbounded_ = true;
+                } else {
+                    const auto [mn, mx] = std::minmax_element(knots.begin(), knots.end());
+                    const double lo = static_cast<double>(*mn);
+                    const double hi = static_cast<double>(*mx);
+                    if (!has_fixed_span) {
+                        fixed_step_start_ = lo;
+                        fixed_step_end_ = hi;
+                        has_fixed_span = true;
+                    } else {
+                        fixed_step_start_ = std::min(fixed_step_start_, lo);
+                        fixed_step_end_ = std::max(fixed_step_end_, hi);
+                    }
+                }
+            }
+            continue;
+        }
+
+        // The difference of two piecewise-linear channels is linear on each
+        // merged interval. Locate the first crossing using the runtime's float
+        // interpolation, including an equality at either threshold.
+        std::sort(knots.begin(), knots.end());
+        knots.erase(std::unique(knots.begin(), knots.end()), knots.end());
+        auto at = [&](uint32_t id, int32_t t) {
+            const auto& input = nodes_[id];
+            if (!input.varies) return read_val(id);
+            const auto* begin = value_keys_.data() + input.slice_offset;
+            const auto* end = begin + input.slice_count;
+            const auto* hi = std::upper_bound(begin, end, t,
+                [](int32_t x, const ScValueKey& key) { return x < key.timing; });
+            if (hi == begin) return begin->value;
+            const auto& lo = hi[-1];
+            if (hi == end || lo.timing == t) return lo.value;
+            const float p = static_cast<float>((double(t) - lo.timing) / (double(hi->timing) - lo.timing));
+            return eval_sc_easing(lo.easing, lo.value, hi->value, p);
+        };
+        for (size_t i = 1; i < knots.size(); ++i) {
+            for (unsigned direction = 1; direction <= 2; ++direction) {
+                auto reached = [&](int32_t t) {
+                    const float delta = at(node.arg[0], t) - at(node.arg[direction], t);
+                    return direction == 1 ? delta >= 0 : delta <= 0;
+                };
+                int32_t lo = knots[i - 1], hi = knots[i];
+                if (reached(lo) || !reached(hi)) continue;
+                while (int64_t(hi) - lo > 1) {
+                    const int32_t mid = static_cast<int32_t>(lo + (int64_t(hi) - lo) / 2);
+                    if (reached(mid)) hi = mid;
+                    else lo = mid;
+                }
+                observe_landmarks_.push_back(lo);
+                observe_landmarks_.push_back(hi);
+            }
         }
     }
     std::sort(observe_landmarks_.begin(), observe_landmarks_.end());
@@ -2210,6 +2292,7 @@ void ScGraph::reset_triggers() noexcept {
         st.stack_count = 0;
     }
     for (auto& obs : observe_states_) {
+        obs = {};
         obs.last_diff_above = FLT_MAX;
         obs.last_diff_below = -FLT_MAX;
         obs.initialized = false;
@@ -2233,11 +2316,11 @@ void ScGraph::dispatch_to_channel(ScTriggerChanState& tc_state, ScNodeOp tc_op,
     switch (tc_op) {
         case ScNodeOp::TriggerAccumulate:
             if (!tc_state.complete) {
-                const int32_t denom = std::max<int32_t>(1, ev.duration);
+                const int32_t denom = std::max<int32_t>(1, tc_state.pending.duration);
                 const float t = static_cast<float>(ev.start_timing - tc_state.pending.start_timing) /
                                 static_cast<float>(denom);
                 tc_state.current_value +=
-                    eval_sc_easing(tc_state.pending.easing, 0.0f, tc_state.pending.value, t);
+                    eval_sc_easing(tc_state.pending.easing, 0.0f, tc_state.pending.value, std::clamp(t, 0.0f, 1.0f));
             }
             tc_state.complete = false;
             tc_state.pending = ev;
@@ -2282,26 +2365,24 @@ void ScGraph::poll_trigger_into(uint32_t trig_id, ScTriggerChanState& tc_state, 
     if (trig.op == ScNodeOp::TriggerObserve) {
         if (trig.state_index >= observe_states_.size()) return;
         ScObserveState& obs = observe_states_[trig.state_index];
-        const float target_v = read_val(trig.arg[0]);
-        const float above_v = read_val(trig.arg[1]);
-        const float below_v = read_val(trig.arg[2]);
-        const float diff_above = target_v - above_v;
-        const float diff_below = target_v - below_v;
-
-        const bool crossed_above = (obs.last_diff_above < 0.0f && diff_above >= 0.0f);
-        const bool crossed_below = (obs.last_diff_below > 0.0f && diff_below <= 0.0f);
-        if (crossed_above || crossed_below) {
-            ScDispatchEvent ev{};
-            ev.value = read_val(trig.arg[3]);
-            ev.start_timing = timing_i;
-            ev.duration = std::max<int32_t>(1, static_cast<int32_t>(read_val(trig.arg[4])));
-            ev.easing = trig.easing;
-            if (crossed_above) dispatch_to_channel(tc_state, tc_op, ev);
-            if (crossed_below) dispatch_to_channel(tc_state, tc_op, ev);
+        if (obs.evaluated_step != evaluation_step_) {
+            obs.evaluated_step = evaluation_step_;
+            const float target = read_val(trig.arg[0]);
+            const float above = target - read_val(trig.arg[1]);
+            const float below = target - read_val(trig.arg[2]);
+            obs.crossings = unsigned(obs.last_diff_above < 0 && above >= 0) +
+                            unsigned(obs.last_diff_below > 0 && below <= 0);
+            if (obs.crossings) {
+                obs.event.value = read_val(trig.arg[3]);
+                obs.event.start_timing = timing_i;
+                obs.event.duration = std::max<int32_t>(1, static_cast<int32_t>(read_val(trig.arg[4])));
+                obs.event.easing = trig.easing;
+            }
+            obs.last_diff_above = above;
+            obs.last_diff_below = below;
+            obs.initialized = true;
         }
-        obs.last_diff_above = diff_above;
-        obs.last_diff_below = diff_below;
-        obs.initialized = true;
+        for (unsigned i = 0; i < obs.crossings; ++i) dispatch_to_channel(tc_state, tc_op, obs.event);
     } else if (trig.op == ScNodeOp::TriggerJudgement) {
         if (!frame_judgements || frame_judgement_count == 0) return;
         for (size_t i = 0; i < frame_judgement_count; ++i) {
@@ -2906,7 +2987,7 @@ void ScGraph::evaluate_node(uint32_t node_id, const ScContext& ctx,
 bool ScGraph::sample_with_history(const ScContext& ctx) noexcept {
     const double target_timing = ctx.timing;
     const ScJudgementEvent* events = ctx.judgements;
-    const size_t event_count = ctx.judgement_count;
+    const size_t event_count = ctx.judgement_history_available ? ctx.judgement_count : 0;
     if (event_count > 0 && !events) return false;
 
     if (!history_sampled_ || target_timing < last_history_timing_ ||
@@ -2921,7 +3002,16 @@ bool ScGraph::sample_with_history(const ScContext& ctx) noexcept {
     size_t steps = 0;
     ScContext frame = ctx;
 
+    const double start = observe_landmarks_.empty() ? 0.0 : std::min(0.0, double(observe_landmarks_.front()));
+    if (needs_fixed_steps_) {
+        const double step_from = history_sampled_
+            ? last_history_timing_
+            : (fixed_step_unbounded_ ? start : std::min(start, fixed_step_start_));
+        const double step_to = fixed_step_unbounded_ ? target_timing : std::min(target_timing, fixed_step_end_);
+        if (step_to > step_from && (step_to - step_from) >= kMaxSteps - 1) return false;
+    }
     while (steps++ < kMaxSteps) {
+        ++evaluation_step_;
         const double event_time = (judgement_cursor_ < event_count)
                                       ? static_cast<double>(events[judgement_cursor_].timing_ms)
                                       : kNoTime;
@@ -2934,6 +3024,14 @@ bool ScGraph::sample_with_history(const ScContext& ctx) noexcept {
                                    : kNoTime;
 
         double at = target_timing;
+        if (needs_fixed_steps_) {
+            const double next_step = history_sampled_
+                ? std::max(fixed_step_unbounded_ ? -1e18 : fixed_step_start_, std::floor(last_history_timing_) + 1.0)
+                : (fixed_step_unbounded_ ? start : fixed_step_start_);
+            if (fixed_step_unbounded_ || next_step <= fixed_step_end_) {
+                at = std::min(at, next_step);
+            }
+        }
         if (event_time < at) at = event_time;
         if (lm_time < at) at = lm_time;
         if (at == lm_time && landmark_cursor_ < observe_landmarks_.size()) {
@@ -2956,20 +3054,31 @@ bool ScGraph::sample_with_history(const ScContext& ctx) noexcept {
 
         if (at < target_timing) {
             frame.timing = at;
-            frame.score = history_score_;
-            frame.combo = history_combo_;
+            if (ctx.judgement_history_available) {
+                frame.score = history_score_;
+                frame.combo = history_combo_;
+            }
             for (uint32_t uid : history_eval_order_) {
+                auto& node = nodes_[uid];
+                const auto before = node.value;
                 evaluate_node(uid, frame, batch_ptr, batch_cnt, false);
+                if (node.is_numeric && before != node.value) ++node.revision;
             }
             history_sampled_ = true;
             last_history_timing_ = at;
             continue;
         }
 
+        if (!ctx.judgement_history_available) {
+            batch_ptr = ctx.judgements;
+            batch_cnt = ctx.judgement_count;
+        }
         if (batch_cnt > 0) {
             frame = ctx;
-            frame.score = history_score_;
-            frame.combo = history_combo_;
+            if (ctx.judgement_history_available) {
+                frame.score = history_score_;
+                frame.combo = history_combo_;
+            }
         }
         const ScContext& final_ctx = (batch_cnt > 0) ? frame : ctx;
         bool all_valid = true;
@@ -2995,13 +3104,15 @@ bool ScGraph::sample_with_history(const ScContext& ctx) noexcept {
 bool ScGraph::sample(const ScContext& ctx) noexcept {
     if (!is_finite_double(ctx.timing)) return false;
 
-    const bool use_history =
-        ctx.judgement_history_available && !ctx.trigger_at && !history_eval_order_.empty();
+    if (ctx.discontinuity) reset_triggers();
+    const bool use_history = (ctx.judgement_history_available || !observe_states_.empty()) &&
+                             !ctx.trigger_at && !history_eval_order_.empty();
     if (use_history) {
         return sample_with_history(ctx);
     }
 
     history_sampled_ = false;
+    ++evaluation_step_;
     bool all_valid = true;
     for (uint32_t uid : active_eval_order_) {
         const double prev_val = nodes_[uid].value;

@@ -12,6 +12,7 @@ namespace ark_scenecontrol_ext {
  * across 16:9 phones, 4:3 tablets, and 21:9 notched/ultrawide displays.
  */
 struct ScViewportMetrics {
+    bool operator==(const ScViewportMetrics&) const = default;
     float design_width = 1280.0f;
     float design_height = 720.0f;
     float safe_left = 0.0f;

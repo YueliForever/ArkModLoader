@@ -25,6 +25,8 @@ struct ScLuaLogEntry {
     std::string message;
 };
 
+enum class ScLuaAllocationStage { Bootstrap, Setup, Script, EventTable, EventString };
+
 struct ScLuaCompileOptions {
     // Optional on-disk Scenecontrol/ folder for init.lua, <chart_stem>.lua, and confined require().
     std::string scenecontrol_dir;
@@ -46,6 +48,8 @@ struct ScLuaCompileOptions {
     std::string difficulty_name;
 
     // Sandbox resource limits.
+    // Optional fault-injection hook for the isolated allocator. Never exported to Lua.
+    bool (*allow_growth)(ScLuaAllocationStage) noexcept = nullptr;
     size_t memory_limit_bytes = kDefaultScLuaMemoryLimitBytes;
     uint64_t instruction_limit = kDefaultScLuaInstructionLimit;
     size_t max_module_bytes = kDefaultScLuaMaxModuleBytes;

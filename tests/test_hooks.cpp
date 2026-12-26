@@ -14,6 +14,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -1472,6 +1473,77 @@ void test_native_failed_shutdown_retains_providers() {
     ARK_CHECK(loader.vfs().mount_count() == 0);
 }
 
+namespace {
+struct RetiringService : std::enable_shared_from_this<RetiringService> {
+    std::atomic<int>* destroyed = nullptr;
+    std::function<void()> stop;
+    ~RetiringService() { ++*destroyed; }
+};
+struct RetiringCall {
+    using Service = RetiringService;
+    static int invoke(Service* svc, int (*next)(int), int v) {
+        if (svc && svc->stop) svc->stop();
+        const int result = next(v);
+        return svc ? result + svc->destroyed->load() + 10 : result;
+    }
+    static int invoke(Service* svc, int (*next)(int), uintptr_t, int v) {
+        return invoke(svc, next, v);
+    }
+};
+template <class Pool>
+void check_trampoline_retirement() {
+    using namespace ark::core;
+    static std::atomic<bool> entered, resume;
+    entered = resume = false;
+    auto next = +[](int v) {
+        entered = true;
+        while (!resume.load()) std::this_thread::yield();
+        return v + 1;
+    };
+    void* cell = reinterpret_cast<void*>(next);
+    std::atomic<int> destroyed{};
+    auto owner = std::make_shared<RetiringService>();
+    owner->destroyed = &destroyed;
+    auto lease = Pool::acquire(owner.get(), &cell);
+    auto invoke = lease.fn();
+    int result = 0;
+    std::thread worker([&] { result = invoke(4); });
+    while (!entered.load()) std::this_thread::yield();
+    lease.release();
+    owner.reset();
+    ARK_CHECK(destroyed == 0 && !Pool::acquire(nullptr));
+    resume = true;
+    worker.join();
+    ARK_CHECK(result == 15 && destroyed == 1 && invoke(4) == 5);
+
+    owner = std::make_shared<RetiringService>();
+    owner->destroyed = &destroyed;
+    lease = Pool::acquire(owner.get(), &cell);
+    ARK_CHECK(lease.valid());
+    owner->stop = [&] { lease.release(); owner.reset(); ARK_CHECK(destroyed == 1); };
+    ARK_CHECK(lease.fn()(1) == 13 && destroyed == 2);
+    auto gate = std::make_shared<TrampolineAdmission>();
+    {
+        TrampolineInstallScope scope(gate);
+        ARK_CHECK(TrampolineInstallScope::current() == gate);
+        RetiringService borrowed;
+        borrowed.destroyed = &destroyed;
+        lease = Pool::acquire(&borrowed, &cell);
+        ARK_CHECK(lease.valid());
+        borrowed.stop = [&] { gate->close(); ARK_CHECK(gate->readers() == 1); };
+        ARK_CHECK(lease.fn()(2) == 15 && gate->readers() == 0);
+        ARK_CHECK(lease.fn()(2) == 3);
+        lease.release();
+    }
+    ARK_CHECK(TrampolineInstallScope::current() == nullptr);
+}
+} // namespace
+
+void test_trampoline_retirement() {
+    check_trampoline_retirement<core::TrampolineSlotPool<RetiringCall, int(int), 1>>();
+    check_trampoline_retirement<core::CallerTrampolineSlotPool<RetiringCall, int(int), 1>>();
+}
+
 void test_p0_a_trampoline_pool_bindings_holder_hook_chain_and_activation() {
     using namespace ark::core;
     using namespace ark::bindings;
@@ -1653,6 +1725,7 @@ void test_p0_a_trampoline_pool_bindings_holder_hook_chain_and_activation() {
     }
 }
 
+ARK_REGISTER_TEST(core_hooks, test_trampoline_retirement);
 ARK_REGISTER_TEST(core_hooks, test_native_stop_drains_calls_and_rejects_stale_contexts);
 ARK_REGISTER_TEST(core_hooks, test_native_failed_shutdown_retains_providers);
 ARK_REGISTER_TEST(core_hooks, test_p0_a_trampoline_pool_bindings_holder_hook_chain_and_activation);

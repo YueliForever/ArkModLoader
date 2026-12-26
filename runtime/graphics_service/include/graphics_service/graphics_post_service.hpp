@@ -72,6 +72,7 @@ struct GraphicsPostHandleRecord {
     uint64_t blend_eq_apply_count = 0;
     bool has_text_revision = false;
     uint64_t last_text_revision = 0;
+    float text_max_width = 0, text_max_height = 0;
     uint64_t text_upload_generation = 0;
     uint64_t text_upload_count = 0;
     uint32_t last_text_pixel_w = 0;

@@ -885,6 +885,7 @@ ArkGameplayVisualsStatus GameplayVisualsService::get_source_time_snapshot(
 
         flags |= ARK_SOURCE_TIME_FLAG_ACTIVE;
         if (cfg_.gameplay->chart_is_mirrored() || geom.mirrored) flags |= ARK_SOURCE_TIME_FLAG_MIRROR;
+        if (st.forced_theme) flags |= ARK_SOURCE_TIME_FLAG_FORCED_THEME;
         if (st.paused) flags |= ARK_SOURCE_TIME_FLAG_PAUSED;
         if (st.finished) flags |= ARK_SOURCE_TIME_FLAG_FINISHED;
         if (cfg_.isolator && cfg_.isolator->is_playfield_controlled()) flags |= ARK_SOURCE_TIME_FLAG_REPLAY;

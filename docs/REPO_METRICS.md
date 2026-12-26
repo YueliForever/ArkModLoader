@@ -13,7 +13,7 @@
 | Standalone C-ABI first-party extensions | **9** | `extensions/*/mod.json` |
 | SDK IDL domains | **38** | `sdk/idl/manifest.yaml` |
 | Converged C-ABI version | **v2.2** (`ArkHostAPI`: **18** bootstrap methods) | `sdk/idl/manifest.yaml` / `sdk/c_api/abi_v2.0.lock.json` |
-| Public C-ABI headers / structs / enums | **36** / **213** / **57** | `sdk/c_api/*.h` |
+| Public C-ABI headers / structs / enums | **36** / **215** / **57** | `sdk/c_api/*.h` |
 | Unified IDL event catalog entries | **23** | `sdk/idl/*.yaml` |
 | Declarative Lua SDK namespaces / functions | **50** / **959** | `sdk/idl/*.yaml` |
 | Validated mod & extension manifests (`mod.json`) | **21** | `examples/`, `extensions/`, `mods_builtin/` |
@@ -41,7 +41,7 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **427** across **31** suites
+- **Per-test CTest registrations**: **432** across **31** suites
 - **Python tooling tests (`tools/test_tools_suite.py`)**: **40**
 - **libFuzzer untrusted-input targets**: **8** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest, fuzz_sc_graph, fuzz_wasm_module`)
 
@@ -55,7 +55,7 @@
 | `backup_restore` | 8 |
 | `binding_profiles` | 17 |
 | `configuration` | 8 |
-| `core_hooks` | 18 |
+| `core_hooks` | 19 |
 | `extensions` | 11 |
 | `gameplay_charts` | 21 |
 | `hook_contracts` | 3 |
@@ -66,9 +66,9 @@
 | `package_trust` | 9 |
 | `partners_v2` | 11 |
 | `runtime_contracts` | 45 |
-| `scenecontrol_p1` | 12 |
-| `scenecontrol_p2` | 8 |
-| `scenecontrol_p3` | 6 |
+| `scenecontrol_p1` | 14 |
+| `scenecontrol_p2` | 9 |
+| `scenecontrol_p3` | 7 |
 | `scenecontrol_p4` | 7 |
 | `sdk_audit` | 8 |
 | `sdk_contracts` | 15 |

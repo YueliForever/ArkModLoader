@@ -161,7 +161,7 @@ struct WaveformResult {
  * to its underlying FMOD_CHANNEL* via FMOD_ChannelGroup_GetChannel, and resolves the live
  * AudioProvider* singleton via GameManager (+0x10 AudioManager -> +0x2C0 AudioProvider).
  */
-class FmodAudioService : public IAudioPort {
+class FmodAudioService : public IAudioPort, public std::enable_shared_from_this<FmodAudioService> {
 public:
     using SymbolLookupFn = std::function<void*(const char* symbol_name)>;
     using WaveformCallback = std::function<void(uint64_t req_id, const WaveformResult& result)>;

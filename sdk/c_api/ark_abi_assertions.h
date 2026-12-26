@@ -432,7 +432,9 @@ ARK_STATIC_ASSERT(offsetof(ArkGeometryAPI, get_frame_geometry) == 136, "ArkGeome
 ARK_STATIC_ASSERT(offsetof(ArkGeometryAPI, unsubscribe_viewport_changed) == 168, "ArkGeometryAPI v1.1 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkChartTimeRange) == 8, "ArkChartTimeRange 64-bit size lock");
-ARK_STATIC_ASSERT(sizeof(ArkChartPipelineAPI) == 200, "ArkChartPipelineAPI v1.1 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkAffSourceInfo) == 48, "ArkAffSourceInfo size lock");
+ARK_STATIC_ASSERT(sizeof(ArkChartPipelineAPI) == 208, "ArkChartPipelineAPI v1.2 size lock");
+ARK_STATIC_ASSERT(offsetof(ArkChartPipelineAPI, register_aff_source_preprocessor) == 200, "ArkChartPipelineAPI v1.2 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkChartPipelineAPI, destroy_synthetic_ast) == 176, "ArkChartPipelineAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkChartPipelineAPI, register_aff_preprocessor) == 184, "ArkChartPipelineAPI v1.1 register_aff_preprocessor offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkChartPipelineAPI, register_sky_ranges) == 192, "ArkChartPipelineAPI v1.1 tail offset lock");
@@ -635,8 +637,10 @@ ARK_STATIC_ASSERT(offsetof(ArkGameplayVisualsAPI, release_native_visual_targets)
 ARK_STATIC_ASSERT(offsetof(ArkGameplayVisualsAPI, attach_video_background) == 136, "ArkGameplayVisualsAPI v1.2 attach_video_background offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkGameplayVisualsAPI, inspect_active_anomaly) == 168, "ArkGameplayVisualsAPI v1.2 tail offset lock");
 
-ARK_STATIC_ASSERT(sizeof(ArkNoteGroupRenderAPI) == 72, "ArkNoteGroupRenderAPI v1.0 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkChartBuildPaletteDesc) == 24, "ArkChartBuildPaletteDesc 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkNoteGroupRenderAPI) == 80, "ArkNoteGroupRenderAPI v1.1 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkNoteGroupRenderAPI, unregister_mod) == 64, "ArkNoteGroupRenderAPI v1.0 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkNoteGroupRenderAPI, stage_chart_build_palette) == 72, "ArkNoteGroupRenderAPI v1.1 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkRichTextDesc) == 72, "ArkRichTextDesc 64-bit size lock");
 ARK_STATIC_ASSERT(offsetof(ArkRichTextDesc, text_revision) == 32, "ArkRichTextDesc::text_revision offset lock");

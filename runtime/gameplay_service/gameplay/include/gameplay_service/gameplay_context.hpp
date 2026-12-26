@@ -472,6 +472,7 @@ private:
     mutable uint64_t sampled_frame_ = 0;
     mutable LiveGameplayState frame_state_{};
     uint64_t scene_generation_ = 0;
+    bool forced_theme_ = false;
     uint64_t chart_revision_ = 0;
     bool chart_edit_active_ = false;
     std::optional<GameplaySessionMode> test_session_mode_override_;

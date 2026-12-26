@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <map>
 #include <cctype>
 #include <cfloat>
 #include <climits>
@@ -51,7 +53,11 @@ constexpr const char* kMtScEvent = "ark.sc.event";
 
 constexpr uint64_t kHookStep = 100u;
 
+constexpr int kMaxCommandArgs = 4096;
+
 struct BoundedAllocState {
+    ScLuaAllocationStage stage = ScLuaAllocationStage::Bootstrap;
+    bool (*allow_growth)(ScLuaAllocationStage) noexcept = nullptr;
     size_t limit = kDefaultScLuaMemoryLimitBytes;
     size_t used = 0;
     size_t peak = 0;
@@ -67,7 +73,8 @@ void* bounded_lua_alloc(void* ud, void* ptr, size_t osize, size_t nsize) noexcep
         }
         return nullptr;
     }
-    if (nsize > old_bytes && (nsize - old_bytes) > (st->limit - st->used)) {
+    if (nsize > old_bytes && ((nsize - old_bytes) > (st->limit - st->used) ||
+                              (st->allow_growth && !st->allow_growth(st->stage)))) {
         return nullptr;
     }
     void* p = std::realloc(ptr, nsize);
@@ -338,7 +345,40 @@ struct RegisteredScCommand {
     int arg_count = 0;
 };
 
+// 128-bit FNV-1a content hash for optional .sc.json compile caching.
+struct Hash128 {
+    uint64_t h1 = 0xcbf29ce484222325ULL;
+    uint64_t h2 = 0x84222325cbf29ce4ULL;
+
+    void update(std::string_view sv) noexcept {
+        for (unsigned char c : sv) {
+            h1 ^= c;
+            h1 *= 0x100000001b3ULL;
+            h2 ^= static_cast<uint64_t>(c) + 0x9e3779b97f4a7c15ULL;
+            h2 *= 0x100000001b3ULL;
+        }
+        h1 ^= 0xFFu;
+        h1 *= 0x100000001b3ULL;
+    }
+
+    std::string hex() const {
+        char buf[33]{};
+        std::snprintf(buf, sizeof(buf), "%016llx%016llx",
+                      static_cast<unsigned long long>(h1),
+                      static_cast<unsigned long long>(h2));
+        return std::string(buf, 32);
+    }
+};
+
+std::string module_digest(std::string_view source) {
+    Hash128 h;
+    h.update(source);
+    return h.hex();
+}
+
 struct CompilerEnv {
+    std::map<std::string, std::string> disk_modules;
+    bool cacheable = true;
     const ScLuaCompileOptions* opts = nullptr;
     lua_State* L = nullptr;
     uint64_t instructions = 0;
@@ -1248,12 +1288,16 @@ int lua_confined_require(lua_State* L) {
     std::string src;
     std::string err;
     if (!read_confined_lua_file(*env, rel, &src, &err)) {
+        env->cacheable = false;
         return luaL_error(L, "%s", err.c_str());
     }
     if (!src.empty() && static_cast<unsigned char>(src[0]) == 0x1Bu) {
         return luaL_error(L, "Binary Lua bytecode is forbidden");
     }
 
+    if (env->opts->enable_cache && !env->opts->virtual_modules.contains(rel)) {
+        env->disk_modules[rel] = module_digest(src);
+    }
     env->require_in_progress.insert(rel);
     const std::string chunk_name = "@" + rel;
     // Strictly text mode ("t"): rejects binary bytecode.
@@ -1370,10 +1414,13 @@ int lua_add_scenecontrol(lua_State* L) {
     const char* name = luaL_checkstring(L, 1);
     int arg_count = 0;
     if (lua_istable(L, 2)) {
-        arg_count = static_cast<int>(luaL_len(L, 2));
+        const lua_Integer count = luaL_len(L, 2);
+        if (count < 0 || count > kMaxCommandArgs) return luaL_error(L, "Invalid argument count");
+        arg_count = static_cast<int>(count);
     } else if (lua_isnumber(L, 2)) {
         arg_count = std::max(0, round_i32(lua_tonumber(L, 2)));
     }
+    if (arg_count > kMaxCommandArgs) return luaL_error(L, "Too many Scenecontrol arguments");
     luaL_checktype(L, 3, LUA_TFUNCTION);
 
     if (env->lua_commands.count(name)) {
@@ -3136,30 +3183,122 @@ void setup_sandbox_vm(lua_State* L, CompilerEnv* env) {
     lua_sethook(L, &instruction_hook, LUA_MASKCOUNT, static_cast<int>(kHookStep));
 }
 
-// 128-bit FNV-1a content hash for optional .sc.json compile caching.
-struct Hash128 {
-    uint64_t h1 = 0xcbf29ce484222325ULL;
-    uint64_t h2 = 0x84222325cbf29ce4ULL;
+// Only trivial locals may be live across Lua errors in these C frames.
+// Both call descriptors and all owned buffers live outside lua_pcall.
+int setup_protected(lua_State* L) {
+    auto* env = static_cast<CompilerEnv*>(lua_touserdata(L, 1));
+    lua_settop(L, 0);
+    setup_sandbox_vm(L, env);
+    return 0;
+}
 
-    void update(std::string_view sv) noexcept {
-        for (unsigned char c : sv) {
-            h1 ^= c;
-            h1 *= 0x100000001b3ULL;
-            h2 ^= static_cast<uint64_t>(c) + 0x9e3779b97f4a7c15ULL;
-            h2 *= 0x100000001b3ULL;
-        }
-        h1 ^= 0xFFu;
-        h1 *= 0x100000001b3ULL;
-    }
+const char* lua_error_message(lua_State* L) noexcept {
+    // Converting a number to a string can allocate outside the protected frame.
+    return lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "non-string Lua error";
+}
 
-    std::string hex() const {
-        char buf[33]{};
-        std::snprintf(buf, sizeof(buf), "%016llx%016llx",
-                      static_cast<unsigned long long>(h1),
-                      static_cast<unsigned long long>(h2));
-        return std::string(buf, 32);
-    }
+struct EventCall {
+    const ark_scenecontrol_ext::AcScenecontrolEvent* event;
+    RegisteredScCommand command;
+    BoundedAllocState* allocator;
 };
+
+int dispatch_event_protected(lua_State* L) {
+    const auto* call = static_cast<const EventCall*>(lua_touserdata(L, 1));
+    const auto& ev = *call->event;
+    lua_rawgeti(L, LUA_REGISTRYINDEX, call->command.lua_func_ref);
+
+    // Build event table matching LuaScenecontrol.cs (both PascalCase & camelCase fields!)
+    lua_createtable(L, 0, 8);
+    lua_pushinteger(L, ev.time_ms);
+    lua_pushvalue(L, -1);
+    lua_setfield(L, -3, "timing");
+    lua_setfield(L, -2, "Timing");
+
+    lua_pushinteger(L, ev.timing_group);
+    lua_pushvalue(L, -1);
+    lua_setfield(L, -3, "timingGroup");
+    lua_setfield(L, -2, "TimingGroup");
+
+    lua_pushlstring(L, ev.type_name.data(), ev.type_name.size());
+    lua_pushvalue(L, -1);
+    lua_setfield(L, -3, "type");
+    lua_setfield(L, -2, "Type");
+
+    const int total_args = std::max<int>(call->command.arg_count, static_cast<int>(ev.args.size()));
+    lua_createtable(L, total_args, 0);
+    for (int i = 0; i < total_args; ++i) {
+        if (static_cast<size_t>(i) < ev.args.size()) {
+            const auto& a = ev.args[static_cast<size_t>(i)];
+            if (a.is_string) {
+                call->allocator->stage = ScLuaAllocationStage::EventString;
+                lua_pushlstring(L, a.string_val.data(), a.string_val.size());
+                call->allocator->stage = ScLuaAllocationStage::EventTable;
+            } else {
+                lua_pushnumber(L, a.number_val);
+            }
+        } else {
+            lua_pushliteral(L, "");
+        }
+        lua_rawseti(L, -2, i + 1);
+    }
+    lua_pushvalue(L, -1);
+    lua_setfield(L, -3, "args");
+    lua_setfield(L, -2, "Args");
+
+    call->allocator->stage = ScLuaAllocationStage::Script;
+    lua_call(L, 1, 0);
+    return 0;
+}
+
+// Store the dependency list and graph in a single atomically replaced record.
+// Module names have already been normalized and cannot contain line breaks.
+bool read_cache(const fs::path& path, const CompilerEnv& env, ScLuaCompileResult& res) {
+    std::error_code ec;
+    if (!fs::is_regular_file(path, ec) || fs::is_symlink(path, ec) ||
+        fs::file_size(path, ec) > kMaxScJsonBytes + kMaxScTotalTextBytes) return false;
+    std::ifstream in(path, std::ios::binary);
+    std::string line;
+    if (!std::getline(in, line) || line != "SC2 " + res.content_hash) return false;
+    for (;;) {
+        if (!std::getline(in, line)) return false;
+        if (line.empty()) break;
+        if (line.size() < 34 || line[32] != ' ') return false;
+        std::string name, source, error;
+        const auto rel = std::string_view(line).substr(33);
+        if (!sanitize_module_relpath(rel, &name) || name != rel ||
+            !read_confined_lua_file(env, name, &source, &error) ||
+            module_digest(source) != line.substr(0, 32)) return false;
+    }
+    std::string json(std::istreambuf_iterator<char>(in), {});
+    std::string error;
+    if (in.bad() || !ScGraph::parse_sc_json(json, &res.graph, &error)) return false;
+    if (env.opts->export_json) res.exported_json = std::move(json);
+    res.cache_hit = true;
+    res.ok = true;
+    return true;
+}
+
+void write_cache(const fs::path& path, const CompilerEnv& env, const ScLuaCompileResult& res) {
+    std::error_code ec;
+    fs::create_directories(path.parent_path(), ec);
+    if (ec) return;
+    static std::atomic<uint64_t> sequence{};
+    auto tmp = path;
+    tmp += "." + std::to_string(sequence.fetch_add(1, std::memory_order_relaxed)) + ".tmp";
+    if (fs::is_symlink(tmp, ec)) return;
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+    if (!out) return;
+    out << "SC2 " << res.content_hash << '\n';
+    for (const auto& [name, digest] : env.disk_modules) out << digest << ' ' << name << '\n';
+    out << '\n' << res.exported_json;
+    out.close();
+    if (out) {
+        fs::rename(tmp, path, ec);
+        if (!ec) return;
+    }
+    fs::remove(tmp, ec);
+}
 
 bool read_file_if_present(const fs::path& p, size_t max_bytes, std::string* out, std::string* err) {
     std::error_code ec;
@@ -3186,7 +3325,10 @@ bool read_file_if_present(const fs::path& p, size_t max_bytes, std::string* out,
 
 std::string ScenecontrolLuaCompiler::compute_input_hash(const ScLuaCompileOptions& opts) {
     Hash128 h;
-    h.update("ark.sc.lua.v1");
+    h.update("ark.sc.lua.v2");
+    h.update(std::to_string(opts.memory_limit_bytes));
+    h.update(std::to_string(opts.instruction_limit));
+    h.update(std::to_string(opts.max_module_bytes));
     h.update(opts.chart_stem);
     h.update(opts.init_lua_source);
     h.update(opts.chart_lua_source);
@@ -3217,6 +3359,24 @@ std::string ScenecontrolLuaCompiler::compute_input_hash(const ScLuaCompileOption
 
 ScLuaCompileResult ScenecontrolLuaCompiler::compile(const ScLuaCompileOptions& opts) {
     ScLuaCompileResult res;
+
+    // Bound argument processing before copying inputs for hashing or sorting.
+    const size_t budget = opts.memory_limit_bytes ? opts.memory_limit_bytes : kDefaultScLuaMemoryLimitBytes;
+    for (const auto& ev : opts.aff_events) {
+        if (ev.args.size() > kMaxCommandArgs || ev.type_name.size() > budget) {
+            res.error = "Scenecontrol event exceeds argument budget";
+            return res;
+        }
+        size_t remaining = budget - ev.type_name.size();
+        for (const auto& arg : ev.args) {
+            const size_t n = arg.is_string ? arg.string_val.size() : sizeof(lua_Number);
+            if (n > remaining) {
+                res.error = "Scenecontrol event exceeds byte budget";
+                return res;
+            }
+            remaining -= n;
+        }
+    }
 
     // Resolve on-disk init.lua & <chart_stem>.lua if in-memory sources were not provided.
     std::string init_src = opts.init_lua_source;
@@ -3258,22 +3418,11 @@ ScLuaCompileResult ScenecontrolLuaCompiler::compile(const ScLuaCompileOptions& o
     hash_opts.chart_lua_source = chart_src;
     res.content_hash = compute_input_hash(hash_opts);
 
-    if (opts.enable_cache && !opts.cache_dir.empty()) {
-        const fs::path cache_file = path_from_utf8(opts.cache_dir) / (res.content_hash + ".sc.json");
-        std::error_code ec;
-        if (fs::is_regular_file(cache_file, ec) && !fs::is_symlink(cache_file, ec)) {
-            std::ifstream ifs(cache_file, std::ios::binary);
-            if (ifs) {
-                std::string cached((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
-                std::string parse_err;
-                if (ScGraph::parse_sc_json(cached, &res.graph, &parse_err)) {
-                    res.ok = true;
-                    res.cache_hit = true;
-                    if (opts.export_json) res.exported_json = std::move(cached);
-                    return res;
-                }
-            }
-        }
+    const bool use_cache = opts.enable_cache && !opts.cache_dir.empty();
+    fs::path cache_file;
+    if (use_cache) {
+        cache_file = path_from_utf8(opts.cache_dir) / (res.content_hash + ".sc-cache");
+        if (!opts.allow_growth && read_cache(cache_file, env, res)) return res;
     }
 
     // Initialize context defaults (LaneFrom = 1, LaneTo = 4).
@@ -3282,6 +3431,7 @@ ScLuaCompileResult ScenecontrolLuaCompiler::compile(const ScLuaCompileOptions& o
 
     // Spawn isolated short-lived Lua 5.4.7 VM with bounded memory allocator.
     BoundedAllocState alloc_state;
+    alloc_state.allow_growth = opts.allow_growth;
     alloc_state.limit = opts.memory_limit_bytes > 0 ? opts.memory_limit_bytes : kDefaultScLuaMemoryLimitBytes;
 
     lua_State* L = lua_newstate(&bounded_lua_alloc, &alloc_state);
@@ -3298,7 +3448,15 @@ ScLuaCompileResult ScenecontrolLuaCompiler::compile(const ScLuaCompileOptions& o
     } guard{L};
 
     env.L = L;
-    setup_sandbox_vm(L, &env);
+    alloc_state.stage = ScLuaAllocationStage::Setup;
+    lua_pushcfunction(L, setup_protected);
+    lua_pushlightuserdata(L, &env);
+    if (lua_pcall(L, 1, 0, 0) != LUA_OK) {
+        res.error = std::string("Lua initialization failed: ") + lua_error_message(L);
+        res.peak_memory_bytes = alloc_state.peak;
+        return res;
+    }
+    alloc_state.stage = ScLuaAllocationStage::Script;
 
     auto run_chunk = [&](const std::string& src, const char* chunk_name) -> bool {
         if (src.empty()) return true;
@@ -3308,14 +3466,14 @@ ScLuaCompileResult ScenecontrolLuaCompiler::compile(const ScLuaCompileOptions& o
         }
         const int load_rc = luaL_loadbufferx(L, src.data(), src.size(), chunk_name, "t");
         if (load_rc != LUA_OK) {
-            const char* msg = lua_tostring(L, -1);
+            const char* msg = lua_error_message(L);
             res.error = msg ? msg : "Lua syntax error";
             lua_pop(L, 1);
             return false;
         }
         const int call_rc = lua_pcall(L, 0, 0, 0);
         if (call_rc != LUA_OK) {
-            const char* msg = lua_tostring(L, -1);
+            const char* msg = lua_error_message(L);
             res.error = msg ? msg : "Lua runtime error";
             lua_pop(L, 1);
             return false;
@@ -3350,46 +3508,12 @@ ScLuaCompileResult ScenecontrolLuaCompiler::compile(const ScLuaCompileOptions& o
         } else if (ev.type_name == "enwidencamera") {
             exec_builtin_enwidencamera(env, ev);
         } else if (auto it = env.lua_commands.find(ev.type_name); it != env.lua_commands.end()) {
-            lua_rawgeti(L, LUA_REGISTRYINDEX, it->second.lua_func_ref);
-
-            // Build event table matching LuaScenecontrol.cs (both PascalCase & camelCase fields!)
-            lua_createtable(L, 0, 8);
-            lua_pushinteger(L, ev.time_ms);
-            lua_pushvalue(L, -1);
-            lua_setfield(L, -3, "timing");
-            lua_setfield(L, -2, "Timing");
-
-            lua_pushinteger(L, ev.timing_group);
-            lua_pushvalue(L, -1);
-            lua_setfield(L, -3, "timingGroup");
-            lua_setfield(L, -2, "TimingGroup");
-
-            lua_pushlstring(L, ev.type_name.data(), ev.type_name.size());
-            lua_pushvalue(L, -1);
-            lua_setfield(L, -3, "type");
-            lua_setfield(L, -2, "Type");
-
-            const int total_args = std::max<int>(it->second.arg_count, static_cast<int>(ev.args.size()));
-            lua_createtable(L, total_args, 0);
-            for (int i = 0; i < total_args; ++i) {
-                if (static_cast<size_t>(i) < ev.args.size()) {
-                    const auto& a = ev.args[static_cast<size_t>(i)];
-                    if (a.is_string) {
-                        lua_pushlstring(L, a.string_val.data(), a.string_val.size());
-                    } else {
-                        lua_pushnumber(L, a.number_val);
-                    }
-                } else {
-                    lua_pushliteral(L, "");
-                }
-                lua_rawseti(L, -2, i + 1);
-            }
-            lua_pushvalue(L, -1);
-            lua_setfield(L, -3, "args");
-            lua_setfield(L, -2, "Args");
-
+            EventCall call{&ev, it->second, &alloc_state};
+            alloc_state.stage = ScLuaAllocationStage::EventTable;
+            lua_pushcfunction(L, dispatch_event_protected);
+            lua_pushlightuserdata(L, &call);
             if (lua_pcall(L, 1, 0, 0) != LUA_OK) {
-                const char* msg = lua_tostring(L, -1);
+                const char* msg = lua_error_message(L);
                 res.error = "Scenecontrol command '" + ev.type_name + "' failed: " +
                             std::string(msg ? msg : "unknown error");
                 lua_pop(L, 1);
@@ -3415,21 +3539,9 @@ ScLuaCompileResult ScenecontrolLuaCompiler::compile(const ScLuaCompileOptions& o
         return res;
     }
 
-    if (opts.export_json || (opts.enable_cache && !opts.cache_dir.empty())) {
+    if (opts.export_json || (use_cache && env.cacheable)) {
         res.exported_json = res.graph.to_json();
-        if (opts.enable_cache && !opts.cache_dir.empty()) {
-            std::error_code ec;
-            const fs::path cdir = path_from_utf8(opts.cache_dir);
-            fs::create_directories(cdir, ec);
-            const fs::path tmp_path = cdir / (res.content_hash + ".sc.json.tmp");
-            const fs::path dst_path = cdir / (res.content_hash + ".sc.json");
-            std::ofstream ofs(tmp_path, std::ios::binary | std::ios::trunc);
-            if (ofs) {
-                ofs.write(res.exported_json.data(), static_cast<std::streamsize>(res.exported_json.size()));
-                ofs.close();
-                fs::rename(tmp_path, dst_path, ec);
-            }
-        }
+        if (use_cache && env.cacheable) write_cache(cache_file, env, res);
         if (!opts.export_json) {
             res.exported_json.clear();
             res.exported_json.shrink_to_fit();

@@ -57,6 +57,7 @@ struct LiveGameplayState {
     int32_t lost = 0;
     bool paused = false;
     bool finished = false;
+    bool forced_theme = false;
     int32_t game_mode = -1;  // A verified scene can override the requested mode.
 };
 
