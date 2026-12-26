@@ -57,9 +57,10 @@ inline int parse_outcome_name(std::string_view name) noexcept {
     return -1;
 }
 
-inline bool resolve_tg_group_id(std::string_view type,
-                                const AcAffCompileResult* aff,
-                                uint32_t& out_id) noexcept {
+inline bool resolve_tg_group_ids(std::string_view type,
+                                 const AcAffCompileResult* aff,
+                                 std::vector<uint32_t>& out_ids) noexcept {
+    out_ids.clear();
     if (!type.empty() && type.front() == '$') type.remove_prefix(1);
     if (!type.starts_with("tg.")) return false;
     type.remove_prefix(3);
@@ -69,14 +70,23 @@ inline bool resolve_tg_group_id(std::string_view type,
     const auto [ptr, ec] = std::from_chars(type.data(), type.data() + type.size(), parsed);
     if (ec == std::errc{} && ptr == type.data() + type.size()) {
         if (parsed >= ARK_INPUT_JUDGE_MAX_GROUPS) return false;
-        out_id = parsed;
+        out_ids.push_back(parsed);
         return true;
     }
+    if (aff && aff->document) {
+        if (const auto* ids = aff->document->find_groups_by_name(type)) {
+            for (int32_t gid : *ids) {
+                if (gid >= 0 && static_cast<uint32_t>(gid) < ARK_INPUT_JUDGE_MAX_GROUPS) {
+                    out_ids.push_back(static_cast<uint32_t>(gid));
+                }
+            }
+            if (!out_ids.empty()) return true;
+        }
+    }
     if (aff && !aff->group_name_to_id.empty()) {
-        // Linear scan over map avoids allocating temporary std::string on lookup
         for (const auto& [name, gid] : aff->group_name_to_id) {
             if (name == type && gid >= 0 && static_cast<uint32_t>(gid) < ARK_INPUT_JUDGE_MAX_GROUPS) {
-                out_id = static_cast<uint32_t>(gid);
+                out_ids.push_back(static_cast<uint32_t>(gid));
                 return true;
             }
         }
@@ -288,10 +298,12 @@ void ScInputJudgeAdapter::prepare(const AcAffCompileResult* aff,
         }
     }
     if (graph) {
+        std::vector<uint32_t> resolved_ids;
         for (uint32_t uid : graph->controller_nodes()) {
-            uint32_t gid = 0;
-            if (resolve_tg_group_id(graph->node_type(uid), aff, gid)) {
-                max_gid = std::max(max_gid, gid);
+            if (resolve_tg_group_ids(graph->node_type(uid), aff, resolved_ids)) {
+                for (uint32_t gid : resolved_ids) {
+                    max_gid = std::max(max_gid, gid);
+                }
             }
         }
     }
@@ -397,31 +409,34 @@ void ScInputJudgeAdapter::prepare(const AcAffCompileResult* aff,
             }
         }
 
+        std::vector<uint32_t> resolved_ids;
         for (uint32_t uid : graph->controller_nodes()) {
             if (!graph->node_is_runnable(uid)) continue;
-            uint32_t gid = 0;
-            if (!resolve_tg_group_id(graph->node_type(uid), aff, gid) || gid >= groups_.size()) {
+            if (!resolve_tg_group_ids(graph->node_type(uid), aff, resolved_ids)) {
                 continue;
             }
             ark_scenecontrol::ScModuleSpan ng_span{};
             if (graph->module_span(uid, ark_scenecontrol::ScModuleId::NoteGroup, &ng_span) &&
                 ng_span.present && ng_span.enabled && ng_span.prop_count >= 13u) {
-                auto& dst = groups_[gid];
-                bool any_ref = false;
-                for (size_t k = 0; k < 5u; ++k) {
-                    int32_t ref = -1;
-                    if (graph->property_ref(uid, static_cast<size_t>(ng_span.first_prop) + 8u + k, &ref) &&
-                        ref >= 0) {
-                        dst.dyn_refs[k] = static_cast<uint32_t>(ref);
-                        any_ref = true;
+                for (uint32_t gid : resolved_ids) {
+                    if (gid >= groups_.size()) continue;
+                    auto& dst = groups_[gid];
+                    bool any_ref = false;
+                    for (size_t k = 0; k < 5u; ++k) {
+                        int32_t ref = -1;
+                        if (graph->property_ref(uid, static_cast<size_t>(ng_span.first_prop) + 8u + k, &ref) &&
+                            ref >= 0) {
+                            dst.dyn_refs[k] = static_cast<uint32_t>(ref);
+                            any_ref = true;
+                        }
                     }
-                }
-                if (any_ref) {
-                    dst.has_dynamic_channels = true;
-                    dst.base_flags |= ARK_JUDGE_GROUP_FLAG_OFFSET_SIZE;
-                    dst.has_any_config = true;
-                    ++cnt_transform;
-                    has_work_ = true;
+                    if (any_ref) {
+                        dst.has_dynamic_channels = true;
+                        dst.base_flags |= ARK_JUDGE_GROUP_FLAG_OFFSET_SIZE;
+                        dst.has_any_config = true;
+                        ++cnt_transform;
+                        has_work_ = true;
+                    }
                 }
             }
         }

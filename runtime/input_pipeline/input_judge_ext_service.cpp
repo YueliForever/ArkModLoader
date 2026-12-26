@@ -1222,8 +1222,9 @@ void InputJudgeExtService::shift_ground_feedback_world(const GroupJudgeState& gr
 
 ArkJudgementKind InputJudgeExtService::remap_judgement_kind(const GroupJudgeState& group,
                                                             ArkJudgementKind raw_kind) noexcept {
+    // ArcCreate GroupProperties.cs:200-206: Autoplay always forces Max before JudgementMaps.
+    if ((group.flags & ARK_JUDGE_GROUP_FLAG_AUTOPLAY) != 0u) return ARK_JUDGEMENT_MAX;
     if ((group.flags & ARK_JUDGE_GROUP_FLAG_RESULT_MAP) == 0u) return raw_kind;
-    if ((group.flags & ARK_JUDGE_GROUP_FLAG_AUTOPLAY) != 0u) return raw_kind;
     const uint32_t idx = static_cast<uint32_t>(raw_kind);
     if (idx >= 7u) return raw_kind;
     const uint8_t mapped = group.result_map[idx];
