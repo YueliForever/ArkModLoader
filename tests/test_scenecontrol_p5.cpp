@@ -856,42 +856,65 @@ void test_p5_2_ace_test_scaling_clones_extensionless_blend0_and_webm_disclosure(
         ARK_CHECK(big_g.node_count() == 70001u);
     }
 
-    // 5. Guarded local Ace-Test smoke test (strictly read-only, skipped cleanly if absent)
+    // 5. Guarded local Ace-Test smoke test (strictly read-only, recursive discovery excluding .project_backup)
     const std::filesystem::path ace_root("D:/WorkingTable/arcaea/Ace-Test");
     std::error_code ec;
     if (std::filesystem::is_directory(ace_root, ec) && !ec) {
-        const auto grode_sc = ace_root / "ArcCreateACC6NotArc.grode" / "2.sc.json";
-        if (std::filesystem::is_regular_file(grode_sc, ec)) {
-            const std::string raw = read_file_to_string(grode_sc);
-            ARK_CHECK(raw.size() > 7000000u);
-            ScGraph grode_g;
-            std::string gerr;
-            ARK_CHECK(ScGraph::parse_sc_json(raw, &grode_g, &gerr));
-            ARK_CHECK(grode_g.node_count() == 127849u);
-            ScContext gctx{};
-            gctx.timing = 5000.0;
-            ARK_CHECK(grode_g.sample(gctx));
+        size_t discovered_aff = 0;
+        bool executed_grode_sc = false;
+        bool executed_inv_sc = false;
+        bool executed_grode_aff = false;
+
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(ace_root, ec)) {
+            if (ec) break;
+            if (!entry.is_regular_file(ec) || ec) continue;
+            const std::string generic_path = entry.path().generic_string();
+            if (generic_path.find("/.project_backup/") != std::string::npos ||
+                generic_path.find(".project_backup") != std::string::npos) {
+                continue;
+            }
+            const std::string fname = entry.path().filename().string();
+            const std::string parent_name = entry.path().parent_path().filename().string();
+            if (entry.path().extension() == ".aff") {
+                ++discovered_aff;
+            }
+
+            if (parent_name == "ArcCreateACC6NotArc.grode" && fname == "2.sc.json") {
+                const std::string raw = read_file_to_string(entry.path());
+                ARK_CHECK(raw.size() > 7000000u);
+                ScGraph grode_g;
+                std::string gerr;
+                ARK_CHECK(ScGraph::parse_sc_json(raw, &grode_g, &gerr));
+                ARK_CHECK(grode_g.node_count() == 127849u);
+                ScContext gctx{};
+                gctx.timing = 5000.0;
+                ARK_CHECK(grode_g.sample(gctx));
+                executed_grode_sc = true;
+            } else if (parent_name == "ArcCreate.InvitationfromDreamland" && fname == "5.sc.json") {
+                const std::string raw = read_file_to_string(entry.path());
+                ScGraph inv_g;
+                std::string ierr;
+                ARK_CHECK(ScGraph::parse_sc_json(raw, &inv_g, &ierr));
+                ScLayerRuntime inv_rt;
+                ARK_CHECK(inv_rt.bind_graph(&inv_g));
+                executed_inv_sc = true;
+            } else if (parent_name == "ArcCreateACC6NotArc.grode" && fname == "2.aff") {
+                const std::string raw_aff = read_file_to_string(entry.path());
+                AcAffParseOptions popts{};
+                popts.base_dir = entry.path().parent_path().generic_string();
+                popts.root_filename = fname;
+                const AcAffCompileResult compiled = ArcCreateAffCompiler::compile(raw_aff, popts);
+                ARK_CHECK(compiled.ok);
+                ARK_CHECK(!compiled.timing_groups.empty());
+                executed_grode_aff = true;
+            }
         }
 
-        const auto inv_sc = ace_root / "ArcCreate.InvitationfromDreamland" / "5.sc.json";
-        if (std::filesystem::is_regular_file(inv_sc, ec)) {
-            const std::string raw = read_file_to_string(inv_sc);
-            ScGraph inv_g;
-            std::string ierr;
-            ARK_CHECK(ScGraph::parse_sc_json(raw, &inv_g, &ierr));
-            ScLayerRuntime inv_rt;
-            ARK_CHECK(inv_rt.bind_graph(&inv_g));
-        }
-
-        const auto grode_aff = ace_root / "ArcCreateACC6NotArc.grode" / "2.aff";
-        if (std::filesystem::is_regular_file(grode_aff, ec)) {
-            const std::string raw_aff = read_file_to_string(grode_aff);
-            AcAffParseOptions popts{};
-            popts.base_dir = (ace_root / "ArcCreateACC6NotArc.grode").generic_string();
-            const AcAffCompileResult compiled = ArcCreateAffCompiler::compile(raw_aff, popts);
-            ARK_CHECK(compiled.ok);
-            ARK_CHECK(!compiled.timing_groups.empty());
-        }
+        // SC-P15: When Ace-Test exists, zero execution MUST fail rather than silently pass!
+        ARK_CHECK(discovered_aff == 28u);
+        ARK_CHECK(executed_grode_sc);
+        ARK_CHECK(executed_inv_sc);
+        ARK_CHECK(executed_grode_aff);
     }
 }
 
