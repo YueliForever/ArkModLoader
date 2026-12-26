@@ -50,6 +50,7 @@ struct AppliedWideArctapSpan {
     void* logic_arctap = nullptr;
     float center_x = 0.0f;
     float half_width_px = 0.0f;
+    uint64_t session_generation = 0;
 };
 
 class StandaloneScenecontrolExtension {
@@ -104,6 +105,8 @@ public:
 
     [[nodiscard]] const ArkHostLuaBridgeAPI* lua_bridge() const noexcept { return sdk_.lua(); }
     [[nodiscard]] const ArkModContext* mod_context() const noexcept { return sdk_.ctx(); }
+    [[nodiscard]] std::shared_ptr<const AcChartDocument> active_document() const;
+    [[nodiscard]] AcChartSessionHandle active_session() const;
 
 private:
     ArcCreateZipOps make_zip_ops() const noexcept;
@@ -151,6 +154,9 @@ private:
     bool has_active_graph_ = false;
     bool has_compiled_aff_ = false;
     bool pending_discontinuity_ = true;
+    uint64_t next_session_generation_ = 1u;
+    AcChartSessionHandle active_session_{};
+    std::shared_ptr<const AcChartDocument> active_doc_;
     std::string active_source_id_;
     ark_scenecontrol::ScGraph active_graph_;
     ark_scenecontrol::ScCapabilityReport active_caps_;

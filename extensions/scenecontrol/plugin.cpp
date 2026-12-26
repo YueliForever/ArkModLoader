@@ -711,6 +711,7 @@ bool StandaloneScenecontrolExtension::prepare_chart_impl(const ArkAffSourceInfo&
     }
     const auto source = read(".source/" + stem + ".aff");
     AcAffParseOptions parse;
+    parse.root_filename = stem + ".aff";
     parse.resolve_file = [&](std::string_view rel) {
         return read((source ? ".source/" + stem + "/" : "") + std::string(rel));
     };
@@ -724,6 +725,7 @@ bool StandaloneScenecontrolExtension::prepare_chart_impl(const ArkAffSourceInfo&
         // lowered forms before dropping source-only camera, group and width data.
         AcAffParseOptions replaced_parse;
         replaced_parse.base_dir = root;
+        replaced_parse.root_filename = stem + ".aff";
         replaced_parse.resolve_file = [&](std::string_view rel) {
             return read(std::string(rel));
         };
@@ -837,6 +839,7 @@ void StandaloneScenecontrolExtension::on_logic_post_build_wide_arctaps_impl(void
         entry.logic_arctap = taps[static_cast<size_t>(best)].logic_arctap;
         entry.center_x = taps[static_cast<size_t>(best)].world_x;
         entry.half_width_px = 302.0f * w;
+        entry.session_generation = active_session_.session_generation;
         found.push_back(entry);
     }
 
@@ -855,16 +858,27 @@ void StandaloneScenecontrolExtension::on_logic_post_build_wide_arctaps_impl(void
 }
 
 void StandaloneScenecontrolExtension::apply_wide_arctap_spans_locked() noexcept {
-    if (!input_pipeline_api_ || !ARK_API_HAS_FIELD(input_pipeline_api_, ArkInputPipelineAPI, set_arctap_horizontal_span)
-        || !input_pipeline_api_->set_arctap_horizontal_span) {
+    if (!active_session_.valid() || !input_pipeline_api_ ||
+        !ARK_API_HAS_FIELD(input_pipeline_api_, ArkInputPipelineAPI, set_arctap_horizontal_span) ||
+        !input_pipeline_api_->set_arctap_horizontal_span) {
         return;
     }
     for (const auto& e : applied_wide_spans_) {
-        if (e.logic_arctap) {
+        if (e.logic_arctap && e.session_generation == active_session_.session_generation) {
             (void)input_pipeline_api_->set_arctap_horizontal_span(
                 kMetadata.id, e.logic_arctap, e.center_x, e.half_width_px);
         }
     }
+}
+
+std::shared_ptr<const AcChartDocument> StandaloneScenecontrolExtension::active_document() const {
+    std::lock_guard lock(mutex_);
+    return active_doc_;
+}
+
+AcChartSessionHandle StandaloneScenecontrolExtension::active_session() const {
+    std::lock_guard lock(mutex_);
+    return active_session_;
 }
 
 void StandaloneScenecontrolExtension::activate(std::string id, std::optional<ark_scenecontrol::ScGraph> graph,
@@ -893,6 +907,7 @@ void StandaloneScenecontrolExtension::activate(std::string id, std::optional<ark
         }
     }
     clear_active_locked();
+    const uint64_t next_gen = next_session_generation_++;
     active_source_id_ = std::move(id);
     active_generation_ = effective_generation;
     active_difficulty_ = effective_difficulty;
@@ -901,8 +916,14 @@ void StandaloneScenecontrolExtension::activate(std::string id, std::optional<ark
     has_compiled_aff_ = aff.has_value();
     if (aff) {
         active_aff_ = std::move(*aff);
+        active_doc_ = active_aff_.document;
         camera_adapter_.bind_aff_cameras(active_aff_.camera_events);
     }
+    active_session_ = AcChartSessionHandle{
+        next_gen,
+        0u,
+        active_doc_ ? active_doc_->content_fingerprint : 0u,
+    };
     has_active_graph_ = graph.has_value();
     if (graph) {
         active_graph_ = std::move(*graph);
@@ -1182,6 +1203,8 @@ void StandaloneScenecontrolExtension::clear_active_locked() noexcept {
     has_active_graph_ = false;
     has_compiled_aff_ = false;
     pending_discontinuity_ = true;
+    active_session_ = AcChartSessionHandle{};
+    active_doc_.reset();
     active_source_id_.clear();
     active_graph_ = ark_scenecontrol::ScGraph{};
     active_caps_ = ark_scenecontrol::ScCapabilityReport{};
