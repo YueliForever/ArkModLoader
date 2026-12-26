@@ -1049,6 +1049,8 @@ void ScLayerRuntime::apply_native_node_frame(LayerNode& node,
         }
     }
 
+    st.color_rgba = 0xFFFFFFFFu;
+    float resolved_rgba[4]{1.0f, 1.0f, 1.0f, 1.0f};
     if (node.has_color) {
         const float r = graph.number_value_or(node.color_refs[0], 255.0f);
         const float g = graph.number_value_or(node.color_refs[1], 255.0f);
@@ -1057,16 +1059,18 @@ void ScLayerRuntime::apply_native_node_frame(LayerNode& node,
         const float h = graph.number_value_or(node.color_refs[4], 0.0f);
         const float s = graph.number_value_or(node.color_refs[5], 0.0f);
         const float v = graph.number_value_or(node.color_refs[6], 0.0f);
-        float rgba[4]{1.0f, 1.0f, 1.0f, 1.0f};
-        synthesize_arccreate_rgba_hsv(r, g, b, a, h, s, v, rgba, nullptr);
-        st.color_rgba = pack_rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
+        synthesize_arccreate_rgba_hsv(r, g, b, a, h, s, v, resolved_rgba, nullptr);
+        st.color_rgba = pack_rgba(resolved_rgba[0], resolved_rgba[1], resolved_rgba[2], resolved_rgba[3]);
         st.state_mask |= ARK_VISUAL_TARGET_STATE_COLOR | ARK_VISUAL_TARGET_STATE_OPACITY;
         node.last_text_rgba = st.color_rgba;
     }
 
     if (node.has_layer) {
-        const float alpha_255 = graph.number_value_or(node.layer_refs[2], 255.0f);
-        const uint8_t a8 = static_cast<uint8_t>(std::clamp(std::lround(alpha_255), 0L, 255L));
+        // Never clobber Color.colorA on SpriteController targets (track/videobg/darken/etc.)
+        // when Layer module is active for sorting order; multiply alpha cleanly just like self nodes.
+        const float layer_alpha = std::clamp(graph.number_value_or(node.layer_refs[2], 255.0f) / 255.0f, 0.0f, 1.0f);
+        resolved_rgba[3] *= layer_alpha;
+        const uint8_t a8 = static_cast<uint8_t>(std::clamp(std::lround(resolved_rgba[3] * 255.0f), 0L, 255L));
         st.color_rgba = (st.color_rgba & 0xFFFFFF00u) | static_cast<uint32_t>(a8);
         st.local_z = static_cast<int32_t>(std::clamp(graph.number_value_or(node.layer_refs[1], 0.0f), -32768.0f, 32767.0f));
         st.state_mask |= ARK_VISUAL_TARGET_STATE_OPACITY | ARK_VISUAL_TARGET_STATE_LOCAL_Z;
@@ -1598,8 +1602,9 @@ bool ScVideoBackgroundController::sync_frame(double source_ms,
         !visuals_api_->sync_video_background || !std::isfinite(source_ms)) {
         return false;
     }
+    const double clamped_source_ms = std::max(0.0, source_ms);
     const bool jumped = discontinuity ||
-                        (synced_once_ && std::fabs(source_ms - last_source_ms_) > 120.0);
+                        (synced_once_ && std::fabs(clamped_source_ms - last_source_ms_) > 120.0);
     if (jumped) {
         ++seek_discontinuities_;
     }
@@ -1610,14 +1615,14 @@ bool ScVideoBackgroundController::sync_frame(double source_ms,
                (jumped ? ARK_VIDEO_BG_FLAG_SEEK : 0u) |
                (visible ? ARK_VIDEO_BG_FLAG_VISIBLE : 0u) |
                ARK_VIDEO_BG_FLAG_HIDE_STATIC_BG;
-    st.source_ms = source_ms;
+    st.source_ms = clamped_source_ms;
     st.rate = (std::isfinite(rate) && rate > 0.0f) ? rate : 1.0f;
     st.offset_ms = offset_ms_;
     st.color_rgba = color_rgba;
 
     const bool ok = (visuals_api_->sync_video_background(ctx_, &handle_, &st) == ARK_GAMEPLAY_VISUALS_OK);
     if (ok) {
-        last_source_ms_ = source_ms;
+        last_source_ms_ = clamped_source_ms;
         synced_once_ = true;
         ++sync_calls_;
     }

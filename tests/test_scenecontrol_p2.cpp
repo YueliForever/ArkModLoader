@@ -324,47 +324,49 @@ void test_p2_camera_motion_cursor_edge_cases() {
     ARK_CHECK(ord[5].time_ms == 3200 && ord[5].ignore_mirror);
 
     // 1. Negative-time opening sample at t=-500 (50% progress of [-1000..0])
+    //    Per ArcCreate CameraService.cs:200, AFF camera(t,tx,ty,tz,rx,ry,rz):
+    //    rotation[0] = pitch (AFF ry), rotation[1] = yaw (AFF rx, mirrored), rotation[2] = roll (AFF rz, mirrored)
     CameraMotionSample s{};
     cursor.sample(-500, /*mirror=*/false, s);
     ARK_CHECK(near_f(s.move[0], 50.0f));
     ARK_CHECK(near_f(s.move[1], 25.0f));
     ARK_CHECK(near_f(s.move[2], -100.0f));
-    ARK_CHECK(near_f(s.rotation[0], 5.0f));
-    ARK_CHECK(near_f(s.rotation[1], 10.0f));
+    ARK_CHECK(near_f(s.rotation[0], 10.0f));
+    ARK_CHECK(near_f(s.rotation[1], 5.0f));
     ARK_CHECK(near_f(s.rotation[2], 15.0f));
     ARK_CHECK(s.manual);
 
     // 2. Overlapping transitions at t=1250:
-    //    ev0 (-1000..0): completed (100, 50, -200, rot 10, 20, 30)
-    //    ev1 (500..1500, l): p=0.75 -> (+150, 0, 0, rot 0, +30, 0)
-    //    ev2 (1000..2000, qi): p=(0.25)^3=0.015625 -> (0, +1.5625, 0, rot +0.3125, 0, -0.15625)
+    //    ev0 (-1000..0): completed (100, 50, -200, AFF rx=10, ry=20, rz=30 -> pitch=20, yaw=10, roll=30)
+    //    ev1 (500..1500, l): p=0.75 -> (+150, 0, 0, AFF ry=40 -> pitch +30)
+    //    ev2 (1000..2000, qi): p=(0.25)^3=0.015625 -> (0, +1.5625, 0, AFF rx=20 -> yaw +0.3125, rz=-10 -> roll -0.15625)
     cursor.sample(1250, /*mirror=*/false, s);
     ARK_CHECK(near_f(s.move[0], 250.0f));
     ARK_CHECK(near_f(s.move[1], 51.5625f));
     ARK_CHECK(near_f(s.move[2], -200.0f));
-    ARK_CHECK(near_f(s.rotation[0], 10.3125f));
-    ARK_CHECK(near_f(s.rotation[1], 50.0f));
+    ARK_CHECK(near_f(s.rotation[0], 50.0f));
+    ARK_CHECK(near_f(s.rotation[1], 10.3125f));
     ARK_CHECK(near_f(s.rotation[2], 29.84375f));
 
-    // 3. At t=2750: 0ms reset cleared ev0..ev2, kept own offset (40,-20,10, rot 5,15,-5),
+    // 3. At t=2750: 0ms reset cleared ev0..ev2, kept own offset (40,-20,10, AFF rx=5,ry=15,rz=-5 -> pitch=15,yaw=5,roll=-5),
     //    AND 500ms linear move at t=2500..3000 is at 50% (+150, 0, 0) -> total move.x = 190!
     cursor.sample(2750, /*mirror=*/false, s);
     ARK_CHECK(near_f(s.move[0], 190.0f));
     ARK_CHECK(near_f(s.move[1], -20.0f));
     ARK_CHECK(near_f(s.move[2], 10.0f));
-    ARK_CHECK(near_f(s.rotation[0], 5.0f));
-    ARK_CHECK(near_f(s.rotation[1], 15.0f));
+    ARK_CHECK(near_f(s.rotation[0], 15.0f));
+    ARK_CHECK(near_f(s.rotation[1], 5.0f));
     ARK_CHECK(near_f(s.rotation[2], -5.0f));
 
     // 4. Mirror + ignoremirror at t=3600 (after ev5 in ignoremirror group completes):
-    //    Normal events at 2500 mirrored: move.x = -(40+300) = -340, rot.y = -15, rot.z = +5
-    //    ev5 (ignoremirror): move.x += +80 (NOT negated!), rot.y += +12, rot.z += +6
+    //    Normal events at 2500 mirrored: move.x = -(40+300) = -340, pitch = 15 (unmirrored!), yaw = -5 (mirrored!), roll = +5 (mirrored!)
+    //    ev5 (ignoremirror): move.x += +80 (NOT negated!), pitch += +12, yaw += 0, roll += +6
     cursor.sample(3600, /*mirror=*/true, s);
     ARK_CHECK(near_f(s.move[0], -340.0f + 80.0f));
     ARK_CHECK(near_f(s.move[1], -20.0f));
     ARK_CHECK(near_f(s.move[2], 10.0f));
-    ARK_CHECK(near_f(s.rotation[0], 5.0f));
-    ARK_CHECK(near_f(s.rotation[1], -15.0f + 12.0f));
+    ARK_CHECK(near_f(s.rotation[0], 15.0f + 12.0f));
+    ARK_CHECK(near_f(s.rotation[1], -5.0f));
     ARK_CHECK(near_f(s.rotation[2], 5.0f + 6.0f));
 
     // 5. Arbitrary rewind & forward seek bit-for-bit parity against fresh cursor

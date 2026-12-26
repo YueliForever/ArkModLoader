@@ -400,7 +400,11 @@ void ScNoteGroupAdapter::prepare(const AcAffCompileResult* aff,
                         rb.ctrl.cached_state.angle_x = se.angle_x;
                         rb.ctrl.cached_state.angle_y = se.angle_y;
                     }
-                    if (se.has_drop_rate && !(rb.ctrl.base_state_flags & ARK_NOTE_GROUP_STATE_DROPRATE)) {
+                    if (se.has_drop_rate) {
+                        // Exact ArcCreate GroupProperties.cs:145:
+                        // CurrentDropRate => DropRate > 0 ? DropRate : DropRateSC > 0 ? DropRateSC : Settings.DropRate.Value
+                        // AFF DropRate (>0) strictly overrides Scenecontrol DropRateSC!
+                        rb.ctrl.aff_drop_rate = se.drop_rate;
                         rb.ctrl.base_state_flags |= ARK_NOTE_GROUP_STATE_DROPRATE;
                         rb.ctrl.cached_state.drop_rate = se.drop_rate;
                     }
@@ -661,7 +665,17 @@ ArkNoteGroupRenderStatus ScNoteGroupAdapter::sample_and_push(const ark_scenecont
             }
             if ((e.base_state_flags & ARK_NOTE_GROUP_STATE_DROPRATE) != 0 &&
                 (reset || active_changed || (changed_mask & kDropRateMask) != 0u)) {
-                if (e.input_mask & (1u << IN_DROPRATE)) dst.drop_rate = val(IN_DROPRATE, 1.0f);
+                if (e.aff_drop_rate > 0.0f) {
+                    dst.drop_rate = e.aff_drop_rate;
+                } else if (e.input_mask & (1u << IN_DROPRATE)) {
+                    const float sc_dr = val(IN_DROPRATE, 0.0f);
+                    if (sc_dr > 0.0f) {
+                        dst.drop_rate = sc_dr;
+                    } else {
+                        dst.drop_rate = 0.0f;
+                        dst.flags &= ~ARK_NOTE_GROUP_STATE_DROPRATE;
+                    }
+                }
             }
         }
 

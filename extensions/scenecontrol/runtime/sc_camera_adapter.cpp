@@ -80,6 +80,95 @@ ScQuat unity_to_cocos_camera_quat(const ScQuat& ace_quat) noexcept {
     return ScQuat{sign * native.x, sign * native.y, sign * native.z, sign * native.w};
 }
 
+bool build_camera_view_proj(const ArkCameraPose& pose,
+                            float aspect,
+                            ScCameraViewProj& out) noexcept {
+    if (!std::isfinite(aspect) || aspect <= 1e-4f) return false;
+    if (!is_finite_f(pose.pos_x) || !is_finite_f(pose.pos_y) || !is_finite_f(pose.pos_z) ||
+        !is_finite_f(pose.quat_x) || !is_finite_f(pose.quat_y) ||
+        !is_finite_f(pose.quat_z) || !is_finite_f(pose.quat_w) ||
+        !is_finite_f(pose.fov_deg)) {
+        return false;
+    }
+
+    const double qlen = std::sqrt(
+        static_cast<double>(pose.quat_x) * pose.quat_x +
+        static_cast<double>(pose.quat_y) * pose.quat_y +
+        static_cast<double>(pose.quat_z) * pose.quat_z +
+        static_cast<double>(pose.quat_w) * pose.quat_w);
+    if (qlen <= 1e-9) return false;
+    const double x = pose.quat_x / qlen;
+    const double y = pose.quat_y / qlen;
+    const double z = pose.quat_z / qlen;
+    const double w = pose.quat_w / qlen;
+
+    // Camera-to-world rotation matrix R (column-major): R = [right, up, back]
+    const double r00 = 1.0 - 2.0 * (y * y + z * z);
+    const double r10 = 2.0 * (x * y + w * z);
+    const double r20 = 2.0 * (x * z - w * y);
+
+    const double r01 = 2.0 * (x * y - w * z);
+    const double r11 = 1.0 - 2.0 * (x * x + z * z);
+    const double r21 = 2.0 * (y * z + w * x);
+
+    const double r02 = 2.0 * (x * z + w * y);
+    const double r12 = 2.0 * (y * z - w * x);
+    const double r22 = 1.0 - 2.0 * (x * x + y * y);
+
+    // View = R^T * T(-pos)
+    const double px = pose.pos_x;
+    const double py = pose.pos_y;
+    const double pz = pose.pos_z;
+    double v[16]{};
+    v[0] = r00; v[4] = r10; v[8]  = r20; v[12] = -(r00 * px + r10 * py + r20 * pz);
+    v[1] = r01; v[5] = r11; v[9]  = r21; v[13] = -(r01 * px + r11 * py + r21 * pz);
+    v[2] = r02; v[6] = r12; v[10] = r22; v[14] = -(r02 * px + r12 * py + r22 * pz);
+    v[3] = 0.0; v[7] = 0.0; v[11] = 0.0; v[15] = 1.0;
+
+    // Standard OpenGL perspective projection (Cocos2d-x Camera::createPerspective)
+    const double fov_rad = std::clamp<double>(pose.fov_deg, 1.0, 179.0) * kDegToRad;
+    const double f = 1.0 / std::tan(fov_rad * 0.5);
+    const double z_near = (pose.near_plane > 1e-3f && std::isfinite(pose.near_plane))
+                              ? static_cast<double>(pose.near_plane) : 10.0;
+    const double z_far = (pose.far_plane > z_near + 1.0 && std::isfinite(pose.far_plane))
+                             ? static_cast<double>(pose.far_plane) : static_cast<double>(kAceFarPlaneCocos);
+    double p[16]{};
+    p[0] = f / static_cast<double>(aspect);
+    p[5] = f;
+    p[10] = (z_far + z_near) / (z_near - z_far);
+    p[11] = -1.0;
+    p[14] = (2.0 * z_far * z_near) / (z_near - z_far);
+
+    for (int col = 0; col < 4; ++col) {
+        for (int row = 0; row < 4; ++row) {
+            out.view[col * 4 + row] = static_cast<float>(v[col * 4 + row]);
+            out.proj[col * 4 + row] = static_cast<float>(p[col * 4 + row]);
+            double s = 0.0;
+            for (int k = 0; k < 4; ++k) s += p[k * 4 + row] * v[col * 4 + k];
+            out.view_proj[col * 4 + row] = static_cast<float>(s);
+        }
+    }
+    return true;
+}
+
+bool project_cocos_world_to_ndc(const ScCameraViewProj& vp,
+                                float wx,
+                                float wy,
+                                float wz,
+                                float out_ndc[3]) noexcept {
+    if (!out_ndc) return false;
+    const auto& m = vp.view_proj;
+    const double cx = m[0] * wx + m[4] * wy + m[8]  * wz + m[12];
+    const double cy = m[1] * wx + m[5] * wy + m[9]  * wz + m[13];
+    const double cz = m[2] * wx + m[6] * wy + m[10] * wz + m[14];
+    const double cw = m[3] * wx + m[7] * wy + m[11] * wz + m[15];
+    if (!std::isfinite(cw) || std::fabs(cw) <= 1e-7) return false;
+    out_ndc[0] = static_cast<float>(cx / cw);
+    out_ndc[1] = static_cast<float>(cy / cw);
+    out_ndc[2] = static_cast<float>(cz / cw);
+    return std::isfinite(out_ndc[0]) && std::isfinite(out_ndc[1]) && std::isfinite(out_ndc[2]);
+}
+
 int32_t parse_aff_camera_ease(std::string_view ease_name) noexcept {
     if (ease_name.empty()) return 0;
     auto eq_ci = [](std::string_view a, std::string_view b) noexcept -> bool {
@@ -140,13 +229,18 @@ void CameraMotionCursor::add_motion(CameraMotionSample& out,
                                     const AcCameraEvent& ev,
                                     float progress,
                                     bool apply_mirror) noexcept {
+    // Exact ArcCreate CameraService.cs:199-200 & AffChartReader.Line.cs:270-280:
+    // AFF camera(t, mx, my, mz, rx, ry, rz, ease, dur) maps:
+    //   rotation.x (Unity pitch) = ResetRotation.x - cam.Rotate.y  (ev.ry, unmirrored)
+    //   rotation.y (Unity yaw)   = 180             - cam.Rotate.x  (ev.rx, mirrored)
+    //   rotation.z (Unity roll)  = 0               + cam.Rotate.z  (ev.rz, mirrored)
     const float mx = apply_mirror ? -1.0f : 1.0f;
     const float mr = apply_mirror ? -1.0f : 1.0f;
     out.move[0] += ev.tx * progress * mx;
     out.move[1] += ev.ty * progress;
     out.move[2] += ev.tz * progress;
-    out.rotation[0] += ev.rx * progress;
-    out.rotation[1] += ev.ry * progress * mr;
+    out.rotation[0] += ev.ry * progress;
+    out.rotation[1] += ev.rx * progress * mr;
     out.rotation[2] += ev.rz * progress * mr;
 }
 

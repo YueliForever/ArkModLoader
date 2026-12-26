@@ -45,6 +45,12 @@ struct ExternalCameraInputs {
 
 inline constexpr float kAceFarPlaneCocos = 1000000.0f;
 
+struct ScCameraViewProj {
+    float view[16]{};        // Column-major Cocos3D view matrix (world -> camera)
+    float proj[16]{};        // Column-major perspective projection matrix (OpenGL NDC [-1,1])
+    float view_proj[16]{};   // proj * view (column-major)
+};
+
 /* Unity <-> Cocos camera math helpers (matches ArcCreate CameraService & ArcUIP camera_render) */
 [[nodiscard]] float ace_aspect_adjustment(float aspect) noexcept;
 [[nodiscard]] AceResetGeometry compute_ace_reset_geometry(float aspect) noexcept;
@@ -52,6 +58,14 @@ inline constexpr float kAceFarPlaneCocos = 1000000.0f;
 [[nodiscard]] ScQuat quat_axis_deg(double degrees, unsigned axis) noexcept;
 [[nodiscard]] ScQuat unity_euler_zxy_to_quat(double rx_deg, double ry_deg, double rz_deg) noexcept;
 [[nodiscard]] ScQuat unity_to_cocos_camera_quat(const ScQuat& ace_quat) noexcept;
+[[nodiscard]] bool build_camera_view_proj(const ArkCameraPose& pose,
+                                          float aspect,
+                                          ScCameraViewProj& out) noexcept;
+[[nodiscard]] bool project_cocos_world_to_ndc(const ScCameraViewProj& vp,
+                                              float wx,
+                                              float wy,
+                                              float wz,
+                                              float out_ndc[3]) noexcept;
 [[nodiscard]] int32_t parse_aff_camera_ease(std::string_view ease_name) noexcept;
 [[nodiscard]] float eval_aff_camera_progress(const AcCameraEvent& ev, int32_t time_ms) noexcept;
 

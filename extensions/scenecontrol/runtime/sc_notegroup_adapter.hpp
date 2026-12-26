@@ -122,6 +122,7 @@ private:
 
         uint64_t matrix_revision = 0;
         uint64_t parent_matrix_revision = 0;
+        float aff_drop_rate = 0.0f; // >0 overrides SC DropRateSC (GroupProperties.cs:145)
         bool sampled = false;
         bool active = true;
 
