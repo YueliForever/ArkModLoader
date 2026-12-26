@@ -45,7 +45,7 @@ capability_binding_keys:
     - symbol:GameScene::onNoteHit
     - symbol:GameScene::onNoteMiss
     - symbol:TrackLayer::emitTapBurst
-    - symbol:TrackLayer::updateSustainParticles
+    - symbol:NoteBurstRenderer::emitSustain
     - symbol:RenderArcNote::clipMesh
     - symbol:ScoreState::registerJudge
     - symbol:ScoreState::registerMiss

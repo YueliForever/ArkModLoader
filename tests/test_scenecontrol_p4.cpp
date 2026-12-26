@@ -1015,7 +1015,7 @@ void test_p4_3_video_background_sync_tint_cleanup_and_entrance_clip() {
 
     // Verify ArcSegment visit receives real depth-clip shader & restores original on exit!
     P4SyntheticLogicNoteBuf logic_arc;
-    bindings::LogicNoteView(logic_arc.ptr(), b).set_timing_group(1);
+    bindings::LogicNoteView(logic_arc.ptr(), b).set_timing_group_idx(1);
     P4SyntheticNodeBuf seg, lface, rface;
     seg.init_default(b); lface.init_default(b); rface.init_default(b);
     int orig_shader = 77;
@@ -1030,15 +1030,16 @@ void test_p4_3_video_background_sync_tint_cleanup_and_entrance_clip() {
 
     static void* s_seen_shader = nullptr;
     s_seen_shader = nullptr;
-    auto check_visit = +[](void* self, void*, const float*, uint32_t) {
+    auto check_visit = +[](void* self, void*, const float*, uint32_t, uint16_t mask) {
+        ARK_CHECK(mask == 0x104u);
         const auto& base_b = bindings::ResolvedBindings::baseline();
         s_seen_shader = bindings::ArcMeshSegmentView(self, base_b).left_face().gl_program_state();
     };
     float pid[16];
     identity_mat16(pid);
     int fake_track = 1;
-    ngr.on_track_layer_visit_begin(&fake_track, 4u);
-    ngr.handle_arc_segment_visit(seg.ptr(), nullptr, pid, 0u, check_visit);
+    ngr.on_track_layer_visit_begin(&fake_track, 0x104u);
+    ngr.handle_arc_segment_visit(seg.ptr(), nullptr, pid, 0u, 0x104u, check_visit);
     ngr.on_track_layer_visit_end(&fake_track);
     ARK_CHECK(s_seen_shader != nullptr && s_seen_shader != &orig_shader);
     ARK_CHECK(bindings::CocosNodeView(lface.ptr(), b).gl_program_state() == &orig_shader);

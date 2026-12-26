@@ -21,6 +21,7 @@
 #include "ark_ui_tree_api.h"
 #include "game/resolved_bindings.hpp"
 #include "game/views/cocos_views.hpp"
+#include "gameplay_service/gameplay_context.hpp"
 #include "gameplay_service/gameplay_visuals_service.hpp"
 #include "graphics_service/graphics_post_service.hpp"
 #include "host/runtime_host.hpp"
@@ -204,6 +205,10 @@ void test_p3_rect_transform_multi_resolution() {
     ARK_CHECK(near_f(out.width, 1680.0f - 176.0f));
     ARK_CHECK(near_f(out.world_left, 88.0f));
     ARK_CHECK(near_f(out.world_right, 1680.0f - 88.0f));
+
+    ARK_CHECK(camera_mask_for_space_and_layer(ScRenderSpace::World, ScSortLayer::Default) == 4u);
+    ARK_CHECK(camera_mask_for_space_and_layer(ScRenderSpace::Screen, ScSortLayer::Background) == 8u);
+    ARK_CHECK(camera_mask_for_space_and_layer(ScRenderSpace::Screen, ScSortLayer::UI) == 1u);
 
     // 4. JacketAnchor attachment
     ArkScreenRect2D jacket_rect{40.0f, 520.0f, 160.0f, 160.0f};
@@ -666,11 +671,14 @@ void test_p3_native_targets_35_baseline_and_zero_residue_restore() {
               ARK_GAMEPLAY_VISUALS_OK);
     ARK_CHECK(jrect.width > 0.0f && jrect.height > 0.0f);
 
-    // Pause menu suspend: HUD targets temporarily revert to baseline while paused, re-apply on resume
+    // Pause restores the native button only. Hidden labels and the jacket must stay hidden.
     ARK_CHECK(api.set_pause_menu_suspended(ctx, true) == ARK_GAMEPLAY_VISUALS_OK);
     ARK_CHECK(mock_nodes[ARK_VISUAL_TARGET_PAUSE_BUTTON]->visible);
     ARK_CHECK(near_f(mock_nodes[ARK_VISUAL_TARGET_PAUSE_BUTTON]->pos.x, 1220.0f));
-    ARK_CHECK(mock_nodes[ARK_VISUAL_TARGET_COMBO_LABEL]->text == "123");
+    ARK_CHECK(mock_nodes[ARK_VISUAL_TARGET_COMBO_LABEL]->text == "MODIFIED");
+    ARK_CHECK(!mock_nodes[ARK_VISUAL_TARGET_COMBO_LABEL]->visible);
+    ARK_CHECK(!mock_nodes[ARK_VISUAL_TARGET_SONG_TITLE]->visible);
+    ARK_CHECK(!mock_nodes[ARK_VISUAL_TARGET_JACKET]->visible);
     ARK_CHECK(api.set_pause_menu_suspended(ctx, false) == ARK_GAMEPLAY_VISUALS_OK);
     ARK_CHECK(!mock_nodes[ARK_VISUAL_TARGET_PAUSE_BUTTON]->visible);
     ARK_CHECK(mock_nodes[ARK_VISUAL_TARGET_COMBO_LABEL]->text == "MODIFIED");
@@ -1054,6 +1062,9 @@ void test_p3_fix14_layout_invalidation_and_text_wrap_dirty() {
         "j2.anchorMaxX = Channel.constant(0.5)\n"
         "j2.rectW = Channel.constant(30)\n"
         "j2.rectH = Channel.constant(30)\n"
+        "local js = Scene.createSprite('js.png', 'normal', 'overlay')\n"
+        "js:setParent(Scene.jacket)\n"
+        "js.translationX = Channel.constant(10)\n"
         "local cam_panel = Scene.createImage('cam1.png', 'normal', 'overlay')\n"
         "cam_panel:setParent(Scene.cameraCanvas)\n"
         "cam_panel.rectW = Channel.constant(200)\n"
@@ -1185,6 +1196,8 @@ void test_p3_fix14_layout_invalidation_and_text_wrap_dirty() {
     };
     const uint64_t h_canvas = find_handle_by_kind_and_asset(ScLayerNodeKind::SelfCanvas, 0);
     const uint64_t h_child = find_handle_by_kind_and_asset(ScLayerNodeKind::SelfImage, 0);
+    const uint64_t h_js = find_handle_by_kind_and_asset(ScLayerNodeKind::SelfSprite, 0);
+    ARK_CHECK(h_js != 0);
     const uint64_t h_j1 = find_handle_by_kind_and_asset(ScLayerNodeKind::SelfImage, 1);
     const uint64_t h_cam1 = find_handle_by_kind_and_asset(ScLayerNodeKind::SelfImage, 3);
     const uint64_t h_cam_child = find_handle_by_kind_and_asset(ScLayerNodeKind::SelfImage, 4);
@@ -1207,6 +1220,7 @@ void test_p3_fix14_layout_invalidation_and_text_wrap_dirty() {
     ARK_CHECK(near_f(node_of(h_child)->pos.x, 600.0f * sc169));
     ARK_CHECK(near_f(node_of(h_child)->size.x, 120.0f * sc169));
     ARK_CHECK(near_f(node_of(h_j1)->pos.x, 160.0f));
+    ARK_CHECK(near_f(node_of(h_js)->pos.x, 80.0f + 10.0f * sc169));
     const float cam1_x0 = node_of(h_cam1)->pos.x;
     const float cam_child_x0 = node_of(h_cam_child)->pos.x;
     ARK_CHECK(layer_rt.text_rasterize_calls() == 1u && post.total_text_rasterizations() == 1u);
@@ -1280,6 +1294,39 @@ void test_p3_fix14_layout_invalidation_and_text_wrap_dirty() {
     s_real_vapi = nullptr;
 }
 
+void test_p3_track_resolves_road_sprite_without_mock_target_map() {
+    using namespace ark::runtime;
+    auto ops = std::make_unique<MockNodeOps>();
+    auto* road = ops->alloc_node("road");
+    CocosBridge bridge(std::move(ops));
+    const auto& layout = bindings::ResolvedBindings::baseline().gameplay;
+    alignas(16) std::array<uint8_t, 4096> scene{}, layer{}, base{};
+    void* tracks[] = {base.data()};
+    auto put = [](auto& bytes, size_t offset, void* value) {
+        ARK_CHECK(offset + sizeof(value) <= bytes.size());
+        std::memcpy(bytes.data() + offset, &value, sizeof(value));
+    };
+    put(scene, layout.game_scene_track_layer_offset, layer.data());
+    put(layer, layout.track_layer_tracks_vec_begin_offset, tracks);
+    put(layer, layout.track_layer_tracks_vec_begin_offset + sizeof(void*), tracks + 1);
+    put(base, layout.track_base_sprite_offset, road);
+
+    GameplayContext gameplay(&bridge);
+    gameplay.attach_game_scene(scene.data(), "track_fixture", 2);
+    GameplayVisualsService visuals({.gameplay = &gameplay, .cocos_bridge = &bridge});
+    P3DummyModCtx dummy{};
+    const auto* ctx = reinterpret_cast<const ArkModContext*>(&dummy);
+    ArkNativeVisualTargetHandle handle{};
+    ARK_CHECK(visuals.resolve_native_visual_target(ctx, ARK_VISUAL_TARGET_TRACK, nullptr, &handle) ==
+              ARK_GAMEPLAY_VISUALS_OK);
+    ARK_CHECK(bridge.raw_node_of(handle.node_handle) == road);
+    // An unready track must not fall back to its shared render parent.
+    put(base, layout.track_base_sprite_offset, nullptr);
+    ARK_CHECK(visuals.resolve_native_visual_target(ctx, ARK_VISUAL_TARGET_TRACK, nullptr, &handle) ==
+              ARK_GAMEPLAY_VISUALS_NOT_FOUND);
+}
+
+ARK_REGISTER_TEST(scenecontrol_p3, test_p3_track_resolves_road_sprite_without_mock_target_map);
 ARK_REGISTER_TEST(scenecontrol_p3, test_p3_rect_transform_multi_resolution);
 ARK_REGISTER_TEST(scenecontrol_p3, test_p3_tmp_rich_text_parser_edge_cases);
 ARK_REGISTER_TEST(scenecontrol_p3, test_p3_blend_modes_tiering_fbfetch_grabpass_and_degradation);

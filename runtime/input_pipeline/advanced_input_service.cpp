@@ -127,15 +127,17 @@ void hooked_continuous_update(void* game_model, void* unused) {
 extern "C" bool ark_dispatch_arctap_hit_check(
     void* game_model, float* touch_pos, float* target_pos, int32_t is_arctap, float pad,
     const void* tap, uintptr_t caller) {
-    if (auto* jext = InputJudgeExtService::active_instance()) {
-        if (tap && jext->is_note_manual_input_blocked(tap)) {
-            return false;
-        }
-    }
     auto next = load_next<ArcTapHitCheckFn>(input_hook_state().next_arctap_hit);
     if (!next) return false;
     if ((is_arctap & 1) != 0 && touch_pos && target_pos) {
         if (auto* svc = input_hook_state().instance.load(std::memory_order_acquire)) {
+            // The shared collision routine also serves Arc. Only the verified ArcTap
+            // call site keeps a LogicArcTapNote in x28.
+            if (!svc->is_arctap_judge_caller(caller)) tap = nullptr;
+            if (tap) {
+                auto* judge = InputJudgeExtService::active_instance();
+                if (judge && judge->is_note_manual_input_blocked(tap)) return false;
+            }
             if (auto authored = svc->authored_arctap_pad(tap, caller)) {
                 const auto& b = svc->resolved_bindings();
                 const auto logic_chart = game_model
@@ -143,10 +145,10 @@ extern "C" bool ark_dispatch_arctap_hit_check(
                     : bindings::LogicChartView(nullptr, b);
                 const bool chart_honors_pad = logic_chart && logic_chart.sky_input_flip() != 0;
                 if (!chart_honors_pad) {
-                    float synth_touch[3] = {
+                    float synth_touch[2] = {
                         AdvancedInputService::authored_arctap_probe_x(
                             touch_pos[0], target_pos[0], *authored, false),
-                        touch_pos[1], touch_pos[2]};
+                        touch_pos[1]};
                     return next(game_model, synth_touch, target_pos, is_arctap, *authored);
                 }
                 return next(game_model, touch_pos, target_pos, is_arctap, *authored);
@@ -154,7 +156,7 @@ extern "C" bool ark_dispatch_arctap_hit_check(
             float probe_x = touch_pos[0];
             if (svc->match_arctap_span_probe_for_note(tap, touch_pos[0], target_pos[0], probe_x) ||
                 svc->match_widened_arctap_probe(touch_pos[0], target_pos[0], probe_x)) {
-                float synth_touch[3] = {probe_x, touch_pos[1], touch_pos[2]};
+                float synth_touch[2] = {probe_x, touch_pos[1]};
                 return next(game_model, synth_touch, target_pos, is_arctap, pad);
             }
         }
@@ -434,6 +436,7 @@ void AdvancedInputService::uninstall() {
     touch_move_hooked_ = false;
     continuous_hooked_ = false;
     arctap_hit_hooked_ = false;
+    arctap_judge_return_ = 0;
 
     auto& st = input_hook_state();
     AdvancedInputService* expected = this;
@@ -620,7 +623,7 @@ bool AdvancedInputService::set_arctap_horizontal_span(std::string_view mod_id,
 }
 
 std::optional<float> AdvancedInputService::authored_arctap_pad(const void* tap, uintptr_t caller) const {
-    if (!tap || caller != arctap_judge_return_ || !chart_pipeline_) return std::nullopt;
+    if (!tap || !is_arctap_judge_caller(caller) || !chart_pipeline_) return std::nullopt;
     const auto width = chart_pipeline_->authored_arctap_width(tap);
     if (!width) return std::nullopt;
     return *width * (212.0f / 446.25f);

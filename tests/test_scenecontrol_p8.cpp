@@ -108,27 +108,29 @@ void test_p8_1_kernel_build_caps_and_structured_logic_inspection() {
 
     p8_put<void*>(tap_buf, 0, vt_tap.vptr());
     LogicNoteView tap_v(tap_buf.data(), b);
-    tap_v.set_timing_group(0);
+    tap_v.set_timing_group(7);
+    tap_v.set_timing_group_idx(0);
     tap_v.set_start_time_ms(500);
     tap_v.set_end_time_ms(500);
     p8_put<void*>(tap_buf, b.gameplay.logic_note_start_pos_offset, tap_pos.data());
 
     p8_put<void*>(hold_buf, 0, vt_hold.vptr());
     LogicNoteView hold_v(hold_buf.data(), b);
-    hold_v.set_timing_group(1);
+    hold_v.set_timing_group(9); // A nonzero legacy field must not override the native group index.
+    hold_v.set_timing_group_idx(1);
     hold_v.set_start_time_ms(800);
     hold_v.set_end_time_ms(1400);
     p8_put<void*>(hold_buf, b.gameplay.logic_note_start_pos_offset, hold_pos.data());
 
     p8_put<void*>(at0_buf, 0, vt_at.vptr());
     LogicArcTapNoteView at0_v(at0_buf.data(), b);
-    at0_v.set_timing_group(1);
+    at0_v.set_timing_group_idx(1);
     at0_v.set_start_time_ms(1250);
     at0_v.set_world_pos(RawVec3{-120.0f, 340.0f, 0.0f});
 
     p8_put<void*>(at1_buf, 0, vt_at.vptr());
     LogicArcTapNoteView at1_v(at1_buf.data(), b);
-    at1_v.set_timing_group(1);
+    at1_v.set_timing_group_idx(1);
     at1_v.set_start_time_ms(1750);
     at1_v.set_world_pos(RawVec3{210.0f, 220.0f, 0.0f});
 
@@ -136,7 +138,7 @@ void test_p8_1_kernel_build_caps_and_structured_logic_inspection() {
 
     p8_put<void*>(arc_buf, 0, vt_arc.vptr());
     LogicArcNoteView arc_v(arc_buf.data(), b);
-    arc_v.set_timing_group(1);
+    arc_v.set_timing_group_idx(1);
     arc_v.set_start_time_ms(1000);
     arc_v.set_end_time_ms(2000);
     arc_v.set_void_type(1); // skyline / trace

@@ -14,8 +14,9 @@ namespace {
 
 constexpr size_t kTextScratchCapacity = 4096u;
 constexpr uint32_t kCameraMaskDefault = 0x0001u;
-constexpr uint32_t kCameraMaskWorld = 0x0002u;
-constexpr uint32_t kCameraMaskBackground = 0x0004u;
+// The native gameplay camera uses bit 2, the background camera uses bit 3.
+constexpr uint32_t kCameraMaskWorld = 0x0004u;
+constexpr uint32_t kCameraMaskBackground = 0x0008u;
 
 inline char ascii_lower(char ch) noexcept {
     return (ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch + ('a' - 'A')) : ch;
@@ -542,6 +543,8 @@ bool ScLayerRuntime::bind_graph(const ark_scenecontrol::ScGraph* graph,
         if (ln.parent_idx >= 0) {
             const LayerNode& p = nodes_[static_cast<size_t>(ln.parent_idx)];
             if (p.desc.kind == ScLayerNodeKind::SelfCanvas ||
+                p.desc.native_target_id == ARK_VISUAL_TARGET_JACKET ||
+                p.desc.native_target_id == ARK_VISUAL_TARGET_JACKET_BG ||
                 p.desc.native_target_id == ARK_VISUAL_TARGET_WORLD_CANVAS ||
                 p.desc.native_target_id == ARK_VISUAL_TARGET_SCREEN_CANVAS ||
                 p.desc.native_target_id == ARK_VISUAL_TARGET_CAMERA_CANVAS) {

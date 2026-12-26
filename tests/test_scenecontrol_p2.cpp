@@ -752,6 +752,31 @@ void test_p2_notegroup_pipeline_static_flags_palette_and_depth_clip() {
     ARK_CHECK((g2->static_flags & ARK_NOTE_GROUP_STATIC_LIGHT) != 0);
     ARK_CHECK((g2->static_flags & ARK_NOTE_GROUP_STATIC_NO_INPUT) != 0);
 
+    // Approaching noinput Tap and ArcTap notes are visible at negative Z.
+    {
+        SyntheticLogicNoteBuf note;
+        bindings::LogicNoteView nv(note.ptr(), b);
+        nv.set_timing_group_idx(2);
+        nv.set_progress_z(-2450);
+        SyntheticNodeBuf render;
+        render.init_default(b);
+        void* ptr = note.ptr();
+        std::memcpy(render.bytes.data() + b.gameplay.render_note_logic_note_offset, &ptr, sizeof(ptr));
+        float parent[16];
+        identity_mat16(parent);
+        int visits = 0;
+        auto visit = +[](void*, void* user, const float*, uint32_t, uint16_t mask) {
+            ARK_CHECK(mask == 0x10u);
+            ++*static_cast<int*>(user);
+        };
+        ngr.on_track_layer_visit_begin(&fake_scene, 0x10u);
+        for (auto kind : {StockNoteKind::Tap, StockNoteKind::ArcTap}) {
+            ngr.handle_render_note_visit(kind, render.ptr(), &visits, parent, 0u, 0x10u, visit);
+        }
+        ngr.on_track_layer_visit_end(&fake_scene);
+        ARK_CHECK(visits == 2);
+    }
+
     // Second frame without discontinuity skips static groups (0 redundant pushes!)
     ARK_CHECK(adapter.sample_and_push(/*graph=*/nullptr, /*discontinuity=*/false) == ARK_NOTE_GROUP_OK);
     ARK_CHECK(adapter.last_pushed_count() == 0u);
@@ -790,7 +815,7 @@ void test_p2_notegroup_pipeline_static_flags_palette_and_depth_clip() {
     ngr.record_arc_color_state(color_state3.ptr(), 3);
 
     SyntheticLogicNoteBuf logic_arc;
-    bindings::LogicNoteView(logic_arc.ptr(), b).set_timing_group(1);
+    bindings::LogicNoteView(logic_arc.ptr(), b).set_timing_group_idx(1);
     void* cs_ptr = color_state3.ptr();
     std::memcpy(logic_arc.bytes.data() + b.gameplay.logic_arc_color_state_offset, &cs_ptr, sizeof(cs_ptr));
 
@@ -837,7 +862,8 @@ void test_p2_notegroup_pipeline_static_flags_palette_and_depth_clip() {
     };
     static VisitObs s_obs;
     s_obs = {};
-    auto orig_seg_visit = +[](void* self, void*, const float*, uint32_t) {
+    auto orig_seg_visit = +[](void* self, void*, const float*, uint32_t, uint16_t mask) {
+        ARK_CHECK(mask == 0x104u);
         const auto& base_b = bindings::ResolvedBindings::baseline();
         const bindings::ArcMeshSegmentView seg(self, base_b);
         s_obs.called = true;
@@ -852,8 +878,8 @@ void test_p2_notegroup_pipeline_static_flags_palette_and_depth_clip() {
     float parent_id[16];
     identity_mat16(parent_id);
     int fake_track = 4;
-    ngr.on_track_layer_visit_begin(&fake_track, 4u);
-    ngr.handle_arc_segment_visit(arc_seg.ptr(), nullptr, parent_id, 0u, orig_seg_visit);
+    ngr.on_track_layer_visit_begin(&fake_track, 0x104u);
+    ngr.handle_arc_segment_visit(arc_seg.ptr(), nullptr, parent_id, 0u, 0x104u, orig_seg_visit);
     ngr.on_track_layer_visit_end(&fake_track);
 
     ARK_CHECK(s_obs.called);
@@ -967,8 +993,9 @@ void test_p2_hot_path_zero_alloc_120hz_and_dirty_skip() {
 
     // Prepare synthetic Tap note in timing group 1 for visit hot path
     SyntheticLogicNoteBuf logic_tap;
-    bindings::LogicNoteView(logic_tap.ptr(), b).set_timing_group(1);
-    bindings::LogicNoteView(logic_tap.ptr(), b).set_progress_z(250);
+    bindings::LogicNoteView(logic_tap.ptr(), b).set_timing_group(0);
+    bindings::LogicNoteView(logic_tap.ptr(), b).set_timing_group_idx(1);
+    bindings::LogicNoteView(logic_tap.ptr(), b).set_progress_z(-250);
     SyntheticNodeBuf render_tap, tap_body;
     render_tap.init_default(b, 100.0f, 0.0f, -250.0f);
     tap_body.init_default(b);
@@ -978,8 +1005,9 @@ void test_p2_hot_path_zero_alloc_120hz_and_dirty_skip() {
     std::memcpy(render_tap.bytes.data() + b.gameplay.render_tap_body_sprite_offset, &tb_ptr, sizeof(tb_ptr));
 
     static float s_last_parent_tx = 0.0f;
-    auto noop_visit = +[](void*, void*, const float* parent_m, uint32_t) {
-        if (parent_m) s_last_parent_tx = parent_m[12];
+    auto noop_visit = +[](void*, void*, const float* parent_m, uint32_t, uint16_t mask) {
+        ARK_CHECK(mask == 0x104u);
+        if (parent_m) s_last_parent_tx = parent_m[12] + 100.0f * parent_m[0]; // transform the pivot
     };
     float parent_id[16];
     identity_mat16(parent_id);
@@ -1005,8 +1033,8 @@ void test_p2_hot_path_zero_alloc_120hz_and_dirty_skip() {
         // Only dirty g1 should be pushed; static g2 MUST be skipped!
         ARK_CHECK(ng_adapter.last_pushed_count() == 1u);
 
-        ngr.on_track_layer_visit_begin(&fake_track, 4u);
-        ngr.handle_render_note_visit(StockNoteKind::Tap, render_tap.ptr(), nullptr, parent_id, 0u, noop_visit);
+        ngr.on_track_layer_visit_begin(&fake_track, 0x104u);
+        ngr.handle_render_note_visit(StockNoteKind::Tap, render_tap.ptr(), nullptr, parent_id, 0u, 0x104u, noop_visit);
         ngr.on_track_layer_visit_end(&fake_track);
     }
     const uint64_t hot_allocs = sc_test_end_alloc_counting();
@@ -1020,6 +1048,19 @@ void test_p2_hot_path_zero_alloc_120hz_and_dirty_skip() {
     ARK_CHECK(near_f(bindings::CocosCameraView(ground_cam.ptr(), b).field_of_view(), 65.0f));
     ARK_CHECK(near_f(ngr.inspect_group_state(1)->matrix[12], -400.0f));
     ARK_CHECK(near_f(ngr.inspect_group_state(2)->matrix[13], 200.0f));
+
+    // Different parents in one pass must not reuse the first composed matrix.
+    visuals.on_track_layer_visit(&fake_track, nullptr, parent_id, 7u, 0x104u,
+        +[](void*, void*, const float*, uint32_t flags, uint16_t mask) {
+            ARK_CHECK(flags == 7u && mask == 0x104u);
+        });
+    ngr.on_track_layer_visit_begin(&fake_track, 0x104u);
+    for (const float dx : {0.0f, 17.0f}) {
+        parent_id[12] = dx;
+        ngr.handle_render_note_visit(StockNoteKind::Tap, render_tap.ptr(), nullptr, parent_id, 0u, 0x104u, noop_visit);
+        ARK_CHECK(near_f(s_last_parent_tx, dx + 100.0f - 400.0f));
+    }
+    ngr.on_track_layer_visit_end(&fake_track);
 
     // Confirm teardown restores everything cleanly
     cam_adapter.release();
@@ -1369,7 +1410,7 @@ void test_p2_production_aff_session_and_arc_palette_e2e() {
     auto check_arc_rgb = [&](void* color_state_ptr, int32_t authored_color,
                              uint32_t expected_hi_rgb, uint32_t expected_lo_rgb) {
         SyntheticLogicNoteBuf logic_arc;
-        bindings::LogicNoteView(logic_arc.ptr(), b).set_timing_group(1);
+        bindings::LogicNoteView(logic_arc.ptr(), b).set_timing_group_idx(1);
         bindings::LogicArcNoteView(logic_arc.ptr(), b).set_color(authored_color);
         std::memcpy(logic_arc.bytes.data() + b.gameplay.logic_arc_color_state_offset,
                     &color_state_ptr, sizeof(color_state_ptr));

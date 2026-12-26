@@ -1336,11 +1336,14 @@ void GraphicsPostService::unbind() {
             }
         }
         managed_draw_hooks_.clear();
+        if (depth_clip_native_state_) {
+            refs_to_release.push_back(depth_clip_native_state_);
+            depth_clip_native_state_ = nullptr;
+        }
         if (depth_clip_native_program_) {
             refs_to_release.push_back(depth_clip_native_program_);
             depth_clip_native_program_ = nullptr;
         }
-        depth_clip_native_state_ = nullptr;
         depth_clip_compiled_gen_ = 0;
         for (const auto& [_, rec] : handles_) {
             if (rec.owned_texture) refs_to_release.push_back(rec.owned_texture);
@@ -3062,15 +3065,34 @@ void* GraphicsPostService::acquire_note_depth_clip_program_state(uint32_t clip_m
     const uint64_t cur_gen = renderer_generation_.load(std::memory_order_acquire);
     std::lock_guard lock(mutex_);
     if (ui_ && ui_->has_native_cocos_nodes()) {
-        if (!shader_create_addr_) return nullptr;
-        if (!depth_clip_native_program_ || depth_clip_compiled_gen_ != cur_gen) {
+        if (!shader_create_addr_ || !node_create_addr_ || !node_shader_state_addr_) return nullptr;
+        if (!depth_clip_native_program_ || !depth_clip_native_state_ || depth_clip_compiled_gen_ != cur_gen) {
             void* prog = compile_native_program(kNoteDepthClipVertSrc, kNoteDepthClipFragSrc);
             if (!prog) return nullptr;
+            void* state = nullptr;
+            if (void* tmp_node = reinterpret_cast<NodeCreateFn>(node_create_addr_)()) {
+                if (bindings::CocosNodeView(tmp_node, bindings_.get()).try_set_gl_program(prog)) {
+                    if (shader_refresh_addr_) {
+                        reinterpret_cast<ShaderRefreshFn>(shader_refresh_addr_)(prog);
+                    }
+                    state = reinterpret_cast<NodeShaderStateFn>(node_shader_state_addr_)(tmp_node);
+                    if (state && ref_retain_addr_) {
+                        reinterpret_cast<RefRetainFn>(ref_retain_addr_)(state);
+                    }
+                }
+            }
+            if (!state) {
+                release_native_ref(prog);
+                return nullptr;
+            }
+            if (depth_clip_native_state_) {
+                release_native_ref(depth_clip_native_state_);
+            }
             if (depth_clip_native_program_) {
                 release_native_ref(depth_clip_native_program_);
             }
             depth_clip_native_program_ = prog;
-            depth_clip_native_state_ = prog;
+            depth_clip_native_state_ = state;
             depth_clip_compiled_gen_ = cur_gen;
             ++depth_clip_compile_count_;
         }
@@ -3110,7 +3132,7 @@ void* GraphicsPostService::acquire_note_depth_clip_program_state(uint32_t clip_m
 bool GraphicsPostService::is_note_depth_clip_ready() const noexcept {
     if (depth_clip_compile_fail_for_test_.load(std::memory_order_acquire)) return false;
     if (ui_ && ui_->has_native_cocos_nodes()) {
-        return shader_create_addr_ != 0;
+        return shader_create_addr_ != 0 && node_create_addr_ != 0 && node_shader_state_addr_ != 0;
     }
     return true;
 }
@@ -3184,11 +3206,14 @@ void GraphicsPostService::notify_renderer_recreated() {
             }
         }
         release_grab_gpu_locked(/*context_lost=*/true);
+        if (depth_clip_native_state_) {
+            old_refs.push_back(depth_clip_native_state_);
+            depth_clip_native_state_ = nullptr;
+        }
         if (depth_clip_native_program_) {
             old_refs.push_back(depth_clip_native_program_);
             depth_clip_native_program_ = nullptr;
         }
-        depth_clip_native_state_ = nullptr;
         depth_clip_compiled_gen_ = 0;
         depth_clip_cb = depth_clip_recreated_cb_;
 

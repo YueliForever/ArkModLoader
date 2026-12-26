@@ -517,12 +517,12 @@ void test_p9_3_ace_test_ambiguous_slots_and_e2e_plugin_wide_binding() {
     std::vector<uint8_t> tapA_buf(0x200, 0), tapB_buf(0x200, 0);
 
     p9_put<void*>(tapA_buf, 0, vt_at.vptr());
-    LogicArcTapNoteView(tapA_buf.data(), b).set_timing_group(0);
+    LogicArcTapNoteView(tapA_buf.data(), b).set_timing_group_idx(0);
     LogicArcTapNoteView(tapA_buf.data(), b).set_start_time_ms(1000);
     LogicArcTapNoteView(tapA_buf.data(), b).set_world_pos(RawVec3{-318.75f, 550.0f, 0.0f});
 
     p9_put<void*>(tapB_buf, 0, vt_at.vptr());
-    LogicArcTapNoteView(tapB_buf.data(), b).set_timing_group(0);
+    LogicArcTapNoteView(tapB_buf.data(), b).set_timing_group_idx(0);
     LogicArcTapNoteView(tapB_buf.data(), b).set_start_time_ms(1000);
     LogicArcTapNoteView(tapB_buf.data(), b).set_world_pos(RawVec3{318.75f, 325.0f, 0.0f});
 
@@ -533,7 +533,7 @@ void test_p9_3_ace_test_ambiguous_slots_and_e2e_plugin_wide_binding() {
                         int32_t col, std::vector<void*>& taps) {
         p9_put<void*>(buf, 0, vt_arc.vptr());
         LogicArcNoteView av(buf.data(), b);
-        av.set_timing_group(0);
+        av.set_timing_group_idx(0);
         av.set_start_time_ms(500);
         av.set_end_time_ms(1500);
         av.set_void_type(1);

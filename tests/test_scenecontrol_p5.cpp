@@ -22,6 +22,7 @@
 #include "chart_pipeline/chart_compilation_service.hpp"
 #include "game/resolved_bindings.hpp"
 #include "game/views/gameplay_views.hpp"
+#include "gameplay_service/gameplay_context.hpp"
 #include "gameplay_service/gameplay_visuals_service.hpp"
 #include "host/runtime_host.hpp"
 #include "input_pipeline/input_judge_ext_service.hpp"
@@ -250,11 +251,18 @@ void test_p5_1_judge_offset_size_4_note_types_and_5_feedback_sites() {
     const auto bindings = bindings::ResolvedBindings::baseline();
     P5TestOnlineSyncIsolator isolator;
     isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
-    int fake_scene = 52;
-    isolator.begin_gameplay_session("test_p5_transform", &fake_scene);
-    isolator.bind_result_run(&fake_scene, 520u, 52u, 2, 1u);
+    alignas(16) std::array<uint8_t, 4096> scene{}, track{}, render{};
+    int camera = 0;
+    void* track_ptr = track.data();
+    void* controller = &camera;
+    std::memcpy(scene.data() + bindings.gameplay.game_scene_track_layer_offset, &track_ptr, sizeof(track_ptr));
+    std::memcpy(track.data() + bindings.gameplay.track_layer_camera_offset, &controller, sizeof(controller));
+    GameplayContext gameplay;
+    gameplay.attach_game_scene(scene.data(), "test_p5_transform", 2);
+    isolator.begin_gameplay_session("test_p5_transform", scene.data());
+    isolator.bind_result_run(scene.data(), 520u, 52u, 2, 1u);
 
-    InputJudgeExtService svc(InputJudgeExtServiceConfig{.isolator = &isolator});
+    InputJudgeExtService svc(InputJudgeExtServiceConfig{.gameplay = &gameplay, .isolator = &isolator});
     P5DummyModCtx dummy_ctx{};
     const auto* ctx = reinterpret_cast<const ArkModContext*>(&dummy_ctx);
 
@@ -356,8 +364,8 @@ void test_p5_1_judge_offset_size_4_note_types_and_5_feedback_sites() {
     pv.set_lane_mode(1);
     pv.set_touch_lane(3); // Native lane 3 -> base world X = (3 - 3.5) * 425 = -212.5
     bindings::LogicNoteView nv(note_buf.data(), bindings);
-    nv.set_timing_group(1);
-    std::memcpy(note_buf.data() + bindings.gameplay.logic_note_start_pos_offset, &pos_buf, sizeof(void*));
+    nv.set_timing_group(77);
+    nv.set_timing_group_idx(1);
     // Verify start_pos pointer write cleanly via typed buffer
     void* pos_ptr = pos_buf.data();
     std::memcpy(note_buf.data() + bindings.gameplay.logic_note_start_pos_offset, &pos_ptr, sizeof(void*));
@@ -392,6 +400,23 @@ void test_p5_1_judge_offset_size_4_note_types_and_5_feedback_sites() {
     float screen_out[2]{};
     ARK_CHECK(svc.project_world(nullptr, shifted_out, screen_out));
     ARK_CHECK(projected && near_f(screen_out[0], 640.0f - 150.0f) && near_f(screen_out[1], 360.0f + 450.0f));
+
+    // The sustain emitter receives a single long note after the native projection.
+    // Compute its shifted anchor once and leave unmodified groups alone.
+    nv.set_render_note(render.data());
+    bindings::RenderNoteView rn(render.data(), bindings);
+    rn.set_judge_x(50);
+    rn.set_judge_y(300);
+    projected = false;
+    ARK_CHECK(svc.project_sustain_feedback(note_buf.data(), screen_out));
+    ARK_CHECK(projected && near_f(screen_out[0], 490.0f) && near_f(screen_out[1], 810.0f));
+    pv.set_lane_mode(1);
+    ARK_CHECK(svc.project_sustain_feedback(note_buf.data(), screen_out));
+    ARK_CHECK(near_f(screen_out[0], 227.5f) && near_f(screen_out[1], 510.0f));
+    nv.set_timing_group_idx(0);
+    projected = false;
+    ARK_CHECK(!svc.project_sustain_feedback(note_buf.data(), screen_out));
+    ARK_CHECK(!projected);
 
     adapter.reset_all();
 }
@@ -439,9 +464,9 @@ void test_p5_1_per_group_ignoremirror_autoplay_judgemap_and_extra_flags() {
     bindings::NotePositionView(p1_ptr, bindings).set_lane(2.0f);
     bindings::NotePositionView(p1_ptr, bindings).set_lane_mode(1);
 
-    bindings::LogicNoteView(n0_buf.data(), bindings).set_timing_group(0);
+    bindings::LogicNoteView(n0_buf.data(), bindings).set_timing_group_idx(0);
     std::memcpy(n0_buf.data() + bindings.gameplay.logic_note_start_pos_offset, &p0_ptr, sizeof(void*));
-    bindings::LogicNoteView(n1_buf.data(), bindings).set_timing_group(1);
+    bindings::LogicNoteView(n1_buf.data(), bindings).set_timing_group_idx(1);
     std::memcpy(n1_buf.data() + bindings.gameplay.logic_note_start_pos_offset, &p1_ptr, sizeof(void*));
     bindings::LogicArcNoteView(n1_buf.data(), bindings).set_color(0);
 
@@ -525,7 +550,7 @@ void test_p5_1_per_group_ignoremirror_autoplay_judgemap_and_extra_flags() {
 
     FakeScoreAndSceneEnv env(bindings);
     alignas(16) std::array<uint8_t, 512> n2_buf{};
-    bindings::LogicNoteView(n2_buf.data(), bindings).set_timing_group(2);
+    bindings::LogicNoteView(n2_buf.data(), bindings).set_timing_group_idx(2);
     bindings::LogicNoteView(n2_buf.data(), bindings).set_start_time_ms(1000);
 
     // Case A: GoodEarly (grade=2, side=1) on group 2 -> remapped to MISS_MAPPED (9) -> calls orig_miss + redirects onNoteHit -> onNoteMiss!
@@ -554,10 +579,18 @@ void test_p5_1_per_group_ignoremirror_autoplay_judgemap_and_extra_flags() {
 
     // Case C: noinput on group 3 -> completely suppressed (zero score/stream changes)
     alignas(16) std::array<uint8_t, 512> n3_buf{};
-    bindings::LogicNoteView(n3_buf.data(), bindings).set_timing_group(3);
+    bindings::LogicNoteView(n3_buf.data(), bindings).set_timing_group_idx(3);
     svc.on_score_register_judge(env.score_buf.data(), n3_buf.data(), 0u, 0u, 1500, 0,
                                 &FakeScoreAndSceneEnv::orig_judge, &FakeScoreAndSceneEnv::orig_miss, ret);
     ARK_CHECK(env.hit_calls == 1 && streamed.size() == 2u);
+
+    // A playable note must reach the stock judge (including its SFX) even if the
+    // unrelated +0x14 word happens to name a noinput timing group.
+    bindings::LogicNoteView(n0_buf.data(), bindings).set_timing_group(3);
+    svc.on_score_register_judge(env.score_buf.data(), n0_buf.data(), 0u, 0u, 2000, 0,
+                                &FakeScoreAndSceneEnv::orig_judge, &FakeScoreAndSceneEnv::orig_miss, ret);
+    ARK_CHECK(ret == 1u && env.hit_calls == 2 && streamed.size() == 3u);
+    ARK_CHECK(streamed.back().timing_group == 0);
 
     ARK_CHECK(svc.unsubscribe_post_judgement_stream(ctx, sub_id) == ARK_INPUT_JUDGE_OK);
     adapter.reset_all();

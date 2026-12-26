@@ -140,7 +140,7 @@ void populate_note_event(const void* game_scene,
 
     const bindings::LogicNoteView nview(logic_note, b);
     ev.note_kind = classify_note_kind(logic_note, vts);
-    ev.timing_group = nview.timing_group();
+    ev.timing_group = nview.timing_group_idx();
     ev.note_time_ms = nview.start_time_ms();
     ev.note_end_ms  = nview.end_time_ms();
     ev.note_id      = nview.note_id();

@@ -55,7 +55,7 @@ struct GameplayVisualsServiceConfig {
  */
 class GameplayVisualsService {
 public:
-    using TrackLayerVisitFn = void (*)(void* self, void* renderer, const float* parent_transform, uint32_t parent_flags);
+    using TrackLayerVisitFn = bindings::CocosVisitFn;
     using CameraControllerUpdateFn = void (*)(void* self, float tilt_input);
     using CreatePerspectiveFn = void (*)(float fov_deg, float aspect, float z_near, float z_far, bindings::RawMat4* dst);
 
@@ -132,6 +132,7 @@ public:
                               void* renderer,
                               const float* parent_transform,
                               uint32_t parent_flags,
+                              uint16_t camera_mask,
                               TrackLayerVisitFn next) noexcept;
 
     /* C-ABI implementation methods */
@@ -294,7 +295,6 @@ private:
         bool owned_fallback = false;
         bool is_clone = false;
         bool deferred_video = false;
-        bool is_hud_target = false;
         bool is_track_target = false;
         bool has_authored_state = false;
         ArkNativeTargetState last_state{};

@@ -29,19 +29,19 @@ VisitHookGlobals& visit_hooks() {
 }
 
 template <size_t Index>
-void hooked_note_visit(void* self, void* renderer, const float* parent_transform, uint32_t parent_flags) {
+void hooked_note_visit(void* self, void* renderer, const float* parent_transform, uint32_t parent_flags, uint16_t camera_mask) {
     auto& g = visit_hooks();
     auto orig = core::load_chained_next<NoteGroupRenderService::VisitFn>(g.next[Index]);
     auto* svc = g.owner.load(std::memory_order_acquire);
     if (!svc) {
-        if (orig) orig(self, renderer, parent_transform, parent_flags);
+        if (orig) orig(self, renderer, parent_transform, parent_flags, camera_mask);
         return;
     }
     if constexpr (Index == 4) {
-        svc->handle_arc_segment_visit(self, renderer, parent_transform, parent_flags, orig);
+        svc->handle_arc_segment_visit(self, renderer, parent_transform, parent_flags, camera_mask, orig);
     } else {
         svc->handle_render_note_visit(static_cast<StockNoteKind>(Index),
-                                      self, renderer, parent_transform, parent_flags, orig);
+                                      self, renderer, parent_transform, parent_flags, camera_mask, orig);
     }
 }
 
@@ -797,7 +797,6 @@ ArkNoteGroupRenderStatus NoteGroupRenderService::reproject_groups(const ArkModCo
     ++reproject_epoch_;
     for (auto& g : groups_) {
         ++g.revision;
-        g.cached_pass_id = 0;
     }
     return ARK_NOTE_GROUP_OK;
 }
@@ -878,7 +877,6 @@ void NoteGroupRenderService::unregister_mod(const char* mod_id) {
 
 void NoteGroupRenderService::on_track_layer_visit_begin(void* track_layer, uint32_t camera_mask) noexcept {
     in_track_layer_pass_ = true;
-    ++visit_pass_id_;
     current_camera_mask_ = camera_mask;
     active_track_layer_ = track_layer;
     held_arc_x_sum_ = 0.0f;
@@ -1009,11 +1007,12 @@ void NoteGroupRenderService::handle_render_note_visit(StockNoteKind kind,
                                                       void* renderer,
                                                       const float* parent_transform,
                                                       uint32_t parent_flags,
+                                                      uint16_t camera_mask,
                                                       VisitFn orig) noexcept {
     if (!orig) return;
     if (!in_track_layer_pass_ || !session_active_.load(std::memory_order_acquire) ||
         !render_note || !parent_transform) {
-        orig(render_note, renderer, parent_transform, parent_flags);
+        orig(render_note, renderer, parent_transform, parent_flags, camera_mask);
         return;
     }
 
@@ -1021,14 +1020,14 @@ void NoteGroupRenderService::handle_render_note_visit(StockNoteKind kind,
     const bindings::RenderNoteView rview(render_note, b);
     void* logic_note = rview.logic_note();
     if (!logic_note) {
-        orig(render_note, renderer, parent_transform, parent_flags);
+        orig(render_note, renderer, parent_transform, parent_flags, camera_mask);
         return;
     }
 
     const bindings::LogicNoteView lview(logic_note, b);
-    const int32_t raw_group = lview.timing_group();
+    const int32_t raw_group = lview.timing_group_idx();
     if (raw_group < 0 || static_cast<size_t>(raw_group) >= groups_.size()) {
-        orig(render_note, renderer, parent_transform, parent_flags);
+        orig(render_note, renderer, parent_transform, parent_flags, camera_mask);
         return;
     }
 
@@ -1045,12 +1044,7 @@ void NoteGroupRenderService::handle_render_note_visit(StockNoteKind kind,
     if (!st.visible) {
         return;
     }
-    // Past-line visual cull for noinput tap/arctap notes when they cross below the judgement line
-    if ((st.static_flags & ARK_NOTE_GROUP_STATIC_NO_INPUT) != 0 &&
-        (kind == StockNoteKind::Tap || kind == StockNoteKind::ArcTap) &&
-        lview.progress_z() < 0) {
-        return;
-    }
+    // Negative native Z includes approaching notes. Leave lifetime and reverse scroll to the game.
 
     // 1. Compose parent transform: group matrix -> travel angle/drop_rate -> individual pivot
     float composed[16];
@@ -1058,12 +1052,8 @@ void NoteGroupRenderService::handle_render_note_visit(StockNoteKind kind,
     uint32_t eff_flags = parent_flags;
 
     if ((st.active_flags & ARK_NOTE_GROUP_STATE_MATRIX) != 0 && !st.matrix_is_identity) {
-        if (st.cached_pass_id != visit_pass_id_ || st.cached_revision != st.revision) {
-            mat4_mul(parent_transform, st.matrix.data(), st.cached_composed_matrix.data());
-            st.cached_pass_id = visit_pass_id_;
-            st.cached_revision = st.revision;
-        }
-        std::memcpy(composed, st.cached_composed_matrix.data(), sizeof(composed));
+        // Siblings in a timing group can have different parents, even in one camera pass.
+        mat4_mul(parent_transform, st.matrix.data(), composed);
         eff_parent = composed;
         eff_flags |= 1u;
     }
@@ -1192,7 +1182,7 @@ void NoteGroupRenderService::handle_render_note_visit(StockNoteKind kind,
     const bool orig_maya = restore_maya ? rview.arctap_maya_hidden() : false;
     if (restore_maya) rview.set_arctap_maya_hidden(true);
 
-    orig(render_note, renderer, eff_parent, eff_flags);
+    orig(render_note, renderer, eff_parent, eff_flags, camera_mask);
 
     if (restore_maya) rview.set_arctap_maya_hidden(orig_maya);
     for (size_t i = 0; i < conn_restore_count; ++i) {
@@ -1204,11 +1194,12 @@ void NoteGroupRenderService::handle_arc_segment_visit(void* arc_segment,
                                                       void* renderer,
                                                       const float* parent_transform,
                                                       uint32_t parent_flags,
+                                                      uint16_t camera_mask,
                                                       VisitFn orig) noexcept {
     if (!orig) return;
     if (!in_track_layer_pass_ || !session_active_.load(std::memory_order_acquire) ||
         !arc_segment || !parent_transform) {
-        orig(arc_segment, renderer, parent_transform, parent_flags);
+        orig(arc_segment, renderer, parent_transform, parent_flags, camera_mask);
         return;
     }
 
@@ -1216,13 +1207,13 @@ void NoteGroupRenderService::handle_arc_segment_visit(void* arc_segment,
     const bindings::ArcMeshSegmentView seg(arc_segment, b);
     void* logic_arc = seg.logic_arc_note();
     if (!logic_arc) {
-        orig(arc_segment, renderer, parent_transform, parent_flags);
+        orig(arc_segment, renderer, parent_transform, parent_flags, camera_mask);
         return;
     }
 
-    const int32_t raw_group = bindings::LogicNoteView(logic_arc, b).timing_group();
+    const int32_t raw_group = bindings::LogicNoteView(logic_arc, b).timing_group_idx();
     if (raw_group < 0 || static_cast<size_t>(raw_group) >= groups_.size()) {
-        orig(arc_segment, renderer, parent_transform, parent_flags);
+        orig(arc_segment, renderer, parent_transform, parent_flags, camera_mask);
         return;
     }
 
@@ -1279,7 +1270,7 @@ void NoteGroupRenderService::handle_arc_segment_visit(void* arc_segment,
         right_head.tint_temporarily(st.color[0], st.color[1], st.color[2], alpha_mult, st.arc_gain);
     }
 
-    orig(arc_segment, renderer, parent_transform, parent_flags);
+    orig(arc_segment, renderer, parent_transform, parent_flags, camera_mask);
 }
 
 } // namespace ark::runtime

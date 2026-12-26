@@ -491,7 +491,8 @@ void test_precision_telemetry_and_logic_note_delta_ms() {
 
     // 1. Tap note at 1000ms, hit at raw 990ms - offset 10ms = 980ms -> delta = -20ms (EARLY PURE)
     put_u64(fake_note, 0, kFakeTapVt);
-    put_i32(fake_note, GameplaySeams::kLogicNoteTimingGroupOffset, 2);
+    put_i32(fake_note, GameplaySeams::kLogicNoteTimingGroupOffset, 17);
+    put_i32(fake_note, GameplaySeams::kLogicNoteTimingGroupIdxOffset, 2);
     put_i32(fake_note, GameplaySeams::kLogicNoteStartTimeMsOffset, 1000);
     put_i32(fake_note, GameplaySeams::kLogicNoteEndTimeMsOffset, 1000);
     put_i32(fake_note, GameplaySeams::kLogicNoteIdOffset, 42);

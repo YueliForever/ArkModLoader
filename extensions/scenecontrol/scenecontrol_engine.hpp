@@ -183,6 +183,7 @@ private:
     ScNoteGroupAdapter notegroup_adapter_;
     ScLayerRuntime layer_runtime_;
     ScVideoBackgroundController video_bg_controller_;
+    std::vector<std::string> pending_video_resources_;
     ScLegacySpecialSceneAdapter legacy_specialscene_;
     ScPostProcessAdapter post_adapter_;
 };

@@ -34,7 +34,12 @@ struct JudgementHook {
     template <typename... Args>
     static void invoke(GameplayContext* game, void (*next)(void*, Args...), void* self, Args... args) {
         const void* score = Gate == JudgementGate::Score ? self : nullptr;
-        if (next && (!game || !game->suppresses_judgement(Gate, score))) next(self, args...);
+        if (!next) return;
+        const bool suppressed = game && game->suppresses_judgement(Gate, score);
+        if constexpr (Gate == JudgementGate::Burst) {
+            if (game) game->record_hit_feedback(Gate, suppressed);
+        }
+        if (!suppressed) next(self, args...);
     }
 };
 
@@ -43,8 +48,13 @@ struct HitSoundHook {
     static int32_t invoke(GameplayContext* game, int32_t (*next)(void*, int32_t, int32_t, int32_t, int32_t),
                           void* manager, int32_t effect, int32_t time, int32_t mode, int32_t flags) {
         // Stock Tap, Hold and Arc hit effects occupy the first three AudioManager effect IDs.
-        if (game && effect >= 0 && effect <= 2 && game->suppresses_judgement(JudgementGate::HitSfx)) return -1;
-        return next ? next(manager, effect, time, mode, flags) : -1;
+        if (!next) return -1;
+        if (game && effect >= 0 && effect <= 2) {
+            const bool suppressed = game->suppresses_judgement(JudgementGate::HitSfx);
+            game->record_hit_feedback(JudgementGate::HitSfx, suppressed);
+            if (suppressed) return -1;
+        }
+        return next(manager, effect, time, mode, flags);
     }
 };
 

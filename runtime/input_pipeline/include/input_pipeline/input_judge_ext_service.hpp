@@ -42,7 +42,7 @@ struct InputJudgeExtSignatureStatus {
     bool on_note_hit_ok = false;
     bool on_note_miss_ok = false;
     bool emit_tap_burst_ok = false;
-    bool update_sustain_particles_ok = false;
+    bool emit_sustain_ok = false;
     bool score_register_judge_ok = false;
     bool score_register_miss_ok = false;
     bool render_arc_clip_mesh_ok = false;
@@ -51,7 +51,7 @@ struct InputJudgeExtSignatureStatus {
         return camera_controller_project_ok && cocos_camera_project_ok &&
                ground_ray_to_lane_ok && arc_matches_point_ok &&
                on_note_hit_ok && on_note_miss_ok &&
-               emit_tap_burst_ok && update_sustain_particles_ok &&
+               emit_tap_burst_ok && emit_sustain_ok &&
                score_register_judge_ok && score_register_miss_ok &&
                render_arc_clip_mesh_ok;
     }
@@ -201,6 +201,7 @@ public:
     /* Feedback projection world-shift dispatch (used by cocos2d::Camera::project hook & tests) */
     void push_feedback_note(const void* logic_note) noexcept;
     void pop_feedback_note() noexcept;
+    bool project_sustain_feedback(void* logic_note, float screen[2]) const noexcept;
     bool transform_feedback_world(const float in_world[3], float out_world[3]) const noexcept;
 
     /* Pure deterministic evaluators (shared by live hooks & host unit tests) */
@@ -318,6 +319,7 @@ public:
     static InputJudgeExtService* active_instance() noexcept;
 
 private:
+    bool transform_note_feedback(const void* note, const float in_world[3], float out_world[3]) const noexcept;
     struct StreamSubscriber {
         uint64_t id = 0;
         ArkPostJudgementStreamFn cb = nullptr;

@@ -139,6 +139,11 @@ void GameplayContext::attach_game_scene(void* game_scene, std::string_view song_
         active_scene_ = game_scene;
         scene_init_completed_ = false;
         if (game_scene) {
+            // The game also uses AudioManager outside gameplay. Exclude menu calls.
+            for (auto* counts : {&burst_counts_, &hit_sfx_counts_}) {
+                counts->forwarded.store(0, std::memory_order_relaxed);
+                counts->suppressed.store(0, std::memory_order_relaxed);
+            }
             invalidate_frame_sample();
             generation = ++scene_generation_;
             chart_identity_ = {std::string(song_id), difficulty};
@@ -244,6 +249,16 @@ void GameplayContext::detach_game_scene(void* game_scene) {
         }
     }
     if (detached) {
+        if (logger_ && sandbox_mode() == ARK_SANDBOX_OFFLINE) {
+            logger_->log(ARK_LOG_INFO, "HitFeedback",
+                "scene=" + std::to_string(generation) +
+                " burst_hooks=" + std::to_string(has_judgement_gate(JudgementGate::Burst)) +
+                " burst_forwarded=" + std::to_string(burst_counts_.forwarded.load(std::memory_order_relaxed)) +
+                " burst_suppressed=" + std::to_string(burst_counts_.suppressed.load(std::memory_order_relaxed)) +
+                " sfx_hook=" + std::to_string(has_judgement_gate(JudgementGate::HitSfx)) +
+                " sfx_forwarded=" + std::to_string(hit_sfx_counts_.forwarded.load(std::memory_order_relaxed)) +
+                " sfx_suppressed=" + std::to_string(hit_sfx_counts_.suppressed.load(std::memory_order_relaxed)));
+        }
         invalidate_frame_sample();
         if (telemetry_) telemetry_->clear_active_scene(detached);
         if (audio_) audio_->forget_song();
@@ -672,6 +687,12 @@ bool GameplayContext::set_judgement_suppressed(bool judge, bool burst, bool hit_
     gates_owner_ = mask ? owner : nullptr;
     judgement_gates_.store(mask, std::memory_order_release);
     return true;
+}
+
+void GameplayContext::record_hit_feedback(JudgementGate gate, bool suppressed) noexcept {
+    auto& counts = gate == JudgementGate::HitSfx ? hit_sfx_counts_ : burst_counts_;
+    auto& counter = suppressed ? counts.suppressed : counts.forwarded;
+    counter.fetch_add(1, std::memory_order_relaxed);
 }
 
 bool GameplayContext::suppresses_judgement(JudgementGate gate, const void* score) const {

@@ -35,15 +35,15 @@ VisualsHookGlobals& visuals_hooks() {
     return g;
 }
 
-void hooked_track_layer_visit(void* self, void* renderer, const float* parent_transform, uint32_t parent_flags) {
+void hooked_track_layer_visit(void* self, void* renderer, const float* parent_transform, uint32_t parent_flags, uint16_t camera_mask) {
     auto& g = visuals_hooks();
     auto next = core::load_chained_next<GameplayVisualsService::TrackLayerVisitFn>(g.next_track_visit);
     auto* svc = g.owner.load(std::memory_order_acquire);
     if (!svc) {
-        if (next) next(self, renderer, parent_transform, parent_flags);
+        if (next) next(self, renderer, parent_transform, parent_flags, camera_mask);
         return;
     }
-    svc->on_track_layer_visit(self, renderer, parent_transform, parent_flags, next);
+    svc->on_track_layer_visit(self, renderer, parent_transform, parent_flags, camera_mask, next);
 }
 
 void hooked_camera_controller_update(void* self, float tilt_input) {
@@ -773,6 +773,7 @@ void GameplayVisualsService::on_track_layer_visit(void* track_layer,
                                                   void* renderer,
                                                   const float* parent_transform,
                                                   uint32_t parent_flags,
+                                                  uint16_t camera_mask,
                                                   TrackLayerVisitFn next) noexcept {
     if (lease_active_.load(std::memory_order_acquire) && pose_active_.load(std::memory_order_acquire)) {
         apply_cached_pose_to_cameras();
@@ -780,15 +781,11 @@ void GameplayVisualsService::on_track_layer_visit(void* track_layer,
     if (!hosted_targets_.empty()) {
         reproject_track_targets_locked();
     }
-    uint32_t cam_mask = 0;
-    if (track_layer) {
-        cam_mask = bindings::CocosNodeView(track_layer, bindings_.get()).camera_mask_field();
-    }
     if (cfg_.note_pipeline) {
-        cfg_.note_pipeline->on_track_layer_visit_begin(track_layer, cam_mask);
+        cfg_.note_pipeline->on_track_layer_visit_begin(track_layer, camera_mask);
     }
     if (next) {
-        next(track_layer, renderer, parent_transform, parent_flags);
+        next(track_layer, renderer, parent_transform, parent_flags, camera_mask);
     }
     if (cfg_.note_pipeline) {
         cfg_.note_pipeline->on_track_layer_visit_end(track_layer);
@@ -1324,9 +1321,12 @@ ArkNodeHandle GameplayVisualsService::resolve_target_handle_locked(
         case ARK_VISUAL_TARGET_WORLD_CANVAS:
             handle = has_live_gameplay ? cfg_.gameplay->scene_handle() : kInvalidNodeHandle;
             break;
-        case ARK_VISUAL_TARGET_TRACK:
-            handle = has_live_gameplay ? cfg_.gameplay->track_layer_handle() : kInvalidNodeHandle;
+        case ARK_VISUAL_TARGET_TRACK: {
+            // TrackLayer also dispatches notes and hit effects. Only the road sprite is authored here.
+            const auto base = get_first_track_base();
+            if (base) handle = wrap_raw(base.track_sprite().raw());
             break;
+        }
         case ARK_VISUAL_TARGET_BACKGROUND:
             if (scene) {
                 const auto bg_layer = bindings::GameSceneView(scene, b).background_layer();
@@ -1669,8 +1669,8 @@ void GameplayVisualsService::apply_state_to_hosted_locked(HostedNativeTarget& en
     if (entry.handle == kInvalidNodeHandle || !cfg_.cocos_bridge || !cfg_.cocos_bridge->is_valid(entry.handle)) {
         return;
     }
-    if (pause_menu_suspended_ && entry.is_hud_target) {
-        return; // Keep HUD restored while pause menu overlay is visible!
+    if (pause_menu_suspended_ && entry.target_id == ARK_VISUAL_TARGET_PAUSE_BUTTON && !entry.is_clone) {
+        return; // Only the stock pause control is owned by the menu.
     }
 
     uint32_t mask = state.state_mask;
@@ -1988,7 +1988,6 @@ ArkGameplayVisualsStatus GameplayVisualsService::attach_native_visual_target(
     entry.owned_fallback = owned_fallback;
     entry.is_clone = is_clone;
     entry.deferred_video = deferred_video;
-    entry.is_hud_target = is_hud_visual_target(entry.target_id);
     entry.is_track_target = is_track_visual_target(entry.target_id);
     hosted_targets_.push_back(std::move(entry));
 
@@ -2100,18 +2099,18 @@ ArkGameplayVisualsStatus GameplayVisualsService::set_pause_menu_suspended(const 
     if (pause_menu_suspended_ == paused) return ARK_GAMEPLAY_VISUALS_OK;
     pause_menu_suspended_ = paused;
     if (paused) {
-        // Restore HUD baselines while the pause overlay is visible so pause/confirm UI stays unobstructed.
+        // Keep chart-authored visibility on the HUD, labels and jacket throughout pause.
         for (const auto& entry : hosted_targets_) {
-            if (entry.is_hud_target && entry.handle != kInvalidNodeHandle) {
+            if (entry.target_id == ARK_VISUAL_TARGET_PAUSE_BUTTON && !entry.is_clone && entry.handle != kInvalidNodeHandle) {
                 if (auto bit = captured_baselines_.find(entry.handle); bit != captured_baselines_.end()) {
                     restore_node_baseline_locked(bit->second);
                 }
             }
         }
     } else {
-        // Re-apply cached authored HUD state once unpaused.
+        // Reapply the authored pause button state when play resumes.
         for (auto& entry : hosted_targets_) {
-            if (entry.is_hud_target && entry.has_authored_state) {
+            if (entry.target_id == ARK_VISUAL_TARGET_PAUSE_BUTTON && !entry.is_clone && entry.has_authored_state) {
                 apply_state_to_hosted_locked(entry, entry.last_state);
             }
         }

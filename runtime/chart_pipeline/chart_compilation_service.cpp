@@ -184,7 +184,7 @@ void ChartCompilationService::apply_ignore_mirror_to_logic_chart(
         void* note = begin[i];
         if (!note) continue;
         const bindings::LogicNoteView nv(note, bindings);
-        if (!is_ignored(nv.timing_group())) continue;
+        if (!is_ignored(nv.timing_group_idx())) continue;
         unmirror_pos(nv.start_pos());
         if (nv.end_pos() && nv.end_pos().raw() != nv.start_pos().raw()) {
             unmirror_pos(nv.end_pos());
@@ -1098,13 +1098,6 @@ size_t ChartCompilationService::get_logic_notes(void* logic_chart,
     size_t note_count = 0;
     if (!safe_ptr_vec_count(all_notes, note_count)) return 0u;
 
-    auto resolve_group = [](const bindings::LogicNoteView& nv) noexcept -> int32_t {
-        const int32_t g = nv.timing_group();
-        if (g != 0) return g;
-        const int32_t gidx = nv.timing_group_idx();
-        return gidx != 0 ? gidx : g;
-    };
-
     std::unordered_set<void*> emitted_arctaps;
     size_t total = 0u;
 
@@ -1139,7 +1132,7 @@ size_t ChartCompilationService::get_logic_notes(void* logic_chart,
         info.note_kind = kind;
         info.chart_is_mirror = mirror_flag;
         info.logic_note = note;
-        info.timing_group = resolve_group(nv);
+        info.timing_group = nv.timing_group_idx();
         info.start_time_ms = nv.start_time_ms();
         info.end_time_ms = nv.end_time_ms();
 
@@ -1178,7 +1171,7 @@ size_t ChartCompilationService::get_logic_notes(void* logic_chart,
                     tinfo.chart_is_mirror = mirror_flag;
                     tinfo.logic_note = tap;
                     tinfo.parent_logic_arc = note;
-                    tinfo.timing_group = resolve_group(tv);
+                    tinfo.timing_group = tv.timing_group_idx();
                     tinfo.start_time_ms = tv.start_time_ms();
                     tinfo.end_time_ms = tv.start_time_ms();
                     tinfo.child_index = static_cast<uint32_t>(j);
@@ -1215,13 +1208,6 @@ size_t ChartCompilationService::get_logic_arctap_details(void* logic_chart,
     size_t note_count = 0;
     if (!safe_ptr_vec_count(all_notes, note_count)) return 0u;
 
-    auto resolve_group = [](const bindings::LogicNoteView& nv) noexcept -> int32_t {
-        const int32_t g = nv.timing_group();
-        if (g != 0) return g;
-        const int32_t gidx = nv.timing_group_idx();
-        return gidx != 0 ? gidx : g;
-    };
-
     size_t total = 0u;
     for (size_t i = 0; i < note_count; ++i) {
         void* arc_ptr = all_notes.begin[i];
@@ -1231,7 +1217,7 @@ size_t ChartCompilationService::get_logic_arctap_details(void* logic_chart,
         size_t tap_count = 0;
         if (!safe_ptr_vec_count(taps, tap_count) || tap_count == 0u) continue;
 
-        const int32_t arc_group = resolve_group(av);
+        const int32_t arc_group = av.timing_group_idx();
         const int32_t arc_start_ms = av.start_time_ms();
         const int32_t arc_end_ms = av.end_time_ms();
         const int32_t arc_color = av.color();
@@ -1253,7 +1239,7 @@ size_t ChartCompilationService::get_logic_arctap_details(void* logic_chart,
                 item.logic_arctap = tap_ptr;
                 item.parent_logic_arc = arc_ptr;
                 item.time_ms = tv.start_time_ms();
-                const int32_t tg = resolve_group(tv);
+                const int32_t tg = tv.timing_group_idx();
                 item.timing_group = (tg != 0 || arc_group == 0) ? tg : arc_group;
                 item.parent_start_ms = arc_start_ms;
                 item.parent_end_ms = arc_end_ms;

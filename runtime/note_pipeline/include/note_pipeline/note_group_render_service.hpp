@@ -20,7 +20,7 @@
 #include "ark/core/trampoline_slot_pool.hpp"
 #include "ark_note_group_render_api.h"
 #include "game/resolved_bindings.hpp"
-#include "game/views/memory_view.hpp"
+#include "game/views/cocos_views.hpp"
 #include "note_pipeline/note_pipeline_port.hpp"
 
 namespace ark::runtime {
@@ -43,7 +43,7 @@ struct NoteGroupRenderServiceConfig {
  */
 class NoteGroupRenderService {
 public:
-    using VisitFn = void (*)(void* self, void* renderer, const float* parent_transform, uint32_t parent_flags);
+    using VisitFn = bindings::CocosVisitFn;
 
     struct TimingGroupRenderState {
         std::array<float, 16> matrix{
@@ -70,9 +70,6 @@ public:
         bool matrix_is_identity = true;
         bool individual_is_identity = true;
         bool color_is_white = true;
-        uint64_t cached_pass_id = 0;
-        uint32_t cached_revision = 0;
-        std::array<float, 16> cached_composed_matrix{};
     };
 
     explicit NoteGroupRenderService(NoteGroupRenderServiceConfig config = {});
@@ -148,11 +145,13 @@ public:
                                   void* renderer,
                                   const float* parent_transform,
                                   uint32_t parent_flags,
+                                  uint16_t camera_mask,
                                   VisitFn orig) noexcept;
     void handle_arc_segment_visit(void* arc_segment,
                                   void* renderer,
                                   const float* parent_transform,
                                   uint32_t parent_flags,
+                                  uint16_t camera_mask,
                                   VisitFn orig) noexcept;
 
     /* Depth-clip real shader backend binding & renderer-recreated invalidation */
@@ -247,7 +246,6 @@ private:
 
     /* TrackLayer visit pass state (GL thread) */
     bool in_track_layer_pass_ = false;
-    uint64_t visit_pass_id_ = 0;
     uint32_t current_camera_mask_ = 0;
     void* active_track_layer_ = nullptr;
     float held_arc_x_sum_ = 0.0f;

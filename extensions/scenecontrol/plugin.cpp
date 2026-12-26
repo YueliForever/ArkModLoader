@@ -787,10 +787,11 @@ bool StandaloneScenecontrolExtension::prepare_chart_impl(const ArkAffSourceInfo&
             const std::string vid_name = stem + vext;
             std::error_code vec;
             if (!fs::is_regular_file(dir / vid_name, vec) || vec) continue;
-            const std::string vfs_res = "songs/" + id + "/" + vid_name;
-            if (video_bg_controller_.attach(vfs_res, 0)) break;
-            if (video_bg_controller_.attach(root + "/" + vid_name, 0)) break;
-            if (video_bg_controller_.attach(vid_name, 0)) break;
+            // The AFF reader can run before GameScene exists or while the previous
+            // scene still owns the background. Resolve paths here, create nodes later.
+            pending_video_resources_.push_back("songs/" + id + "/" + vid_name);
+            pending_video_resources_.push_back(root + "/" + vid_name);
+            pending_video_resources_.push_back(vid_name);
         }
     }
     return staged.lower_needed;
@@ -1040,6 +1041,15 @@ void StandaloneScenecontrolExtension::on_gameplay_frame_tick_impl() {
 
     if (active_generation_ && snap.scene_generation && active_generation_ != snap.scene_generation) return;
     if (active_difficulty_ >= 0 && !active_generation_) active_generation_ = snap.scene_generation;
+    if (!pending_video_resources_.empty()) {
+        for (const auto& resource : pending_video_resources_) {
+            if (video_bg_controller_.attach(resource, 0)) break;
+        }
+        if (!video_bg_controller_.is_active()) {
+            sdk_.log(ARK_LOG_WARN, kMetadata.id, "Video background creation failed on the active gameplay scene");
+        }
+        pending_video_resources_.clear();
+    }
     awaiting_first_frame_ = false;
     notegroup_adapter_.set_player_forced_theme((snap.flags & ARK_SOURCE_TIME_FLAG_FORCED_THEME) != 0);
     const bool mirror = (snap.flags & ARK_SOURCE_TIME_FLAG_MIRROR) != 0;
@@ -1269,6 +1279,7 @@ void StandaloneScenecontrolExtension::clear_active_locked() noexcept {
     active_difficulty_ = -1;
     awaiting_first_frame_ = false;
     active_palette_.clear();
+    pending_video_resources_.clear();
     video_bg_controller_.release();
     legacy_specialscene_.end_song();
     camera_adapter_.reset_state();

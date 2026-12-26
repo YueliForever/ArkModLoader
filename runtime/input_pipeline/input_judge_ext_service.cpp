@@ -20,7 +20,7 @@ namespace {
 constexpr std::string_view kHookOwner = "ark:input_judge_ext";
 
 using GroundRayToLaneFn = uint64_t (*)(void* game_model, const float* ray);
-using ArcMatchesPointFn = bool (*)(void* game_model, void* logic_arc, const float* point);
+using ArcMatchesPointFn = bool (*)(void* game_model, const float* point, void* logic_arc, bool mode);
 using ScoreRegisterJudgeFn = uintptr_t (*)(void* score_state,
                                            void* logic_note,
                                            uint32_t judge_type,
@@ -31,8 +31,8 @@ using ScoreRegisterMissFn = void (*)(void* score_state, void* logic_note, int32_
 using SceneOnNoteHitFn = void (*)(void* game_scene, void* logic_note, int32_t judge_type, int32_t early_late);
 using SceneOnNoteMissFn = void (*)(void* game_scene, void* logic_note);
 using EmitTapBurstFn = void (*)(void* track_layer, void* logic_note, int32_t judge_type, int32_t early_late);
-using UpdateSustainParticlesFn = void (*)(void* track_layer, void* logic_note, float dt);
-using RenderArcClipFn = void (*)(void* render_arc, float clip_z);
+using EmitSustainFn = void (*)(void* emitter, void* logic_note, const float* screen);
+using RenderArcClipFn = void (*)(void* render_arc);
 
 struct JudgeExtHookState {
     std::atomic<InputJudgeExtService*> instance{nullptr};
@@ -92,13 +92,13 @@ uint64_t hooked_ground_ray_to_lane(void* game_model, const float* ray) {
     return native_res;
 }
 
-bool hooked_arc_matches_point(void* game_model, void* logic_arc, const float* point) {
+bool hooked_arc_matches_point(void* game_model, const float* point, void* logic_arc, bool mode) {
     auto next = load_next<ArcMatchesPointFn>(judge_ext_hooks().next_arc_matches);
     auto* svc = judge_ext_hooks().instance.load(std::memory_order_acquire);
     if (svc && svc->is_note_manual_input_blocked(logic_arc)) {
         return false;
     }
-    const bool native_res = next ? next(game_model, logic_arc, point) : false;
+    const bool native_res = next ? next(game_model, point, logic_arc, mode) : false;
     if (svc) {
         return svc->on_arc_matches_point(game_model, logic_arc, point, native_res);
     }
@@ -186,21 +186,26 @@ void hooked_track_emit_tap_burst(void* track_layer, void* logic_note, int32_t ju
     }
 }
 
-void hooked_track_update_sustain_particles(void* track_layer, void* logic_note, float dt) {
+// TrackLayer::updateSustainParticles visits a whole note vector. Only the emitter
+// receives one LogicNote and its projected position. Never scope a batch as a note.
+void hooked_emit_sustain(void* emitter, void* logic_note, const float* screen) {
+    auto orig = load_next<EmitSustainFn>(judge_ext_hooks().next_sustain_particles);
+    if (!orig) return;
     auto* svc = judge_ext_hooks().instance.load(std::memory_order_acquire);
-    ScopedFeedbackNote scope(svc, logic_note);
-    if (auto orig = load_next<UpdateSustainParticlesFn>(judge_ext_hooks().next_sustain_particles)) {
-        orig(track_layer, logic_note, dt);
+    float shifted[2]{};
+    if (svc && screen && svc->project_sustain_feedback(logic_note, shifted)) {
+        screen = shifted;
     }
+    orig(emitter, logic_note, screen);
 }
 
-void hooked_render_arc_clip(void* render_arc, float clip_z) {
+void hooked_render_arc_clip(void* render_arc) {
     auto* svc = judge_ext_hooks().instance.load(std::memory_order_acquire);
     if (svc && svc->should_skip_arc_clip(render_arc)) {
         return;
     }
     if (auto orig = load_next<RenderArcClipFn>(judge_ext_hooks().next_arc_clip)) {
-        orig(render_arc, clip_z);
+        orig(render_arc);
     }
 }
 
@@ -314,7 +319,7 @@ InputJudgeExtSignatureStatus InputJudgeExtService::verify_host_signatures(
     st.on_note_hit_ok               = sig.verify_entry(GS::kGameSceneOnNoteHit).has_value();
     st.on_note_miss_ok              = sig.verify_entry(GS::kGameSceneOnNoteMiss).has_value();
     st.emit_tap_burst_ok            = sig.verify_entry(GS::kTrackLayerEmitTapBurst).has_value();
-    st.update_sustain_particles_ok  = sig.verify_entry(GS::kTrackLayerUpdateSustainParticles).has_value();
+    st.emit_sustain_ok  = sig.verify_entry(GS::kSustainBurst).has_value();
     st.score_register_judge_ok      = sig.verify_entry(NP::kScoreStateRegisterJudge).has_value();
     st.score_register_miss_ok       = sig.verify_entry(NP::kScoreStateRegisterMiss).has_value();
     st.render_arc_clip_mesh_ok      = sig.verify_entry(GS::kRenderArcClip).has_value();
@@ -387,8 +392,8 @@ bool InputJudgeExtService::install(const core::IBinaryImage& image,
     const bool burst_ok = install_inline(
         GS::kTrackLayerEmitTapBurst, reinterpret_cast<void*>(&hooked_track_emit_tap_burst), 20, g.next_tap_burst);
     const bool sust_ok = install_inline(
-        GS::kTrackLayerUpdateSustainParticles,
-        reinterpret_cast<void*>(&hooked_track_update_sustain_particles), 20, g.next_sustain_particles);
+        GS::kSustainBurst,
+        reinterpret_cast<void*>(&hooked_emit_sustain), 20, g.next_sustain_particles);
     const bool clip_ok = install_inline(
         GS::kRenderArcClip, reinterpret_cast<void*>(&hooked_render_arc_clip), 20, g.next_arc_clip);
 
@@ -854,7 +859,7 @@ bool InputJudgeExtService::is_group_no_clip(uint32_t group_id) const noexcept {
 
 bool InputJudgeExtService::is_note_manual_input_blocked(const void* logic_note) const noexcept {
     if (!logic_note || !session_active_.load(std::memory_order_acquire)) return false;
-    const int32_t gid = bindings::LogicNoteView(logic_note, bindings_.get()).timing_group();
+    const int32_t gid = bindings::LogicNoteView(logic_note, bindings_.get()).timing_group_idx();
     if (gid < 0) return false;
     const auto* g = inspect_group(static_cast<uint32_t>(gid));
     return g && ((g->flags & (ARK_JUDGE_GROUP_FLAG_AUTOPLAY | ARK_JUDGE_GROUP_FLAG_NO_INPUT)) != 0u);
@@ -886,7 +891,7 @@ void InputJudgeExtService::tick_per_group_autoplay(void* game_model, int32_t now
         void* note = begin[i];
         if (!note) continue;
         const bindings::LogicNoteView nv(note, b);
-        const int32_t gid = nv.timing_group();
+        const int32_t gid = nv.timing_group_idx();
         if (gid < 0 || static_cast<size_t>(gid) >= groups_.size()) continue;
         const GroupJudgeState& gs = groups_[static_cast<size_t>(gid)];
         if ((gs.flags & ARK_JUDGE_GROUP_FLAG_AUTOPLAY) == 0u) continue;
@@ -1019,17 +1024,41 @@ void InputJudgeExtService::pop_feedback_note() noexcept {
     }
 }
 
+bool InputJudgeExtService::project_sustain_feedback(void* logic_note, float screen[2]) const noexcept {
+    if (!logic_note || !screen || !session_active_.load(std::memory_order_acquire) || !cfg_.gameplay) return false;
+    const auto& b = bindings_.get();
+    const bindings::LogicNoteView note(logic_note, b);
+    const int32_t gid = note.timing_group_idx();
+    const auto* group = gid >= 0 ? inspect_group(static_cast<uint32_t>(gid)) : nullptr;
+    if (!group || !group->has_transform()) return false;
+    const auto render = note.render_note();
+    void* scene = cfg_.gameplay->active_scene();
+    if (!scene || !render) return false;
+    const auto track = bindings::GameSceneView(scene, b).track_layer();
+    if (!track) return false;
+    const auto controller = track.camera_controller();
+    if (!controller) return false;
+    const float world[3] = {static_cast<float>(render.judge_x()), static_cast<float>(render.judge_y()), 0.0f};
+    float shifted[3]{};
+    if (!transform_note_feedback(logic_note, world, shifted)) return false;
+    return project_world(controller.raw(), shifted, screen) && std::isfinite(screen[0]) && std::isfinite(screen[1]);
+}
+
 bool InputJudgeExtService::transform_feedback_world(const float in_world[3],
                                                     float out_world[3]) const noexcept {
     if (!in_world || !out_world || !session_active_.load(std::memory_order_acquire)) return false;
     const auto& st = thread_feedback_stack();
     if (st.depth == 0u) return false;
-    const void* note = st.notes[st.depth - 1u];
+    return transform_note_feedback(st.notes[st.depth - 1u], in_world, out_world);
+}
+
+bool InputJudgeExtService::transform_note_feedback(const void* note, const float in_world[3],
+                                                   float out_world[3]) const noexcept {
     if (!note) return false;
 
     const auto& b = bindings_.get();
     const bindings::LogicNoteView nv(note, b);
-    const int32_t gid = nv.timing_group();
+    const int32_t gid = nv.timing_group_idx();
     if (gid < 0) return false;
     const auto* gs = inspect_group(static_cast<uint32_t>(gid));
     if (!gs || !gs->has_transform()) return false;
@@ -1289,7 +1318,7 @@ bool InputJudgeExtService::on_arc_matches_point(void* game_model,
     }
     const auto& b = bindings_.get();
     const bindings::LogicArcNoteView av(logic_arc, b);
-    const int32_t gid = av.timing_group();
+    const int32_t gid = av.timing_group_idx();
     if (gid < 0) return native_result;
     const auto* gs = inspect_group(static_cast<uint32_t>(gid));
     if (!gs) return native_result;
@@ -1344,7 +1373,7 @@ void InputJudgeExtService::on_score_register_judge(
 
     const auto& b = bindings_.get();
     const bindings::LogicNoteView nv(logic_note, b);
-    const int32_t gid = nv.timing_group();
+    const int32_t gid = nv.timing_group_idx();
     const GroupJudgeState* gs = (gid >= 0) ? inspect_group(static_cast<uint32_t>(gid)) : nullptr;
     if (gs && (gs->flags & ARK_JUDGE_GROUP_FLAG_NO_INPUT) != 0u) {
         return;
@@ -1414,7 +1443,7 @@ void InputJudgeExtService::on_score_register_miss(
 
     const auto& b = bindings_.get();
     const bindings::LogicNoteView nv(logic_note, b);
-    const int32_t gid = nv.timing_group();
+    const int32_t gid = nv.timing_group_idx();
     const GroupJudgeState* gs = (gid >= 0) ? inspect_group(static_cast<uint32_t>(gid)) : nullptr;
     if (gs && (gs->flags & ARK_JUDGE_GROUP_FLAG_NO_INPUT) != 0u) {
         return;
@@ -1512,7 +1541,7 @@ bool InputJudgeExtService::should_skip_arc_clip(void* render_arc) const noexcept
     const auto& b = bindings_.get();
     void* logic_note = bindings::RenderNoteView(render_arc, b).logic_note();
     if (!logic_note) return false;
-    const int32_t gid = bindings::LogicNoteView(logic_note, b).timing_group();
+    const int32_t gid = bindings::LogicNoteView(logic_note, b).timing_group_idx();
     return gid >= 0 && is_group_no_clip(static_cast<uint32_t>(gid));
 }
 

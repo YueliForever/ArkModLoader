@@ -260,9 +260,11 @@ public:
         return LogicTimingEventView(read<void*>(gl().logic_note_timing_event_offset), bindings());
     }
     void set_timing_event(void* ev) const noexcept { write<void*>(gl().logic_note_timing_event_offset, ev); }
+    // Native floor position and group visibility both use this index, including group zero.
     [[nodiscard]] int32_t timing_group_idx() const noexcept {
         return read<int32_t>(gl().logic_note_timing_group_idx_offset);
     }
+    void set_timing_group_idx(int32_t v) const noexcept { write<int32_t>(gl().logic_note_timing_group_idx_offset, v); }
     [[nodiscard]] uint8_t active_flag() const noexcept { return read<uint8_t>(gl().logic_note_active_flag_offset); }
     void set_active_flag(uint8_t v) const noexcept { write<uint8_t>(gl().logic_note_active_flag_offset, v); }
     [[nodiscard]] uint8_t group_hidden() const noexcept { return read<uint8_t>(gl().logic_note_group_hidden_offset); }

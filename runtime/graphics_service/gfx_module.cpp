@@ -55,9 +55,8 @@ public:
                 const bool force_seek = (st.flags & ARK_VIDEO_BG_FLAG_SEEK) != 0u;
                 const bool visible = (st.flags & ARK_VIDEO_BG_FLAG_VISIBLE) != 0u ||
                                      (st.flags & (ARK_VIDEO_BG_FLAG_PLAYING | ARK_VIDEO_BG_FLAG_PAUSED)) == 0u;
-                const uint32_t rgba = st.color_rgba != 0u ? st.color_rgba : 0xFFFFFFFFu;
                 return media->sync_video_background(
-                    vh, st.source_ms, st.rate, st.offset_ms, paused, force_seek, visible, rgba);
+                    vh, st.source_ms, st.rate, st.offset_ms, paused, force_seek, visible, st.color_rgba);
             };
             vb.release = [media = gfx_service_.get()](ArkNodeHandle vh) -> bool {
                 return media->release_video_background(vh);

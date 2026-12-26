@@ -10,6 +10,10 @@
 
 namespace ark::bindings {
 
+// Slot 103 tests the visiting camera's mask against the node mask. They are independent.
+using CocosVisitFn = void (*)(void* self, void* renderer, const float* parent_transform,
+                              uint32_t parent_flags, uint16_t camera_mask);
+
 struct RawVec2 {
     float x = 0.0f;
     float y = 0.0f;

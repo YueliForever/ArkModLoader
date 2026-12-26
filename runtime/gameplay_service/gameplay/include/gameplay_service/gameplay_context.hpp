@@ -291,6 +291,7 @@ public:
         return (supported_judgement_gates_ & static_cast<uint8_t>(gate)) != 0;
     }
     [[nodiscard]] bool suppresses_judgement(JudgementGate gate, const void* score = nullptr) const;
+    void record_hit_feedback(JudgementGate gate, bool suppressed) noexcept;
     using ArcSegmentSetStartFn = void (*)(void*, const bindings::RawVec3*);
     void bind_arc_segment_set_start(ArcSegmentSetStartFn fn) noexcept { set_arc_segment_start_ = fn; }
     using ArcColorReleaseTouchFn = void (*)(void*, int32_t, int32_t);
@@ -426,6 +427,11 @@ private:
     std::optional<bool> original_no_fail_;
     uint8_t supported_judgement_gates_ = 0;
     std::atomic<uint8_t> judgement_gates_{0};
+    struct FeedbackCounts {
+        std::atomic<uint32_t> forwarded{0};
+        std::atomic<uint32_t> suppressed{0};
+    };
+    FeedbackCounts burst_counts_, hit_sfx_counts_;
     ArcSegmentSetStartFn set_arc_segment_start_ = nullptr;
     struct ArcMeshStart {
         void* logic_note = nullptr;
