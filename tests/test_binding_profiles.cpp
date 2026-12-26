@@ -178,7 +178,7 @@ void test_runtime_binding_profile_loader() {
         ARK_CHECK(ark::bindings::kAndroidArm64BaselineBuildId == kBuildId731);
         ARK_CHECK(full_res.profile->profile_id == "android-arm64-831159a0");
         ARK_CHECK(full_res.profile->source == "embedded");
-        ARK_CHECK(full_res.profile->symbols.size() == 246u);
+        ARK_CHECK(full_res.profile->symbols.size() == 254u);
         ARK_CHECK(full_res.profile->vtable_slots.size() == 187u);
         ARK_CHECK(full_res.profile->struct_offsets.size() == 420u);
         ARK_CHECK(full_res.profile->vtable_slot("CocosNodeSlots.Draw", 0) == 101);
@@ -978,7 +978,7 @@ void test_multi_build_id_profiles_and_version_adaptation() {
 
     ARK_CHECK(res_615.exact_build_match && res_615.profile && res_615.profile->profile_id == "android-arm64-74c3213a");
     ARK_CHECK(res_615.profile->source == "embedded");
-    ARK_CHECK(res_615.profile->symbols.size() == 225u);
+    ARK_CHECK(res_615.profile->symbols.size() == 233u);
     ARK_CHECK(res_615.profile->struct_offsets.size() == 411u);
     ARK_CHECK(res_615.profile->code_patches.size() == 4u);
     ARK_CHECK(res_615.profile->network_environment.has_value());
@@ -1115,9 +1115,9 @@ void test_multi_build_id_profiles_and_version_adaptation() {
         size_t expected_symbols;
     };
     constexpr TargetBinaryCheck kTargets[] = {
-        {"OtherGameLibVersion/Android/7.3.1/arm64-v8a/libcocos2dcpp.so", kBuildId731, "android-arm64-831159a0", 246},
-        {"OtherGameLibVersion/Android/7.3.1c/arm64-v8a/libcocos2dcpp.so", kBuildId731c, "android-arm64-bddf7389", 247},
-        {"OtherGameLibVersion/Android/6.15.0/arm64-v8a/libcocos2dcpp.so", kBuildId615, "android-arm64-74c3213a", 225},
+        {"OtherGameLibVersion/Android/7.3.1/arm64-v8a/libcocos2dcpp.so", kBuildId731, "android-arm64-831159a0", 254},
+        {"OtherGameLibVersion/Android/7.3.1c/arm64-v8a/libcocos2dcpp.so", kBuildId731c, "android-arm64-bddf7389", 255},
+        {"OtherGameLibVersion/Android/6.15.0/arm64-v8a/libcocos2dcpp.so", kBuildId615, "android-arm64-74c3213a", 233},
     };
     const auto resolve_repo_file = [](const char* rel) -> fs::path {
         std::error_code ec;

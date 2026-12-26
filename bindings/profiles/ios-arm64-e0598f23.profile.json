@@ -753,6 +753,10 @@
       "rva": "0xf8dbd0",
       "bytes": "f4 4f be a9 fd 7b 01 a9 fd 43 00 91 f4 39 00 f0"
     },
+    "CameraController::project": {
+      "rva": "0x9eb574",
+      "bytes": "00 34 41 f9 79 28 14 14 00 34 41 f9 b2 28 14 14"
+    },
     "CameraController::reset": {
       "rva": "0x9eb08c",
       "bytes": "ff c3 00 d1 f4 4f 01 a9 fd 7b 02 a9 fd 83 00 91"
@@ -1117,9 +1121,17 @@
       "rva": "0x489cc",
       "bytes": "ff 43 01 d1 f6 57 02 a9 f4 4f 03 a9 fd 7b 04 a9"
     },
+    "GameModel::arcMatchesPoint": {
+      "rva": "0x93f1d4",
+      "bytes": "ff 43 01 d1 e9 23 02 6d f4 4f 03 a9 fd 7b 04 a9"
+    },
     "GameModel::create": {
       "rva": "0xaadf9c",
       "bytes": "ff 03 02 d1 fc 6f 02 a9 fa 67 03 a9 f8 5f 04 a9"
+    },
+    "GameModel::groundRayToLane": {
+      "rva": "0x93edd4",
+      "bytes": "ff c3 01 d1 e9 23 04 6d f4 4f 05 a9 fd 7b 06 a9"
     },
     "GameModel::refreshActiveNotes": {
       "rva": "0x93d278",
@@ -1148,6 +1160,14 @@
     "GameScene::GameScene": {
       "rva": "0xccfaf0",
       "bytes": "ff c3 01 d1 fc 6f 01 a9 fa 67 02 a9 f8 5f 03 a9"
+    },
+    "GameScene::onNoteHit": {
+      "rva": "0xcd75d8",
+      "bytes": "ff c3 01 d1 e9 23 02 6d f8 5f 03 a9 f6 57 04 a9"
+    },
+    "GameScene::onNoteMiss": {
+      "rva": "0xcd747c",
+      "bytes": "ff 83 01 d1 e9 23 02 6d f6 57 03 a9 f4 4f 04 a9"
     },
     "GameScene::relaunch": {
       "rva": "0xcd9820",
@@ -1651,6 +1671,10 @@
       "rva": "0xf54328",
       "bytes": "f4 4f be a9 fd 7b 01 a9 fd 43 00 91 f3 03 01 aa"
     },
+    "TrackLayer::emitTapBurst": {
+      "rva": "0xb4beb8",
+      "bytes": "ff 83 01 d1 e9 23 02 6d f6 57 03 a9 f4 4f 04 a9"
+    },
     "TrackLayer::init": {
       "rva": "0xb499bc",
       "bytes": "ff 03 03 d1 eb 2b 04 6d e9 23 05 6d fc 6f 06 a9"
@@ -1658,6 +1682,10 @@
     "TrackLayer::prepare_render": {
       "rva": "0xb4b8c0",
       "bytes": "ff 43 03 d1 ef 3b 03 6d ed 33 04 6d eb 2b 05 6d"
+    },
+    "TrackLayer::updateSustainParticles": {
+      "rva": "0xb4b2c0",
+      "bytes": "ff 43 03 d1 eb 2b 05 6d e9 23 06 6d fc 6f 07 a9"
     },
     "TransitionShutter::createWithSong": {
       "rva": "0x31240",
@@ -1674,6 +1702,10 @@
     "UserData::isSongOwned": {
       "rva": "0xc11904",
       "bytes": "ff 03 02 d1 f8 5f 04 a9 f6 57 05 a9 f4 4f 06 a9"
+    },
+    "cocos2d::Camera::project": {
+      "rva": "0xef575c",
+      "bytes": "ff 83 01 d1 f6 57 03 a9 f4 4f 04 a9 fd 7b 05 a9"
     },
     "cocos2d::Director::getInstance": {
       "rva": "0xe83a38",
@@ -1965,6 +1997,10 @@
     "CommunityMode::setCharacterSkillId": "inline",
     "CommunityMode::setOwnedCharacters": "inline",
     "CommunityMode::updateCharacterUi": "inline",
+    "GameModel::arcMatchesPoint": "inline",
+    "GameModel::groundRayToLane": "inline",
+    "GameScene::onNoteHit": "inline",
+    "GameScene::onNoteMiss": "inline",
     "GameScene::relaunch": "inline",
     "GameTimeline::updateClock": "inline",
     "InputPipeline::arctap_hit_check": "inline",
@@ -2018,9 +2054,12 @@
     "SongSelectionCell::onFavoriteClick": "inline",
     "SongSelectionCell::setSong": "inline",
     "StoryProgress.hide_locked_entries": "gate",
+    "TrackLayer::emitTapBurst": "inline",
+    "TrackLayer::updateSustainParticles": "inline",
     "UserData::isPackOwned": "inline",
     "UserData::isPackOwnedByPtr": "inline",
     "UserData::isSongOwned": "inline",
+    "cocos2d::Camera::project": "inline",
     "cocos2d::Director::replaceScene": "inline",
     "cocos2d::network::HttpClient::processResponse": "inline",
     "cocos2d::network::HttpClient::send": "inline"

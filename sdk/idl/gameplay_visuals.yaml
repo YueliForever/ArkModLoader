@@ -188,6 +188,9 @@ c_api:
       name: ARK_VISUAL_TARGET_FLAG_LAZY_BIND
       value: "0x0004u"
     - kind: macro
+      name: ARK_VISUAL_TARGET_FLAG_CLONE
+      value: "0x0008u"
+    - kind: macro
       name: ARK_VISUAL_TARGET_HANDLE_FLAG_OWNED_FALLBACK
       value: "0x0002u"
     - kind: macro
@@ -196,6 +199,9 @@ c_api:
     - kind: macro
       name: ARK_VISUAL_TARGET_HANDLE_FLAG_DEFERRED_VIDEO
       value: "0x0008u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_HANDLE_FLAG_CLONED
+      value: "0x0010u"
     - kind: enum
       name: ArkGameplayVisualsStatus
       values:

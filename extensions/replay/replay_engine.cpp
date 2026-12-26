@@ -92,12 +92,29 @@ bool StandaloneReplayExtension::start_recording(std::string_view song_id,
         }
     }
 
+    bool has_sc = false;
+    std::string sc_source_id;
+    uint32_t sc_seed = 0;
+    if (const auto* sc_api = sdk_.import_api<ArkScenecontrolAPI>(
+            ARK_SCENECONTROL_API_MOD_ID, ARK_SCENECONTROL_API_NAME, ARK_SCENECONTROL_API_VERSION);
+        sc_api && sc_api->get_status) {
+        ArkScenecontrolStatus sc_st{};
+        sc_st.struct_size = static_cast<uint32_t>(sizeof(sc_st));
+        if (sc_api->get_status(&sc_st) && sc_st.has_active_graph != 0u) {
+            has_sc = true;
+            sc_source_id = sc_st.active_source_id;
+        }
+    }
+
     std::lock_guard lock(mutex_);
     if (playback_active_) {
         return fail(out_error, "cannot record while replay playback is active");
     }
     const int64_t ts = now_unix_sec();
     const uint64_t seq = next_replay_seq_++;
+    if (has_sc) {
+        sc_seed = static_cast<uint32_t>((static_cast<uint64_t>(ts) ^ (seq * 2654435761ull)) & 0xFFFFFFFFu);
+    }
     ReplayData rec{};
     rec.summary.format_version = kFormatVersion;
     rec.summary.replay_id = "rep_" + std::to_string(ts) + "_" + std::to_string(seq) +
@@ -108,6 +125,9 @@ bool StandaloneReplayExtension::start_recording(std::string_view song_id,
     rec.summary.chart_revision = chart_revision;
     rec.summary.active_modifiers = std::move(active_modifiers);
     rec.summary.modifier_config = std::move(modifier_config);
+    rec.summary.has_scenecontrol = has_sc;
+    rec.summary.scenecontrol_random_seed = sc_seed;
+    rec.summary.scenecontrol_source_id = std::move(sc_source_id);
     if (have_gctx) {
         rec.summary.partner_id = gctx.partner_id;
         rec.summary.skill_sealed = gctx.skill_sealed;

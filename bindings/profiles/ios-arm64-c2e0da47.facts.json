@@ -12,12 +12,12 @@
     "special_scene_count": 23,
     "core_target_names": 77,
     "vn_script_classes": 17,
-    "profile_symbols": 125,
+    "profile_symbols": 133,
     "code_patches": 4,
     "vtable_slots": 187,
     "struct_offsets": 411,
     "data_rvas": 23,
-    "inline_hooked_entries": 12,
+    "inline_hooked_entries": 13,
     "relocation_seeds": 0
   },
   "rtti_classes": {
@@ -503,6 +503,11 @@
       "prologue_sha256": "375cd3cec86a1ec972033ed20abb789106aa8006f353febc6ad7f7a8183209ea",
       "inline_safe": true
     },
+    "CameraController::project": {
+      "rva": "0x8feb28",
+      "prologue_sha256": "170702123472d91e07337f67a21c09ac779ca3f164c8feeca582ead48cafa9a2",
+      "inline_safe": false
+    },
     "CameraController::update": {
       "rva": "0x8fe990",
       "prologue_sha256": "9e968da9731422ad7e35d3e8bb58bcdf09e2fca37aad53c49f939ca2268def33",
@@ -668,9 +673,19 @@
       "prologue_sha256": "96b93055400247cfb41fb0c506cc8172e07da4e97f64b3384b5b059a665c6a95",
       "inline_safe": true
     },
+    "GameModel::arcMatchesPoint": {
+      "rva": "0x882018",
+      "prologue_sha256": "b9b9336a5e88a65ffe5c4736e32c2c0ebb888671c8950ecc7d3974c9e8c1395e",
+      "inline_safe": true
+    },
     "GameModel::create": {
       "rva": "0x9aeef4",
       "prologue_sha256": "0c3fe9637cc950a4fccccdfcc9aafa96bd7046754f2374934ce5d972997da270",
+      "inline_safe": true
+    },
+    "GameModel::groundRayToLane": {
+      "rva": "0x881c18",
+      "prologue_sha256": "10b1c9e2bccb2ae2b0bbc9e0ccc14a1d6db9d0d069c0f71548f54faab87778a0",
       "inline_safe": true
     },
     "GameModelDelegate::onNoteJudged thunk": {
@@ -686,6 +701,16 @@
     "GameResult::create": {
       "rva": "0x15caf8",
       "prologue_sha256": "71decca222ea51b37ac04feacee4588f3f432ad65233e3f4e9a65b01a7ed9095",
+      "inline_safe": true
+    },
+    "GameScene::onNoteHit": {
+      "rva": "0xb4ea00",
+      "prologue_sha256": "ebb3bcf9fea96ee28531eb9272399930e3b2271886ea49bf155b06f1a5403002",
+      "inline_safe": true
+    },
+    "GameScene::onNoteMiss": {
+      "rva": "0xb4e8a4",
+      "prologue_sha256": "354f283111eab348c1e1cd18f56e80a0f977855e3d3a07d23ceb795e818c9d04",
       "inline_safe": true
     },
     "GameScene::relaunch": {
@@ -963,14 +988,29 @@
       "prologue_sha256": "10fb35f80d5b12d54e5c7d1aaa700a8bde56b3fbcbda40cf2ee4baef945112d2",
       "inline_safe": true
     },
+    "TrackLayer::emitTapBurst": {
+      "rva": "0xa20ca0",
+      "prologue_sha256": "354f283111eab348c1e1cd18f56e80a0f977855e3d3a07d23ceb795e818c9d04",
+      "inline_safe": true
+    },
     "TrackLayer::init": {
       "rva": "0xa1ea44",
       "prologue_sha256": "e2a55198d251ec944be6e59ba5f593d4b0f0a342286c59643a0ca71f3215b1b6",
       "inline_safe": true
     },
+    "TrackLayer::updateSustainParticles": {
+      "rva": "0xa200a8",
+      "prologue_sha256": "fdef87221f3c4e7aaddf96ffeddb0b6257c655bc4c05be826bf4af3e62b4e341",
+      "inline_safe": true
+    },
     "TransitionShutter::createWithSong": {
       "rva": "0x275c4",
       "prologue_sha256": "fbe683e9e276dcb4a3da4a8d09495d6eaeb9863cf16f8eb20e5c02507b663995",
+      "inline_safe": true
+    },
+    "cocos2d::Camera::project": {
+      "rva": "0xd64204",
+      "prologue_sha256": "8b111235efa2c71dcb1c88144934d8886151f12a715838de91078e0ea4a5a4d6",
       "inline_safe": true
     },
     "cocos2d::Director::getInstance": {

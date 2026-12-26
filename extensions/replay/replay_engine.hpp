@@ -19,6 +19,7 @@
 #include "ark_platform_bridge_api.h"
 #include "ark_replay_api.h"
 #include "ark_runtime_services_api.h"
+#include "ark_scenecontrol_api.h"
 #include "ark_ui_tree_api.h"
 
 #include <array>
@@ -37,7 +38,7 @@
 namespace ark_replay_ext {
 
 inline constexpr uint32_t kMinSupportedFormatVersion = 1;
-inline constexpr uint32_t kFormatVersion = 3;
+inline constexpr uint32_t kFormatVersion = 4;
 inline constexpr size_t kMaxTouchSamples = 250000;
 inline constexpr size_t kMaxJudgeSamples = 65536;
 inline constexpr uint64_t kInvalidNodeHandle = 0;
@@ -91,6 +92,14 @@ struct ReplayModifierConfig {
     std::string value;
 };
 
+struct ReplayScJudgementEvent {
+    int32_t source_timing_ms = 0;
+    uint8_t judgement_kind = 0;
+    int32_t timing_group = 0;
+    int32_t post_score = 0;
+    int32_t post_combo = 0;
+};
+
 using JudgementCounts = std::array<int32_t, 7>;
 
 struct ReplayJudgementPrefix {
@@ -141,6 +150,9 @@ struct ReplaySummary {
     int32_t scene_gauge_type = -1;
     int32_t effective_gauge_type = -1;
     int32_t gauge_visual = -1;
+    bool has_scenecontrol = false;
+    uint32_t scenecontrol_random_seed = 0;
+    std::string scenecontrol_source_id;
 };
 
 struct ReplayData {
@@ -148,6 +160,7 @@ struct ReplayData {
     std::vector<ReplayTouchSample> touches;
     std::vector<ReplayJudgeSample> judgements;
     std::vector<ReplayCheckpoint> checkpoints;
+    std::vector<ReplayScJudgementEvent> sc_judgements;
 };
 
 struct ReplayActiveTouch {
@@ -407,6 +420,10 @@ bool validate_recording_ids(std::string_view song_id,
                             const std::vector<std::string>& modifiers,
                             std::string* out_error = nullptr);
 ReplayCheckpoint sample_checkpoint_at(const std::vector<ReplayCheckpoint>& cps, int32_t time_ms) noexcept;
+std::vector<uint8_t> serialize_replay_binary(const ReplayData& data);
+std::optional<ReplayData> deserialize_replay_binary(const uint8_t* bytes,
+                                                    size_t size,
+                                                    std::string* out_error = nullptr);
 
 /* Native-to-Lua Bridge registration & table encoders in replay_lua_bridge.cpp */
 bool register_replay_lua_namespace(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua);

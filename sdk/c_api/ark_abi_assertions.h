@@ -31,6 +31,7 @@
 #include "ark_host_lua_bridge_api.h"
 #include "ark_host_vfs_api.h"
 #include "ark_i18n_theme_api.h"
+#include "ark_input_judge_ext_api.h"
 #include "ark_input_pipeline_api.h"
 #include "ark_live_art_api.h"
 #include "ark_live_catalog_api.h"
@@ -129,6 +130,8 @@ ARK_STATIC_ASSERT(sizeof(ArkNativeVisualTargetId) == 4, "ArkNativeVisualTargetId
 ARK_STATIC_ASSERT(sizeof(ArkNoteGroupRenderStatus) == 4, "ArkNoteGroupRenderStatus size lock");
 ARK_STATIC_ASSERT(sizeof(ArkGraphicsPostStatus) == 4, "ArkGraphicsPostStatus size lock");
 ARK_STATIC_ASSERT(sizeof(ArkPostEffectMask) == 4, "ArkPostEffectMask size lock");
+ARK_STATIC_ASSERT(sizeof(ArkInputJudgeExtStatus) == 4, "ArkInputJudgeExtStatus size lock");
+ARK_STATIC_ASSERT(sizeof(ArkJudgementKind) == 4, "ArkJudgementKind size lock");
 
 /* --- 3. Fixed-width architecture-independent POD struct locks --- */
 ARK_STATIC_ASSERT(sizeof(ArkGameplaySnapshot) == 36, "ArkGameplaySnapshot size lock");
@@ -246,6 +249,14 @@ ARK_STATIC_ASSERT(sizeof(ArkPostProcessState) == 368, "ArkPostProcessState size 
 ARK_STATIC_ASSERT(offsetof(ArkPostProcessState, bloom_color) == 128, "ArkPostProcessState::bloom_color offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkPostProcessState, grade) == 176, "ArkPostProcessState::grade offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkPostProcessState, exposure) == 320, "ArkPostProcessState::exposure offset lock");
+ARK_STATIC_ASSERT(sizeof(ArkGroupJudgeTransform) == 36, "ArkGroupJudgeTransform size lock");
+ARK_STATIC_ASSERT(offsetof(ArkGroupJudgeTransform, offset) == 8, "ArkGroupJudgeTransform::offset offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkGroupJudgeTransform, size) == 20, "ArkGroupJudgeTransform::size offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkGroupJudgeTransform, result_map) == 28, "ArkGroupJudgeTransform::result_map offset lock");
+ARK_STATIC_ASSERT(sizeof(ArkJudgementStreamEvent) == 32, "ArkJudgementStreamEvent size lock");
+ARK_STATIC_ASSERT(offsetof(ArkJudgementStreamEvent, judgement_kind) == 8, "ArkJudgementStreamEvent::judgement_kind offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkJudgementStreamEvent, post_score) == 16, "ArkJudgementStreamEvent::post_score offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkJudgementStreamEvent, flags) == 28, "ArkJudgementStreamEvent::flags offset lock");
 
 /* --- 4. Uniform API table header contract (api_version @ 0, struct_size @ 4) --- */
 #define ARK_ASSERT_API_TABLE_HEADER(TableType)                                         \
@@ -268,6 +279,7 @@ ARK_ASSERT_API_TABLE_HEADER(ArkNoteGroupRenderAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkGeometryAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkChartPipelineAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkInputPipelineAPI);
+ARK_ASSERT_API_TABLE_HEADER(ArkInputJudgeExtAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkGraphicsMediaAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkGraphicsPostAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkUiTreeAPI);
@@ -651,6 +663,15 @@ ARK_STATIC_ASSERT(offsetof(ArkGraphicsPostAPI, post_release) == 200, "ArkGraphic
 ARK_STATIC_ASSERT(offsetof(ArkGraphicsPostAPI, set_handle_color) == 208, "ArkGraphicsPostAPI v1.1 set_handle_color offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkGraphicsPostAPI, set_node_grab_pass_enabled) == 216, "ArkGraphicsPostAPI v1.1 set_node_grab_pass_enabled offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkGraphicsPostAPI, get_renderer_generation) == 224, "ArkGraphicsPostAPI v1.1 tail offset lock");
+
+ARK_STATIC_ASSERT(sizeof(ArkChartIgnoreMirrorDesc) == 24, "ArkChartIgnoreMirrorDesc 64-bit size lock");
+ARK_STATIC_ASSERT(offsetof(ArkChartIgnoreMirrorDesc, song_id) == 16, "ArkChartIgnoreMirrorDesc::song_id offset lock");
+ARK_STATIC_ASSERT(sizeof(ArkInputJudgeExtAPI) == 88, "ArkInputJudgeExtAPI v1.0 size lock");
+ARK_STATIC_ASSERT(offsetof(ArkInputJudgeExtAPI, get_capabilities) == 8, "ArkInputJudgeExtAPI::get_capabilities offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkInputJudgeExtAPI, set_group_judge_transform) == 48, "ArkInputJudgeExtAPI::set_group_judge_transform offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkInputJudgeExtAPI, stage_chart_ignore_mirror) == 56, "ArkInputJudgeExtAPI::stage_chart_ignore_mirror offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkInputJudgeExtAPI, subscribe_post_judgement_stream) == 64, "ArkInputJudgeExtAPI::subscribe_post_judgement_stream offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkInputJudgeExtAPI, unregister_mod) == 80, "ArkInputJudgeExtAPI v1.0 tail offset lock");
 #endif /* UINTPTR_MAX == UINT64_MAX */
 
 #undef ARK_ASSERT_API_TABLE_HEADER

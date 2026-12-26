@@ -38,6 +38,8 @@ public:
 
     [[nodiscard]] float x() const noexcept { return read<float>(gl().note_pos_x_offset); }
     void set_x(float v) const noexcept { write<float>(gl().note_pos_x_offset, v); }
+    [[nodiscard]] int32_t lane_mode() const noexcept { return read<int32_t>(gl().note_pos_x_offset); }
+    void set_lane_mode(int32_t v) const noexcept { write<int32_t>(gl().note_pos_x_offset, v); }
     [[nodiscard]] float y() const noexcept { return read<float>(gl().note_pos_y_offset); }
     void set_y(float v) const noexcept { write<float>(gl().note_pos_y_offset, v); }
     [[nodiscard]] float lane() const noexcept { return read<float>(gl().note_pos_lane_offset); }

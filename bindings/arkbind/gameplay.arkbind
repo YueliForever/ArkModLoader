@@ -369,6 +369,12 @@ constants targets GameplaySeams {
     symbol kRenderArcClip "RenderArcNote::clipMesh";
     symbol kArcSegmentSetStart "ArcMeshSegment::setStart";
     symbol kCameraControllerUpdate "CameraController::update";
+    symbol kCameraControllerProject "CameraController::project";
+    symbol kCocosCameraProject "cocos2d::Camera::project";
+    symbol kGameSceneOnNoteHit "GameScene::onNoteHit";
+    symbol kGameSceneOnNoteMiss "GameScene::onNoteMiss";
+    symbol kTrackLayerEmitTapBurst "TrackLayer::emitTapBurst";
+    symbol kTrackLayerUpdateSustainParticles "TrackLayer::updateSustainParticles";
     symbol kModelDelegateNoteMissedThunk "GameModelDelegate::onNoteMissed thunk";
     symbol kModelDelegateNoteJudgedThunk "GameModelDelegate::onNoteJudged thunk";
     guard
@@ -712,6 +718,8 @@ constants targets AdvancedInputSignatures {
     symbol kContinuousUpdate "InputPipeline::continuous_update";
     symbol kArcTapHitCheck "InputPipeline::arctap_hit_check";
     symbol kTapSettle "InputPipeline::tap_settle";
+    symbol kGroundRayToLane "GameModel::groundRayToLane";
+    symbol kArcMatchesPoint "GameModel::arcMatchesPoint";
     guard
     size_t kGameModelInputBypassOffset = 0x139;
     size_t kActiveTouchRecordTouchPtrOff = 0x18;

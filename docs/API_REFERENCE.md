@@ -4,7 +4,7 @@
 > Runtime reflection is also available directly inside Lua via `ark.registry.api_metadata([namespace], [stability])`.
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
-- **C-ABI Version**: `v2.2` (frozen) — `39` versioned tables, `730` C functions
+- **C-ABI Version**: `v2.2` (frozen) — `40` versioned tables, `740` C functions
 - **Lua SDK**: `50` namespaces (including root `ark`), `959` functions (`826` stable / `133` experimental / `0` deprecated), `17` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
@@ -34,6 +34,7 @@
 | `ArkChartPipelineAPI` | [`ark_chart_pipeline_api.h`](../sdk/c_api/ark_chart_pipeline_api.h) | `ark:chart_pipeline` | `1.2` | 25 |
 | `ArkLiveCatalogAPI` | [`ark_live_catalog_api.h`](../sdk/c_api/ark_live_catalog_api.h) | `ark:live_catalog` | `1.3` | 28 |
 | `ArkInputPipelineAPI` | [`ark_input_pipeline_api.h`](../sdk/c_api/ark_input_pipeline_api.h) | `ark:input_pipeline` | `1.3` | 20 |
+| `ArkInputJudgeExtAPI` | [`ark_input_judge_ext_api.h`](../sdk/c_api/ark_input_judge_ext_api.h) | `ark:input_judge_ext` | `1.0` | 10 |
 | `ArkUiTreeAPI` | [`ark_ui_tree_api.h`](../sdk/c_api/ark_ui_tree_api.h) | `ark:ui_tree` | `1.8` | 80 |
 | `ArkGraphicsMediaAPI` | [`ark_graphics_media_api.h`](../sdk/c_api/ark_graphics_media_api.h) | `ark:graphics_media` | `1.1` | 25 |
 | `ArkGraphicsPostAPI` | [`ark_graphics_post_api.h`](../sdk/c_api/ark_graphics_post_api.h) | `ark:graphics_post` | `1.1` | 28 |

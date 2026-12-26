@@ -86,6 +86,135 @@ ChartCompilationService::~ChartCompilationService() {
     uninstall();
 }
 
+void ChartCompilationService::set_ignore_mirror_provider(IgnoreMirrorLookupFn provider) {
+    std::lock_guard lock(mutex_);
+    ignore_mirror_provider_ = std::move(provider);
+}
+
+void ChartCompilationService::collect_ignore_mirror_groups_for_build(
+    size_t total_groups,
+    bool& out_all_groups_ignore,
+    std::vector<uint32_t>& out_ignored_groups) const {
+    out_all_groups_ignore = false;
+    out_ignored_groups.clear();
+    if (total_groups == 0u) return;
+
+    IgnoreMirrorLookupFn provider;
+    {
+        std::lock_guard lock(mutex_);
+        provider = ignore_mirror_provider_;
+    }
+    if (!provider) return;
+
+    const size_t clamped = std::min<size_t>(total_groups, 4096u);
+    for (size_t g = 0; g < clamped; ++g) {
+        if (provider(static_cast<uint32_t>(g), clamped)) {
+            out_ignored_groups.push_back(static_cast<uint32_t>(g));
+        }
+    }
+    out_all_groups_ignore = (!out_ignored_groups.empty() && out_ignored_groups.size() == clamped);
+}
+
+void ChartCompilationService::apply_ignore_mirror_to_logic_chart(
+    void* logic_chart,
+    const std::vector<uint32_t>& ignored_groups,
+    size_t total_groups,
+    const bindings::ResolvedBindings& bindings,
+    const std::function<void()>& build_fn,
+    const std::function<bool(const void*)>& is_arc_fn) {
+    if (!logic_chart || !build_fn) {
+        if (build_fn) build_fn();
+        return;
+    }
+    const bindings::LogicChartView chart_view(logic_chart, bindings);
+    if (!chart_view.is_mirror() || ignored_groups.empty()) {
+        build_fn();
+        return;
+    }
+
+    // When every timing group ignores mirror, toggle LogicChart::is_mirror off for the
+    // duration of LogicChart::setupNotes with an RAII guard so native construction preserves
+    // unmirrored lanes, arcs, colors, and camera orientations natively.
+    const bool all_ignore = (total_groups > 0u && ignored_groups.size() >= total_groups);
+    if (all_ignore) {
+        struct MirrorScopeGuard {
+            bindings::LogicChartView view;
+            bool prev = true;
+            ~MirrorScopeGuard() { view.set_is_mirror(prev); }
+        } guard{chart_view, true};
+        chart_view.set_is_mirror(false);
+        build_fn();
+        return;
+    }
+
+    // Mixed mirror chart: run native mirrored build, then un-mirror only the notes belonging
+    // to timing groups marked ignoremirror without mid-function code patching.
+    build_fn();
+
+    auto is_ignored = [&](int32_t gid) noexcept -> bool {
+        if (gid < 0) return false;
+        const uint32_t ug = static_cast<uint32_t>(gid);
+        return std::find(ignored_groups.begin(), ignored_groups.end(), ug) != ignored_groups.end();
+    };
+
+    auto unmirror_pos = [](const bindings::NotePositionView& pv) noexcept {
+        if (!pv) return;
+        const int32_t tl = pv.touch_lane();
+        if (tl >= 1 && tl <= 6) {
+            pv.set_touch_lane(7 - tl);
+            pv.set_lane(static_cast<float>(7 - tl));
+        }
+        const int32_t mode = pv.lane_mode();
+        if (mode != 1) {
+            pv.set_x(-pv.x());
+        }
+        const float sky_t = pv.sky_touch();
+        if (sky_t >= -0.5f && sky_t <= 1.5f) {
+            pv.set_sky_touch(1.0f - sky_t);
+        }
+    };
+
+    void** begin = chart_view.all_notes_begin();
+    void** end = chart_view.all_notes_end();
+    if (!begin || !end || end <= begin) return;
+    const size_t note_count = static_cast<size_t>(end - begin);
+    if (note_count > 131072u) return;
+
+    for (size_t i = 0; i < note_count; ++i) {
+        void* note = begin[i];
+        if (!note) continue;
+        const bindings::LogicNoteView nv(note, bindings);
+        if (!is_ignored(nv.timing_group())) continue;
+        unmirror_pos(nv.start_pos());
+        if (nv.end_pos() && nv.end_pos().raw() != nv.start_pos().raw()) {
+            unmirror_pos(nv.end_pos());
+        }
+        // Arc notes: restore authored color 0 <-> 1 and child ArcTap X positions when RTTI confirms LogicArcNote.
+        const bool is_arc = is_arc_fn
+                                ? is_arc_fn(note)
+                                : (chart_pipeline_detail::rtti_name_of(note).find("LogicArcNote") != std::string::npos);
+        if (is_arc) {
+            const bindings::LogicArcNoteView av(note, bindings);
+            const int32_t col = av.color();
+            if (col == 0 || col == 1) {
+                av.set_color(1 - col);
+            }
+            void* const* at_b = av.arctaps_begin();
+            void* const* at_e = av.arctaps_end();
+            if (at_b && at_e && at_e > at_b && static_cast<size_t>(at_e - at_b) <= 512u) {
+                for (void* const* it = at_b; it != at_e; ++it) {
+                    if (!*it) continue;
+                    const bindings::LogicArcTapNoteView tv(*it, bindings);
+                    unmirror_pos(tv.start_pos());
+                    auto wp = tv.world_pos();
+                    wp.x = -wp.x;
+                    tv.set_world_pos(wp);
+                }
+            }
+        }
+    }
+}
+
 void ChartCompilationService::log(ArkLogLevel level, std::string_view msg) const {
     if (logger_) logger_->log(level, "ChartPipeline", msg);
 }

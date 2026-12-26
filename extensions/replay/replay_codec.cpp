@@ -224,7 +224,7 @@ std::vector<uint8_t> serialize_binary(const ReplayData& data) {
     write_i32(payload, data.summary.effective_gauge_type);
     write_i32(payload, data.summary.gauge_visual);
 
-    // Format v3 trailer: always written to match header kFormatVersion (v3).
+    // Format v3 trailer: always written to match header version >= 3.
     write_u8(payload, data.summary.not_saved ? 1u : 0u);
     const uint32_t cfg_cnt = static_cast<uint32_t>(std::min<size_t>(data.summary.modifier_config.size(), 256u));
     write_u32(payload, cfg_cnt);
@@ -233,6 +233,23 @@ std::vector<uint8_t> serialize_binary(const ReplayData& data) {
         write_str(payload, item.modifier_id);
         write_str(payload, item.key);
         write_str(payload, item.value);
+    }
+
+    // Format v4 trailer: optional scenecontrol presence, deterministic seed, source id,
+    // and compact 10-state judgement stream prefix for deterministic replay scrubbing.
+    write_u8(payload, data.summary.has_scenecontrol ? 1u : 0u);
+    write_u32(payload, data.summary.scenecontrol_random_seed);
+    write_str(payload, data.summary.has_scenecontrol ? std::string_view(data.summary.scenecontrol_source_id)
+                                                     : std::string_view{});
+    const uint32_t sc_j_cnt = static_cast<uint32_t>(std::min(data.sc_judgements.size(), kMaxJudgeSamples));
+    write_u32(payload, sc_j_cnt);
+    for (uint32_t i = 0; i < sc_j_cnt; ++i) {
+        const auto& e = data.sc_judgements[i];
+        write_i32(payload, e.source_timing_ms);
+        write_u8(payload, e.judgement_kind);
+        write_i32(payload, e.timing_group);
+        write_i32(payload, e.post_score);
+        write_i32(payload, e.post_combo);
     }
 
     const uint32_t crc = crc32_compute(payload.data(), payload.size());
@@ -402,6 +419,30 @@ std::optional<ReplayData> deserialize_binary(const uint8_t* bytes, size_t size, 
             out.summary.modifier_config.push_back(std::move(item));
         }
     }
+    if (out.summary.format_version >= 4) {
+        uint8_t has_sc = 0;
+        uint32_t sc_j_cnt = 0;
+        if (!r.read_u8(has_sc) || has_sc > 1 ||
+            !r.read_u32(out.summary.scenecontrol_random_seed) ||
+            !r.read_str(out.summary.scenecontrol_source_id, kMaxSongIdBytes) ||
+            !r.read_u32(sc_j_cnt) || sc_j_cnt > kMaxJudgeSamples) {
+            fail(out_error, "invalid v4 scenecontrol replay metadata");
+            return std::nullopt;
+        }
+        out.summary.has_scenecontrol = (has_sc != 0);
+        out.sc_judgements.reserve(sc_j_cnt);
+        for (uint32_t i = 0; i < sc_j_cnt; ++i) {
+            ReplayScJudgementEvent e{};
+            if (!r.read_i32(e.source_timing_ms) || !r.read_u8(e.judgement_kind) || e.judgement_kind > 9u ||
+                !r.read_i32(e.timing_group) || !r.read_i32(e.post_score) || !r.read_i32(e.post_combo)) {
+                fail(out_error, "truncated v4 scenecontrol judgement stream");
+                return std::nullopt;
+            }
+            out.sc_judgements.push_back(e);
+        }
+        std::stable_sort(out.sc_judgements.begin(), out.sc_judgements.end(),
+                         [](const auto& a, const auto& b) { return a.source_timing_ms < b.source_timing_ms; });
+    }
 
     std::stable_sort(out.touches.begin(), out.touches.end(), [](const auto& a, const auto& b) {
         return a.time_ms < b.time_ms;
@@ -467,6 +508,16 @@ ReplayCheckpoint sample_checkpoint_at(const std::vector<ReplayCheckpoint>& cps, 
         [](int32_t t, const ReplayCheckpoint& cp) { return t < cp.time_ms; });
     if (it == cps.begin()) return zero;
     return *(it - 1);
+}
+
+std::vector<uint8_t> serialize_replay_binary(const ReplayData& data) {
+    return serialize_binary(data);
+}
+
+std::optional<ReplayData> deserialize_replay_binary(const uint8_t* bytes,
+                                                    size_t size,
+                                                    std::string* out_error) {
+    return deserialize_binary(bytes, size, out_error);
 }
 
 std::vector<ReplaySummary> StandaloneReplayExtension::list_replays(std::string_view song_id_filter,

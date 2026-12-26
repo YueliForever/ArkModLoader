@@ -423,8 +423,9 @@ function(ark_define_kernel_modules)
         INCLUDES runtime/input_pipeline/include
         SOURCES
             runtime/input_pipeline/advanced_input_service.cpp
+            runtime/input_pipeline/input_judge_ext_service.cpp
             runtime/input_pipeline/input_pipeline_module.cpp
-        PUBLIC_DEPENDS gameplay touch
+        PUBLIC_DEPENDS gameplay telemetry touch
         DEPENDS chart_pipeline isolation
         PUBLIC_LINKS ark_arcaea_bindings
     )

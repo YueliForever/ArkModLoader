@@ -28,6 +28,7 @@ modules:
   - chart_pipeline.yaml
   - live_catalog.yaml
   - input_pipeline.yaml
+  - input_judge_ext.yaml
   - ui_tree.yaml
   - graphics_media.yaml
   - graphics_post.yaml

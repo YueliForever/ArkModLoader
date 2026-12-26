@@ -3,6 +3,7 @@
 #include "ark_audio_api.h"
 #include "ark_gameplay_visuals_api.h"
 #include "ark_graphics_post_api.h"
+#include "ark_input_judge_ext_api.h"
 #include "ark_live_catalog_api.h"
 #include "ark_note_group_render_api.h"
 #include "ark_sdk.hpp"
@@ -517,4 +518,36 @@ extern "C" int ark_test_cpp_p4_audio_fft(const ArkHostAPI* host,
 bool ark_cpp_aff_source_abi_smoke_check(const ArkChartPipelineAPI* api) {
     return api && ARK_API_HAS_FIELD(api, ArkChartPipelineAPI, register_aff_source_preprocessor)
         && api->register_aff_source_preprocessor;
+}
+
+extern "C" int ark_test_cpp_input_judge_ext(const ArkHostAPI* host,
+                                            const ArkModContext* ctx) {
+    ark::sdk::HostClient client;
+    if (!client.bind(ctx, host)) return 1;
+    const auto* ext = client.import_api<ArkInputJudgeExtAPI>(
+        ARK_INPUT_JUDGE_EXT_API_MOD_ID, ARK_INPUT_JUDGE_EXT_API_NAME, ARK_INPUT_JUDGE_EXT_API_VERSION);
+    if (!ext) return 2;
+    if (!ARK_API_HAS_FIELD(ext, ArkInputJudgeExtAPI, get_capabilities)) return 3;
+    if (!ARK_API_HAS_FIELD(ext, ArkInputJudgeExtAPI, set_input_lane_range)) return 3;
+    if (!ARK_API_HAS_FIELD(ext, ArkInputJudgeExtAPI, set_group_judge_transform)) return 3;
+    if (!ARK_API_HAS_FIELD(ext, ArkInputJudgeExtAPI, stage_chart_ignore_mirror)) return 3;
+    if (!ARK_API_HAS_FIELD(ext, ArkInputJudgeExtAPI, subscribe_post_judgement_stream)) return 3;
+    if (!ARK_API_HAS_FIELD(ext, ArkInputJudgeExtAPI, unregister_mod)) return 3;
+    if (ext->get_capabilities() == 0u) return 4;
+    uint64_t sess = 0u;
+    if (ext->begin_judge_session(ctx, 4u, &sess) != ARK_INPUT_JUDGE_OFFLINE_REQUIRED) return 5;
+    ArkChartIgnoreMirrorDesc desc{};
+    desc.struct_size = static_cast<uint32_t>(sizeof(desc));
+    desc.difficulty = 2;
+    desc.song_id = "test_song";
+    const uint32_t gid = 1u;
+    if (ext->stage_chart_ignore_mirror(ctx, &desc, &gid, 1u) != ARK_INPUT_JUDGE_OFFLINE_REQUIRED) return 6;
+    uint64_t sub_id = 0u;
+    if (ext->subscribe_post_judgement_stream(
+            ctx, [](const ArkJudgementStreamEvent*, void*) {}, nullptr, &sub_id) != ARK_INPUT_JUDGE_OK ||
+        sub_id == 0u) {
+        return 7;
+    }
+    if (ext->unsubscribe_post_judgement_stream(ctx, sub_id) != ARK_INPUT_JUDGE_OK) return 8;
+    return 0;
 }

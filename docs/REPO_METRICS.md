@@ -11,9 +11,9 @@
 | Runtime kernel modules | **28** (0 in-process extensions) | `runtime/**/module.yaml` |
 | Declared narrow service ports | **32** | `runtime/**/module.yaml` |
 | Standalone C-ABI first-party extensions | **9** | `extensions/*/mod.json` |
-| SDK IDL domains | **38** | `sdk/idl/manifest.yaml` |
+| SDK IDL domains | **39** | `sdk/idl/manifest.yaml` |
 | Converged C-ABI version | **v2.2** (`ArkHostAPI`: **18** bootstrap methods) | `sdk/idl/manifest.yaml` / `sdk/c_api/abi_v2.0.lock.json` |
-| Public C-ABI headers / structs / enums | **36** / **215** / **57** | `sdk/c_api/*.h` |
+| Public C-ABI headers / structs / enums | **37** / **219** / **59** | `sdk/c_api/*.h` |
 | Unified IDL event catalog entries | **23** | `sdk/idl/*.yaml` |
 | Declarative Lua SDK namespaces / functions | **50** / **959** | `sdk/idl/*.yaml` |
 | Validated mod & extension manifests (`mod.json`) | **21** | `examples/`, `extensions/`, `mods_builtin/` |
@@ -24,11 +24,11 @@
 
 | Profile ID | Game Version | Symbols | VTable Slots | Struct Offsets | Code Patches |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `android-arm64-74c3213a` | `6.15.0` | 225 | 187 | 411 | 4 |
-| `android-arm64-831159a0` | `7.3.1` | 246 | 187 | 420 | 5 |
-| `android-arm64-bddf7389` | `7.3.1c` | 247 | 187 | 420 | 6 |
-| `ios-arm64-c2e0da47` | `6.15.0` | 225 | 187 | 411 | 4 |
-| `ios-arm64-e0598f23` | `7.3.1` | 289 | 187 | 420 | 5 |
+| `android-arm64-74c3213a` | `6.15.0` | 233 | 187 | 411 | 4 |
+| `android-arm64-831159a0` | `7.3.1` | 254 | 187 | 420 | 5 |
+| `android-arm64-bddf7389` | `7.3.1c` | 255 | 187 | 420 | 6 |
+| `ios-arm64-c2e0da47` | `6.15.0` | 233 | 187 | 411 | 4 |
+| `ios-arm64-e0598f23` | `7.3.1` | 297 | 187 | 420 | 5 |
 
 ## Vendored Third-Party Libraries (`third_party/SBOM.json`)
 
@@ -41,7 +41,7 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **432** across **31** suites
+- **Per-test CTest registrations**: **438** across **32** suites
 - **Python tooling tests (`tools/test_tools_suite.py`)**: **40**
 - **libFuzzer untrusted-input targets**: **8** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest, fuzz_sc_graph, fuzz_wasm_module`)
 
@@ -70,6 +70,7 @@
 | `scenecontrol_p2` | 9 |
 | `scenecontrol_p3` | 7 |
 | `scenecontrol_p4` | 7 |
+| `scenecontrol_p5` | 6 |
 | `sdk_audit` | 8 |
 | `sdk_contracts` | 15 |
 | `ui_ipc` | 24 |

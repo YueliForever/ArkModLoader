@@ -72,7 +72,7 @@ struct ArcCreateImportOptions {
     size_t max_levels = 256u;
     size_t max_yaml_bytes = 4u * 1024u * 1024u;
     size_t max_aff_bytes = 8u * 1024u * 1024u;
-    size_t max_sc_json_bytes = 8u * 1024u * 1024u;
+    size_t max_sc_json_bytes = 16u * 1024u * 1024u;
     bool write_source_archive = true;
 };
 

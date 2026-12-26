@@ -364,6 +364,11 @@ void StandaloneScenecontrolExtension::ensure_visual_apis_imported() noexcept {
             ARK_NOTE_GROUP_RENDER_API_MOD_ID, ARK_NOTE_GROUP_RENDER_API_NAME, 0x00010000u);
         if (notegroup_api_) notegroup_adapter_.bind_host_api(sdk_.ctx(), notegroup_api_);
     }
+    if (!input_judge_api_) {
+        input_judge_api_ = sdk_.import_api<ArkInputJudgeExtAPI>(
+            ARK_INPUT_JUDGE_EXT_API_MOD_ID, ARK_INPUT_JUDGE_EXT_API_NAME, ARK_INPUT_JUDGE_EXT_API_VERSION);
+        if (input_judge_api_) input_judge_adapter_.bind_host_api(sdk_.ctx(), input_judge_api_);
+    }
     if (visuals_api_ || graphics_post_api_ || ui_api_) {
         layer_runtime_.bind_host_apis(sdk_.ctx(), visuals_api_, graphics_post_api_, ui_api_);
         post_adapter_.bind_host_apis(sdk_.ctx(), visuals_api_, graphics_post_api_);
@@ -386,6 +391,7 @@ void StandaloneScenecontrolExtension::shutdown() {
     api_export_.reset();
     camera_adapter_.bind_host_api(nullptr, nullptr);
     fft_adapter_.bind_host_api(nullptr, nullptr);
+    input_judge_adapter_.bind_host_api(nullptr, nullptr);
     notegroup_adapter_.bind_host_api(nullptr, nullptr);
     layer_runtime_.bind_host_apis(nullptr, nullptr, nullptr, nullptr);
     video_bg_controller_.bind_host_apis(nullptr, nullptr, nullptr, nullptr);
@@ -397,6 +403,7 @@ void StandaloneScenecontrolExtension::shutdown() {
     graphics_post_api_ = nullptr;
     ui_api_ = nullptr;
     notegroup_api_ = nullptr;
+    input_judge_api_ = nullptr;
     platform_ = nullptr;
     sdk_.reset();
 }
@@ -679,6 +686,10 @@ bool StandaloneScenecontrolExtension::prepare_chart(const ArkAffSourceInfo& info
         clear_on_native_miss();
         return false;
     }
+    {
+        std::lock_guard lock(mutex_);
+        layer_runtime_.set_song_dir(root);
+    }
     activate(id, std::move(graph), std::move(aff), ark_scenecontrol::SC_CTX_ALL,
              info.difficulty, info.scene_generation, palette, /*from_chart_build=*/true);
     return lower;
@@ -734,6 +745,11 @@ void StandaloneScenecontrolExtension::activate(std::string id, std::optional<ark
     notegroup_adapter_.prepare(has_compiled_aff_ ? &active_aff_ : nullptr, bound, 1u, false);
     if (!active_palette_.empty()) {
         notegroup_adapter_.stage_build_palette(active_source_id_, active_difficulty_, active_generation_);
+    }
+    input_judge_adapter_.prepare(has_compiled_aff_ ? &active_aff_ : nullptr, bound, 1u);
+    if (!input_judge_adapter_.ignore_mirror_groups().empty()) {
+        (void)input_judge_adapter_.stage_build_ignore_mirror(
+            active_source_id_, active_difficulty_, active_generation_);
     }
 }
 
@@ -830,7 +846,14 @@ void StandaloneScenecontrolExtension::on_gameplay_frame_tick() noexcept {
             return 0.0;
         };
         ctx.discontinuity = discontinuity;
+        input_judge_adapter_.prepare_frame_context(ctx, effective_timing_ms, discontinuity, &active_graph_);
         if (!active_graph_.sample(ctx)) return;
+    }
+
+    if (input_judge_adapter_.has_work()) {
+        (void)input_judge_adapter_.sample_and_push(
+            has_active_graph_ ? &active_graph_ : nullptr,
+            discontinuity);
     }
 
     if (camera_adapter_.has_work()) {
@@ -909,10 +932,14 @@ bool StandaloneScenecontrolExtension::sample_active(
             ctx.fft_at = &ScFftAdapter::sc_context_fft_callback;
         }
         ctx.discontinuity = disc;
+        input_judge_adapter_.prepare_frame_context(ctx, timing_ms, disc, &active_graph_);
         ok = active_graph_.sample(ctx);
     }
     if (ok) {
         auto* graph_ptr = has_active_graph_ ? &active_graph_ : nullptr;
+        if (input_judge_api_ && input_judge_adapter_.has_work()) {
+            (void)input_judge_adapter_.sample_and_push(graph_ptr, disc);
+        }
         if (visuals_api_ && camera_adapter_.has_work()) {
             (void)camera_adapter_.update_and_push(
                 graph_ptr, static_cast<int32_t>(timing_ms), is_mirror_on, disc, false, 0.0f);
@@ -953,6 +980,7 @@ void StandaloneScenecontrolExtension::clear_active_locked() noexcept {
     legacy_specialscene_.end_song();
     camera_adapter_.reset_state();
     fft_adapter_.reset_all();
+    input_judge_adapter_.reset_all();
     notegroup_adapter_.reset_all();
     layer_runtime_.reset_all();
     post_adapter_.reset_all();

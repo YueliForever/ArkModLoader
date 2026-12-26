@@ -1,0 +1,235 @@
+# ArkModLoader SDK Contract IDL — Domain: input_judge_ext
+# Authoritative source for C-ABI header & runtime ModBus table generation.
+
+domain: input_judge_ext
+summary: "Judgment & Input Extensions, Per-Group Transforms & Post-Judgement Event Stream C-ABI"
+stability: stable
+c_api:
+  header: ark_input_judge_ext_api.h
+  guard: ARK_INPUT_JUDGE_EXT_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  local_includes:
+    - ark_api.h
+  mod_id: ark
+  api_name: input_judge_ext
+  version: "1.0"
+  doc: |-
+    Import using `host->import_mod_api("ark", "input_judge_ext", ARK_INPUT_JUDGE_EXT_API_VERSION, &exp)`.
+    Every write entry point requires an active `const ArkModContext* ctx` and enforces
+    `OnlineSyncIsolator::protect_write()` (explicitly returning `ARK_INPUT_JUDGE_OFFLINE_REQUIRED`
+    when the session is not in offline isolation).
+  declarations:
+    - kind: macro
+      name: ARK_INPUT_JUDGE_EXT_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_INPUT_JUDGE_EXT_API_NAME
+      value: "\"input_judge_ext\""
+    - kind: macro
+      name: ARK_INPUT_JUDGE_EXT_API_VERSION
+      value: "0x00010000u"
+    - kind: macro
+      name: ARK_INPUT_JUDGE_CAP_LANE_RANGE
+      value: "0x0001u"
+    - kind: macro
+      name: ARK_INPUT_JUDGE_CAP_JUDGE_TRANSFORM
+      value: "0x0002u"
+    - kind: macro
+      name: ARK_INPUT_JUDGE_CAP_FEEDBACK_OFFSET
+      value: "0x0004u"
+    - kind: macro
+      name: ARK_INPUT_JUDGE_CAP_IGNORE_MIRROR
+      value: "0x0008u"
+    - kind: macro
+      name: ARK_INPUT_JUDGE_CAP_AUTOPLAY
+      value: "0x0010u"
+    - kind: macro
+      name: ARK_INPUT_JUDGE_CAP_JUDGE_MAP
+      value: "0x0020u"
+    - kind: macro
+      name: ARK_INPUT_JUDGE_CAP_NO_CLIP
+      value: "0x0040u"
+    - kind: macro
+      name: ARK_INPUT_JUDGE_CAP_EARLY_JUDGE
+      value: "0x0080u"
+    - kind: macro
+      name: ARK_INPUT_JUDGE_CAP_SLOPPY_JUDGE
+      value: "0x0100u"
+    - kind: macro
+      name: ARK_INPUT_JUDGE_CAP_POST_STREAM
+      value: "0x0200u"
+    - kind: macro
+      name: ARK_JUDGE_GROUP_FLAG_IGNORE_MIRROR
+      value: "0x0001u"
+    - kind: macro
+      name: ARK_JUDGE_GROUP_FLAG_AUTOPLAY
+      value: "0x0002u"
+    - kind: macro
+      name: ARK_JUDGE_GROUP_FLAG_NO_INPUT
+      value: "0x0004u"
+    - kind: macro
+      name: ARK_JUDGE_GROUP_FLAG_NO_CLIP
+      value: "0x0008u"
+    - kind: macro
+      name: ARK_JUDGE_GROUP_FLAG_EARLY_JUDGE
+      value: "0x0010u"
+    - kind: macro
+      name: ARK_JUDGE_GROUP_FLAG_SLOPPY_JUDGE
+      value: "0x0020u"
+    - kind: macro
+      name: ARK_JUDGE_GROUP_FLAG_RESULT_MAP
+      value: "0x0040u"
+    - kind: macro
+      name: ARK_JUDGE_GROUP_FLAG_OFFSET_SIZE
+      value: "0x0080u"
+    - kind: macro
+      name: ARK_JUDGEMENT_EVENT_FLAG_REMAPPED
+      value: "0x0001u"
+    - kind: macro
+      name: ARK_JUDGEMENT_EVENT_FLAG_AUTOPLAY
+      value: "0x0002u"
+    - kind: macro
+      name: ARK_JUDGEMENT_EVENT_FLAG_SYNTHETIC
+      value: "0x0004u"
+    - kind: macro
+      name: ARK_JUDGEMENT_MAP_IDENTITY
+      value: "0xFFu"
+    - kind: macro
+      name: ARK_INPUT_JUDGE_MAX_GROUPS
+      value: "4096u"
+    - kind: enum
+      name: ArkInputJudgeExtStatus
+      values:
+        - name: ARK_INPUT_JUDGE_OK
+          value: "0"
+        - name: ARK_INPUT_JUDGE_INVALID_ARG
+          value: "1"
+        - name: ARK_INPUT_JUDGE_UNAVAILABLE
+          value: "2"
+        - name: ARK_INPUT_JUDGE_OFFLINE_REQUIRED
+          value: "3"
+        - name: ARK_INPUT_JUDGE_NO_ACTIVE_SCENE
+          value: "4"
+        - name: ARK_INPUT_JUDGE_SESSION_CONFLICT
+          value: "5"
+        - name: ARK_INPUT_JUDGE_INVALID_SESSION
+          value: "6"
+        - name: ARK_INPUT_JUDGE_OUT_OF_RANGE
+          value: "7"
+        - name: ARK_INPUT_JUDGE_NOT_FOUND
+          value: "8"
+    - kind: enum
+      name: ArkJudgementKind
+      values:
+        - name: ARK_JUDGEMENT_MAX
+          value: "0"
+        - name: ARK_JUDGEMENT_PERFECT_EARLY
+          value: "1"
+        - name: ARK_JUDGEMENT_PERFECT_LATE
+          value: "2"
+        - name: ARK_JUDGEMENT_GOOD_EARLY
+          value: "3"
+        - name: ARK_JUDGEMENT_GOOD_LATE
+          value: "4"
+        - name: ARK_JUDGEMENT_MISS_EARLY
+          value: "5"
+        - name: ARK_JUDGEMENT_MISS_LATE
+          value: "6"
+        - name: ARK_JUDGEMENT_PERFECT_MAPPED
+          value: "7"
+        - name: ARK_JUDGEMENT_GOOD_MAPPED
+          value: "8"
+        - name: ARK_JUDGEMENT_MISS_MAPPED
+          value: "9"
+    - kind: struct
+      name: ArkGroupJudgeTransform
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: flags
+          type: uint32_t
+        - name: offset
+          type: float
+          array: "3"
+        - name: size
+          type: float
+          array: "2"
+        - name: result_map
+          type: uint8_t
+          array: "7"
+        - name: reserved0
+          type: uint8_t
+    - kind: struct
+      name: ArkJudgementStreamEvent
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: source_timing_ms
+          type: int32_t
+        - name: judgement_kind
+          type: ArkJudgementKind
+        - name: timing_group
+          type: int32_t
+        - name: post_score
+          type: int32_t
+        - name: post_combo
+          type: int32_t
+        - name: raw_timing_ms
+          type: int32_t
+        - name: flags
+          type: uint32_t
+    - kind: struct
+      name: ArkChartIgnoreMirrorDesc
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: difficulty
+          type: int32_t
+        - name: scene_generation
+          type: uint64_t
+        - name: song_id
+          type: "const char*"
+    - kind: callback
+      name: ArkPostJudgementStreamFn
+      return_type: void
+      params: "const ArkJudgementStreamEvent* event, void* user_data"
+    - kind: api_table
+      name: ArkInputJudgeExtAPI
+      runtime_export: ARK_INPUT_JUDGE_EXT_API
+      methods:
+        - name: get_capabilities
+          return_type: uint32_t
+          params: void
+        - name: begin_judge_session
+          return_type: ArkInputJudgeExtStatus
+          params: "const ArkModContext* ctx, uint32_t group_count, uint64_t* out_session_id"
+        - name: end_judge_session
+          return_type: ArkInputJudgeExtStatus
+          params: "const ArkModContext* ctx, uint64_t session_id"
+        - name: set_input_lane_range
+          return_type: ArkInputJudgeExtStatus
+          params: "const ArkModContext* ctx, uint64_t session_id, float lane_from, float lane_to"
+        - name: clear_input_lane_range
+          return_type: ArkInputJudgeExtStatus
+          params: "const ArkModContext* ctx, uint64_t session_id"
+        - name: set_group_judge_transform
+          return_type: ArkInputJudgeExtStatus
+          params: "const ArkModContext* ctx, uint64_t session_id, uint32_t group_id, const ArkGroupJudgeTransform* transform"
+        - name: stage_chart_ignore_mirror
+          return_type: ArkInputJudgeExtStatus
+          params: "const ArkModContext* ctx, const ArkChartIgnoreMirrorDesc* desc, const uint32_t* group_ids, size_t count"
+          description: "Stages timing group IDs whose LogicChart::setupNotes build should ignore mirror mode."
+        - name: subscribe_post_judgement_stream
+          return_type: ArkInputJudgeExtStatus
+          params: "const ArkModContext* ctx, ArkPostJudgementStreamFn cb, void* user_data, uint64_t* out_sub_id"
+        - name: unsubscribe_post_judgement_stream
+          return_type: ArkInputJudgeExtStatus
+          params: "const ArkModContext* ctx, uint64_t sub_id"
+        - name: unregister_mod
+          return_type: void
+          params: "const char* mod_id"
+lua:
+  namespaces: []

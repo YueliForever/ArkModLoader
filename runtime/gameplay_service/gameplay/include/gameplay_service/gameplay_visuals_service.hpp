@@ -292,6 +292,7 @@ private:
         uint64_t scene_generation = 0;
         uint32_t handle_flags = 0;
         bool owned_fallback = false;
+        bool is_clone = false;
         bool deferred_video = false;
         bool is_hud_target = false;
         bool is_track_target = false;

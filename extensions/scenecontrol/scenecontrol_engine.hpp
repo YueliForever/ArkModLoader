@@ -23,6 +23,7 @@
 #include "ark_graphics_media_api.h"
 #include "ark_graphics_post_api.h"
 #include "ark_host_lua_bridge_api.h"
+#include "ark_input_judge_ext_api.h"
 #include "ark_note_group_render_api.h"
 #include "ark_platform_bridge_api.h"
 #include "ark_scenecontrol_api.h"
@@ -35,6 +36,7 @@
 #include "importer/arccreate_package.hpp"
 #include "runtime/sc_camera_adapter.hpp"
 #include "runtime/sc_fft_adapter.hpp"
+#include "runtime/sc_input_judge_adapter.hpp"
 #include "runtime/sc_layer_runtime.hpp"
 #include "runtime/sc_legacy_specialscene.hpp"
 #include "runtime/sc_notegroup_adapter.hpp"
@@ -119,6 +121,7 @@ private:
     const ArkGraphicsPostAPI* graphics_post_api_ = nullptr;
     const ArkUiTreeAPI* ui_api_ = nullptr;
     const ArkNoteGroupRenderAPI* notegroup_api_ = nullptr;
+    const ArkInputJudgeExtAPI* input_judge_api_ = nullptr;
     bool lua_registered_ = false;
     std::string cache_dir_;
 
@@ -132,6 +135,7 @@ private:
     AcAffCompileResult active_aff_;
     ScCameraAdapter camera_adapter_;
     ScFftAdapter fft_adapter_;
+    ScInputJudgeAdapter input_judge_adapter_;
     ScNoteGroupAdapter notegroup_adapter_;
     ScLayerRuntime layer_runtime_;
     ScVideoBackgroundController video_bg_controller_;

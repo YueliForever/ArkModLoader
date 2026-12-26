@@ -204,10 +204,12 @@ inline constexpr std::array<std::string_view, 22> kGfxRequiredBindings = {"symbo
 inline constexpr std::array<std::string_view, 2> kGfxDeclaredCapabilities = {"graphics_media", "graphics_post"};
 inline constexpr std::array<std::string_view, 6> kGfxOptionalPorts = {"IAudioPort", "IGameplayPort", "INotePipelinePort", "ISandboxIsolationPort", "IUiBridgePort", "IVfsPort"};
 inline constexpr std::array<std::string_view, 2> kGfxCoreFacets = {"rtti", "mod_bus"};
-inline constexpr std::array<std::string_view, 2> kInputPipelinePublicDeps = {"gameplay", "touch"};
+inline constexpr std::array<std::string_view, 11> kInputPipelineCapInputJudgeExtBindings = {"symbol:CameraController::project", "symbol:cocos2d::Camera::project", "symbol:GameModel::groundRayToLane", "symbol:GameModel::arcMatchesPoint", "symbol:GameScene::onNoteHit", "symbol:GameScene::onNoteMiss", "symbol:TrackLayer::emitTapBurst", "symbol:TrackLayer::updateSustainParticles", "symbol:RenderArcNote::clipMesh", "symbol:ScoreState::registerJudge", "symbol:ScoreState::registerMiss"};
+inline constexpr std::array<CapabilityBindingSpec, 1> kInputPipelineCapabilityBindings = {CapabilityBindingSpec{"input_judge_ext", std::span<const std::string_view>{detail::kInputPipelineCapInputJudgeExtBindings}}};
+inline constexpr std::array<std::string_view, 3> kInputPipelinePublicDeps = {"gameplay", "telemetry", "touch"};
 inline constexpr std::array<std::string_view, 2> kInputPipelinePrivateDeps = {"chart_pipeline", "isolation"};
 inline constexpr std::array<std::string_view, 8> kInputPipelineRequiredBindings = {"symbol:AdvancedInput::arctap_judge_call_site", "symbol:InputPipeline::arctap_hit_check", "symbol:InputPipeline::continuous_update", "symbol:InputPipeline::tap_settle", "symbol:InputPipeline::touch_move_active", "symbol:InputPipeline::touch_start", "symbol:ScoreState::registerJudge", "symbol:ScoreState::registerMiss"};
-inline constexpr std::array<std::string_view, 1> kInputPipelineDeclaredCapabilities = {"input_pipeline"};
+inline constexpr std::array<std::string_view, 2> kInputPipelineDeclaredCapabilities = {"input_pipeline", "input_judge_ext"};
 inline constexpr std::array<std::string_view, 1> kInputPipelineRequiresPorts = {"ISandboxIsolationPort"};
 inline constexpr std::array<std::string_view, 3> kInputPipelineOptionalPorts = {"IChartPipelinePort", "IGameplayPort", "ITouchRouterPort"};
 inline constexpr std::array<std::string_view, 2> kInputPipelineCoreFacets = {"hook", "mod_bus"};
@@ -668,7 +670,7 @@ inline constexpr ModuleManifest kInputPipeline = {
     /* optional_ports */ std::span<const std::string_view>{detail::kInputPipelineOptionalPorts},
     /* core_facets */ std::span<const std::string_view>{detail::kInputPipelineCoreFacets},
     /* boot_phase */ 1u,
-    /* capability_binding_keys */ std::span<const CapabilityBindingSpec>{},
+    /* capability_binding_keys */ std::span<const CapabilityBindingSpec>{detail::kInputPipelineCapabilityBindings},
 };
 
 inline constexpr ModuleManifest kSongSelect = {

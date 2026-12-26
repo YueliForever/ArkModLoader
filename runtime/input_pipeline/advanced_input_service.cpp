@@ -12,6 +12,7 @@
 #include "game/arctap_entry.hpp"
 #include "game/targets.hpp"
 #include "gameplay_service/gameplay_port.hpp"
+#include "input_pipeline/input_judge_ext_service.hpp"
 #include "sandbox_service/isolation_port.hpp"
 #include "ui_service/touch_port.hpp"
 
@@ -126,6 +127,11 @@ void hooked_continuous_update(void* game_model, void* unused) {
 extern "C" bool ark_dispatch_arctap_hit_check(
     void* game_model, float* touch_pos, float* target_pos, int32_t is_arctap, float pad,
     const void* tap, uintptr_t caller) {
+    if (auto* jext = InputJudgeExtService::active_instance()) {
+        if (tap && jext->is_note_manual_input_blocked(tap)) {
+            return false;
+        }
+    }
     auto next = load_next<ArcTapHitCheckFn>(input_hook_state().next_arctap_hit);
     if (!next) return false;
     if ((is_arctap & 1) != 0 && touch_pos && target_pos) {
@@ -1949,7 +1955,9 @@ void AdvancedInputService::on_continuous_update(void* game_model) {
         replay_active = replay_playback_active_;
         has_work = !hooks_snap.empty() || need_fingers || !autoplay_mods_.empty() || replay_active;
     }
-    if (!has_work) return;
+    const bool has_judge_ext = InputJudgeExtService::active_instance() &&
+                               InputJudgeExtService::active_instance()->has_active_session();
+    if (!has_work && !has_judge_ext) return;
 
     int32_t now_ms = 0;
     if (!resolve_now_ms(game_model, now_ms)) return;
@@ -1958,6 +1966,10 @@ void AdvancedInputService::on_continuous_update(void* game_model) {
         tick_replay_playback(game_model, now_ms);
         return;
     }
+    if (auto* jext = InputJudgeExtService::active_instance(); jext && jext->has_active_session()) {
+        jext->tick_per_group_autoplay(game_model, now_ms);
+    }
+    if (!has_work) return;
     if (need_fingers) {
         const bindings::GameModelView gm(game_model, bindings_.get());
         const auto* t_begin = gm.active_touches_begin();

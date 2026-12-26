@@ -6,7 +6,7 @@
 ## Summary
 
 - **C-ABI Contract Version**: `v2.2` (FROZEN)
-- **Total C-ABI Table Methods**: `730` (`344` mapped to Lua = **47.1%**; `386` native-only ABI/hook/binary-event primitives)
+- **Total C-ABI Table Methods**: `740` (`344` mapped to Lua = **46.5%**; `396` native-only ABI/hook/binary-event primitives)
 - **Total Lua SDK Functions**: `959` (`267` mapped directly to C-ABI = **27.8%**; `692` Lua-only ergonomics & kernel services)
 
 ## Per-Domain Parity Matrix
@@ -33,6 +33,7 @@
 | [`chart_pipeline`](../sdk/idl/chart_pipeline.yaml) | `ArkChartPipelineAPI` | 25 | 5 | 54 | 3 |
 | [`live_catalog`](../sdk/idl/live_catalog.yaml) | `ArkLiveCatalogAPI` | 28 | 20 | 57 | 20 |
 | [`input_pipeline`](../sdk/idl/input_pipeline.yaml) | `ArkInputPipelineAPI` | 20 | 6 | 14 | 6 |
+| [`input_judge_ext`](../sdk/idl/input_judge_ext.yaml) | `ArkInputJudgeExtAPI` | 10 | 0 | 0 | 0 |
 | [`ui_tree`](../sdk/idl/ui_tree.yaml) | `ArkUiTreeAPI` | 80 | 45 | 166 | 34 |
 | [`graphics_media`](../sdk/idl/graphics_media.yaml) | `ArkGraphicsMediaAPI` | 25 | 8 | 21 | 7 |
 | [`graphics_post`](../sdk/idl/graphics_post.yaml) | `ArkGraphicsPostAPI` | 28 | 0 | 0 | 0 |
@@ -157,6 +158,11 @@
 - **C-ABI Table**: `ArkInputPipelineAPI` (6/20 methods mapped to Lua)
   - Native/C-only (14): `is_input_bypassed`, `register_touch_move_hook`, `register_continuous_hook`, `set_timing_window_override`, `clear_timing_window_override`, `settle_note_judge`, `settle_note_miss`, `unregister_callback`, `unregister_mod`, `start_replay_playback`, `seek_replay_playback`, `stop_replay_playback`, `restore_replay_playback`, `set_playfield_participants`
 - **Lua Functions**: 6/14 mapped directly to C-ABI methods
+
+### Domain: `input_judge_ext` — Judgment & Input Extensions, Per-Group Transforms & Post-Judgement Event Stream C-ABI
+
+- **C-ABI Table**: `ArkInputJudgeExtAPI` (0/10 methods mapped to Lua)
+  - Native/C-only (10): `get_capabilities`, `begin_judge_session`, `end_judge_session`, `set_input_lane_range`, `clear_input_lane_range`, `set_group_judge_transform`, `stage_chart_ignore_mirror`, `subscribe_post_judgement_stream`, `unsubscribe_post_judgement_stream`, `unregister_mod`
 
 ### Domain: `ui_tree` — Cocos2d-x UI Tree Inspector, .csb Patcher, Overlay HUD, FX & Native Settings
 

@@ -898,7 +898,7 @@ ArcCreateImportResult ArcCreatePackageImporter::import_package(
                 if (auto sc_it = files.find(sc_full); sc_it != files.end()) {
                     const uint64_t sc_sz = fs::file_size(sc_it->second, ec);
                     if (ec || sc_sz > opts.max_sc_json_bytes) {
-                        lerr = "Compiled scenecontrol JSON exceeds 8 MiB limit: " + sc_rel;
+                        lerr = "Compiled scenecontrol JSON exceeds size limit: " + sc_rel;
                         level_ok = false;
                         break;
                     }
@@ -974,6 +974,11 @@ ArcCreateImportResult ArcCreatePackageImporter::import_package(
                 if (!copy_file_checked(files.at(vid_full), song_dir / dinfo.video_file, lerr)) {
                     level_ok = false;
                     break;
+                }
+                if (vext == ".webm") {
+                    imported.warnings.push_back(
+                        "WebM background video (" + dinfo.video_file +
+                        ") imported: supported on Android, but iOS AVPlayer requires MP4/H.264 transcoding");
                 }
                 used_paths.insert(vid_full);
             }

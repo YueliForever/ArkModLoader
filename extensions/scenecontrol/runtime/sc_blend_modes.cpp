@@ -161,7 +161,7 @@ inline std::string_view glsl_blend_expr(ScBlendMode mode) noexcept {
 
 ScBlendMode parse_sc_blend_mode(std::string_view name, bool* out_known) noexcept {
     if (out_known) *out_known = true;
-    if (name.empty() || iequals(name, "default")) return ScBlendMode::Default;
+    if (name.empty() || name == "0" || iequals(name, "default")) return ScBlendMode::Default;
     if (iequals(name, "add") || iequals(name, "fastadd")) return ScBlendMode::Add;
     for (const auto& m : kBlendMeta) {
         if (iequals(name, m.name)) return m.mode;

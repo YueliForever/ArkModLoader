@@ -57,3 +57,13 @@ uint32_t ark_c11_phase4_audio_fft_abi_smoke_check(const ArkAudioAPI* audio_api) 
 uint32_t ark_c11_aff_source_abi_smoke_check(const ArkChartPipelineAPI* api) {
     return api && ARK_API_HAS_FIELD(api, ArkChartPipelineAPI, register_aff_source_preprocessor);
 }
+
+uint32_t ark_c11_input_judge_ext_abi_smoke_check(const ArkInputJudgeExtAPI* api) {
+    if (api && !ARK_API_HAS_FIELD(api, ArkInputJudgeExtAPI, get_capabilities)) return 0u;
+    if (api && !ARK_API_HAS_FIELD(api, ArkInputJudgeExtAPI, set_input_lane_range)) return 0u;
+    if (api && !ARK_API_HAS_FIELD(api, ArkInputJudgeExtAPI, set_group_judge_transform)) return 0u;
+    if (api && !ARK_API_HAS_FIELD(api, ArkInputJudgeExtAPI, stage_chart_ignore_mirror)) return 0u;
+    if (api && !ARK_API_HAS_FIELD(api, ArkInputJudgeExtAPI, subscribe_post_judgement_stream)) return 0u;
+    if (api && !ARK_API_HAS_FIELD(api, ArkInputJudgeExtAPI, unregister_mod)) return 0u;
+    return ARK_INPUT_JUDGE_EXT_API_VERSION;
+}

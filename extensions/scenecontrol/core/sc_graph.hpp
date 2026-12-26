@@ -13,7 +13,7 @@ inline constexpr uint32_t kInvalidNode = 0xFFFFFFFFu;
 
 // Limits enforced at load/compile time on untrusted .sc.json graphs.
 inline constexpr size_t kMaxScJsonBytes = 16u * 1024u * 1024u;
-inline constexpr size_t kMaxScNodes = 65536u;
+inline constexpr size_t kMaxScNodes = 262144u;
 inline constexpr int kMaxScJsonDepth = 64;
 inline constexpr size_t kMaxScTotalTextBytes = 8u * 1024u * 1024u;
 inline constexpr size_t kMaxScSingleTextBytes = 1u * 1024u * 1024u;

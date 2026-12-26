@@ -1852,29 +1852,111 @@ ArkGameplayVisualsStatus GameplayVisualsService::attach_native_visual_target(
         return ARK_GAMEPLAY_VISUALS_UNAVAILABLE;
     }
 
-    // Reuse existing attachment if this mod already attached the same target_id.
-    for (const auto& existing : hosted_targets_) {
-        if (existing.target_id == static_cast<uint32_t>(resolved_id) && existing.owner_mod_id == mod_id) {
-            std::memset(out_handle, 0, sizeof(*out_handle));
-            out_handle->struct_size = sizeof(ArkNativeVisualTargetHandle);
-            out_handle->target_id = existing.target_id;
-            out_handle->node_handle = existing.handle;
-            out_handle->scene_generation = existing.scene_generation;
-            out_handle->flags = existing.handle_flags;
-            return ARK_GAMEPLAY_VISUALS_OK;
+    const bool is_clone = (attach_flags & ARK_VISUAL_TARGET_FLAG_CLONE) != 0u;
+
+    // Reuse existing attachment if this mod already attached the same non-cloned target_id.
+    if (!is_clone) {
+        for (const auto& existing : hosted_targets_) {
+            if (!existing.is_clone &&
+                existing.target_id == static_cast<uint32_t>(resolved_id) &&
+                existing.owner_mod_id == mod_id) {
+                std::memset(out_handle, 0, sizeof(*out_handle));
+                out_handle->struct_size = sizeof(ArkNativeVisualTargetHandle);
+                out_handle->target_id = existing.target_id;
+                out_handle->node_handle = existing.handle;
+                out_handle->scene_generation = existing.scene_generation;
+                out_handle->flags = existing.handle_flags;
+                return ARK_GAMEPLAY_VISUALS_OK;
+            }
         }
     }
 
     const bool allow_fallback = (attach_flags & ARK_VISUAL_TARGET_FLAG_CREATE_FALLBACK) != 0u ||
                                 (resolved_id == ARK_VISUAL_TARGET_DARKEN);
     bool owned_fallback = false;
-    ArkNodeHandle handle = resolve_target_handle_locked(resolved_id, allow_fallback, mod_id, owned_fallback);
+    ArkNodeHandle handle = kInvalidNodeHandle;
     bool deferred_video = false;
-    if (handle == kInvalidNodeHandle) {
-        if (resolved_id == ARK_VISUAL_TARGET_VIDEO_BG && (attach_flags & ARK_VISUAL_TARGET_FLAG_LAZY_BIND) != 0u) {
-            deferred_video = true;
-        } else {
+
+    if (is_clone) {
+        if (!cfg_.cocos_bridge) return ARK_GAMEPLAY_VISUALS_UNAVAILABLE;
+        bool template_fallback = false;
+        const ArkNodeHandle tmpl =
+            resolve_target_handle_locked(resolved_id, allow_fallback, mod_id, template_fallback);
+        ArkNodeHandle parent = kInvalidNodeHandle;
+        if (tmpl != kInvalidNodeHandle && cfg_.cocos_bridge->is_valid(tmpl)) {
+            parent = cfg_.cocos_bridge->get_parent(tmpl);
+        }
+        if (parent == kInvalidNodeHandle || !cfg_.cocos_bridge->is_valid(parent)) {
+            if (is_track_visual_target(static_cast<uint32_t>(resolved_id)) &&
+                cfg_.gameplay && cfg_.gameplay->is_active()) {
+                parent = cfg_.gameplay->track_layer_handle();
+            }
+            if ((parent == kInvalidNodeHandle || !cfg_.cocos_bridge->is_valid(parent)) &&
+                cfg_.gameplay && cfg_.gameplay->is_active()) {
+                parent = is_hud_visual_target(static_cast<uint32_t>(resolved_id))
+                             ? cfg_.gameplay->ui_layer_handle()
+                             : cfg_.gameplay->scene_handle();
+            }
+            if ((parent == kInvalidNodeHandle || !cfg_.cocos_bridge->is_valid(parent)) &&
+                tmpl != kInvalidNodeHandle && cfg_.cocos_bridge->is_valid(tmpl)) {
+                parent = tmpl;
+            }
+        }
+        if (parent == kInvalidNodeHandle || !cfg_.cocos_bridge->is_valid(parent)) {
             return ARK_GAMEPLAY_VISUALS_NOT_FOUND;
+        }
+        const int z_order = (tmpl != kInvalidNodeHandle)
+                                ? cfg_.cocos_bridge->get_local_z_order(tmpl).value_or(0)
+                                : 0;
+        const std::string_view owner_sv = mod_id.empty() ? std::string_view("ark:gameplay_visuals") : mod_id;
+        handle = cfg_.cocos_bridge->create_sprite(owner_sv, parent, "img/white.png", z_order);
+        if (handle == kInvalidNodeHandle) {
+            return ARK_GAMEPLAY_VISUALS_UNAVAILABLE;
+        }
+        if (tmpl != kInvalidNodeHandle && cfg_.cocos_bridge->is_valid(tmpl)) {
+            if (auto pos = cfg_.cocos_bridge->get_position(tmpl)) {
+                (void)cfg_.cocos_bridge->set_position(handle, pos->x, pos->y);
+            }
+            if (auto anc = cfg_.cocos_bridge->get_anchor(tmpl)) {
+                (void)cfg_.cocos_bridge->set_anchor(handle, anc->x, anc->y);
+            }
+            if (auto sz = cfg_.cocos_bridge->get_content_size(tmpl)) {
+                (void)cfg_.cocos_bridge->set_content_size(handle, sz->x, sz->y);
+            }
+            if (auto sc = cfg_.cocos_bridge->get_scale(tmpl)) {
+                (void)cfg_.cocos_bridge->set_scale(handle, sc->x, sc->y);
+            }
+            if (auto rot = cfg_.cocos_bridge->get_rotation(tmpl)) {
+                (void)cfg_.cocos_bridge->set_rotation(handle, *rot);
+            }
+            if (auto col = cfg_.cocos_bridge->get_color(tmpl)) {
+                (void)cfg_.cocos_bridge->set_color(handle, *col);
+            }
+            if (auto op = cfg_.cocos_bridge->get_opacity(tmpl)) {
+                (void)cfg_.cocos_bridge->set_opacity(handle, *op);
+            }
+            if (auto vis = cfg_.cocos_bridge->is_visible(tmpl)) {
+                (void)cfg_.cocos_bridge->set_visible(handle, *vis);
+            }
+            if (auto gz = cfg_.cocos_bridge->get_global_z_order(tmpl)) {
+                (void)cfg_.cocos_bridge->set_global_z_order(handle, *gz);
+            }
+            if (auto bf = cfg_.cocos_bridge->get_sprite_blend_func(tmpl)) {
+                (void)cfg_.cocos_bridge->set_sprite_blend_func(handle, (*bf)[0], (*bf)[1]);
+            }
+            if (auto cm = cfg_.cocos_bridge->get_camera_mask(tmpl)) {
+                (void)cfg_.cocos_bridge->set_camera_mask(handle, *cm, false);
+            }
+        }
+        owned_fallback = true;
+    } else {
+        handle = resolve_target_handle_locked(resolved_id, allow_fallback, mod_id, owned_fallback);
+        if (handle == kInvalidNodeHandle) {
+            if (resolved_id == ARK_VISUAL_TARGET_VIDEO_BG && (attach_flags & ARK_VISUAL_TARGET_FLAG_LAZY_BIND) != 0u) {
+                deferred_video = true;
+            } else {
+                return ARK_GAMEPLAY_VISUALS_NOT_FOUND;
+            }
         }
     }
 
@@ -1884,6 +1966,7 @@ ArkGameplayVisualsStatus GameplayVisualsService::attach_native_visual_target(
 
     uint32_t hflags = 1u;
     if (owned_fallback) hflags |= ARK_VISUAL_TARGET_HANDLE_FLAG_OWNED_FALLBACK;
+    if (is_clone) hflags |= ARK_VISUAL_TARGET_HANDLE_FLAG_CLONED;
     if (resolved_id == ARK_VISUAL_TARGET_BEATLINES) hflags |= ARK_VISUAL_TARGET_HANDLE_FLAG_SCALE_X_ONLY;
     if (deferred_video) hflags |= ARK_VISUAL_TARGET_HANDLE_FLAG_DEFERRED_VIDEO;
 
@@ -1898,6 +1981,7 @@ ArkGameplayVisualsStatus GameplayVisualsService::attach_native_visual_target(
     entry.scene_generation = scene_gen;
     entry.handle_flags = hflags;
     entry.owned_fallback = owned_fallback;
+    entry.is_clone = is_clone;
     entry.deferred_video = deferred_video;
     entry.is_hud_target = is_hud_visual_target(entry.target_id);
     entry.is_track_target = is_track_visual_target(entry.target_id);
@@ -1936,8 +2020,16 @@ ArkGameplayVisualsStatus GameplayVisualsService::apply_native_target_state(
         return st;
     }
 
+    if (handle->node_handle != kInvalidNodeHandle) {
+        for (auto& entry : hosted_targets_) {
+            if (entry.handle == handle->node_handle && entry.owner_mod_id == mod_id) {
+                apply_state_to_hosted_locked(entry, *state);
+                return ARK_GAMEPLAY_VISUALS_OK;
+            }
+        }
+    }
     for (auto& entry : hosted_targets_) {
-        if (entry.target_id == handle->target_id && entry.owner_mod_id == mod_id) {
+        if (!entry.is_clone && entry.target_id == handle->target_id && entry.owner_mod_id == mod_id) {
             apply_state_to_hosted_locked(entry, *state);
             return ARK_GAMEPLAY_VISUALS_OK;
         }

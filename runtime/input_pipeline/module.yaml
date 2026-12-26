@@ -11,9 +11,11 @@ includes:
   - runtime/input_pipeline/include
 sources:
   - runtime/input_pipeline/advanced_input_service.cpp
+  - runtime/input_pipeline/input_judge_ext_service.cpp
   - runtime/input_pipeline/input_pipeline_module.cpp
 public_depends:
   - gameplay
+  - telemetry
   - touch
 depends:
   - chart_pipeline
@@ -33,6 +35,20 @@ required_binding_keys:
   - symbol:ScoreState::registerMiss
 provided_capabilities:
   - input_pipeline
+  - input_judge_ext
+capability_binding_keys:
+  input_judge_ext:
+    - symbol:CameraController::project
+    - symbol:cocos2d::Camera::project
+    - symbol:GameModel::groundRayToLane
+    - symbol:GameModel::arcMatchesPoint
+    - symbol:GameScene::onNoteHit
+    - symbol:GameScene::onNoteMiss
+    - symbol:TrackLayer::emitTapBurst
+    - symbol:TrackLayer::updateSustainParticles
+    - symbol:RenderArcNote::clipMesh
+    - symbol:ScoreState::registerJudge
+    - symbol:ScoreState::registerMiss
 optional_ports:
   - IChartPipelinePort
   - IGameplayPort

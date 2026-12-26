@@ -91,6 +91,7 @@ HOST_C_ABI_BACKING: dict[str, tuple[str, ...]] = {
     "ark:chart_pipeline": ("chart_pipeline", "catalog", "isolation"),
     "ark:live_catalog": ("live_catalog", "catalog"),
     "ark:input_pipeline": ("input_pipeline", "touch"),
+    "ark:input_judge_ext": ("input_pipeline", "gameplay", "telemetry", "chart_pipeline", "isolation"),
     "ark:ui_tree": ("ui_bridge", "native_menu", "scene_lifecycle"),
     "ark:graphics_media": ("gfx",),
     "ark:graphics_post": ("gfx", "ui_bridge", "isolation"),
@@ -1069,7 +1070,7 @@ def render_markdown(graph: dict[str, Any]) -> str:
 def run_self_test() -> int:
     graph = build_cost_graph()
     assert len(graph["lua_namespaces"]) == 50, f"Expected 50 Lua namespaces, got {len(graph['lua_namespaces'])}"
-    assert len(graph["c_abi_tables"]) == 36, f"Expected 36 C-ABI tables, got {len(graph['c_abi_tables'])}"
+    assert len(graph["c_abi_tables"]) == 37, f"Expected 37 C-ABI tables, got {len(graph['c_abi_tables'])}"
     c_abi_headers = {t["header"] for t in graph["c_abi_tables"]}
     assert {
         "ark_audio_api.h",
@@ -1078,6 +1079,7 @@ def run_self_test() -> int:
         "ark_gameplay_visuals_api.h",
         "ark_note_group_render_api.h",
         "ark_graphics_post_api.h",
+        "ark_input_judge_ext_api.h",
     } <= c_abi_headers, f"Missing C-ABI headers in {sorted(c_abi_headers)}"
     for header, provider in (
         ("ark_scene_api.h", "scene_lifecycle"),
@@ -1085,6 +1087,7 @@ def run_self_test() -> int:
         ("ark_gameplay_visuals_api.h", "gameplay"),
         ("ark_note_group_render_api.h", "note_pipeline"),
         ("ark_graphics_post_api.h", "gfx"),
+        ("ark_input_judge_ext_api.h", "input_pipeline"),
     ):
         assert any(t["header"] == header and provider in t["backing"] for t in graph["c_abi_tables"]), header
     total_fns = sum(n["function_count"] for n in graph["lua_namespaces"])

@@ -146,6 +146,21 @@ public:
     bool attach_to_scene();
 
     /**
+     * Sets the song root directory used during cold `attach_to_scene()` to resolve
+     * extensionless sprite/image paths (e.g. `EGDINNE` or `Scenecontrol/foo.png`).
+     */
+    void set_song_dir(std::string song_dir) { song_dir_ = std::move(song_dir); }
+    [[nodiscard]] const std::string& song_dir() const noexcept { return song_dir_; }
+
+    /**
+     * Resolves an ArcCreate sprite/image asset path safely against `song_dir`, supporting
+     * extensionless files under `<song_dir>/` and `<song_dir>/Scenecontrol/` as well as
+     * implicit `.png`/`.jpg`/`.jpeg` fallbacks while rejecting path traversal escapes.
+     */
+    [[nodiscard]] static std::string resolve_sprite_asset_path(std::string_view raw_path,
+                                                               std::string_view song_dir);
+
+    /**
      * Updates viewport metrics (e.g. from `ArkSourceTimeSnapshot` screen/design dimensions).
      */
     void set_viewport(const ScViewportMetrics& viewport) noexcept {
@@ -306,6 +321,7 @@ private:
     std::vector<LayerNode> nodes_;
     std::vector<size_t> topo_order_;
     std::vector<ScLayerDiagnostic> diagnostics_;
+    std::string song_dir_;
     std::vector<char> text_scratch_; // Preallocated UTF-8 scratch buffer (zero alloc on hot path)
 
     std::array<bool, kScBlendModeCount * 2u> compiled_programs_{};

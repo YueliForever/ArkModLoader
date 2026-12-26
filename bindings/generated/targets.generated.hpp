@@ -19,6 +19,12 @@ struct GameplaySeams {
     static constexpr core::VerifiedEntry kRenderArcClip{"RenderArcNote::clipMesh"};
     static constexpr core::VerifiedEntry kArcSegmentSetStart{"ArcMeshSegment::setStart"};
     static constexpr core::VerifiedEntry kCameraControllerUpdate{"CameraController::update"};
+    static constexpr core::VerifiedEntry kCameraControllerProject{"CameraController::project"};
+    static constexpr core::VerifiedEntry kCocosCameraProject{"cocos2d::Camera::project"};
+    static constexpr core::VerifiedEntry kGameSceneOnNoteHit{"GameScene::onNoteHit"};
+    static constexpr core::VerifiedEntry kGameSceneOnNoteMiss{"GameScene::onNoteMiss"};
+    static constexpr core::VerifiedEntry kTrackLayerEmitTapBurst{"TrackLayer::emitTapBurst"};
+    static constexpr core::VerifiedEntry kTrackLayerUpdateSustainParticles{"TrackLayer::updateSustainParticles"};
     static constexpr core::VerifiedEntry kModelDelegateNoteMissedThunk{"GameModelDelegate::onNoteMissed thunk"};
     static constexpr core::VerifiedEntry kModelDelegateNoteJudgedThunk{"GameModelDelegate::onNoteJudged thunk"};
 #ifndef ARK_RUNTIME_FORBID_RAW_BINDING_OFFSETS
@@ -362,6 +368,8 @@ struct AdvancedInputSignatures {
     static constexpr core::VerifiedEntry kContinuousUpdate{"InputPipeline::continuous_update"};
     static constexpr core::VerifiedEntry kArcTapHitCheck{"InputPipeline::arctap_hit_check"};
     static constexpr core::VerifiedEntry kTapSettle{"InputPipeline::tap_settle"};
+    static constexpr core::VerifiedEntry kGroundRayToLane{"GameModel::groundRayToLane"};
+    static constexpr core::VerifiedEntry kArcMatchesPoint{"GameModel::arcMatchesPoint"};
 #ifndef ARK_RUNTIME_FORBID_RAW_BINDING_OFFSETS
     static constexpr size_t kGameModelInputBypassOffset = 0x139;
     static constexpr size_t kActiveTouchRecordTouchPtrOff = 0x18;

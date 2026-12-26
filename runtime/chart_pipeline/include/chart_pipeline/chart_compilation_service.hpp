@@ -208,6 +208,16 @@ public:
     [[nodiscard]] std::optional<core::CodeWordChange> camera_control_gate_patch() const;
     void set_authored_arctap_width(void* logic_chart, void* logic_arctap, float width_px);
     [[nodiscard]] std::optional<float> authored_arctap_width(const void* logic_arctap) const override;
+    void set_ignore_mirror_provider(IgnoreMirrorLookupFn provider) override;
+    void collect_ignore_mirror_groups_for_build(size_t total_groups,
+                                                bool& out_all_groups_ignore,
+                                                std::vector<uint32_t>& out_ignored_groups) const;
+    static void apply_ignore_mirror_to_logic_chart(void* logic_chart,
+                                                   const std::vector<uint32_t>& ignored_groups,
+                                                   size_t total_groups,
+                                                   const bindings::ResolvedBindings& bindings,
+                                                   const std::function<void()>& build_fn,
+                                                   const std::function<bool(const void*)>& is_arc_fn = {});
 
     /* Native C-ABI callback registration (also exposed via ModBus "ark:chart_pipeline") */
     uint64_t register_native_note_parser(std::string_view mod_id,
@@ -530,6 +540,7 @@ private:
     std::unordered_map<void*, int32_t> note_arctap_visual_types_;
     std::unordered_map<void*, ChartLowerHiddenRule> note_lower_hidden_rules_;
     RenderEffectsFrameCache render_effects_cache_{};
+    IgnoreMirrorLookupFn ignore_mirror_provider_;
 };
 
 } // namespace ark::runtime

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -41,6 +42,9 @@ public:
                                                       void* user_data) = 0;
     virtual bool unregister_callback(std::string_view mod_id, uint64_t handle) = 0;
     virtual void apply_render_note_effects(void* render_note, void* logic_note, uint8_t note_kind) = 0;
+
+    using IgnoreMirrorLookupFn = std::function<bool(uint32_t group_id, size_t total_groups)>;
+    virtual void set_ignore_mirror_provider(IgnoreMirrorLookupFn provider) { (void)provider; }
 };
 
 } // namespace ark::runtime

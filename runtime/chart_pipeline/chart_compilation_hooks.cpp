@@ -492,8 +492,29 @@ void* hooked_logic_factory(void* logic_chart, void* ast_chart, uint32_t mode) {
 
     void* result = nullptr;
     bool built_ok = false;
+    size_t ast_group_count = 1u;
+    if (ast_chart) {
+        size_t extra_groups = 0u;
+        const auto gvec = read_at<RawPtrVec>(ast_chart, svc->resolved_bindings().gameplay.ast_timing_groups_vec_offset);
+        if (safe_ptr_vec_count(gvec, extra_groups)) {
+            ast_group_count = 1u + extra_groups;
+        }
+    }
+    bool all_ignore_mirror = false;
+    std::vector<uint32_t> ignore_mirror_groups;
+    if (svc->sandbox_mode() == ARK_SANDBOX_OFFLINE) {
+        svc->collect_ignore_mirror_groups_for_build(ast_group_count, all_ignore_mirror, ignore_mirror_groups);
+        if (!ignore_mirror_groups.empty()) {
+            svc->latch_not_saved("chart_pipeline_ignore_mirror");
+        }
+    }
+    (void)all_ignore_mirror;
     try {
-        result = build_with_authored_arctap_spans(*svc, logic_chart, ast_chart, mode, next);
+        ChartCompilationService::apply_ignore_mirror_to_logic_chart(
+            logic_chart, ignore_mirror_groups, ast_group_count, svc->resolved_bindings(),
+            [&]() {
+                result = build_with_authored_arctap_spans(*svc, logic_chart, ast_chart, mode, next);
+            });
         built_ok = true;
     } catch (const std::exception& e) {
         svc->log(ARK_LOG_ERROR, std::string("build_with_sky_ranges threw: ") + e.what());

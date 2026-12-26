@@ -405,7 +405,7 @@ public:
         }
         while (true) {
             if (out.size() >= kMaxScNodes) {
-                return fail(err, "ScGraph exceeds maximum node count (65536)");
+                return fail(err, "ScGraph exceeds maximum node count (262144)");
             }
             ScUnitSpec unit;
             if (!decode_unit(unit, err)) return false;
@@ -1131,7 +1131,7 @@ bool ScGraph::compile_units(const std::vector<ScUnitSpec>& units, ScGraph* out, 
         return false;
     }
     if (units.size() > kMaxScNodes) {
-        if (out_error) *out_error = "ScGraph exceeds maximum node count (65536)";
+        if (out_error) *out_error = "ScGraph exceeds maximum node count (262144)";
         return false;
     }
 

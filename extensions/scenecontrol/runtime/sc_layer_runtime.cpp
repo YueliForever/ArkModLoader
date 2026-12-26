@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 
 #include "sc_notegroup_adapter.hpp"
 
@@ -858,6 +859,9 @@ bool ScLayerRuntime::attach_to_scene() {
                 continue;
             }
             uint32_t aflags = 0u;
+            if (ln.desc.is_clone) {
+                aflags |= ARK_VISUAL_TARGET_FLAG_CLONE;
+            }
             if (ln.desc.native_target_id == ARK_VISUAL_TARGET_PAUSE_BUTTON) {
                 aflags |= ARK_VISUAL_TARGET_FLAG_AUTHORS_PAUSE;
             } else if (ln.desc.native_target_id == ARK_VISUAL_TARGET_DARKEN) {
@@ -899,11 +903,13 @@ bool ScLayerRuntime::attach_to_scene() {
             sdesc.flags |= ARK_SPRITE_CREATE_SOLID_COLOR;
         }
 
-        const char* asset_path =
-            (ln.desc.kind == ScLayerNodeKind::SelfSprite || ln.desc.kind == ScLayerNodeKind::SelfImage) &&
-                    !ln.desc.asset_or_font.empty()
-                ? ln.desc.asset_or_font.c_str()
-                : "img/white.png";
+        std::string resolved_asset;
+        const char* asset_path = "img/white.png";
+        if ((ln.desc.kind == ScLayerNodeKind::SelfSprite || ln.desc.kind == ScLayerNodeKind::SelfImage) &&
+            !ln.desc.asset_or_font.empty()) {
+            resolved_asset = resolve_sprite_asset_path(ln.desc.asset_or_font, song_dir_);
+            asset_path = resolved_asset.empty() ? "img/white.png" : resolved_asset.c_str();
+        }
 
         uint64_t out_h = 0;
         if (graphics_post_api_->create_textured_sprite(ctx_, parent_h, asset_path, &sdesc, &out_h) ==
@@ -917,6 +923,65 @@ bool ScLayerRuntime::attach_to_scene() {
 
     attached_ = any_attached || nodes_.empty();
     return attached_;
+}
+
+std::string ScLayerRuntime::resolve_sprite_asset_path(std::string_view raw_path,
+                                                      std::string_view song_dir) {
+    raw_path = trim_ws(raw_path);
+    if (raw_path.empty()) return {};
+    std::string norm(raw_path);
+    std::replace(norm.begin(), norm.end(), '\\', '/');
+    while (!norm.empty() && norm.front() == '/') norm.erase(norm.begin());
+    if (norm.empty() || norm.find(':') != std::string::npos || norm.find('\0') != std::string::npos) {
+        return {};
+    }
+    // Reject path traversal segments ("..")
+    for (size_t pos = 0; pos < norm.size();) {
+        const size_t slash = norm.find('/', pos);
+        const std::string_view seg = (slash == std::string::npos)
+                                         ? std::string_view(norm).substr(pos)
+                                         : std::string_view(norm).substr(pos, slash - pos);
+        if (seg == "..") return {};
+        if (slash == std::string::npos) break;
+        pos = slash + 1u;
+    }
+    if (song_dir.empty()) return norm;
+
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path base(std::u8string_view(reinterpret_cast<const char8_t*>(song_dir.data()), song_dir.size()));
+    auto try_candidate = [&](const std::string& rel) -> std::optional<std::string> {
+        const fs::path full = base / fs::path(std::u8string_view(reinterpret_cast<const char8_t*>(rel.data()), rel.size()));
+        if (fs::is_regular_file(full, ec) && !ec) {
+            const auto u8 = full.generic_u8string();
+            return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+        }
+        return std::nullopt;
+    };
+
+    const bool has_sc_prefix = norm.starts_with("Scenecontrol/") || norm.starts_with("scenecontrol/");
+    const std::string sc_rel = has_sc_prefix ? norm : ("Scenecontrol/" + norm);
+
+    // 1. Exact path (covers extensionless Ace-Test files like Scenecontrol/EGDINNE)
+    if (auto p = try_candidate(norm)) return *p;
+    if (!has_sc_prefix) {
+        if (auto p = try_candidate(sc_rel)) return *p;
+    }
+    // 2. Implicit image extension fallbacks for extensionless sprite declarations
+    const size_t last_slash = norm.rfind('/');
+    const size_t last_dot = norm.rfind('.');
+    const bool has_ext = (last_dot != std::string::npos) &&
+                         (last_slash == std::string::npos || last_dot > last_slash);
+    if (!has_ext) {
+        static constexpr std::string_view kExts[] = {".png", ".jpg", ".jpeg"};
+        for (std::string_view ext : kExts) {
+            if (auto p = try_candidate(norm + std::string(ext))) return *p;
+            if (!has_sc_prefix) {
+                if (auto p = try_candidate(sc_rel + std::string(ext))) return *p;
+            }
+        }
+    }
+    return norm;
 }
 
 void ScLayerRuntime::set_pause_menu_suspended(bool paused) noexcept {
