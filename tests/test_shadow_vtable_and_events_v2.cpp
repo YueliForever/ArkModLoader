@@ -706,6 +706,66 @@ void test_p0d_shadow_ro_vtable_and_modbus_wildcard_binary() {
     ARK_CHECK(bus.publish_binary("host", "frame.tick", 0xABCDu, &payload, sizeof(payload)) == 0);
 }
 
+void test_modbus_retired_binary_index_destroyed_outside_mutex() {
+    using namespace core;
+    ModBus bus;
+
+    uint64_t sub_a = 0;
+    uint64_t sub_b = 0;
+    int a_hits = 0;
+    int b_hits = 0;
+    int c_hits = 0;
+    int guard_dtor_count = 0;
+
+    struct ReentrantUnsubGuard {
+        ModBus* bus = nullptr;
+        uint64_t* target = nullptr;
+        int* dtor_count = nullptr;
+        ~ReentrantUnsubGuard() {
+            if (dtor_count) ++(*dtor_count);
+            if (bus && target && *target != 0) {
+                (void)bus->unsubscribe_binary(*target, "mod.b");
+            }
+        }
+    };
+
+    sub_b = bus.subscribe_binary("mod.b", "reclaim.topic", [&](const ArkModBinaryEvent&) {
+        ++b_hits;
+    });
+    ARK_CHECK(sub_b != 0);
+
+    auto guard = std::make_shared<ReentrantUnsubGuard>();
+    guard->bus = &bus;
+    guard->target = &sub_b;
+    guard->dtor_count = &guard_dtor_count;
+
+    sub_a = bus.subscribe_binary("mod.a", "reclaim.topic", [&, guard = std::move(guard)](const ArkModBinaryEvent&) {
+        ++a_hits;
+        // Self-unsubscribe during publish_binary keeps the old BinaryTopicIndex retired
+        // until readers drop to 0 and a subsequent write reclaims it.
+        ARK_EXPECT(bus.unsubscribe_binary(sub_a, "mod.a"));
+    });
+    ARK_CHECK(sub_a != 0);
+
+    const uint32_t payload = 1u;
+    ARK_CHECK(bus.publish_binary("host", "reclaim.topic", 1u, &payload, sizeof(payload)) == 2);
+    ARK_CHECK(a_hits == 1 && b_hits == 1);
+    ARK_CHECK(guard_dtor_count == 0);
+
+    // Registering C triggers reclamation of the retired index; guard's destructor MUST run
+    // outside ModBus::mutex_ so its re-entrant unsubscribe_binary(sub_b) cannot deadlock!
+    const uint64_t sub_c = bus.subscribe_binary("mod.c", "reclaim.topic", [&](const ArkModBinaryEvent&) {
+        ++c_hits;
+    });
+    ARK_CHECK(sub_c != 0);
+    ARK_CHECK(guard_dtor_count == 1);
+
+    ARK_CHECK(bus.publish_binary("host", "reclaim.topic", 1u, &payload, sizeof(payload)) == 1);
+    ARK_CHECK(a_hits == 1 && b_hits == 1 && c_hits == 1);
+
+    ARK_CHECK(bus.unsubscribe_binary(sub_c, "mod.c"));
+}
+
 } // namespace
 
 ARK_REGISTER_TEST(wp210, test_shadow_chain_clone_and_destroy);
@@ -717,5 +777,6 @@ ARK_REGISTER_TEST(wp210, test_dispatch_native_lua_and_reentrant_unload);
 ARK_REGISTER_TEST(wp210, test_prioritized_button_redirect_chain);
 ARK_REGISTER_TEST(wp210, test_shadow_vtable_c08_destroy_after_unhook_and_non_around_uaf);
 ARK_REGISTER_TEST(wp210, test_p0d_shadow_ro_vtable_and_modbus_wildcard_binary);
+ARK_REGISTER_TEST(wp210, test_modbus_retired_binary_index_destroyed_outside_mutex);
 
 } // namespace ark::tests

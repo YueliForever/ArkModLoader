@@ -423,6 +423,8 @@ extern "C" int ark_test_cpp_p2_visuals_and_notegroup(const ArkHostAPI* host,
     if (!visuals || !ngr) return 2;
     if (!ARK_API_HAS_FIELD(visuals, ArkGameplayVisualsAPI, unregister_mod)) return 3;
     if (!ARK_API_HAS_FIELD(visuals, ArkGameplayVisualsAPI, release_native_visual_targets)) return 3;
+    if (!ARK_API_HAS_FIELD(visuals, ArkGameplayVisualsAPI, attach_video_background)) return 3;
+    if (!ARK_API_HAS_FIELD(visuals, ArkGameplayVisualsAPI, inspect_active_anomaly)) return 3;
     if (!ARK_API_HAS_FIELD(ngr, ArkNoteGroupRenderAPI, unregister_mod)) return 4;
     if (visuals->get_capabilities() == 0u || ngr->get_capabilities() == 0u) return 5;
     // In non-offline mode, write APIs must explicitly return OFFLINE_REQUIRED
@@ -433,6 +435,13 @@ extern "C" int ark_test_cpp_p2_visuals_and_notegroup(const ArkHostAPI* host,
     if (visuals->attach_native_visual_target(ctx, ARK_VISUAL_TARGET_HUD, "hud", 0u, &th) !=
         ARK_GAMEPLAY_VISUALS_OFFLINE_REQUIRED) {
         return 8;
+    }
+    if (visuals->attach_video_background(ctx, "bg.mp4", 0, &th) != ARK_GAMEPLAY_VISUALS_OFFLINE_REQUIRED) {
+        return 9;
+    }
+    if (visuals->set_anomaly_policy(ctx, "*", ARK_ANOMALY_POLICY_SUPPRESS) !=
+        ARK_GAMEPLAY_VISUALS_OFFLINE_REQUIRED) {
+        return 10;
     }
     uint64_t sess = 0;
     if (ngr->begin_group_session(ctx, 2u, &sess) != ARK_NOTE_GROUP_OFFLINE_REQUIRED) return 7;
@@ -458,5 +467,41 @@ extern "C" int ark_test_cpp_p3_graphics_post(const ArkHostAPI* host,
         ARK_GRAPHICS_POST_OFFLINE_REQUIRED) {
         return 6;
     }
+    if (!ARK_API_HAS_FIELD(post, ArkGraphicsPostAPI, post_release)) return 7;
+    if (!ARK_API_HAS_FIELD(post, ArkGraphicsPostAPI, set_handle_color)) return 7;
+    if (!ARK_API_HAS_FIELD(post, ArkGraphicsPostAPI, get_renderer_generation)) return 7;
+    uint32_t sup = 0u;
+    uint64_t pass_id = 0u;
+    if (post->post_attach(ctx, 1u, ARK_POST_Z_BEFORE_HUD, ARK_POST_EFFECT_CORE_7, &sup, &pass_id) !=
+        ARK_GRAPHICS_POST_OFFLINE_REQUIRED) {
+        return 8;
+    }
+    if (post->set_handle_color(ctx, 1u, 255u, 128u, 64u) != ARK_GRAPHICS_POST_OFFLINE_REQUIRED) {
+        return 9;
+    }
+    if (post->set_node_grab_pass_enabled(ctx, 1u, true) != ARK_GRAPHICS_POST_OFFLINE_REQUIRED) {
+        return 10;
+    }
+    if (post->get_renderer_generation() == 0u) {
+        return 11;
+    }
+    return 0;
+}
+
+extern "C" int ark_test_cpp_p4_audio_fft(const ArkHostAPI* host,
+                                         const ArkModContext* ctx) {
+    ark::sdk::HostClient client;
+    if (!client.bind(ctx, host)) return 1;
+    const auto* audio = client.import_api<ArkAudioAPI>(
+        ARK_AUDIO_API_MOD_ID, ARK_AUDIO_API_NAME, ARK_AUDIO_API_VERSION);
+    if (!audio) return 2;
+    if (!ARK_API_HAS_FIELD(audio, ArkAudioAPI, unsubscribe_audio_state)) return 3;
+    if (!ARK_API_HAS_FIELD(audio, ArkAudioAPI, acquire_bgm_fft)) return 4;
+    if (!ARK_API_HAS_FIELD(audio, ArkAudioAPI, get_bgm_dsp_time_ms)) return 5;
+    uint64_t lease = 0u;
+    if (audio->acquire_bgm_fft(ctx, &lease) != ARK_AUDIO_ERR_NOT_OFFLINE) return 6;
+    double dsp_ms = -1.0;
+    const int32_t rc = audio->get_bgm_dsp_time_ms(ctx, &dsp_ms);
+    if (rc != ARK_AUDIO_OK && rc != ARK_AUDIO_ERR_UNAVAILABLE) return 7;
     return 0;
 }

@@ -21,6 +21,7 @@
 #include "ark_gameplay_visuals_api.h"
 #include "game/resolved_bindings.hpp"
 #include "game/views/cocos_views.hpp"
+#include "gameplay_service/gameplay_port.hpp"
 #include "host/node_handle.hpp"
 
 namespace ark::runtime {
@@ -169,7 +170,27 @@ public:
     ArkGameplayVisualsStatus set_pause_menu_suspended(const ArkModContext* ctx, bool paused);
     ArkGameplayVisualsStatus reproject_track_targets(const ArkModContext* ctx);
     ArkGameplayVisualsStatus release_native_visual_targets(const ArkModContext* ctx);
+    ArkGameplayVisualsStatus attach_video_background(const ArkModContext* ctx,
+                                                     const char* resource_id,
+                                                     int32_t offset_ms,
+                                                     ArkNativeVisualTargetHandle* out_handle);
+    ArkGameplayVisualsStatus sync_video_background(const ArkModContext* ctx,
+                                                   const ArkNativeVisualTargetHandle* handle,
+                                                   const ArkVideoBgState* state);
+    ArkGameplayVisualsStatus release_video_background(const ArkModContext* ctx,
+                                                      const ArkNativeVisualTargetHandle* handle);
+    ArkGameplayVisualsStatus set_anomaly_policy(const ArkModContext* ctx,
+                                                const char* class_pattern,
+                                                ArkAnomalyControlPolicy policy);
+    ArkGameplayVisualsStatus inspect_active_anomaly(const ArkModContext* ctx,
+                                                    char* out_name,
+                                                    size_t out_cap,
+                                                    size_t* out_len);
     void unregister_mod(const char* mod_id);
+
+    /* Backend wiring (called by GfxModule / AnomalyModule via IGameplayPort, zero cycle) */
+    void bind_video_background_backend(IGameplayPort::VideoBackgroundBackend backend);
+    void bind_anomaly_control_backend(IGameplayPort::AnomalyControlBackend backend);
 
     /* Lazy video background ready hook (replays deferred videobg state on bind) */
     void notify_video_background_ready(ArkNodeHandle video_handle);
@@ -288,6 +309,8 @@ private:
     void apply_state_to_hosted_locked(HostedNativeTarget& entry, const ArkNativeTargetState& state);
     void reproject_track_targets_locked() noexcept;
     void release_hosted_targets_locked(std::string_view owner_filter) noexcept;
+    void release_active_video_bg_locked(std::string_view owner_filter) noexcept;
+    void notify_video_background_ready_locked(ArkNodeHandle video_handle);
 
     void init_api_table();
     ArkGameplayVisualsStatus authenticate(const ArkModContext* ctx,
@@ -350,6 +373,13 @@ private:
     bool authors_pause_ = false;
     bool pause_menu_suspended_ = false;
     std::unordered_map<uint32_t, ArkNodeHandle> mock_native_targets_;
+
+    /* Decoupled video background & anomaly control backends (P4-3) */
+    IGameplayPort::VideoBackgroundBackend video_bg_backend_{};
+    IGameplayPort::AnomalyControlBackend anomaly_backend_{};
+    ArkNodeHandle active_video_bg_handle_ = kInvalidNodeHandle;
+    std::string active_video_bg_owner_;
+    std::vector<std::string> anomaly_policy_owners_;
 
     /* Optional host test mocks */
     std::optional<MockCameraBinding> mock_binding_;

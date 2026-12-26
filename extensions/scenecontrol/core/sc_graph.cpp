@@ -3021,24 +3021,88 @@ bool ScGraph::draws_disjoint(const ScDrawChannels* draws, size_t count) const no
     if (count <= 1) return true;
     if (!draws) return false;
 
-    auto is_static_or_key = [&](int32_t nid) noexcept -> bool {
+    constexpr size_t kMaxLandmarks = 1024u;
+    constexpr size_t kMaxActiveIntervals = 512u;
+    constexpr double kActiveThreshold = 0.5;
+    constexpr double kScaleEps = 1e-6;
+    constexpr double kRootPad = 1e-9;
+
+    if (count * 2u > kMaxActiveIntervals) return false;
+
+    auto is_analytic_channel = [&](int32_t nid) noexcept -> bool {
         if (nid < 0) return true;
         if (static_cast<size_t>(nid) >= nodes_.size()) return false;
         const Node& nd = nodes_[static_cast<size_t>(nid)];
         if (!nd.is_numeric) return false;
         if (!nd.varies) return true;
-        return nd.op == ScNodeOp::Key;
+        if (nd.op != ScNodeOp::Key) return false;
+        if (nd.slice_count <= 1) return true;
+        const ScValueKey* keys = value_keys_.data() + nd.slice_offset;
+        for (uint32_t k = 0; k + 1 < nd.slice_count; ++k) {
+            const ScValueKey& k1 = keys[k];
+            const ScValueKey& k2 = keys[k + 1];
+            if (k1.timing == k2.timing) continue;
+            if (k1.value == k2.value) continue;
+            if (k1.easing != ScEasing::Linear &&
+                k1.easing != ScEasing::InConst &&
+                k1.easing != ScEasing::OutConst &&
+                k1.easing != ScEasing::InOutConst) {
+                return false;
+            }
+        }
+        return true;
     };
 
-    auto eval_static_or_key = [&](int32_t nid, double t, float def) noexcept -> float {
+    double landmarks[kMaxLandmarks];
+    size_t landmark_count = 0;
+    auto push_landmark = [&](double t) noexcept -> bool {
+        if (!is_finite_double(t) || landmark_count >= kMaxLandmarks) return false;
+        landmarks[landmark_count++] = t;
+        return true;
+    };
+
+    auto collect_landmarks = [&](int32_t nid) noexcept -> bool {
+        if (!is_analytic_channel(nid)) return false;
+        if (nid < 0) return true;
+        const Node& nd = nodes_[static_cast<size_t>(nid)];
+        if (nd.op == ScNodeOp::Key && nd.varies && nd.slice_count > 0) {
+            const ScValueKey* keys = value_keys_.data() + nd.slice_offset;
+            for (uint32_t k = 0; k < nd.slice_count; ++k) {
+                if (!push_landmark(static_cast<double>(keys[k].timing))) return false;
+                if (k + 1 < nd.slice_count &&
+                    keys[k].timing != keys[k + 1].timing &&
+                    keys[k].easing == ScEasing::InOutConst &&
+                    keys[k].value != keys[k + 1].value) {
+                    const double mid = 0.5 * (static_cast<double>(keys[k].timing) +
+                                              static_cast<double>(keys[k + 1].timing));
+                    if (!push_landmark(mid)) return false;
+                }
+            }
+        }
+        return true;
+    };
+
+    for (size_t i = 0; i < count; ++i) {
+        if (!collect_landmarks(draws[i].active) ||
+            !collect_landmarks(draws[i].parent_active) ||
+            !collect_landmarks(draws[i].scale_x)) {
+            return false;
+        }
+    }
+
+    auto eval_at_point = [&](int32_t nid, double t, double def) noexcept -> double {
         if (nid < 0) return def;
         const Node& nd = nodes_[static_cast<size_t>(nid)];
-        if (!nd.varies) return static_cast<float>(nd.value);
-        if (nd.slice_count == 0) return 0.0f;
+        if (!nd.varies) return nd.value;
+        if (nd.slice_count == 0) return 0.0;
         const ScValueKey* keys = value_keys_.data() + nd.slice_offset;
         const uint32_t cnt = nd.slice_count;
-        if (cnt == 1 || t <= static_cast<double>(keys[0].timing)) return keys[0].value;
-        if (t >= static_cast<double>(keys[cnt - 1].timing)) return keys[cnt - 1].value;
+        if (cnt == 1 || t <= static_cast<double>(keys[0].timing)) {
+            return static_cast<double>(keys[0].value);
+        }
+        if (t >= static_cast<double>(keys[cnt - 1].timing)) {
+            return static_cast<double>(keys[cnt - 1].value);
+        }
         uint32_t lo = 0, hi = cnt;
         while (lo < hi) {
             const uint32_t mid = lo + ((hi - lo) >> 1);
@@ -3048,74 +3112,236 @@ bool ScGraph::draws_disjoint(const ScDrawChannels* draws, size_t count) const no
         const uint32_t idx = (lo > 0) ? (lo - 1) : 0;
         const ScValueKey& k1 = keys[idx];
         const ScValueKey& k2 = keys[idx + 1];
-        if (k1.timing == k2.timing) return k1.ordinal > k2.ordinal ? k1.value : k2.value;
+        if (k1.timing == k2.timing) {
+            return static_cast<double>(k1.ordinal > k2.ordinal ? k1.value : k2.value);
+        }
         const float p = static_cast<float>((t - static_cast<double>(k1.timing)) /
                                            static_cast<double>(k2.timing - k1.timing));
-        return eval_sc_easing(k1.easing, k1.value, k2.value, p);
+        return static_cast<double>(eval_sc_easing(k1.easing, k1.value, k2.value, p));
     };
 
-    // Fixed stack array of timestamps -> strictly 0 heap allocations.
-    constexpr size_t kMaxPoints = 512u;
-    int32_t times[kMaxPoints];
-    size_t time_count = 0;
-
-    auto collect_keys = [&](int32_t nid) noexcept -> bool {
-        if (!is_static_or_key(nid)) return false;
-        if (nid < 0) return true;
-        const Node& nd = nodes_[static_cast<size_t>(nid)];
-        if (nd.op == ScNodeOp::Key && nd.varies) {
-            for (uint32_t k = 0; k < nd.slice_count; ++k) {
-                if (time_count >= kMaxPoints) return false;
-                times[time_count++] = value_keys_[nd.slice_offset + k].timing;
-            }
-        }
-        return true;
-    };
-
-    for (size_t i = 0; i < count; ++i) {
-        if (!collect_keys(draws[i].active) ||
-            !collect_keys(draws[i].parent_active) ||
-            !collect_keys(draws[i].scale_x)) {
-            return false;
-        }
-    }
-
-    auto check_at = [&](double t) noexcept -> bool {
+    auto check_point = [&](double t) noexcept -> bool {
         size_t visible = 0;
         for (size_t i = 0; i < count; ++i) {
-            const float a = eval_static_or_key(draws[i].active, t, 1.0f);
-            const float pa = eval_static_or_key(draws[i].parent_active, t, 1.0f);
-            const float sx = eval_static_or_key(draws[i].scale_x, t, 1.0f);
-            if (a >= 0.5f && pa >= 0.5f && std::fabs(sx) > 1e-6f) {
+            const double a = eval_at_point(draws[i].active, t, 1.0);
+            const double pa = eval_at_point(draws[i].parent_active, t, 1.0);
+            const double sx = eval_at_point(draws[i].scale_x, t, 1.0);
+            if (a >= kActiveThreshold && pa >= kActiveThreshold && std::fabs(sx) > kScaleEps) {
                 if (++visible > 1) return false;
             }
         }
         return true;
     };
 
-    if (time_count == 0) {
-        return check_at(0.0);
+    if (landmark_count == 0) {
+        return check_point(0.0);
     }
 
-    std::sort(times, times + time_count);
+    std::sort(landmarks, landmarks + landmark_count);
     size_t uniq = 0;
-    for (size_t i = 0; i < time_count; ++i) {
-        if (uniq == 0 || times[i] != times[uniq - 1]) times[uniq++] = times[i];
-    }
-
-    if (!check_at(static_cast<double>(times[0]) - 1.0)) return false;
-    for (size_t i = 0; i < uniq; ++i) {
-        const double t = static_cast<double>(times[i]);
-        if (!check_at(t)) return false;
-        if (i + 1 < uniq) {
-            const double t_next = static_cast<double>(times[i + 1]);
-            const double span = t_next - t;
-            if (!check_at(t + span * 0.25)) return false;
-            if (!check_at(t + span * 0.50)) return false;
-            if (!check_at(t + span * 0.75)) return false;
+    for (size_t i = 0; i < landmark_count; ++i) {
+        if (uniq == 0 || landmarks[i] != landmarks[uniq - 1]) {
+            landmarks[uniq++] = landmarks[i];
         }
     }
-    if (!check_at(static_cast<double>(times[uniq - 1]) + 1.0)) return false;
+
+    // Open ray (-inf, landmarks[0]) and open ray (landmarks[uniq - 1], +inf) are purely constant.
+    if (!check_point(landmarks[0] - 1.0)) return false;
+    if (!check_point(landmarks[uniq - 1] + 1.0)) return false;
+    for (size_t k = 0; k < uniq; ++k) {
+        if (!check_point(landmarks[k])) return false;
+    }
+
+    // Exact analytic open-interval overlap check on every (landmarks[k], landmarks[k + 1]).
+    struct SubInterval {
+        double lo = 0.0;
+        double hi = 1.0;
+        bool lo_closed = false;
+        bool hi_closed = false;
+
+        bool empty() const noexcept {
+            if (lo > hi) return true;
+            if (lo == hi) return !(lo_closed && hi_closed);
+            return false;
+        }
+    };
+
+    auto intersect = [](const SubInterval& a, const SubInterval& b) noexcept -> SubInterval {
+        SubInterval out{};
+        if (a.lo > b.lo) {
+            out.lo = a.lo;
+            out.lo_closed = a.lo_closed;
+        } else if (b.lo > a.lo) {
+            out.lo = b.lo;
+            out.lo_closed = b.lo_closed;
+        } else {
+            out.lo = a.lo;
+            out.lo_closed = a.lo_closed && b.lo_closed;
+        }
+        if (a.hi < b.hi) {
+            out.hi = a.hi;
+            out.hi_closed = a.hi_closed;
+        } else if (b.hi < a.hi) {
+            out.hi = b.hi;
+            out.hi_closed = b.hi_closed;
+        } else {
+            out.hi = a.hi;
+            out.hi_closed = a.hi_closed && b.hi_closed;
+        }
+        return out;
+    };
+
+    auto solve_ge = [&](double v0, double v1, double thresh) noexcept -> SubInterval {
+        const SubInterval full{0.0, 1.0, false, false};
+        const SubInterval none{1.0, 0.0, false, false};
+        const double dv = v1 - v0;
+        if (dv == 0.0) return (v0 >= thresh) ? full : none;
+        const double r = (thresh - v0) / dv;
+        if (dv > 0.0) {
+            const double lo = (r > 0.0 && r < 1.0) ? std::max(0.0, r - kRootPad) : r;
+            return intersect(full, SubInterval{lo, 1.0, true, false});
+        }
+        const double hi = (r > 0.0 && r < 1.0) ? std::min(1.0, r + kRootPad) : r;
+        return intersect(full, SubInterval{0.0, hi, false, true});
+    };
+
+    auto solve_gt = [&](double v0, double v1, double thresh) noexcept -> SubInterval {
+        const SubInterval full{0.0, 1.0, false, false};
+        const SubInterval none{1.0, 0.0, false, false};
+        const double dv = v1 - v0;
+        if (dv == 0.0) return (v0 > thresh) ? full : none;
+        const double r = (thresh - v0) / dv;
+        if (dv > 0.0) {
+            const double lo = (r > 0.0 && r < 1.0) ? std::max(0.0, r - kRootPad) : r;
+            return intersect(full, SubInterval{lo, 1.0, false, false});
+        }
+        const double hi = (r > 0.0 && r < 1.0) ? std::min(1.0, r + kRootPad) : r;
+        return intersect(full, SubInterval{0.0, hi, false, false});
+    };
+
+    auto segment_linear = [&](int32_t nid, double t_l, double t_r, double def,
+                              double& v0, double& v1) noexcept -> bool {
+        if (nid < 0) {
+            v0 = v1 = def;
+            return true;
+        }
+        const Node& nd = nodes_[static_cast<size_t>(nid)];
+        if (!nd.varies) {
+            v0 = v1 = nd.value;
+            return true;
+        }
+        if (nd.slice_count == 0) {
+            v0 = v1 = 0.0;
+            return true;
+        }
+        const ScValueKey* keys = value_keys_.data() + nd.slice_offset;
+        const uint32_t cnt = nd.slice_count;
+        if (cnt == 1 || t_r <= static_cast<double>(keys[0].timing)) {
+            v0 = v1 = static_cast<double>(keys[0].value);
+            return true;
+        }
+        if (t_l >= static_cast<double>(keys[cnt - 1].timing)) {
+            v0 = v1 = static_cast<double>(keys[cnt - 1].value);
+            return true;
+        }
+        uint32_t lo = 0, hi = cnt;
+        while (lo < hi) {
+            const uint32_t mid = lo + ((hi - lo) >> 1);
+            if (static_cast<double>(keys[mid].timing) <= t_l) lo = mid + 1;
+            else hi = mid;
+        }
+        const uint32_t idx = (lo > 0) ? (lo - 1) : 0;
+        if (idx + 1 >= cnt) {
+            v0 = v1 = static_cast<double>(keys[cnt - 1].value);
+            return true;
+        }
+        const ScValueKey& k1 = keys[idx];
+        const ScValueKey& k2 = keys[idx + 1];
+        if (k1.value == k2.value) {
+            v0 = v1 = static_cast<double>(k1.value);
+            return true;
+        }
+        const double k1_t = static_cast<double>(k1.timing);
+        const double k2_t = static_cast<double>(k2.timing);
+        const double span = k2_t - k1_t;
+        if (span <= 0.0) {
+            v0 = v1 = static_cast<double>(k1.ordinal > k2.ordinal ? k1.value : k2.value);
+            return true;
+        }
+        switch (k1.easing) {
+            case ScEasing::InConst:
+                v0 = v1 = static_cast<double>(k1.value);
+                return true;
+            case ScEasing::OutConst:
+                v0 = v1 = static_cast<double>(k2.value);
+                return true;
+            case ScEasing::InOutConst: {
+                const double p_mid = (0.5 * (t_l + t_r) - k1_t) / span;
+                v0 = v1 = static_cast<double>(p_mid >= 0.5 ? k2.value : k1.value);
+                return true;
+            }
+            case ScEasing::Linear: {
+                const double dv = static_cast<double>(k2.value) - static_cast<double>(k1.value);
+                v0 = static_cast<double>(k1.value) + dv * ((t_l - k1_t) / span);
+                v1 = static_cast<double>(k1.value) + dv * ((t_r - k1_t) / span);
+                return true;
+            }
+            default:
+                return false;
+        }
+    };
+
+    SubInterval active_ivs[kMaxActiveIntervals];
+    for (size_t k = 0; k + 1 < uniq; ++k) {
+        const double t_l = landmarks[k];
+        const double t_r = landmarks[k + 1];
+        size_t iv_count = 0;
+
+        for (size_t i = 0; i < count; ++i) {
+            double a0 = 1.0, a1 = 1.0, pa0 = 1.0, pa1 = 1.0, sx0 = 1.0, sx1 = 1.0;
+            if (!segment_linear(draws[i].active, t_l, t_r, 1.0, a0, a1) ||
+                !segment_linear(draws[i].parent_active, t_l, t_r, 1.0, pa0, pa1) ||
+                !segment_linear(draws[i].scale_x, t_l, t_r, 1.0, sx0, sx1)) {
+                return false;
+            }
+            const SubInterval ap = intersect(
+                solve_ge(a0, a1, kActiveThreshold),
+                solve_ge(pa0, pa1, kActiveThreshold));
+            if (ap.empty()) continue;
+
+            const SubInterval pos_sx = intersect(ap, solve_gt(sx0, sx1, kScaleEps));
+            if (!pos_sx.empty()) {
+                if (iv_count >= kMaxActiveIntervals) return false;
+                active_ivs[iv_count++] = pos_sx;
+            }
+            const SubInterval neg_sx = intersect(ap, solve_gt(-sx0, -sx1, kScaleEps));
+            if (!neg_sx.empty()) {
+                if (iv_count >= kMaxActiveIntervals) return false;
+                active_ivs[iv_count++] = neg_sx;
+            }
+        }
+
+        if (iv_count <= 1) continue;
+        std::sort(active_ivs, active_ivs + iv_count,
+                  [](const SubInterval& a, const SubInterval& b) noexcept {
+                      if (a.lo != b.lo) return a.lo < b.lo;
+                      return a.lo_closed && !b.lo_closed;
+                  });
+        double cur_hi = active_ivs[0].hi;
+        bool cur_hi_closed = active_ivs[0].hi_closed;
+        for (size_t j = 1; j < iv_count; ++j) {
+            if (active_ivs[j].lo < cur_hi ||
+                (active_ivs[j].lo == cur_hi && cur_hi_closed && active_ivs[j].lo_closed)) {
+                return false;
+            }
+            if (active_ivs[j].hi > cur_hi ||
+                (active_ivs[j].hi == cur_hi && active_ivs[j].hi_closed)) {
+                cur_hi = active_ivs[j].hi;
+                cur_hi_closed = active_ivs[j].hi_closed;
+            }
+        }
+    }
+
     return true;
 }
 

@@ -355,6 +355,33 @@ void GameplayVisualsService::init_api_table() {
         auto* self = active_instance();
         return self ? self->release_native_visual_targets(ctx) : ARK_GAMEPLAY_VISUALS_UNAVAILABLE;
     };
+    auto fn_attach_vbg = +[](const ArkModContext* ctx, const char* resource_id, int32_t offset_ms,
+                             ArkNativeVisualTargetHandle* out_handle) -> ArkGameplayVisualsStatus {
+        auto* self = active_instance();
+        return self ? self->attach_video_background(ctx, resource_id, offset_ms, out_handle)
+                    : ARK_GAMEPLAY_VISUALS_UNAVAILABLE;
+    };
+    auto fn_sync_vbg = +[](const ArkModContext* ctx, const ArkNativeVisualTargetHandle* handle,
+                           const ArkVideoBgState* state) -> ArkGameplayVisualsStatus {
+        auto* self = active_instance();
+        return self ? self->sync_video_background(ctx, handle, state) : ARK_GAMEPLAY_VISUALS_UNAVAILABLE;
+    };
+    auto fn_release_vbg = +[](const ArkModContext* ctx,
+                              const ArkNativeVisualTargetHandle* handle) -> ArkGameplayVisualsStatus {
+        auto* self = active_instance();
+        return self ? self->release_video_background(ctx, handle) : ARK_GAMEPLAY_VISUALS_UNAVAILABLE;
+    };
+    auto fn_set_anom = +[](const ArkModContext* ctx, const char* pattern,
+                           ArkAnomalyControlPolicy policy) -> ArkGameplayVisualsStatus {
+        auto* self = active_instance();
+        return self ? self->set_anomaly_policy(ctx, pattern, policy) : ARK_GAMEPLAY_VISUALS_UNAVAILABLE;
+    };
+    auto fn_inspect_anom = +[](const ArkModContext* ctx, char* out_name, size_t out_cap,
+                               size_t* out_len) -> ArkGameplayVisualsStatus {
+        auto* self = active_instance();
+        return self ? self->inspect_active_anomaly(ctx, out_name, out_cap, out_len)
+                    : ARK_GAMEPLAY_VISUALS_UNAVAILABLE;
+    };
 
     api_ = idl::make_ArkGameplayVisualsAPI(
         fn_get_caps,
@@ -372,7 +399,12 @@ void GameplayVisualsService::init_api_table() {
         fn_target_rect,
         fn_pause_suspend,
         fn_reproject_track,
-        fn_release_targets);
+        fn_release_targets,
+        fn_attach_vbg,
+        fn_sync_vbg,
+        fn_release_vbg,
+        fn_set_anom,
+        fn_inspect_anom);
 }
 
 bool GameplayVisualsService::export_to_mod_bus(core::ModBus& bus) {
@@ -475,6 +507,15 @@ uint32_t GameplayVisualsService::get_capabilities() const noexcept {
     }
     if (cfg_.cocos_bridge || cfg_.gameplay) {
         caps |= ARK_GAMEPLAY_VISUALS_CAP_NATIVE_TARGETS | ARK_GAMEPLAY_VISUALS_CAP_TARGET_BASELINE;
+    }
+    {
+        std::lock_guard lock(control_mutex_);
+        if (video_bg_backend_.attach && (!video_bg_backend_.is_ready || video_bg_backend_.is_ready())) {
+            caps |= ARK_GAMEPLAY_VISUALS_CAP_VIDEO_BG;
+        }
+        if (anomaly_backend_.set_policy && (!anomaly_backend_.is_ready || anomaly_backend_.is_ready())) {
+            caps |= ARK_GAMEPLAY_VISUALS_CAP_ANOMALY_CONTROL;
+        }
     }
     return caps;
 }
@@ -763,6 +804,7 @@ void GameplayVisualsService::on_scene_exit(void* scene) noexcept {
     std::lock_guard lock(control_mutex_);
     void* active = current_scene_ptr();
     if (scene && active && scene != active) return;
+    release_active_video_bg_locked({});
     release_hosted_targets_locked({});
     restore_dual_baseline_locked();
     lease_active_.store(false, std::memory_order_release);
@@ -779,6 +821,7 @@ void GameplayVisualsService::on_sandbox_mode_changed(ArkSandboxMode mode) noexce
     if (mode != ARK_SANDBOX_OFFLINE) {
         std::lock_guard lock(control_mutex_);
         write_latched_ = false;
+        release_active_video_bg_locked({});
         release_hosted_targets_locked({});
         restore_dual_baseline_locked();
         lease_active_.store(false, std::memory_order_release);
@@ -1294,7 +1337,10 @@ ArkNodeHandle GameplayVisualsService::resolve_target_handle_locked(
             }
             break;
         case ARK_VISUAL_TARGET_VIDEO_BG:
-            if (cfg_.cocos_bridge && has_live_gameplay) {
+            if (active_video_bg_handle_ != kInvalidNodeHandle &&
+                (!cfg_.cocos_bridge || cfg_.cocos_bridge->is_valid(active_video_bg_handle_))) {
+                handle = active_video_bg_handle_;
+            } else if (cfg_.cocos_bridge && has_live_gameplay) {
                 handle = cfg_.cocos_bridge->find_child_recursive(cfg_.gameplay->background_layer_handle(), "videobg");
             }
             break;
@@ -2003,11 +2049,39 @@ ArkGameplayVisualsStatus GameplayVisualsService::release_native_visual_targets(c
     return ARK_GAMEPLAY_VISUALS_OK;
 }
 
-void GameplayVisualsService::notify_video_background_ready(ArkNodeHandle video_handle) {
-    if (video_handle == kInvalidNodeHandle) return;
+void GameplayVisualsService::bind_video_background_backend(IGameplayPort::VideoBackgroundBackend backend) {
     std::lock_guard lock(control_mutex_);
+    video_bg_backend_ = std::move(backend);
+}
+
+void GameplayVisualsService::bind_anomaly_control_backend(IGameplayPort::AnomalyControlBackend backend) {
+    std::lock_guard lock(control_mutex_);
+    anomaly_backend_ = std::move(backend);
+}
+
+void GameplayVisualsService::release_active_video_bg_locked(std::string_view owner_filter) noexcept {
+    if (active_video_bg_handle_ == kInvalidNodeHandle) return;
+    if (!owner_filter.empty() && active_video_bg_owner_ != owner_filter) return;
+    const ArkNodeHandle h = active_video_bg_handle_;
+    active_video_bg_handle_ = kInvalidNodeHandle;
+    active_video_bg_owner_.clear();
+    if (video_bg_backend_.release) {
+        (void)video_bg_backend_.release(h);
+    }
     for (auto& entry : hosted_targets_) {
-        if (entry.target_id == ARK_VISUAL_TARGET_VIDEO_BG && entry.deferred_video) {
+        if (entry.target_id == ARK_VISUAL_TARGET_VIDEO_BG && entry.handle == h) {
+            entry.handle = kInvalidNodeHandle;
+            entry.deferred_video = true;
+            entry.handle_flags |= ARK_VISUAL_TARGET_HANDLE_FLAG_DEFERRED_VIDEO;
+        }
+    }
+}
+
+void GameplayVisualsService::notify_video_background_ready_locked(ArkNodeHandle video_handle) {
+    if (video_handle == kInvalidNodeHandle) return;
+    active_video_bg_handle_ = video_handle;
+    for (auto& entry : hosted_targets_) {
+        if (entry.target_id == ARK_VISUAL_TARGET_VIDEO_BG && (entry.deferred_video || entry.handle == kInvalidNodeHandle)) {
             entry.handle = video_handle;
             entry.deferred_video = false;
             entry.handle_flags &= ~ARK_VISUAL_TARGET_HANDLE_FLAG_DEFERRED_VIDEO;
@@ -2019,16 +2093,208 @@ void GameplayVisualsService::notify_video_background_ready(ArkNodeHandle video_h
     }
 }
 
+void GameplayVisualsService::notify_video_background_ready(ArkNodeHandle video_handle) {
+    if (video_handle == kInvalidNodeHandle) return;
+    std::lock_guard lock(control_mutex_);
+    notify_video_background_ready_locked(video_handle);
+}
+
+ArkGameplayVisualsStatus GameplayVisualsService::attach_video_background(
+    const ArkModContext* ctx,
+    const char* resource_id,
+    int32_t offset_ms,
+    ArkNativeVisualTargetHandle* out_handle) {
+    if (!resource_id || !resource_id[0] || !out_handle ||
+        (out_handle->struct_size != 0 && out_handle->struct_size < sizeof(ArkNativeVisualTargetHandle))) {
+        return ARK_GAMEPLAY_VISUALS_INVALID_ARG;
+    }
+    std::string_view mod_id;
+    core::OwnerToken owner;
+    if (const auto st = authenticate(ctx, mod_id, owner); st != ARK_GAMEPLAY_VISUALS_OK) return st;
+
+    IGameplayPort::VideoBackgroundBackend backend;
+    {
+        std::lock_guard lock(control_mutex_);
+        if (const auto st = enforce_offline_write("gameplay_visuals.attach_video_bg", /*hot_path=*/false);
+            st != ARK_GAMEPLAY_VISUALS_OK) {
+            return st;
+        }
+        if ((!cfg_.gameplay || !cfg_.gameplay->is_active()) && mock_native_targets_.empty() && !mock_binding_) {
+            return ARK_GAMEPLAY_VISUALS_NO_ACTIVE_SCENE;
+        }
+        if (!video_bg_backend_.attach || (video_bg_backend_.is_ready && !video_bg_backend_.is_ready())) {
+            return ARK_GAMEPLAY_VISUALS_UNAVAILABLE;
+        }
+        if (owner && !ownership_.track(mod_id, [this](std::string_view id) {
+                std::string copy(id);
+                unregister_mod(copy.c_str());
+            }, 610, core::ResourceThread::Any)) {
+            return ARK_GAMEPLAY_VISUALS_UNAVAILABLE;
+        }
+        backend = video_bg_backend_;
+    }
+
+    const ArkNodeHandle vh = backend.attach(mod_id, resource_id, offset_ms);
+    if (vh == kInvalidNodeHandle) return ARK_GAMEPLAY_VISUALS_UNAVAILABLE;
+
+    std::lock_guard lock(control_mutex_);
+    active_video_bg_handle_ = vh;
+    active_video_bg_owner_.assign(mod_id.data(), mod_id.size());
+    notify_video_background_ready_locked(vh);
+
+    const uint64_t scene_gen = (cfg_.gameplay && cfg_.gameplay->is_active())
+                                   ? cfg_.gameplay->scene_generation()
+                                   : (mock_binding_ ? mock_binding_->scene_generation : 1u);
+    std::memset(out_handle, 0, sizeof(*out_handle));
+    out_handle->struct_size = sizeof(ArkNativeVisualTargetHandle);
+    out_handle->target_id = static_cast<uint32_t>(ARK_VISUAL_TARGET_VIDEO_BG);
+    out_handle->node_handle = vh;
+    out_handle->scene_generation = scene_gen;
+    out_handle->flags = 1u;
+    return ARK_GAMEPLAY_VISUALS_OK;
+}
+
+ArkGameplayVisualsStatus GameplayVisualsService::sync_video_background(
+    const ArkModContext* ctx,
+    const ArkNativeVisualTargetHandle* handle,
+    const ArkVideoBgState* state) {
+    if (!handle || !state ||
+        (handle->struct_size != 0 && handle->struct_size < sizeof(ArkNativeVisualTargetHandle)) ||
+        (state->struct_size != 0 && state->struct_size < sizeof(ArkVideoBgState)) ||
+        !std::isfinite(state->source_ms) || !std::isfinite(state->rate)) {
+        return ARK_GAMEPLAY_VISUALS_INVALID_ARG;
+    }
+    std::string_view mod_id;
+    core::OwnerToken owner;
+    if (const auto st = authenticate(ctx, mod_id, owner); st != ARK_GAMEPLAY_VISUALS_OK) return st;
+
+    IGameplayPort::VideoBackgroundBackend backend;
+    ArkNodeHandle vh = kInvalidNodeHandle;
+    {
+        std::lock_guard lock(control_mutex_);
+        if (const auto st = enforce_offline_write("gameplay_visuals.sync_video_bg", /*hot_path=*/true);
+            st != ARK_GAMEPLAY_VISUALS_OK) {
+            return st;
+        }
+        if (active_video_bg_handle_ == kInvalidNodeHandle) return ARK_GAMEPLAY_VISUALS_NOT_FOUND;
+        if (handle->node_handle != 0 && handle->node_handle != active_video_bg_handle_) {
+            return ARK_GAMEPLAY_VISUALS_NOT_FOUND;
+        }
+        if (!video_bg_backend_.sync) return ARK_GAMEPLAY_VISUALS_UNAVAILABLE;
+        vh = active_video_bg_handle_;
+        backend = video_bg_backend_;
+    }
+    return backend.sync(vh, *state) ? ARK_GAMEPLAY_VISUALS_OK : ARK_GAMEPLAY_VISUALS_UNAVAILABLE;
+}
+
+ArkGameplayVisualsStatus GameplayVisualsService::release_video_background(
+    const ArkModContext* ctx,
+    const ArkNativeVisualTargetHandle* handle) {
+    std::string_view mod_id;
+    core::OwnerToken owner;
+    if (const auto st = authenticate(ctx, mod_id, owner); st != ARK_GAMEPLAY_VISUALS_OK) return st;
+
+    std::lock_guard lock(control_mutex_);
+    if (const auto st = enforce_offline_write("gameplay_visuals.release_video_bg", /*hot_path=*/false);
+        st != ARK_GAMEPLAY_VISUALS_OK) {
+        return st;
+    }
+    if (active_video_bg_handle_ == kInvalidNodeHandle) return ARK_GAMEPLAY_VISUALS_NOT_FOUND;
+    if (handle && handle->node_handle != 0 && handle->node_handle != active_video_bg_handle_) {
+        return ARK_GAMEPLAY_VISUALS_NOT_FOUND;
+    }
+    release_active_video_bg_locked(mod_id);
+    return ARK_GAMEPLAY_VISUALS_OK;
+}
+
+ArkGameplayVisualsStatus GameplayVisualsService::set_anomaly_policy(
+    const ArkModContext* ctx,
+    const char* class_pattern,
+    ArkAnomalyControlPolicy policy) {
+    if (!class_pattern || !class_pattern[0] ||
+        static_cast<uint32_t>(policy) > static_cast<uint32_t>(ARK_ANOMALY_POLICY_CUSTOM_HOOK)) {
+        return ARK_GAMEPLAY_VISUALS_INVALID_ARG;
+    }
+    std::string_view mod_id;
+    core::OwnerToken owner;
+    if (const auto st = authenticate(ctx, mod_id, owner); st != ARK_GAMEPLAY_VISUALS_OK) return st;
+
+    IGameplayPort::AnomalyControlBackend backend;
+    {
+        std::lock_guard lock(control_mutex_);
+        if (const auto st = enforce_offline_write("gameplay_visuals.set_anomaly_policy", /*hot_path=*/false);
+            st != ARK_GAMEPLAY_VISUALS_OK) {
+            return st;
+        }
+        if (!anomaly_backend_.set_policy || (anomaly_backend_.is_ready && !anomaly_backend_.is_ready())) {
+            return ARK_GAMEPLAY_VISUALS_UNAVAILABLE;
+        }
+        if (owner && !ownership_.track(mod_id, [this](std::string_view id) {
+                std::string copy(id);
+                unregister_mod(copy.c_str());
+            }, 610, core::ResourceThread::Any)) {
+            return ARK_GAMEPLAY_VISUALS_UNAVAILABLE;
+        }
+        if (std::find(anomaly_policy_owners_.begin(), anomaly_policy_owners_.end(), mod_id) ==
+            anomaly_policy_owners_.end()) {
+            anomaly_policy_owners_.emplace_back(mod_id);
+        }
+        backend = anomaly_backend_;
+    }
+    return backend.set_policy(mod_id, class_pattern, policy) ? ARK_GAMEPLAY_VISUALS_OK
+                                                             : ARK_GAMEPLAY_VISUALS_UNAVAILABLE;
+}
+
+ArkGameplayVisualsStatus GameplayVisualsService::inspect_active_anomaly(
+    const ArkModContext* ctx,
+    char* out_name,
+    size_t out_cap,
+    size_t* out_len) {
+    if ((!out_name && out_cap > 0) || (!out_name && !out_len)) {
+        return ARK_GAMEPLAY_VISUALS_INVALID_ARG;
+    }
+    std::string_view mod_id;
+    core::OwnerToken owner;
+    if (const auto st = authenticate(ctx, mod_id, owner); st != ARK_GAMEPLAY_VISUALS_OK) return st;
+
+    IGameplayPort::AnomalyControlBackend backend;
+    void* scene = nullptr;
+    {
+        std::lock_guard lock(control_mutex_);
+        if (!anomaly_backend_.inspect_active) return ARK_GAMEPLAY_VISUALS_UNAVAILABLE;
+        backend = anomaly_backend_;
+        scene = current_scene_ptr();
+    }
+    const std::string active = scene ? backend.inspect_active(scene) : std::string{};
+    if (out_len) *out_len = active.size();
+    if (out_name && out_cap > 0) {
+        const size_t n = std::min(active.size(), out_cap - 1u);
+        if (n > 0) std::memcpy(out_name, active.data(), n);
+        out_name[n] = '\0';
+    }
+    return ARK_GAMEPLAY_VISUALS_OK;
+}
+
 void GameplayVisualsService::unregister_mod(const char* mod_id) {
     if (!mod_id || !*mod_id) return;
-    std::lock_guard lock(control_mutex_);
-    release_hosted_targets_locked(mod_id);
-    if (lease_active_.load(std::memory_order_acquire) && lease_owner_mod_ == mod_id) {
-        restore_dual_baseline_locked();
-        lease_active_.store(false, std::memory_order_release);
-        active_lease_id_ = 0;
-        lease_owner_mod_.clear();
-        lease_owner_token_.reset();
+    IGameplayPort::AnomalyControlBackend anom_backend;
+    {
+        std::lock_guard lock(control_mutex_);
+        release_active_video_bg_locked(mod_id);
+        release_hosted_targets_locked(mod_id);
+        if (lease_active_.load(std::memory_order_acquire) && lease_owner_mod_ == mod_id) {
+            restore_dual_baseline_locked();
+            lease_active_.store(false, std::memory_order_release);
+            active_lease_id_ = 0;
+            lease_owner_mod_.clear();
+            lease_owner_token_.reset();
+        }
+        if (std::erase(anomaly_policy_owners_, mod_id) > 0) {
+            anom_backend = anomaly_backend_;
+        }
+    }
+    if (anom_backend.unregister_mod) {
+        anom_backend.unregister_mod(mod_id);
     }
 }
 
@@ -2057,6 +2323,18 @@ size_t GameplayVisualsService::hosted_target_count() const noexcept {
 size_t GameplayVisualsService::captured_baseline_count() const noexcept {
     std::lock_guard lock(control_mutex_);
     return captured_baselines_.size();
+}
+
+void GameplayContext::bind_video_background_backend(VideoBackgroundBackend backend) {
+    if (visuals_service_) visuals_service_->bind_video_background_backend(std::move(backend));
+}
+
+void GameplayContext::bind_anomaly_control_backend(AnomalyControlBackend backend) {
+    if (visuals_service_) visuals_service_->bind_anomaly_control_backend(std::move(backend));
+}
+
+void GameplayContext::notify_video_background_ready(ArkNodeHandle video_handle) {
+    if (visuals_service_) visuals_service_->notify_video_background_ready(video_handle);
 }
 
 } // namespace ark::runtime

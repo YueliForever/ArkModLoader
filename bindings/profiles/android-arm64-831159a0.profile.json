@@ -50,6 +50,7 @@
     "CocosNodeSlots.AddChild": 61,
     "CocosNodeSlots.AddChildZOrder": 62,
     "CocosNodeSlots.Cleanup": 100,
+    "CocosNodeSlots.Draw": 101,
     "CocosNodeSlots.ExpectedSlotCount": 161,
     "CocosNodeSlots.GetChildByName": 66,
     "CocosNodeSlots.GetChildByTag": 65,
@@ -318,6 +319,7 @@
     "DirectorOffsets.NextScene": 328,
     "DirectorOffsets.NotificationNode": 400,
     "DirectorOffsets.OpenGLView": 240,
+    "DirectorOffsets.Renderer": 408,
     "DirectorOffsets.RunningScene": 320,
     "DirectorOffsets.ScenesStackBegin": 344,
     "DirectorOffsets.ScenesStackEnd": 352,
@@ -1544,6 +1546,14 @@
     "cocos2d::Ref::retain": {
       "rva": "0x12e63ec",
       "bytes": "08 08 40 b9 08 05 00 11 08 08 00 b9 c0 03 5f d6"
+    },
+    "cocos2d::Renderer::addCommand": {
+      "rva": "0x7ccb78",
+      "bytes": "09 20 43 a9 0a 0c 40 f9 08 01 09 8b 08 05 00 d1"
+    },
+    "cocos2d::Renderer::render": {
+      "rva": "0x150b164",
+      "bytes": "ff 83 01 d1 fd 7b 01 a9 f9 13 00 f9 f8 5f 03 a9"
     },
     "cocos2d::Scene::Scene": {
       "rva": "0x116a860",

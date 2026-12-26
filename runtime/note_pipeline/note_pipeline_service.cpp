@@ -1242,4 +1242,12 @@ bool NotePipelineService::resolve_arc_palette_rgb(const void* logic_arc,
         logic_arc, out_high_rgb, out_low_rgb, out_has_high, out_has_low);
 }
 
+void NotePipelineService::bind_depth_clip_backend(NoteDepthClipBackend backend) {
+    if (group_render_) group_render_->bind_depth_clip_backend(std::move(backend));
+}
+
+void NotePipelineService::notify_depth_clip_renderer_recreated() noexcept {
+    if (group_render_) group_render_->notify_depth_clip_renderer_recreated();
+}
+
 } // namespace ark::runtime

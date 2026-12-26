@@ -23,7 +23,7 @@ extern "C" {
 
 #define ARK_GRAPHICS_POST_API_MOD_ID "ark"
 #define ARK_GRAPHICS_POST_API_NAME "graphics_post"
-#define ARK_GRAPHICS_POST_API_VERSION 0x00010000u
+#define ARK_GRAPHICS_POST_API_VERSION 0x00010001u
 #define ARK_GRAPHICS_POST_CAP_TEXT_RASTER 0x0001u
 #define ARK_GRAPHICS_POST_CAP_CUSTOM_SHADER 0x0002u
 #define ARK_GRAPHICS_POST_CAP_BLEND_FUNC 0x0004u
@@ -33,6 +33,16 @@ extern "C" {
 #define ARK_GRAPHICS_POST_CAP_GLOBAL_Z 0x0040u
 #define ARK_GRAPHICS_POST_CAP_NATIVE_LABEL 0x0080u
 #define ARK_GRAPHICS_POST_CAP_RENDERER_RECREATED 0x0100u
+#define ARK_GRAPHICS_POST_CAP_FULLSCREEN_POST 0x0200u
+#define ARK_GRAPHICS_POST_CAP_FB_FETCH_ARM 0x0400u
+#define ARK_GRAPHICS_POST_CAP_GRAB_PASS 0x0800u
+#define ARK_GRAPHICS_POST_CAP_HANDLE_COLOR 0x1000u
+#define ARK_POST_STATE_FLAG_BLOOM_FAST 0x0001u
+#define ARK_POST_STATE_FLAG_CHROMA_FAST 0x0002u
+#define ARK_POST_STATE_FLAG_VIGNETTE_ROUNDED 0x0004u
+#define ARK_POST_STATE_FLAG_EXPOSURE_FIXED 0x0008u
+#define ARK_POST_STATE_FLAG_RESET_GRAIN_SEED 0x0010u
+#define ARK_POST_Z_BEFORE_HUD (-2147483647 - 1)
 #define ARK_TEX_WRAP_CLAMP 0u
 #define ARK_TEX_WRAP_REPEAT 1u
 #define ARK_BLEND_EQ_ADD 0x8006u
@@ -44,6 +54,7 @@ extern "C" {
 #define ARK_SPRITE_CREATE_CASCADE_COLOR 0x0004u
 #define ARK_SPRITE_CREATE_CASCADE_OPACITY 0x0008u
 #define ARK_SPRITE_CREATE_SOLID_COLOR 0x0010u
+#define ARK_SPRITE_CREATE_EXPLICIT_BLEND 0x0020u
 #define ARK_RICH_TEXT_ALIGN_LEFT 0u
 #define ARK_RICH_TEXT_ALIGN_CENTER 1u
 #define ARK_RICH_TEXT_ALIGN_RIGHT 2u
@@ -66,6 +77,20 @@ typedef enum ArkGraphicsPostStatus {
     ARK_GRAPHICS_POST_COMPILE_FAILED = 7,
     ARK_GRAPHICS_POST_LIMIT_EXCEEDED = 8
 } ArkGraphicsPostStatus;
+
+typedef enum ArkPostEffectMask {
+    ARK_POST_EFFECT_NONE = 0x0000u,
+    ARK_POST_EFFECT_AUTO_EXPOSURE = 0x0001u,
+    ARK_POST_EFFECT_BLOOM = 0x0002u,
+    ARK_POST_EFFECT_CHROMATIC_ABERRATION = 0x0004u,
+    ARK_POST_EFFECT_COLOR_GRADING = 0x0008u,
+    ARK_POST_EFFECT_DEPTH_OF_FIELD = 0x0010u,
+    ARK_POST_EFFECT_GRAIN = 0x0020u,
+    ARK_POST_EFFECT_LENS_DISTORTION = 0x0040u,
+    ARK_POST_EFFECT_MOTION_BLUR = 0x0080u,
+    ARK_POST_EFFECT_VIGNETTE = 0x0100u,
+    ARK_POST_EFFECT_CORE_7 = 0x016Fu
+} ArkPostEffectMask;
 
 typedef struct ArkSpriteCreateDesc {
     uint32_t struct_size;
@@ -103,6 +128,24 @@ typedef struct ArkRichTextDesc {
     uint32_t max_chars;
 } ArkRichTextDesc;
 
+typedef struct ArkPostProcessState {
+    uint32_t struct_size;
+    uint32_t active_mask;
+    uint32_t flags;
+    uint32_t grain_frame_seed;
+    float lens[8];
+    float vignette[12];
+    float chroma[4];
+    float grain[4];
+    float bloom_color[4];
+    float bloom_threshold[4];
+    float bloom_params[4];
+    float grade[36];
+    float exposure[4];
+    float dof[4];
+    float motion_blur[4];
+} ArkPostProcessState;
+
 typedef void (*ArkRendererRecreatedFn)(uint64_t generation, void* user_data);
 
 typedef struct ArkGraphicsPostAPI {
@@ -131,6 +174,12 @@ typedef struct ArkGraphicsPostAPI {
     ArkGraphicsPostStatus (*register_renderer_recreated_callback)(const ArkModContext* ctx, ArkRendererRecreatedFn cb, void* user_data, uint64_t* out_token);
     ArkGraphicsPostStatus (*unregister_renderer_recreated_callback)(const ArkModContext* ctx, uint64_t token);
     void (*unregister_mod)(const char* mod_id);
+    ArkGraphicsPostStatus (*post_attach)(const ArkModContext* ctx, uint64_t scene_h, int32_t z_order, uint32_t requested_mask, uint32_t* out_supported_mask, uint64_t* out_pass_id);
+    ArkGraphicsPostStatus (*post_update)(const ArkModContext* ctx, uint64_t pass_id, const ArkPostProcessState* state, bool discontinuity);
+    ArkGraphicsPostStatus (*post_release)(const ArkModContext* ctx, uint64_t pass_id);
+    ArkGraphicsPostStatus (*set_handle_color)(const ArkModContext* ctx, uint64_t handle, uint8_t r, uint8_t g, uint8_t b);
+    ArkGraphicsPostStatus (*set_node_grab_pass_enabled)(const ArkModContext* ctx, uint64_t handle, bool enabled);
+    uint64_t (*get_renderer_generation)(void);
 } ArkGraphicsPostAPI;
 
 #ifdef __cplusplus

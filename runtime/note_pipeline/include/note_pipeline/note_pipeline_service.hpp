@@ -150,6 +150,8 @@ public:
                                                uint32_t& out_low_rgb,
                                                bool& out_has_high,
                                                bool& out_has_low) const noexcept override;
+    void bind_depth_clip_backend(NoteDepthClipBackend backend) override;
+    void notify_depth_clip_renderer_recreated() noexcept override;
 
 private:
     struct TransformEntry {

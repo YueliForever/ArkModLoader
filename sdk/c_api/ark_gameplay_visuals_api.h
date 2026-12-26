@@ -23,7 +23,7 @@ extern "C" {
 
 #define ARK_GAMEPLAY_VISUALS_API_MOD_ID "ark"
 #define ARK_GAMEPLAY_VISUALS_API_NAME "gameplay_visuals"
-#define ARK_GAMEPLAY_VISUALS_API_VERSION 0x00010001u
+#define ARK_GAMEPLAY_VISUALS_API_VERSION 0x00010002u
 #define ARK_SOURCE_TIME_FLAG_ACTIVE 0x0001u
 #define ARK_SOURCE_TIME_FLAG_DISCONTINUITY 0x0002u
 #define ARK_SOURCE_TIME_FLAG_MIRROR 0x0004u
@@ -49,6 +49,14 @@ extern "C" {
 #define ARK_GAMEPLAY_VISUALS_CAP_CAMERA_PLANE 0x0010u
 #define ARK_GAMEPLAY_VISUALS_CAP_NATIVE_TARGETS 0x0020u
 #define ARK_GAMEPLAY_VISUALS_CAP_TARGET_BASELINE 0x0040u
+#define ARK_GAMEPLAY_VISUALS_CAP_VIDEO_BG 0x0080u
+#define ARK_GAMEPLAY_VISUALS_CAP_ANOMALY_CONTROL 0x0100u
+#define ARK_VIDEO_BG_FLAG_PLAYING 0x0001u
+#define ARK_VIDEO_BG_FLAG_PAUSED 0x0002u
+#define ARK_VIDEO_BG_FLAG_SEEK 0x0004u
+#define ARK_VIDEO_BG_FLAG_LOOP 0x0008u
+#define ARK_VIDEO_BG_FLAG_VISIBLE 0x0010u
+#define ARK_VIDEO_BG_FLAG_HIDE_STATIC_BG 0x0020u
 #define ARK_VISUAL_TARGET_STATE_POS_X 0x0001u
 #define ARK_VISUAL_TARGET_STATE_POS_Y 0x0002u
 #define ARK_VISUAL_TARGET_STATE_POS_Z 0x0004u
@@ -131,6 +139,22 @@ typedef enum ArkNativeVisualTargetId {
     ARK_VISUAL_TARGET_CAMERA_CANVAS = 44,
     ARK_VISUAL_TARGET_RESERVED_MAX = 64
 } ArkNativeVisualTargetId;
+
+typedef enum ArkAnomalyControlPolicy {
+    ARK_ANOMALY_POLICY_PASSTHROUGH = 0,
+    ARK_ANOMALY_POLICY_SUPPRESS = 1,
+    ARK_ANOMALY_POLICY_CUSTOM_HOOK = 2
+} ArkAnomalyControlPolicy;
+
+typedef struct ArkVideoBgState {
+    uint32_t struct_size;
+    uint32_t flags;
+    double source_ms;
+    float rate;
+    int32_t offset_ms;
+    uint32_t color_rgba;
+    uint32_t reserved0;
+} ArkVideoBgState;
 
 typedef struct ArkSourceTimeSnapshot {
     uint32_t struct_size;
@@ -250,6 +274,11 @@ typedef struct ArkGameplayVisualsAPI {
     ArkGameplayVisualsStatus (*set_pause_menu_suspended)(const ArkModContext* ctx, bool paused);
     ArkGameplayVisualsStatus (*reproject_track_targets)(const ArkModContext* ctx);
     ArkGameplayVisualsStatus (*release_native_visual_targets)(const ArkModContext* ctx);
+    ArkGameplayVisualsStatus (*attach_video_background)(const ArkModContext* ctx, const char* resource_id, int32_t offset_ms, ArkNativeVisualTargetHandle* out_handle);
+    ArkGameplayVisualsStatus (*sync_video_background)(const ArkModContext* ctx, const ArkNativeVisualTargetHandle* handle, const ArkVideoBgState* state);
+    ArkGameplayVisualsStatus (*release_video_background)(const ArkModContext* ctx, const ArkNativeVisualTargetHandle* handle);
+    ArkGameplayVisualsStatus (*set_anomaly_policy)(const ArkModContext* ctx, const char* class_pattern, ArkAnomalyControlPolicy policy);
+    ArkGameplayVisualsStatus (*inspect_active_anomaly)(const ArkModContext* ctx, char* out_name, size_t out_cap, size_t* out_len);
 } ArkGameplayVisualsAPI;
 
 #ifdef __cplusplus

@@ -125,6 +125,7 @@ struct ResolvedBindings {
         size_t on_exit_slot = 0;
         size_t on_exit_trans_start_slot = 0;
         size_t cleanup_slot = 0;
+        size_t draw_slot = 0;
         size_t visit_slot = 0;
         size_t update_slot = 0;
         size_t set_node_to_parent_transform_slot = 0;
@@ -202,6 +203,7 @@ struct ResolvedBindings {
         size_t scenes_stack_begin_offset = 0;
         size_t scenes_stack_end_offset = 0;
         size_t notification_node_offset = 0;
+        size_t renderer_offset = 0;
         size_t expected_slot_count = 0;
         size_t main_loop_slot = 0;
         size_t scene_alloc_size = 0;

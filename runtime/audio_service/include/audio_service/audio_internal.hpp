@@ -28,6 +28,18 @@ inline constexpr int kDspTypePitchShift = 13; // FMOD_DSP_TYPE_PITCHSHIFT
 inline constexpr int kPitchShiftPitch = 0;    // FMOD_DSP_PITCHSHIFT_PITCH
 inline constexpr int kPitchShiftFftParam = 1; // FMOD_DSP_PITCHSHIFT_FFTSIZE
 inline constexpr float kPitchShiftFftSize = 2048.0f;
+inline constexpr int kDspTypeFft = 26;          // FMOD_DSP_TYPE_FFT (verified on Android/iOS FMOD 2.x)
+inline constexpr int kFftParamWindowSize = 0;   // FMOD_DSP_FFT_WINDOWSIZE
+inline constexpr int kFftParamWindowType = 1;   // FMOD_DSP_FFT_WINDOWTYPE
+inline constexpr int kFftParamSpectrumData = 2; // FMOD_DSP_FFT_SPECTRUMDATA
+inline constexpr int kFftWindowTypeHanning = 3; // FMOD_DSP_FFT_WINDOW_HANNING
+inline constexpr int kFftWindowSize = 1024;     // 512 positive frequency bins (bins 0..255 align with ArcCreate)
+
+struct FmodDspParameterFft {
+    int length = 0;
+    int numchannels = 0;
+    float* spectrum[32]{};
+};
 inline constexpr uint32_t kFmodModeOpenOnly = 0x00000800u;
 inline constexpr uint32_t kFmodModeCreateStream = 0x00000080u;
 inline constexpr size_t kWaveformLruCapacity = 32u;

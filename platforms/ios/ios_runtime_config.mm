@@ -4,6 +4,7 @@
 
 #import <Foundation/Foundation.h>
 
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/ucontext.h>
@@ -178,6 +179,11 @@ runtime::RuntimeHostConfig make_ios_runtime_config(const std::string& base_files
     cfg.platform_adapters.set<core::VfsApkAssetLister>(
         runtime::kApkAssetListerAdapterKey,
         make_ios_bundle_asset_lister());
+    cfg.platform_adapters.set<runtime::GlProcLoaderFn>(
+        runtime::kGraphicsGlProcLoaderKey,
+        [](const char* proc_name) -> void* {
+            return proc_name ? dlsym(RTLD_DEFAULT, proc_name) : nullptr;
+        });
     cfg.create_native_plugin_loader = [](core::ArkLoader& loader) {
         auto plugins = std::make_shared<IosNativePlugins>(loader);
         return [plugins](const core::ModManifest& mod, std::string& error) {

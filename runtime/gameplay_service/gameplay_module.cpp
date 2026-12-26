@@ -260,6 +260,7 @@ public:
         visuals_service_ = std::make_unique<GameplayVisualsService>(vcfg);
         visuals_service_->set_bindings(ctx.bindings);
         if (ctx.image) visuals_service_->bind_game_image(*ctx.image);
+        gameplay_ctx_->bind_visuals_service(visuals_service_.get());
         ctx.publish->provide_service(visuals_service_.get());
 
         scene_delegate_token_ = deps().scene_delegate_registry->register_scene_delegate(
@@ -487,6 +488,7 @@ public:
 
     void shutdown() override {
         if (gameplay_ctx_) {
+            gameplay_ctx_->bind_visuals_service(nullptr);
             gameplay_ctx_->bind_scene_lifecycle(nullptr);
             gameplay_ctx_->bind_live_catalog(nullptr);
         }

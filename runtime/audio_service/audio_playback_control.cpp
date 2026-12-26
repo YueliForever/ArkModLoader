@@ -1361,4 +1361,368 @@ int32_t FmodAudioService::loaded_song_length_ms(std::string_view song_id) {
     return 0;
 }
 
+void FmodAudioService::advance_fft_frame() noexcept {
+    fft_frame_epoch_.fetch_add(1, std::memory_order_release);
+}
+
+void FmodAudioService::reset_dsp_clock_anchor() noexcept {
+    std::lock_guard lock(dsp_clock_mutex_);
+    dsp_anchor_valid_ = false;
+    dsp_anchor_channel_ = nullptr;
+    dsp_anchor_source_gen_ = 0;
+    dsp_anchor_clock_ = 0;
+    dsp_anchor_stream_ms_ = 0.0;
+    dsp_anchor_output_rate_ = 0;
+    dsp_anchor_rate_ = 1.0f;
+}
+
+void FmodAudioService::detach_fft_dsp_locked() noexcept {
+    if (!fft_dsp_) return;
+    void* dsp = fft_dsp_;
+    void* target = fft_dsp_target_;
+    const bool on_group = fft_dsp_on_group_;
+    fft_dsp_ = nullptr;
+    fft_dsp_target_ = nullptr;
+    fft_dsp_on_group_ = false;
+    fft_cache_valid_ = false;
+    if (target) {
+        if (on_group && api_.group_remove_dsp) {
+            (void)api_.group_remove_dsp(target, dsp);
+        } else if (!on_group && api_.channel_remove_dsp) {
+            (void)api_.channel_remove_dsp(target, dsp);
+        }
+    }
+    if (api_.dsp_release) {
+        (void)api_.dsp_release(dsp);
+    }
+    fft_dsp_detach_count_.fetch_add(1, std::memory_order_relaxed);
+    fft_dsp_live_count_.fetch_sub(1, std::memory_order_acq_rel);
+}
+
+void FmodAudioService::detach_fft_dsp() noexcept {
+    std::lock_guard lock(fft_mutex_);
+    detach_fft_dsp_locked();
+}
+
+void FmodAudioService::ensure_fft_dsp_attached_locked() noexcept {
+    if (fft_leases_.empty()) return;
+    if (fft_dsp_) return;
+    if (!api_.system_create_dsp_by_type || !api_.dsp_get_parameter_data) return;
+
+    void* group = resolve_active_channel_group();
+    if (!group) group = cached_group_.load(std::memory_order_acquire);
+
+    void* channel = cached_channel_.load(std::memory_order_acquire);
+    if (!channel && group) {
+        channel = resolve_channel(group);
+    }
+    if (!channel && (gameplay_bgm_layout_verified_ || static_bgm_)) {
+        if (void* prov = resolve_audio_provider()) {
+            channel = bindings::AudioProviderView(prov, bindings_.get()).bgm_channel_at(0);
+        }
+    }
+
+    void* sys = nullptr;
+    void* attach_target = nullptr;
+    bool attach_on_group = false;
+
+    if (group && api_.group_add_dsp && api_.group_remove_dsp) {
+        if (api_.group_get_system_object) {
+            (void)api_.group_get_system_object(group, &sys);
+        }
+        if (!sys && channel && api_.channel_get_system_object) {
+            (void)api_.channel_get_system_object(channel, &sys);
+        }
+        if (sys) {
+            attach_target = group;
+            attach_on_group = true;
+        }
+    }
+    if (!attach_target && channel && api_.channel_get_system_object &&
+        api_.channel_add_dsp && api_.channel_remove_dsp) {
+        if (api_.channel_get_system_object(channel, &sys) == 0 && sys) {
+            attach_target = channel;
+            attach_on_group = false;
+        }
+    }
+    if (!sys || !attach_target) return;
+
+    void* dsp = nullptr;
+    if (api_.system_create_dsp_by_type(sys, kDspTypeFft, &dsp) != 0 || !dsp) return;
+
+    if (api_.dsp_set_parameter_int) {
+        (void)api_.dsp_set_parameter_int(dsp, kFftParamWindowSize, kFftWindowSize);
+        (void)api_.dsp_set_parameter_int(dsp, kFftParamWindowType, kFftWindowTypeHanning);
+    }
+
+    const int rc = attach_on_group
+                       ? api_.group_add_dsp(attach_target, 0, dsp)
+                       : api_.channel_add_dsp(attach_target, 0, dsp);
+    if (rc != 0) {
+        if (api_.dsp_release) (void)api_.dsp_release(dsp);
+        return;
+    }
+
+    fft_dsp_ = dsp;
+    fft_dsp_target_ = attach_target;
+    fft_dsp_on_group_ = attach_on_group;
+    fft_cache_valid_ = false;
+    fft_dsp_attach_count_.fetch_add(1, std::memory_order_relaxed);
+    fft_dsp_live_count_.fetch_add(1, std::memory_order_acq_rel);
+}
+
+bool FmodAudioService::refresh_fft_spectrum_locked() noexcept {
+    if (!fft_dsp_) {
+        ensure_fft_dsp_attached_locked();
+    }
+    if (!fft_dsp_ || !api_.dsp_get_parameter_data) return false;
+
+    void* raw_data = nullptr;
+    uint32_t data_len = 0;
+    const int rc = api_.dsp_get_parameter_data(
+        fft_dsp_, kFftParamSpectrumData, &raw_data, &data_len, nullptr, 0);
+    fft_fmod_pull_count_.fetch_add(1, std::memory_order_relaxed);
+    if (rc != 0 || !raw_data || data_len < (2u * sizeof(int) + sizeof(float*))) {
+        return false;
+    }
+
+    const auto* param = static_cast<const FmodDspParameterFft*>(raw_data);
+    const int length = param->length;
+    const int channels = param->numchannels;
+    if (length <= 0 || channels <= 0) {
+        fft_spectrum_.fill(0.0f);
+        fft_cache_valid_ = true;
+        return true;
+    }
+
+    const int capped_ch = std::min(channels, 32);
+    const size_t nyquist = std::min<size_t>(
+        kFftSpectrumBins,
+        static_cast<size_t>(std::max(1, length / 2)));
+    fft_spectrum_.fill(0.0f);
+
+    int valid_channels = 0;
+    for (int ch = 0; ch < capped_ch; ++ch) {
+        const float* src = param->spectrum[ch];
+        if (!src) continue;
+        ++valid_channels;
+        for (size_t i = 0; i < nyquist; ++i) {
+            const float v = src[i];
+            if (std::isfinite(v) && v > 0.0f) {
+                fft_spectrum_[i] += v;
+            }
+        }
+    }
+    if (valid_channels > 1) {
+        const float inv = 1.0f / static_cast<float>(valid_channels);
+        for (size_t i = 0; i < nyquist; ++i) {
+            fft_spectrum_[i] *= inv;
+        }
+    }
+    fft_cache_valid_ = true;
+    return true;
+}
+
+bool FmodAudioService::acquire_bgm_fft(std::string_view owner_mod_id, uint64_t* out_lease_id) {
+    if (owner_mod_id.empty() || !out_lease_id) return false;
+    *out_lease_id = 0;
+    const auto caller = core::current_owner();
+    if (caller && (!caller->active() || caller->mod_id != owner_mod_id)) return false;
+
+    std::lock_guard lock(fft_mutex_);
+    if (!ownership_.track(owner_mod_id, [this](std::string_view id) { unregister_mod(id); }, 400)) {
+        return false;
+    }
+    const uint64_t id = next_fft_lease_id_++;
+    fft_leases_.push_back(FftLease{id, std::string(owner_mod_id), caller});
+    fft_lease_count_.store(fft_leases_.size(), std::memory_order_release);
+    if (!test_fft_override_active_) {
+        ensure_fft_dsp_attached_locked();
+    }
+    *out_lease_id = id;
+    return true;
+}
+
+bool FmodAudioService::release_bgm_fft(std::string_view owner_mod_id, uint64_t lease_id) {
+    if (lease_id == 0) return false;
+    const auto caller = core::current_owner();
+    std::lock_guard lock(fft_mutex_);
+    for (auto it = fft_leases_.begin(); it != fft_leases_.end(); ++it) {
+        if (it->id == lease_id) {
+            if (!owner_mod_id.empty() && it->owner_mod_id != owner_mod_id) return false;
+            if (caller && it->owner && it->owner != caller) return false;
+            fft_leases_.erase(it);
+            fft_lease_count_.store(fft_leases_.size(), std::memory_order_release);
+            if (fft_leases_.empty()) {
+                detach_fft_dsp_locked();
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+bool FmodAudioService::sample_bgm_fft_band(int32_t band_min, int32_t band_max, float* out_amp) noexcept {
+    if (!out_amp) return false;
+    *out_amp = 0.0f;
+    if (band_min > band_max) std::swap(band_min, band_max);
+    const int32_t lo = std::clamp<int32_t>(band_min, 0, static_cast<int32_t>(kFftSpectrumBins - 1));
+    const int32_t hi = std::clamp<int32_t>(band_max, 0, static_cast<int32_t>(kFftSpectrumBins - 1));
+
+    std::lock_guard lock(fft_mutex_);
+    if (fft_leases_.empty() && !test_fft_override_active_) {
+        return false;
+    }
+    if (test_fft_override_active_) {
+        double sum = 0.0;
+        for (int32_t i = lo; i <= hi; ++i) {
+            const float v = test_fft_spectrum_[static_cast<size_t>(i)];
+            if (std::isfinite(v) && v > 0.0f) sum += static_cast<double>(v);
+        }
+        *out_amp = static_cast<float>(sum / static_cast<double>(hi - lo + 1));
+        return true;
+    }
+
+    const uint64_t cur_epoch = fft_frame_epoch_.load(std::memory_order_acquire);
+    const uint64_t cur_gen = source_generation();
+    if (!fft_cache_valid_ || fft_cached_epoch_ != cur_epoch || fft_cached_source_gen_ != cur_gen) {
+        if (!refresh_fft_spectrum_locked()) {
+            return false;
+        }
+        fft_cached_epoch_ = cur_epoch;
+        fft_cached_source_gen_ = cur_gen;
+    }
+
+    double sum = 0.0;
+    for (int32_t i = lo; i <= hi; ++i) {
+        sum += static_cast<double>(fft_spectrum_[static_cast<size_t>(i)]);
+    }
+    *out_amp = static_cast<float>(sum / static_cast<double>(hi - lo + 1));
+    return true;
+}
+
+bool FmodAudioService::get_bgm_dsp_time_ms(double* out_time_ms) noexcept {
+    if (!out_time_ms) return false;
+    *out_time_ms = 0.0;
+    {
+        std::lock_guard lock(dsp_clock_mutex_);
+        if (test_dsp_clock_ms_.has_value()) {
+            *out_time_ms = *test_dsp_clock_ms_;
+            return true;
+        }
+    }
+    if (interrupted()) return false;
+
+    const int active_slot = active_bgm_channel_.load(std::memory_order_acquire);
+    const double src_rate = static_cast<double>(source_rate(active_slot));
+    const float cur_rate = std::max(kMinPlaybackRate, effective_song_rate());
+    const uint64_t cur_gen = source_generation();
+
+    void* ch = cached_channel_.load(std::memory_order_acquire);
+    if (!ch && (gameplay_bgm_layout_verified_ || static_bgm_) && active_slot >= 0) {
+        if (void* prov = resolve_audio_provider()) {
+            const bindings::AudioProviderView view(prov, bindings_.get());
+            if (static_cast<size_t>(active_slot) < view.bgm_slot_count()) {
+                ch = view.bgm_channel_at(static_cast<size_t>(active_slot));
+            }
+        }
+    }
+    if (!ch) {
+        if (void* grp = resolve_active_channel_group()) {
+            ch = resolve_channel(grp);
+        }
+    }
+
+    if (ch && api_.channel_get_position) {
+        uint32_t pos_u32 = 0;
+        if (api_.channel_get_position(ch, &pos_u32, FmodApiTable::kTimeUnitMs) == 0 &&
+            pos_u32 <= static_cast<uint32_t>(INT32_MAX)) {
+            const double raw_stream_ms = static_cast<double>(pos_u32);
+            bool paused = last_bgm_paused_.load(std::memory_order_acquire);
+            if (api_.channel_control_get_paused) {
+                bool native_paused = false;
+                if (api_.channel_control_get_paused(ch, &native_paused) == 0) paused = native_paused;
+            } else if (api_.channel_get_paused) {
+                int p = 0;
+                if (api_.channel_get_paused(ch, &p) == 0) paused = (p != 0);
+            }
+
+            if (api_.channel_get_dsp_clock && api_.channel_get_system_object && api_.system_get_software_format) {
+                void* sys = nullptr;
+                int output_rate = 0, speaker_mode = 0, speakers = 0;
+                uint64_t local_clock = 0, parent_clock = 0;
+                if (api_.channel_get_system_object(ch, &sys) == 0 && sys &&
+                    api_.system_get_software_format(sys, &output_rate, &speaker_mode, &speakers) == 0 &&
+                    output_rate > 0 &&
+                    api_.channel_get_dsp_clock(ch, &local_clock, &parent_clock) == 0) {
+                    const uint64_t clock_now = local_clock != 0 ? local_clock : parent_clock;
+                    std::lock_guard lock(dsp_clock_mutex_);
+                    const bool rate_changed = std::fabs(cur_rate - dsp_anchor_rate_) > 1e-4f;
+                    const bool reanchor = !dsp_anchor_valid_ ||
+                                          dsp_anchor_channel_ != ch ||
+                                          dsp_anchor_source_gen_ != cur_gen ||
+                                          dsp_anchor_output_rate_ != output_rate ||
+                                          rate_changed ||
+                                          paused ||
+                                          clock_now < dsp_anchor_clock_;
+                    if (reanchor) {
+                        dsp_anchor_valid_ = true;
+                        dsp_anchor_channel_ = ch;
+                        dsp_anchor_source_gen_ = cur_gen;
+                        dsp_anchor_clock_ = clock_now;
+                        dsp_anchor_stream_ms_ = raw_stream_ms;
+                        dsp_anchor_output_rate_ = output_rate;
+                        dsp_anchor_rate_ = cur_rate;
+                        *out_time_ms = raw_stream_ms * src_rate;
+                        return true;
+                    }
+                    const double delta_out_ms =
+                        static_cast<double>(clock_now - dsp_anchor_clock_) * 1000.0 /
+                        static_cast<double>(output_rate);
+                    const double dsp_rate = static_cast<double>(cur_rate) / src_rate;
+                    const double predicted_stream_ms = dsp_anchor_stream_ms_ + delta_out_ms * dsp_rate;
+                    if (std::fabs(predicted_stream_ms - raw_stream_ms) > 25.0) {
+                        // Seek / jump discontinuity detected: snap anchor immediately.
+                        dsp_anchor_clock_ = clock_now;
+                        dsp_anchor_stream_ms_ = raw_stream_ms;
+                        *out_time_ms = raw_stream_ms * src_rate;
+                        return true;
+                    }
+                    *out_time_ms = predicted_stream_ms * src_rate;
+                    return true;
+                }
+            }
+            *out_time_ms = raw_stream_ms * src_rate;
+            return true;
+        }
+    }
+
+    if (provider_api_.get_bgm_position && resolve_bgm_provider(active_slot)) {
+        *out_time_ms = static_cast<double>(get_bgm_position(active_slot));
+        return true;
+    }
+    return false;
+}
+
+void FmodAudioService::set_test_fft_spectrum(const float* bins, size_t count) {
+    std::lock_guard lock(fft_mutex_);
+    test_fft_spectrum_.fill(0.0f);
+    if (bins && count > 0) {
+        const size_t n = std::min(count, kFftSpectrumBins);
+        std::memcpy(test_fft_spectrum_.data(), bins, n * sizeof(float));
+    }
+    test_fft_override_active_ = true;
+}
+
+void FmodAudioService::clear_test_fft_spectrum() {
+    std::lock_guard lock(fft_mutex_);
+    test_fft_override_active_ = false;
+    test_fft_spectrum_.fill(0.0f);
+}
+
+void FmodAudioService::set_test_dsp_clock_ms(std::optional<double> time_ms) noexcept {
+    std::lock_guard lock(dsp_clock_mutex_);
+    test_dsp_clock_ms_ = time_ms;
+}
+
 } // namespace ark::runtime

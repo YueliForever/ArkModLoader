@@ -39,6 +39,24 @@ struct GraphicsMediaSignatureStatus {
     }
 };
 
+struct VideoBackgroundSessionState {
+    bool active = false;
+    ArkNodeHandle video_handle = kInvalidNodeHandle;
+    std::string resource_id;
+    std::string owner_mod_id;
+    int32_t offset_ms = 0;
+    double last_target_ms = 0.0;
+    float playback_rate = 1.0f;
+    bool paused = false;
+    bool visible = true;
+    uint32_t color_rgba = 0xFFFFFFFFu;
+    uint64_t sync_count = 0;
+    uint64_t seek_count = 0;
+    bool static_bg_hidden = false;
+    ArkNodeHandle hidden_static_bg_handle = kInvalidNodeHandle;
+    bool hidden_static_bg_orig_vis = true;
+};
+
 struct GraphicsMediaStatus {
     bool bound = false;
     bool shader_ready = false;
@@ -125,6 +143,23 @@ public:
     bool play_video(std::string_view resource_id, int32_t offset_ms = 0);
     ArkNodeHandle play_video_on_node(std::string_view mod_id, ArkNodeHandle parent,
                                      std::string_view resource_id, int32_t offset_ms, int z_order);
+    ArkNodeHandle attach_video_background(std::string_view mod_id,
+                                          std::string_view resource_id,
+                                          int32_t offset_ms,
+                                          bool hide_static_bg = true);
+    bool sync_video_background(ArkNodeHandle video_handle,
+                               double source_ms,
+                               float rate,
+                               int32_t offset_ms,
+                               bool paused,
+                               bool force_seek,
+                               bool visible,
+                               uint32_t color_rgba);
+    bool release_video_background(ArkNodeHandle video_handle = kInvalidNodeHandle);
+    [[nodiscard]] bool is_video_background_ready() const noexcept;
+    [[nodiscard]] VideoBackgroundSessionState inspect_video_background() const;
+    using VideoSyncObserverFn = std::function<void(const VideoBackgroundSessionState&)>;
+    void set_video_sync_observer_for_test(VideoSyncObserverFn fn);
     bool set_hud_visible(bool visible);
     bool set_health_visible(bool visible);
     bool set_track_visible(bool visible);
@@ -203,6 +238,8 @@ private:
     std::string active_screen_shader_key_;
     std::vector<RenderPassEntry> render_passes_;
     uint64_t next_pass_handle_ = 1;
+    VideoBackgroundSessionState video_bg_{};
+    VideoSyncObserverFn test_video_sync_observer_;
     core::ServiceInstanceSlot<GraphicsMediaService>::Guard active_guard_;
 };
 

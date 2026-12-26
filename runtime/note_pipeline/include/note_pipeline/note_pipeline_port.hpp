@@ -167,6 +167,11 @@ struct NoteComponents {
     std::string track_lane_id;
 };
 
+struct NoteDepthClipBackend {
+    std::function<void*(uint32_t clip_mask, const float entrance_plane[4])> ensure_program_state;
+    std::function<bool()> is_ready;
+};
+
 /**
  * Narrow Pure-Virtual Service Port for Custom LogicNote/RenderNote Pipeline (`note_pipeline`).
  */
@@ -259,6 +264,8 @@ public:
         (void)out_has_low;
         return false;
     }
+    virtual void bind_depth_clip_backend(NoteDepthClipBackend backend) { (void)backend; }
+    virtual void notify_depth_clip_renderer_recreated() noexcept {}
 };
 
 } // namespace ark::runtime

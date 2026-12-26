@@ -1,12 +1,15 @@
 #pragma once
 
 #include <any>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
 
 namespace ark::runtime {
+
+using GlProcLoaderFn = std::function<void*(const char*)>;
 
 /**
  * Domain-Free Typed Platform Adapter Registry.
@@ -41,5 +44,6 @@ private:
 };
 
 inline constexpr std::string_view kApkAssetListerAdapterKey = "ark.platform.apk_asset_lister";
+inline constexpr std::string_view kGraphicsGlProcLoaderKey = "ark.platform.gl_proc_loader";
 
 } // namespace ark::runtime

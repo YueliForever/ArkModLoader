@@ -146,19 +146,6 @@ function(ark_define_kernel_modules)
     )
 
     ark_add_runtime_module(
-        ID anomaly
-        KIND KERNEL
-        INCLUDES runtime/anomaly_service/include
-        SOURCES
-            runtime/anomaly_service/anomaly_service.cpp
-            runtime/anomaly_service/specialscene_manifest.cpp
-            runtime/anomaly_service/anomaly_module.cpp
-        PUBLIC_DEPENDS isolation
-        PUBLIC_LINKS ark_arcaea_bindings
-        EXTRA_LINKS ark_data
-    )
-
-    ark_add_runtime_module(
         ID lifecycle_hooks
         KIND KERNEL
         INCLUDES runtime/lifecycle/lifecycle_hooks/include
@@ -405,6 +392,20 @@ function(ark_define_kernel_modules)
     )
 
     ark_add_runtime_module(
+        ID anomaly
+        KIND KERNEL
+        INCLUDES runtime/anomaly_service/include
+        SOURCES
+            runtime/anomaly_service/anomaly_service.cpp
+            runtime/anomaly_service/specialscene_manifest.cpp
+            runtime/anomaly_service/anomaly_module.cpp
+        PUBLIC_DEPENDS isolation
+        DEPENDS gameplay
+        PUBLIC_LINKS ark_arcaea_bindings
+        EXTRA_LINKS ark_data
+    )
+
+    ark_add_runtime_module(
         ID gfx
         KIND KERNEL
         INCLUDES runtime/graphics_service/include
@@ -412,7 +413,7 @@ function(ark_define_kernel_modules)
             runtime/graphics_service/graphics_media_service.cpp
             runtime/graphics_service/graphics_post_service.cpp
             runtime/graphics_service/gfx_module.cpp
-        DEPENDS anomaly audio gameplay isolation ui_bridge vfs
+        DEPENDS audio gameplay isolation note_pipeline ui_bridge vfs
         PUBLIC_LINKS ark_arcaea_bindings
     )
 

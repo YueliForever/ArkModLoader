@@ -28,7 +28,13 @@ inline ArkGraphicsPostAPI make_ArkGraphicsPostAPI(
     decltype(ArkGraphicsPostAPI::rasterize_rich_text_to_sprite) rasterize_rich_text_to_sprite,
     decltype(ArkGraphicsPostAPI::register_renderer_recreated_callback) register_renderer_recreated_callback,
     decltype(ArkGraphicsPostAPI::unregister_renderer_recreated_callback) unregister_renderer_recreated_callback,
-    decltype(ArkGraphicsPostAPI::unregister_mod) unregister_mod) noexcept {
+    decltype(ArkGraphicsPostAPI::unregister_mod) unregister_mod,
+    decltype(ArkGraphicsPostAPI::post_attach) post_attach,
+    decltype(ArkGraphicsPostAPI::post_update) post_update,
+    decltype(ArkGraphicsPostAPI::post_release) post_release,
+    decltype(ArkGraphicsPostAPI::set_handle_color) set_handle_color,
+    decltype(ArkGraphicsPostAPI::set_node_grab_pass_enabled) set_node_grab_pass_enabled,
+    decltype(ArkGraphicsPostAPI::get_renderer_generation) get_renderer_generation) noexcept {
     return {
         .api_version = ARK_GRAPHICS_POST_API_VERSION,
         .struct_size = sizeof(ArkGraphicsPostAPI),
@@ -54,6 +60,12 @@ inline ArkGraphicsPostAPI make_ArkGraphicsPostAPI(
         .register_renderer_recreated_callback = register_renderer_recreated_callback,
         .unregister_renderer_recreated_callback = unregister_renderer_recreated_callback,
         .unregister_mod = unregister_mod,
+        .post_attach = post_attach,
+        .post_update = post_update,
+        .post_release = post_release,
+        .set_handle_color = set_handle_color,
+        .set_node_grab_pass_enabled = set_node_grab_pass_enabled,
+        .get_renderer_generation = get_renderer_generation,
     };
 }
 

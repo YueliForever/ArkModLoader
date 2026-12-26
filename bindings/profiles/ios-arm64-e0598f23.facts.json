@@ -6,16 +6,16 @@
   "arch": "arm64",
   "build_id": "e0598f23b9ad36739b2f86feeeea682a",
   "baseline_elf_sha256": "81d1383f8ee4147c9cb18772153adbbf8596f5931bcf96beb67bde9360b16de7",
-  "layout_digest_sha256": "35911b42544c935b00e6dd4e6049473f71c7e0590c3af54a9975b585ca1603f6",
+  "layout_digest_sha256": "9631eaedd6e80c734829c05dcd00e6e5235d476e7cf31d59207610b81f222d75",
   "counts": {
     "total_rtti_classes": 1008,
     "special_scene_count": 30,
     "core_target_names": 77,
     "vn_script_classes": 17,
-    "profile_symbols": 283,
+    "profile_symbols": 287,
     "code_patches": 5,
-    "vtable_slots": 186,
-    "struct_offsets": 419,
+    "vtable_slots": 187,
+    "struct_offsets": 420,
     "data_rvas": 23,
     "inline_hooked_entries": 12,
     "relocation_seeds": 0
@@ -948,6 +948,11 @@
       "prologue_sha256": "6336876818402887d3d600cc2407f9bed2637753aef3958b99f813ba8f69bfcd",
       "inline_safe": true
     },
+    "FMOD::DSP::getParameterData": {
+      "rva": "0x10c1634",
+      "prologue_sha256": "04b2070505269b0cd62d30daa3e83e66ce0d4d6f4bdd4b2a58f2fbe930bc5528",
+      "inline_safe": true
+    },
     "FMOD::DSP::release": {
       "rva": "0x10bf5f0",
       "prologue_sha256": "44165da22a5cd39babe0aa95b0ccb7ada964c010728d0aec041a3b2a97ed96f0",
@@ -956,6 +961,11 @@
     "FMOD::DSP::setParameterFloat": {
       "rva": "0x10c0d0c",
       "prologue_sha256": "b1f0b431869133e45e18aecbaf39426b4e0df14c8606de27d0e69f2f08e626e6",
+      "inline_safe": true
+    },
+    "FMOD::DSP::setParameterInt": {
+      "rva": "0x10c0e24",
+      "prologue_sha256": "8c0aa7ef6a7573c6949e37f24d50d743a7ff2a9a3de29ab1c179c91b7ce4c040",
       "inline_safe": true
     },
     "FMOD::Sound::getDefaults": {
@@ -1766,6 +1776,16 @@
     "cocos2d::Ref::retain": {
       "rva": "0xf81ee8",
       "prologue_sha256": "b3289eea1f5fac6110473f382e2659fdcf6854f2468aa0ba467ea25e378a3bd6",
+      "inline_safe": true
+    },
+    "cocos2d::Renderer::addCommand": {
+      "rva": "0xf438dc",
+      "prologue_sha256": "99c9d7edebfd8e148e749702534d8016277ee72757ba241255b9c938fc6631c7",
+      "inline_safe": true
+    },
+    "cocos2d::Renderer::render": {
+      "rva": "0xf4445c",
+      "prologue_sha256": "9793e5bb7f221e3b08e9c1072036fee6d8b6757bd0b6574757a5b2ed2397f93e",
       "inline_safe": true
     },
     "cocos2d::Scene::Scene": {

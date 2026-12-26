@@ -4,7 +4,7 @@
 > Runtime reflection is also available directly inside Lua via `ark.registry.api_metadata([namespace], [stability])`.
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
-- **C-ABI Version**: `v2.2` (frozen) — `39` versioned tables, `713` C functions
+- **C-ABI Version**: `v2.2` (frozen) — `39` versioned tables, `728` C functions
 - **Lua SDK**: `50` namespaces (including root `ark`), `959` functions (`826` stable / `133` experimental / `0` deprecated), `17` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
@@ -23,10 +23,10 @@
 | `ArkHostLuaBridgeAPI` | [`ark_host_lua_bridge_api.h`](../sdk/c_api/ark_host_lua_bridge_api.h) | `ark:lua_bridge` | `1.0` | 19 |
 | `ArkHostJsonAPI` | [`ark_host_json_api.h`](../sdk/c_api/ark_host_json_api.h) | `ark:json` | `1.0` | 12 |
 | `ArkCapabilitiesAPI` | [`ark_capabilities_api.h`](../sdk/c_api/ark_capabilities_api.h) | `ark:capabilities` | `1.0` | 8 |
-| `ArkAudioAPI` | [`ark_audio_api.h`](../sdk/c_api/ark_audio_api.h) | `ark:audio` | `1.0` | 16 |
+| `ArkAudioAPI` | [`ark_audio_api.h`](../sdk/c_api/ark_audio_api.h) | `ark:audio` | `1.1` | 20 |
 | `ArkTimingAPI` | [`ark_timing_api.h`](../sdk/c_api/ark_timing_api.h) | `ark:timing` | `1.0` | 12 |
 | `ArkGameplayAPI` | [`ark_gameplay_api.h`](../sdk/c_api/ark_gameplay_api.h) | `ark:gameplay` | `1.6` | 32 |
-| `ArkGameplayVisualsAPI` | [`ark_gameplay_visuals_api.h`](../sdk/c_api/ark_gameplay_visuals_api.h) | `ark:gameplay_visuals` | `1.1` | 16 |
+| `ArkGameplayVisualsAPI` | [`ark_gameplay_visuals_api.h`](../sdk/c_api/ark_gameplay_visuals_api.h) | `ark:gameplay_visuals` | `1.2` | 21 |
 | `ArkNoteGroupRenderAPI` | [`ark_note_group_render_api.h`](../sdk/c_api/ark_note_group_render_api.h) | `ark:note_group_render` | `1.0` | 8 |
 | `ArkSceneAPI` | [`ark_scene_api.h`](../sdk/c_api/ark_scene_api.h) | `ark:scene` | `1.0` | 12 |
 | `ArkSongSelectAPI` | [`ark_song_select_api.h`](../sdk/c_api/ark_song_select_api.h) | `ark:song_select` | `1.0` | 18 |
@@ -36,7 +36,7 @@
 | `ArkInputPipelineAPI` | [`ark_input_pipeline_api.h`](../sdk/c_api/ark_input_pipeline_api.h) | `ark:input_pipeline` | `1.3` | 20 |
 | `ArkUiTreeAPI` | [`ark_ui_tree_api.h`](../sdk/c_api/ark_ui_tree_api.h) | `ark:ui_tree` | `1.8` | 80 |
 | `ArkGraphicsMediaAPI` | [`ark_graphics_media_api.h`](../sdk/c_api/ark_graphics_media_api.h) | `ark:graphics_media` | `1.1` | 25 |
-| `ArkGraphicsPostAPI` | [`ark_graphics_post_api.h`](../sdk/c_api/ark_graphics_post_api.h) | `ark:graphics_post` | `1.0` | 22 |
+| `ArkGraphicsPostAPI` | [`ark_graphics_post_api.h`](../sdk/c_api/ark_graphics_post_api.h) | `ark:graphics_post` | `1.1` | 28 |
 | `ArkPlatformBridgeAPI` | [`ark_platform_bridge_api.h`](../sdk/c_api/ark_platform_bridge_api.h) | `ark:platform_bridge` | `1.7` | 28 |
 | `ArkWebViewAPI` | [`ark_webview_api.h`](../sdk/c_api/ark_webview_api.h) | `ark:webview` | `1.1` | 12 |
 | `ArkI18nThemeAPI` | [`ark_i18n_theme_api.h`](../sdk/c_api/ark_i18n_theme_api.h) | `ark:i18n_theme` | `1.0` | 11 |

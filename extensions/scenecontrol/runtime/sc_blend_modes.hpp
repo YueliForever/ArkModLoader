@@ -63,6 +63,8 @@ enum class ScBlendDiagnosticCode : uint8_t {
     NoFbFetchNonZeroGlobalZ = 2,
     NoFbFetchOverlappingDraws = 3,
     CustomShaderUnavailable = 4,
+    ProgramCompileOrAttachFailed = 5,
+    GrabPassUnavailable = 6,
 };
 
 struct ScBlendPlan {

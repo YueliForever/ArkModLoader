@@ -54,14 +54,24 @@ const char* ModBus::intern_api_string_locked(std::string_view s) {
     return it->c_str();
 }
 
-void ModBus::reclaim_retired_binary_indices_locked() {
+void ModBus::reclaim_retired_binary_indices_locked(
+    std::vector<std::unique_ptr<const BinaryTopicIndex>>& out_reclaimed) {
     if (!retired_binary_indices_.empty() &&
         binary_publish_readers_.load(std::memory_order_seq_cst) == 0u) {
-        retired_binary_indices_.clear();
+        if (out_reclaimed.empty()) {
+            out_reclaimed.swap(retired_binary_indices_);
+        } else {
+            out_reclaimed.reserve(out_reclaimed.size() + retired_binary_indices_.size());
+            for (auto& idx : retired_binary_indices_) {
+                out_reclaimed.push_back(std::move(idx));
+            }
+            retired_binary_indices_.clear();
+        }
     }
 }
 
-void ModBus::publish_binary_index_locked() {
+void ModBus::publish_binary_index_locked(
+    std::vector<std::unique_ptr<const BinaryTopicIndex>>& out_reclaimed) {
     std::unique_ptr<BinaryTopicIndex> next;
     if (!binary_subscriptions_.empty()) {
         next = std::make_unique<BinaryTopicIndex>();
@@ -78,7 +88,7 @@ void ModBus::publish_binary_index_locked() {
     if (old) {
         retired_binary_indices_.emplace_back(old);
     }
-    reclaim_retired_binary_indices_locked();
+    reclaim_retired_binary_indices_locked(out_reclaimed);
 }
 
 bool ModBus::track_locked(std::string_view owner) {
@@ -413,18 +423,22 @@ uint64_t ModBus::subscribe_binary(std::string_view subscriber_mod_id,
                                   std::string_view topic,
                                   BinaryEventCallback callback) {
     if (subscriber_mod_id.empty() || (topic != "*" && !is_valid_name(topic)) || !callback) return 0;
-    std::lock_guard lock(mutex_);
-    const uint64_t handle = next_sub_handle_++;
-    if (!track_locked(subscriber_mod_id)) return 0;
-    auto sub = std::make_shared<BinarySubscription>();
-    sub->handle = handle;
-    sub->subscriber_mod_id = std::string(subscriber_mod_id);
-    sub->subscriber_key = resource_key(subscriber_mod_id);
-    sub->topic = std::string(topic);
-    sub->cpp_cb = std::move(callback);
-    sub->activation = current_owner();
-    binary_subscriptions_.push_back(std::move(sub));
-    publish_binary_index_locked();
+    std::vector<std::unique_ptr<const BinaryTopicIndex>> reclaimed_indices;
+    uint64_t handle = 0;
+    {
+        std::lock_guard lock(mutex_);
+        handle = next_sub_handle_++;
+        if (!track_locked(subscriber_mod_id)) return 0;
+        auto sub = std::make_shared<BinarySubscription>();
+        sub->handle = handle;
+        sub->subscriber_mod_id = std::string(subscriber_mod_id);
+        sub->subscriber_key = resource_key(subscriber_mod_id);
+        sub->topic = std::string(topic);
+        sub->cpp_cb = std::move(callback);
+        sub->activation = current_owner();
+        binary_subscriptions_.push_back(std::move(sub));
+        publish_binary_index_locked(reclaimed_indices);
+    }
     return handle;
 }
 
@@ -433,24 +447,29 @@ uint64_t ModBus::subscribe_binary_c(std::string_view subscriber_mod_id,
                                     ArkModBinaryEventCallback cb,
                                     void* user_data) {
     if (subscriber_mod_id.empty() || (topic != "*" && !is_valid_name(topic)) || !cb) return 0;
-    std::lock_guard lock(mutex_);
-    const uint64_t handle = next_sub_handle_++;
-    if (!track_locked(subscriber_mod_id)) return 0;
-    auto sub = std::make_shared<BinarySubscription>();
-    sub->handle = handle;
-    sub->subscriber_mod_id = std::string(subscriber_mod_id);
-    sub->subscriber_key = resource_key(subscriber_mod_id);
-    sub->topic = std::string(topic);
-    sub->c_cb = cb;
-    sub->c_user_data = user_data;
-    sub->activation = current_owner();
-    binary_subscriptions_.push_back(std::move(sub));
-    publish_binary_index_locked();
+    std::vector<std::unique_ptr<const BinaryTopicIndex>> reclaimed_indices;
+    uint64_t handle = 0;
+    {
+        std::lock_guard lock(mutex_);
+        handle = next_sub_handle_++;
+        if (!track_locked(subscriber_mod_id)) return 0;
+        auto sub = std::make_shared<BinarySubscription>();
+        sub->handle = handle;
+        sub->subscriber_mod_id = std::string(subscriber_mod_id);
+        sub->subscriber_key = resource_key(subscriber_mod_id);
+        sub->topic = std::string(topic);
+        sub->c_cb = cb;
+        sub->c_user_data = user_data;
+        sub->activation = current_owner();
+        binary_subscriptions_.push_back(std::move(sub));
+        publish_binary_index_locked(reclaimed_indices);
+    }
     return handle;
 }
 
 bool ModBus::unsubscribe_binary(uint64_t handle, std::string_view requester_mod_id) {
     if (handle == 0) return false;
+    std::vector<std::unique_ptr<const BinaryTopicIndex>> reclaimed_indices;
     std::vector<std::shared_ptr<BinarySubscription>> retired;
     {
         std::unique_lock lock(mutex_);
@@ -466,7 +485,7 @@ bool ModBus::unsubscribe_binary(uint64_t handle, std::string_view requester_mod_
             }
         }
         if (retired.empty()) return false;
-        publish_binary_index_locked();
+        publish_binary_index_locked(reclaimed_indices);
         if (!current_owner() || current_owner()->active()) {
             for (const auto& s : retired) {
                 if (!current_thread_in_binary_node(s.get())) {
@@ -572,6 +591,7 @@ size_t ModBus::publish_binary(std::string_view sender_mod_id,
 
 size_t ModBus::unregister_mod(std::string_view mod_id) {
     if (mod_id.empty()) return 0;
+    std::vector<std::unique_ptr<const BinaryTopicIndex>> reclaimed_indices;
     decltype(dispatch_) retired_dispatch;
     std::vector<Subscription> retired_subs;
     std::vector<std::shared_ptr<BinarySubscription>> retired_bins;
@@ -616,7 +636,9 @@ size_t ModBus::unregister_mod(std::string_view mod_id) {
         }
         removed += retired_bins.size();
         if (!retired_bins.empty()) {
-            publish_binary_index_locked();
+            publish_binary_index_locked(reclaimed_indices);
+        } else {
+            reclaim_retired_binary_indices_locked(reclaimed_indices);
         }
 
         const auto mod_key = resource_key(mod_id);
@@ -634,6 +656,7 @@ size_t ModBus::unregister_mod(std::string_view mod_id) {
 }
 
 void ModBus::clear() {
+    std::vector<std::unique_ptr<const BinaryTopicIndex>> reclaimed_indices;
     decltype(dispatch_) retired_dispatch;
     std::vector<Subscription> retired_subs;
     std::vector<std::shared_ptr<BinarySubscription>> retired_bins;
@@ -646,7 +669,7 @@ void ModBus::clear() {
             if (s) s->active.store(false, std::memory_order_seq_cst);
         }
         retired_bins.swap(binary_subscriptions_);
-        publish_binary_index_locked();
+        publish_binary_index_locked(reclaimed_indices);
         if (!current_thread_in_any_binary_mod()) {
             for (const auto& s : retired_bins) {
                 if (!s) continue;

@@ -15,9 +15,11 @@
 #include <string_view>
 
 #include "ark_api.h"
+#include "ark_audio_api.h"
 #include "ark_extension_lifetime.hpp"
 #include "ark_gameplay_api.h"
 #include "ark_gameplay_visuals_api.h"
+#include "ark_graphics_media_api.h"
 #include "ark_graphics_post_api.h"
 #include "ark_host_lua_bridge_api.h"
 #include "ark_note_group_render_api.h"
@@ -31,8 +33,11 @@
 #include "importer/arccreate_aff.hpp"
 #include "importer/arccreate_package.hpp"
 #include "runtime/sc_camera_adapter.hpp"
+#include "runtime/sc_fft_adapter.hpp"
 #include "runtime/sc_layer_runtime.hpp"
+#include "runtime/sc_legacy_specialscene.hpp"
 #include "runtime/sc_notegroup_adapter.hpp"
+#include "runtime/sc_post_adapter.hpp"
 
 namespace ark_scenecontrol_ext {
 
@@ -93,7 +98,9 @@ private:
     ark::sdk::SubscriptionBag subs_;
     ark::sdk::ScopedModApiExport api_export_;
     const ArkPlatformBridgeAPI* platform_ = nullptr;
+    const ArkAudioAPI* audio_api_ = nullptr;
     const ArkGameplayVisualsAPI* visuals_api_ = nullptr;
+    const ArkGraphicsMediaAPI* media_api_ = nullptr;
     const ArkGraphicsPostAPI* graphics_post_api_ = nullptr;
     const ArkUiTreeAPI* ui_api_ = nullptr;
     const ArkNoteGroupRenderAPI* notegroup_api_ = nullptr;
@@ -109,8 +116,12 @@ private:
     ark_scenecontrol::ScCapabilityReport active_caps_;
     AcAffCompileResult active_aff_;
     ScCameraAdapter camera_adapter_;
+    ScFftAdapter fft_adapter_;
     ScNoteGroupAdapter notegroup_adapter_;
     ScLayerRuntime layer_runtime_;
+    ScVideoBackgroundController video_bg_controller_;
+    ScLegacySpecialSceneAdapter legacy_specialscene_;
+    ScPostProcessAdapter post_adapter_;
 };
 
 ark::sdk::ExtensionCallGate<StandaloneScenecontrolExtension>::Lease active_extension() noexcept;

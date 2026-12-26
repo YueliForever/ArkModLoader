@@ -685,6 +685,170 @@ ArkNodeHandle GraphicsMediaService::play_video_on_node(std::string_view mod_id, 
     return handle;
 }
 
+bool GraphicsMediaService::is_video_background_ready() const noexcept {
+    if (video_factory_addr_ != 0) return true;
+    return ui_ != nullptr && !ui_->has_native_cocos_nodes();
+}
+
+ArkNodeHandle GraphicsMediaService::attach_video_background(std::string_view mod_id,
+                                                            std::string_view resource_id,
+                                                            int32_t offset_ms,
+                                                            bool hide_static_bg) {
+    if (resource_id.empty() || !ui_) return kInvalidNodeHandle;
+    // Release any previous video background cleanly before creating a replacement.
+    (void)release_video_background(kInvalidNodeHandle);
+
+    ArkNodeHandle bg_layer = kInvalidNodeHandle;
+    ArkNodeHandle scene_root = kInvalidNodeHandle;
+    if (gameplay_ && gameplay_->is_active()) {
+        bg_layer = gameplay_->background_layer_handle();
+        scene_root = gameplay_->scene_handle();
+    }
+    const ArkNodeHandle parent = (bg_layer != kInvalidNodeHandle && ui_->is_valid(bg_layer)) ? bg_layer : scene_root;
+    if (parent == kInvalidNodeHandle || !ui_->is_valid(parent)) return kInvalidNodeHandle;
+
+    ArkNodeHandle vh = kInvalidNodeHandle;
+    if (video_factory_addr_ != 0 && ui_->has_native_cocos_nodes()) {
+        vh = play_video_on_node(mod_id, parent, resource_id, offset_ms, 0);
+    } else if (!ui_->has_native_cocos_nodes()) {
+        vh = ui_->create_sprite(mod_id.empty() ? std::string_view("ark:videobg") : mod_id,
+                                parent, resource_id, 0);
+    }
+    if (vh == kInvalidNodeHandle) return kInvalidNodeHandle;
+
+    ArkNodeHandle hidden_bg = kInvalidNodeHandle;
+    bool hidden_bg_orig_vis = true;
+    bool hid_static = false;
+    if (hide_static_bg && bg_layer != kInvalidNodeHandle && bg_layer != vh && ui_->is_valid(bg_layer)) {
+        const ArkNodeHandle static_img = ui_->find_child_recursive(bg_layer, "bg");
+        const ArkNodeHandle candidate =
+            (static_img != kInvalidNodeHandle && static_img != vh) ? static_img : kInvalidNodeHandle;
+        if (candidate != kInvalidNodeHandle) {
+            hidden_bg_orig_vis = ui_->is_visible(candidate).value_or(true);
+            if (ui_->set_visible(candidate, false)) {
+                hidden_bg = candidate;
+                hid_static = true;
+            }
+        }
+    }
+
+    VideoBackgroundSessionState snap{};
+    {
+        std::lock_guard lock(mutex_);
+        video_bg_ = {};
+        video_bg_.active = true;
+        video_bg_.video_handle = vh;
+        video_bg_.resource_id = std::string(resource_id);
+        video_bg_.owner_mod_id = std::string(mod_id);
+        video_bg_.offset_ms = offset_ms;
+        video_bg_.last_target_ms = std::max(0.0, static_cast<double>(offset_ms));
+        video_bg_.playback_rate = 1.0f;
+        video_bg_.paused = false;
+        video_bg_.visible = true;
+        video_bg_.color_rgba = 0xFFFFFFFFu;
+        video_bg_.static_bg_hidden = hid_static;
+        video_bg_.hidden_static_bg_handle = hidden_bg;
+        video_bg_.hidden_static_bg_orig_vis = hidden_bg_orig_vis;
+        snap = video_bg_;
+    }
+    if (gameplay_) {
+        gameplay_->notify_video_background_ready(vh);
+    }
+    VideoSyncObserverFn obs;
+    {
+        std::lock_guard lock(mutex_);
+        obs = test_video_sync_observer_;
+    }
+    if (obs) obs(snap);
+    return vh;
+}
+
+bool GraphicsMediaService::sync_video_background(ArkNodeHandle video_handle,
+                                                 double source_ms,
+                                                 float rate,
+                                                 int32_t offset_ms,
+                                                 bool paused,
+                                                 bool force_seek,
+                                                 bool visible,
+                                                 uint32_t color_rgba) {
+    if (!ui_ || !std::isfinite(source_ms)) return false;
+    const float clamped_rate = (std::isfinite(rate) && rate > 0.0f) ? std::clamp(rate, 0.05f, 4.0f) : 1.0f;
+    const double target_ms = std::max(0.0, source_ms + static_cast<double>(offset_ms));
+
+    ArkNodeHandle target_handle = kInvalidNodeHandle;
+    VideoBackgroundSessionState snap{};
+    VideoSyncObserverFn obs;
+    {
+        std::lock_guard lock(mutex_);
+        if (!video_bg_.active || video_bg_.video_handle == kInvalidNodeHandle) return false;
+        if (video_handle != kInvalidNodeHandle && video_handle != video_bg_.video_handle) return false;
+        target_handle = video_bg_.video_handle;
+
+        const bool jumped = force_seek ||
+                            (video_bg_.sync_count > 0 && std::fabs(target_ms - video_bg_.last_target_ms) > 120.0);
+        if (jumped) {
+            ++video_bg_.seek_count;
+        }
+        video_bg_.offset_ms = offset_ms;
+        video_bg_.last_target_ms = target_ms;
+        video_bg_.playback_rate = clamped_rate;
+        video_bg_.paused = paused;
+        video_bg_.visible = visible;
+        video_bg_.color_rgba = color_rgba;
+        ++video_bg_.sync_count;
+        snap = video_bg_;
+        obs = test_video_sync_observer_;
+    }
+
+    if (ui_->is_valid(target_handle)) {
+        (void)ui_->set_visible(target_handle, visible);
+        const uint8_t r = static_cast<uint8_t>((color_rgba >> 24) & 0xFFu);
+        const uint8_t g = static_cast<uint8_t>((color_rgba >> 16) & 0xFFu);
+        const uint8_t b = static_cast<uint8_t>((color_rgba >> 8) & 0xFFu);
+        const uint8_t a = static_cast<uint8_t>(color_rgba & 0xFFu);
+        (void)ui_->set_color(target_handle, {r, g, b});
+        (void)ui_->set_opacity(target_handle, a);
+    }
+    if (obs) obs(snap);
+    return true;
+}
+
+bool GraphicsMediaService::release_video_background(ArkNodeHandle video_handle) {
+    ArkNodeHandle to_remove = kInvalidNodeHandle;
+    ArkNodeHandle bg_to_restore = kInvalidNodeHandle;
+    bool bg_orig_vis = true;
+    {
+        std::lock_guard lock(mutex_);
+        if (!video_bg_.active) return false;
+        if (video_handle != kInvalidNodeHandle && video_handle != video_bg_.video_handle) return false;
+        to_remove = video_bg_.video_handle;
+        if (video_bg_.static_bg_hidden) {
+            bg_to_restore = video_bg_.hidden_static_bg_handle;
+            bg_orig_vis = video_bg_.hidden_static_bg_orig_vis;
+        }
+        video_bg_ = {};
+    }
+    if (ui_) {
+        if (to_remove != kInvalidNodeHandle && ui_->is_valid(to_remove)) {
+            (void)ui_->remove_node(to_remove);
+        }
+        if (bg_to_restore != kInvalidNodeHandle && ui_->is_valid(bg_to_restore)) {
+            (void)ui_->set_visible(bg_to_restore, bg_orig_vis);
+        }
+    }
+    return true;
+}
+
+VideoBackgroundSessionState GraphicsMediaService::inspect_video_background() const {
+    std::lock_guard lock(mutex_);
+    return video_bg_;
+}
+
+void GraphicsMediaService::set_video_sync_observer_for_test(VideoSyncObserverFn fn) {
+    std::lock_guard lock(mutex_);
+    test_video_sync_observer_ = std::move(fn);
+}
+
 bool GraphicsMediaService::set_hud_visible(bool visible) {
     if (!ui_ || !gameplay_ || !gameplay_->is_active()) return false;
     const ArkNodeHandle hud = gameplay_->ui_layer_handle();
@@ -777,10 +941,21 @@ bool GraphicsMediaService::unregister_render_pass(std::string_view mod_id, uint6
 
 size_t GraphicsMediaService::unregister_mod(std::string_view mod_id) {
     if (mod_id.empty()) return 0;
-    std::lock_guard lock(mutex_);
-    const size_t before = render_passes_.size();
-    std::erase_if(render_passes_, [&](const RenderPassEntry& e) { return e.activation == core::current_owner() && e.owner_mod_id == mod_id; });
-    return before - render_passes_.size();
+    bool release_vbg = false;
+    size_t removed = 0;
+    {
+        std::lock_guard lock(mutex_);
+        const size_t before = render_passes_.size();
+        std::erase_if(render_passes_, [&](const RenderPassEntry& e) {
+            return e.activation == core::current_owner() && e.owner_mod_id == mod_id;
+        });
+        removed = before - render_passes_.size();
+        if (video_bg_.active && video_bg_.owner_mod_id == mod_id) {
+            release_vbg = true;
+        }
+    }
+    if (release_vbg) (void)release_video_background(kInvalidNodeHandle);
+    return removed;
 }
 
 void GraphicsMediaService::dispatch_render_passes(ArkRenderPassStage stage, float dt) {
@@ -799,6 +974,7 @@ void GraphicsMediaService::dispatch_render_passes(ArkRenderPassStage stage, floa
 }
 
 void GraphicsMediaService::on_gameplay_exit() {
+    (void)release_video_background(kInvalidNodeHandle);
     bool had_screen_shader = false;
     {
         std::lock_guard lock(mutex_);

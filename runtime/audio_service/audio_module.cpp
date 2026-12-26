@@ -74,7 +74,10 @@ public:
                 }
             }, event_priority::kSceneEnterModule);
             subs_.subscribe<FrameTickEvent>(*ctx.events, [this](const FrameTickEvent&) {
-                if (fmod_audio_) fmod_audio_->tick_mixer_resume_retry();
+                if (fmod_audio_) {
+                    fmod_audio_->advance_fft_frame();
+                    fmod_audio_->tick_mixer_resume_retry();
+                }
             });
             subs_.subscribe<CatalogChangedEvent>(*ctx.events, [this](const CatalogChangedEvent& ev) {
                 if (fmod_audio_ && (ev.assets || ev.metadata)) {

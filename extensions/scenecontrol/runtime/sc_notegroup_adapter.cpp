@@ -560,6 +560,16 @@ ArkNoteGroupRenderStatus ScNoteGroupAdapter::sample_and_push(const ark_scenecont
         e.active = now_active;
         e.sampled = true;
 
+        bool bumped_child_rev = false;
+        if (active_changed) {
+            ++e.matrix_revision;
+            bumped_child_rev = true;
+        }
+
+        if (!reset && !active_changed && !now_active) {
+            continue;
+        }
+
         ArkNoteGroupRenderState& dst = e.cached_state;
         dst.struct_size = static_cast<uint32_t>(sizeof(dst));
         dst.visible = now_active ? 1u : 0u;
@@ -578,7 +588,9 @@ ArkNoteGroupRenderStatus ScNoteGroupAdapter::sample_and_push(const ark_scenecont
                         pmat, dst.matrix)) {
                     return ARK_NOTE_GROUP_INVALID_ARG;
                 }
-                ++e.matrix_revision;
+                if (!bumped_child_rev) {
+                    ++e.matrix_revision;
+                }
             }
             if ((e.base_state_flags & ARK_NOTE_GROUP_STATE_INDIVIDUAL) != 0 &&
                 (reset || active_changed || (changed_mask & kIndividualMask) != 0u)) {
@@ -627,6 +639,7 @@ void ScNoteGroupAdapter::end_session() noexcept {
     for (auto& se : static_groups_) se.pushed = false;
     for (auto& e : entries_) {
         e.sampled = false;
+        e.active = true;
         e.matrix_revision = 0;
         e.parent_matrix_revision = 0;
     }

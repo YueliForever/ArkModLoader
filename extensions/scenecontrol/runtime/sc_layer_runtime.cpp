@@ -573,7 +573,11 @@ bool ScLayerRuntime::bind_graph(const ark_scenecontrol::ScGraph* graph,
     // Resolve 22-mode blend plans against host capabilities
     const uint32_t caps = (graphics_post_api_ && graphics_post_api_->get_capabilities)
                               ? graphics_post_api_->get_capabilities()
-                              : (ARK_GRAPHICS_POST_CAP_BLEND_FUNC | ARK_GRAPHICS_POST_CAP_CUSTOM_SHADER);
+                              : (ARK_GRAPHICS_POST_CAP_BLEND_FUNC | ARK_GRAPHICS_POST_CAP_CUSTOM_SHADER |
+                                 ARK_GRAPHICS_POST_CAP_GRAB_PASS);
+    cached_post_caps_ = caps;
+    use_arm_fbfetch_ = ((caps & ARK_GRAPHICS_POST_CAP_FB_FETCH) == 0u) &&
+                       ((caps & ARK_GRAPHICS_POST_CAP_FB_FETCH_ARM) != 0u);
     for (auto& ln : nodes_) {
         if (ln.desc.kind == ScLayerNodeKind::SelfSprite || ln.desc.kind == ScLayerNodeKind::SelfImage) {
             ln.blend_plan = resolve_blend_plan(ln.desc.blend_mode, caps, ln.global_z, tier2_draws_disjoint_);
@@ -677,23 +681,117 @@ void ScLayerRuntime::on_renderer_recreated(uint64_t /*generation*/) noexcept {
     }
 }
 
-void ScLayerRuntime::ensure_blend_program_compiled(const ScBlendPlan& plan) {
-    if (!graphics_post_api_ || !ctx_ || !plan.program_key) return;
+bool ScLayerRuntime::ensure_blend_program_compiled(const ScBlendPlan& plan) {
+    if (!graphics_post_api_ || !ctx_ || !plan.program_key) return false;
     if (plan.strategy != ScBlendStrategy::FramebufferFetchSinglePass &&
         plan.strategy != ScBlendStrategy::GrabPassScratch) {
-        return;
+        return false;
     }
     const size_t slot = static_cast<size_t>(plan.mode) * 2u +
                         (plan.strategy == ScBlendStrategy::GrabPassScratch ? 1u : 0u);
-    if (slot >= compiled_programs_.size() || compiled_programs_[slot]) return;
+    if (slot >= compiled_programs_.size()) return false;
+    if (compiled_programs_[slot]) return true;
 
     const std::string_view vert = build_blend_vertex_shader();
-    const std::string frag = build_blend_fragment_shader(plan.mode, plan.strategy, false);
+    const std::string frag = build_blend_fragment_shader(plan.mode, plan.strategy, use_arm_fbfetch_);
     if (graphics_post_api_->compile_custom_program &&
         graphics_post_api_->compile_custom_program(ctx_, plan.program_key, vert.data(), frag.c_str()) ==
             ARK_GRAPHICS_POST_OK) {
         compiled_programs_[slot] = true;
+        return true;
     }
+    return false;
+}
+
+void ScLayerRuntime::apply_blend_material_with_fallback(LayerNode& ln) {
+    if (!graphics_post_api_ || !ctx_ || ln.self_handle == 0) return;
+
+    auto downgrade_to_hardware = [&](ScBlendDiagnosticCode code, const char* reason) {
+        const uint32_t stripped_caps = cached_post_caps_ &
+                                       ~(ARK_GRAPHICS_POST_CAP_FB_FETCH | ARK_GRAPHICS_POST_CAP_FB_FETCH_ARM |
+                                         ARK_GRAPHICS_POST_CAP_BLEND_EQUATION);
+        ScBlendPlan fallback = resolve_blend_plan(ln.desc.blend_mode, stripped_caps, 1.0f, false);
+        fallback.degraded = true;
+        fallback.diagnostic_code = code;
+        fallback.diagnostic_reason = reason;
+        ln.blend_plan = fallback;
+        diagnostics_.push_back(ScLayerDiagnostic{
+            ln.graph_node_id,
+            ln.desc.asset_or_font,
+            code,
+            reason,
+        });
+        if (graphics_post_api_->set_node_blend_func) {
+            (void)graphics_post_api_->set_node_blend_func(ctx_, ln.self_handle,
+                                                          ln.blend_plan.blend_src, ln.blend_plan.blend_dst);
+        }
+        if (graphics_post_api_->set_node_blend_equation) {
+            (void)graphics_post_api_->set_node_blend_equation(ctx_, ln.self_handle, ln.blend_plan.blend_equation);
+        }
+        if (ARK_API_HAS_FIELD(graphics_post_api_, ArkGraphicsPostAPI, set_node_grab_pass_enabled) &&
+            graphics_post_api_->set_node_grab_pass_enabled) {
+            (void)graphics_post_api_->set_node_grab_pass_enabled(ctx_, ln.self_handle, false);
+        }
+    };
+
+    if (ln.blend_plan.blend_equation != ARK_BLEND_EQ_ADD &&
+        graphics_post_api_->set_node_blend_equation) {
+        if (graphics_post_api_->set_node_blend_equation(ctx_, ln.self_handle, ln.blend_plan.blend_equation) !=
+            ARK_GRAPHICS_POST_OK) {
+            downgrade_to_hardware(ScBlendDiagnosticCode::BlendEquationUnavailable,
+                                  "GL_MIN/GL_MAX blend equation rejected by host; degraded to hardware blend");
+            return;
+        }
+    }
+
+    if (!ln.blend_plan.program_key) return;
+
+    auto try_bind_plan = [&](const ScBlendPlan& candidate) -> bool {
+        if (!candidate.program_key) return false;
+        if (!ensure_blend_program_compiled(candidate)) return false;
+        if (!graphics_post_api_->apply_program_to_handle ||
+            graphics_post_api_->apply_program_to_handle(ctx_, ln.self_handle, candidate.program_key) !=
+                ARK_GRAPHICS_POST_OK) {
+            return false;
+        }
+        if (candidate.strategy == ScBlendStrategy::GrabPassScratch) {
+            if (ARK_API_HAS_FIELD(graphics_post_api_, ArkGraphicsPostAPI, set_node_grab_pass_enabled) &&
+                graphics_post_api_->set_node_grab_pass_enabled) {
+                if (graphics_post_api_->set_node_grab_pass_enabled(ctx_, ln.self_handle, true) !=
+                    ARK_GRAPHICS_POST_OK) {
+                    return false;
+                }
+            }
+        }
+        // Always initialize u_arkUvTransform to identity so sprites without a Texture module sample cleanly.
+        if (graphics_post_api_->set_handle_uniform_vec4) {
+            (void)graphics_post_api_->set_handle_uniform_vec4(
+                ctx_, ln.self_handle, "u_arkUvTransform", 0.0f, 0.0f, 1.0f, 1.0f);
+        }
+        return true;
+    };
+
+    if (try_bind_plan(ln.blend_plan)) {
+        return;
+    }
+
+    // If FramebufferFetch failed at compile/attach time, attempt GrabPass if eligible.
+    if (ln.blend_plan.strategy == ScBlendStrategy::FramebufferFetchSinglePass) {
+        const uint32_t no_fb_caps =
+            cached_post_caps_ & ~(ARK_GRAPHICS_POST_CAP_FB_FETCH | ARK_GRAPHICS_POST_CAP_FB_FETCH_ARM);
+        ScBlendPlan grab_candidate = resolve_blend_plan(
+            ln.desc.blend_mode, no_fb_caps, ln.global_z, tier2_draws_disjoint_);
+        if (grab_candidate.strategy == ScBlendStrategy::GrabPassScratch && try_bind_plan(grab_candidate)) {
+            ln.blend_plan = grab_candidate;
+            return;
+        }
+    }
+
+    downgrade_to_hardware(
+        ln.blend_plan.strategy == ScBlendStrategy::GrabPassScratch
+            ? ScBlendDiagnosticCode::GrabPassUnavailable
+            : ScBlendDiagnosticCode::ProgramCompileOrAttachFailed,
+        "Blend shader compile/attach or GrabPass enable failed; restored hardware blend factors");
 }
 
 uint64_t ScLayerRuntime::resolve_parent_handle_for_node(const LayerNode& node) const noexcept {
@@ -783,7 +881,8 @@ bool ScLayerRuntime::attach_to_scene() {
 
         ArkSpriteCreateDesc sdesc{};
         sdesc.struct_size = static_cast<uint32_t>(sizeof(sdesc));
-        sdesc.flags = ARK_SPRITE_CREATE_CASCADE_COLOR | ARK_SPRITE_CREATE_CASCADE_OPACITY;
+        sdesc.flags = ARK_SPRITE_CREATE_CASCADE_COLOR | ARK_SPRITE_CREATE_CASCADE_OPACITY |
+                      ARK_SPRITE_CREATE_EXPLICIT_BLEND;
         sdesc.pivot_x = ln.desc.pivot_x;
         sdesc.pivot_y = ln.desc.pivot_y;
         sdesc.wrap_mode = ln.desc.wrap_mode;
@@ -810,17 +909,7 @@ bool ScLayerRuntime::attach_to_scene() {
             out_h != 0) {
             ln.self_handle = out_h;
             any_attached = true;
-
-            if (ln.blend_plan.blend_equation != ARK_BLEND_EQ_ADD &&
-                graphics_post_api_->set_node_blend_equation) {
-                (void)graphics_post_api_->set_node_blend_equation(ctx_, out_h, ln.blend_plan.blend_equation);
-            }
-            if (ln.blend_plan.program_key) {
-                ensure_blend_program_compiled(ln.blend_plan);
-                if (graphics_post_api_->apply_program_to_handle) {
-                    (void)graphics_post_api_->apply_program_to_handle(ctx_, out_h, ln.blend_plan.program_key);
-                }
-            }
+            apply_blend_material_with_fallback(ln);
         }
     }
 
@@ -905,6 +994,7 @@ void ScLayerRuntime::apply_native_node_frame(LayerNode& node,
         synthesize_arccreate_rgba_hsv(r, g, b, a, h, s, v, rgba, nullptr);
         st.color_rgba = pack_rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
         st.state_mask |= ARK_VISUAL_TARGET_STATE_COLOR | ARK_VISUAL_TARGET_STATE_OPACITY;
+        node.last_text_rgba = st.color_rgba;
     }
 
     if (node.has_layer) {
@@ -913,6 +1003,7 @@ void ScLayerRuntime::apply_native_node_frame(LayerNode& node,
         st.color_rgba = (st.color_rgba & 0xFFFFFF00u) | static_cast<uint32_t>(a8);
         st.local_z = static_cast<int32_t>(std::clamp(graph.number_value_or(node.layer_refs[1], 0.0f), -32768.0f, 32767.0f));
         st.state_mask |= ARK_VISUAL_TARGET_STATE_OPACITY | ARK_VISUAL_TARGET_STATE_LOCAL_Z;
+        node.last_text_rgba = st.color_rgba;
     }
 
     if (node.has_text && node.text_refs[2] != ark_scenecontrol::kInvalidNode &&
@@ -1071,7 +1162,7 @@ void ScLayerRuntime::apply_self_node_frame(LayerNode& node,
         node.last_rect_rev = rect_rev;
     }
 
-    // 2. Color + Opacity (including Exclusion premultiplied zero-alpha semantics)
+    // 2. Color + Opacity (including RGB tint for Sprite/Image and Exclusion premultiplied zero-alpha semantics)
     uint32_t current_rgba = node.last_text_rgba;
     if (force || !node.state_pushed || col_rev != node.last_color_rev || lyr_rev != node.last_layer_rev) {
         float rgba[4]{1.0f, 1.0f, 1.0f, 1.0f};
@@ -1090,14 +1181,32 @@ void ScLayerRuntime::apply_self_node_frame(LayerNode& node,
             rgba[3] *= layer_alpha;
         }
         current_rgba = pack_rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
+        bool color_write_ok = true;
+        if ((node.desc.kind == ScLayerNodeKind::SelfSprite || node.desc.kind == ScLayerNodeKind::SelfImage) &&
+            graphics_post_api_ && ctx_ &&
+            ARK_API_HAS_FIELD(graphics_post_api_, ArkGraphicsPostAPI, set_handle_color) &&
+            graphics_post_api_->set_handle_color) {
+            const float rgb_scale = node.blend_plan.premultiply_zero_alpha ? rgba[3] : 1.0f;
+            const uint32_t rgb_packed = pack_rgba(rgba[0] * rgb_scale, rgba[1] * rgb_scale,
+                                                  rgba[2] * rgb_scale, 1.0f);
+            const uint8_t r8 = static_cast<uint8_t>((rgb_packed >> 24) & 0xFFu);
+            const uint8_t g8 = static_cast<uint8_t>((rgb_packed >> 16) & 0xFFu);
+            const uint8_t b8 = static_cast<uint8_t>((rgb_packed >> 8) & 0xFFu);
+            color_write_ok = (graphics_post_api_->set_handle_color(ctx_, node.self_handle, r8, g8, b8) ==
+                              ARK_GRAPHICS_POST_OK);
+        }
         if (ui_api_ && ui_api_->set_handle_opacity) {
             const uint8_t op = node.blend_plan.premultiply_zero_alpha
                                    ? 0u
                                    : static_cast<uint8_t>(current_rgba & 0xFFu);
-            (void)ui_api_->set_handle_opacity(node.self_handle, op);
+            if (!ui_api_->set_handle_opacity(node.self_handle, op)) {
+                color_write_ok = false;
+            }
         }
-        node.last_color_rev = col_rev;
-        node.last_layer_rev = lyr_rev;
+        if (color_write_ok) {
+            node.last_color_rev = col_rev;
+            node.last_layer_rev = lyr_rev;
+        }
     }
 
     // 3. UV offset/scale (sprite.* / image.*)
@@ -1107,15 +1216,17 @@ void ScLayerRuntime::apply_self_node_frame(LayerNode& node,
         const float oy = graph.number_value_or(node.tex_refs[1], 0.0f);
         const float sx = graph.number_value_or(node.tex_refs[2], 1.0f);
         const float sy = graph.number_value_or(node.tex_refs[3], 1.0f);
-        if (!node.has_uv_applied ||
+        if (force || !node.has_uv_applied ||
             ox != node.last_uv[0] || oy != node.last_uv[1] ||
             sx != node.last_uv[2] || sy != node.last_uv[3]) {
-            (void)graphics_post_api_->set_sprite_uv_transform(ctx_, node.self_handle, ox, oy, sx, sy);
-            node.last_uv[0] = ox;
-            node.last_uv[1] = oy;
-            node.last_uv[2] = sx;
-            node.last_uv[3] = sy;
-            node.has_uv_applied = true;
+            if (graphics_post_api_->set_sprite_uv_transform(ctx_, node.self_handle, ox, oy, sx, sy) ==
+                ARK_GRAPHICS_POST_OK) {
+                node.last_uv[0] = ox;
+                node.last_uv[1] = oy;
+                node.last_uv[2] = sx;
+                node.last_uv[3] = sy;
+                node.has_uv_applied = true;
+            }
         }
         node.last_tex_rev = tex_rev;
     }
@@ -1184,7 +1295,8 @@ bool ScLayerRuntime::update_frame(const ark_scenecontrol::ScGraph* graph, bool d
         if (!attach_to_scene()) return false;
     }
 
-    const bool force = discontinuity || pending_renderer_rebuild_;
+    const bool renderer_rebuilt = pending_renderer_rebuild_;
+    const bool force = discontinuity || renderer_rebuilt;
     pending_renderer_rebuild_ = false;
 
     ScResolvedRect root_rect{};
@@ -1195,6 +1307,9 @@ bool ScLayerRuntime::update_frame(const ark_scenecontrol::ScGraph* graph, bool d
         if (ln.desc.kind == ScLayerNodeKind::NativeTarget) {
             apply_native_node_frame(ln, *graph, force);
         } else {
+            if (renderer_rebuilt && ln.self_handle != 0 && ln.blend_plan.program_key) {
+                apply_blend_material_with_fallback(ln);
+            }
             const ScResolvedRect& parent_rect =
                 (ln.parent_idx >= 0 && nodes_[static_cast<size_t>(ln.parent_idx)].resolved_rect.width > 0.0f)
                     ? nodes_[static_cast<size_t>(ln.parent_idx)].resolved_rect
@@ -1287,6 +1402,143 @@ bool ScLayerRuntime::inspect_node(size_t entry_idx, NodeInspection& out) const n
     out.last_text_revision = ln.last_text_rev;
     out.rasterize_count = ln.rasterize_count;
     return true;
+}
+
+bool ScLayerRuntime::has_video_bg_controller() const noexcept {
+    for (const auto& ln : nodes_) {
+        if (ln.desc.kind == ScLayerNodeKind::NativeTarget &&
+            ln.desc.native_target_id == ARK_VISUAL_TARGET_VIDEO_BG) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ScLayerRuntime::video_bg_visual_state(bool& out_visible, uint32_t& out_rgba) const noexcept {
+    for (const auto& ln : nodes_) {
+        if (ln.desc.kind == ScLayerNodeKind::NativeTarget &&
+            ln.desc.native_target_id == ARK_VISUAL_TARGET_VIDEO_BG) {
+            out_visible = ln.active;
+            out_rgba = ln.last_text_rgba;
+            return true;
+        }
+    }
+    return false;
+}
+
+ScVideoBackgroundController::~ScVideoBackgroundController() {
+    release();
+}
+
+void ScVideoBackgroundController::bind_host_apis(const ArkModContext* ctx,
+                                                 const ArkGameplayVisualsAPI* visuals_api,
+                                                 const ArkNoteGroupRenderAPI* notegroup_api,
+                                                 ScNoteGroupAdapter* notegroup_adapter) noexcept {
+    if (active_ && (ctx_ != ctx || visuals_api_ != visuals_api)) {
+        release();
+    }
+    ctx_ = ctx;
+    visuals_api_ = visuals_api;
+    notegroup_api_ = notegroup_api;
+    notegroup_adapter_ = notegroup_adapter;
+}
+
+void ScVideoBackgroundController::set_entrance_clip_plane(const float plane[4]) noexcept {
+    if (!plane) return;
+    for (int i = 0; i < 4; ++i) {
+        if (std::isfinite(plane[i])) entrance_plane_[static_cast<size_t>(i)] = plane[i];
+    }
+}
+
+bool ScVideoBackgroundController::attach(std::string_view resource_id, int32_t offset_ms) {
+    release();
+    if (resource_id.empty() || !ctx_ || !visuals_api_ ||
+        !ARK_API_HAS_FIELD(visuals_api_, ArkGameplayVisualsAPI, attach_video_background) ||
+        !visuals_api_->attach_video_background) {
+        return false;
+    }
+    const std::string res_owned(resource_id);
+    ArkNativeVisualTargetHandle h{};
+    h.struct_size = static_cast<uint32_t>(sizeof(h));
+    if (visuals_api_->attach_video_background(ctx_, res_owned.c_str(), offset_ms, &h) !=
+        ARK_GAMEPLAY_VISUALS_OK) {
+        return false;
+    }
+    active_ = true;
+    synced_once_ = false;
+    offset_ms_ = offset_ms;
+    last_source_ms_ = 0.0;
+    handle_ = h;
+    entrance_clip_enabled_ = false;
+
+    // Automatically activate far-entrance depth-clip plane when VideoBackground coexists with NoteGroup.
+    if (notegroup_adapter_ && notegroup_adapter_->has_work()) {
+        const bool cap_ready = !notegroup_api_ || !notegroup_api_->get_capabilities ||
+                               ((notegroup_api_->get_capabilities() & ARK_NOTE_GROUP_CAP_DEPTH_CLIP) != 0u);
+        if (cap_ready) {
+            constexpr uint32_t kEntranceClipMask =
+                ARK_NOTE_DEPTH_CLIP_ENTRANCE_PLANE |
+                ARK_NOTE_DEPTH_CLIP_HOLD |
+                ARK_NOTE_DEPTH_CLIP_ARC |
+                ARK_NOTE_DEPTH_CLIP_ARC_CAP;
+            notegroup_adapter_->set_depth_clip_config(kEntranceClipMask, entrance_plane_.data());
+            entrance_clip_enabled_ = true;
+        }
+    }
+    return true;
+}
+
+bool ScVideoBackgroundController::sync_frame(double source_ms,
+                                             float rate,
+                                             bool paused,
+                                             bool discontinuity,
+                                             bool visible,
+                                             uint32_t color_rgba) noexcept {
+    if (!active_ || !ctx_ || !visuals_api_ ||
+        !ARK_API_HAS_FIELD(visuals_api_, ArkGameplayVisualsAPI, sync_video_background) ||
+        !visuals_api_->sync_video_background || !std::isfinite(source_ms)) {
+        return false;
+    }
+    const bool jumped = discontinuity ||
+                        (synced_once_ && std::fabs(source_ms - last_source_ms_) > 120.0);
+    if (jumped) {
+        ++seek_discontinuities_;
+    }
+
+    ArkVideoBgState st{};
+    st.struct_size = static_cast<uint32_t>(sizeof(st));
+    st.flags = (paused ? ARK_VIDEO_BG_FLAG_PAUSED : ARK_VIDEO_BG_FLAG_PLAYING) |
+               (jumped ? ARK_VIDEO_BG_FLAG_SEEK : 0u) |
+               (visible ? ARK_VIDEO_BG_FLAG_VISIBLE : 0u) |
+               ARK_VIDEO_BG_FLAG_HIDE_STATIC_BG;
+    st.source_ms = source_ms;
+    st.rate = (std::isfinite(rate) && rate > 0.0f) ? rate : 1.0f;
+    st.offset_ms = offset_ms_;
+    st.color_rgba = color_rgba;
+
+    const bool ok = (visuals_api_->sync_video_background(ctx_, &handle_, &st) == ARK_GAMEPLAY_VISUALS_OK);
+    if (ok) {
+        last_source_ms_ = source_ms;
+        synced_once_ = true;
+        ++sync_calls_;
+    }
+    return ok;
+}
+
+void ScVideoBackgroundController::release() noexcept {
+    if (active_ && ctx_ && visuals_api_ &&
+        ARK_API_HAS_FIELD(visuals_api_, ArkGameplayVisualsAPI, release_video_background) &&
+        visuals_api_->release_video_background) {
+        (void)visuals_api_->release_video_background(ctx_, &handle_);
+    }
+    if (entrance_clip_enabled_ && notegroup_adapter_) {
+        notegroup_adapter_->set_depth_clip_config(ARK_NOTE_DEPTH_CLIP_NONE, nullptr);
+    }
+    active_ = false;
+    entrance_clip_enabled_ = false;
+    synced_once_ = false;
+    handle_ = {};
+    last_source_ms_ = 0.0;
 }
 
 } // namespace ark_scenecontrol_ext

@@ -14,7 +14,7 @@
 #include <string.h>
 
 _Static_assert(sizeof(void*) != 8 || sizeof(ArkHostAPI) == 152, "bootstrap layout changed");
-_Static_assert(sizeof(void*) != 8 || sizeof(ArkAudioAPI) == 136, "ArkAudioAPI layout changed");
+_Static_assert(sizeof(void*) != 8 || sizeof(ArkAudioAPI) == 168, "ArkAudioAPI layout changed");
 _Static_assert(sizeof(void*) != 8 || sizeof(ArkTimingAPI) == 104, "ArkTimingAPI layout changed");
 _Static_assert(sizeof(void*) != 8 || sizeof(ArkLiveCatalogAPI) == 232, "ArkLiveCatalogAPI layout changed");
 _Static_assert(sizeof(void*) != 8 || sizeof(ArkLiveSongSpec) == 88, "ArkLiveSongSpec layout changed");
@@ -91,7 +91,8 @@ bool ark_test_c_audio_and_timing_contract(const ArkHostAPI* host,
     const ArkAudioAPI* audio = (const ArkAudioAPI*)a_exp.api_table;
     const ArkTimingAPI* timing = (const ArkTimingAPI*)t_exp.api_table;
     if (audio->api_version != a_exp.api_version || audio->struct_size > a_exp.struct_size ||
-        !ARK_API_HAS_FIELD(audio, ArkAudioAPI, unsubscribe_audio_state)) {
+        !ARK_API_HAS_FIELD(audio, ArkAudioAPI, unsubscribe_audio_state) ||
+        !ARK_API_HAS_FIELD(audio, ArkAudioAPI, get_bgm_dsp_time_ms)) {
         if (out_stage) *out_stage = 4;
         return false;
     }

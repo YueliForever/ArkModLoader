@@ -355,6 +355,21 @@ runtime::RuntimeHostConfig make_android_runtime_config(
     cfg.platform_adapters.set<core::VfsApkAssetLister>(
         runtime::kApkAssetListerAdapterKey,
         make_android_apk_asset_lister(vm));
+    cfg.platform_adapters.set<runtime::GlProcLoaderFn>(
+        runtime::kGraphicsGlProcLoaderKey,
+        [](const char* proc_name) -> void* {
+            if (!proc_name) return nullptr;
+#if defined(__ANDROID__)
+            using EglGetProcFn = void* (*)(const char*);
+            static EglGetProcFn egl_get_proc = reinterpret_cast<EglGetProcFn>(dlsym(RTLD_DEFAULT, "eglGetProcAddress"));
+            if (egl_get_proc) {
+                if (void* p = egl_get_proc(proc_name)) return p;
+            }
+            return dlsym(RTLD_DEFAULT, proc_name);
+#else
+            return nullptr;
+#endif
+        });
     cfg.on_gl_ready_platform = [vm]() {
         init_platform_bridge_activity(vm);
     };

@@ -158,6 +158,22 @@ size_t FmodAudioService::unregister_mod(std::string_view owner_mod_id) {
     if (caller) {
         release_song(caller);
     }
+    {
+        std::lock_guard lock(fft_mutex_);
+        const size_t before_fft = fft_leases_.size();
+        fft_leases_.erase(
+            std::remove_if(fft_leases_.begin(), fft_leases_.end(),
+                           [owner_mod_id, &caller](const FftLease& l) {
+                               return l.owner_mod_id == owner_mod_id &&
+                                      (!caller || !l.owner || l.owner == caller);
+                           }),
+            fft_leases_.end());
+        fft_lease_count_.store(fft_leases_.size(), std::memory_order_release);
+        removed += (before_fft - fft_leases_.size());
+        if (fft_leases_.empty()) {
+            detach_fft_dsp_locked();
+        }
+    }
     removed += active_dispatcher()->retire_requests(dispatcher_owner_, owner_mod_id);
     {
         std::lock_guard lock(waveform_mutex_);

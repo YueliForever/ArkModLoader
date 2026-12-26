@@ -25,7 +25,7 @@ extern "C" {
 
 #define ARK_AUDIO_API_MOD_ID "ark"
 #define ARK_AUDIO_API_NAME "audio"
-#define ARK_AUDIO_API_VERSION 0x00010000u
+#define ARK_AUDIO_API_VERSION 0x00010001u
 #define ARK_AUDIO_BGM_FLAG_LOOP 0x0001u
 #define ARK_AUDIO_RATE_FLAG_PITCH_PRESERVE 0x0001u
 #define ARK_AUDIO_RATE_FLAG_ALLOW_DEGRADE 0x0002u
@@ -283,6 +283,10 @@ typedef struct ArkAudioAPI {
     int32_t (*get_waveform_status)(const ArkModContext* ctx, uint64_t request_id, ArkAudioWaveformStatus* out_status);
     int32_t (*subscribe_audio_state)(const ArkModContext* ctx, ArkAudioStateCallback cb, void* user_data, uint64_t* out_handle);
     int32_t (*unsubscribe_audio_state)(const ArkModContext* ctx, uint64_t handle);
+    int32_t (*acquire_bgm_fft)(const ArkModContext* ctx, uint64_t* out_lease_id);
+    int32_t (*release_bgm_fft)(const ArkModContext* ctx, uint64_t lease_id);
+    int32_t (*sample_bgm_fft_band)(const ArkModContext* ctx, int32_t band_min, int32_t band_max, float* out_amp);
+    int32_t (*get_bgm_dsp_time_ms)(const ArkModContext* ctx, double* out_time_ms);
 } ArkAudioAPI;
 
 #ifdef __cplusplus

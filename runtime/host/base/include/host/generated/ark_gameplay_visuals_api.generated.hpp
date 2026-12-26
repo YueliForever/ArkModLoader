@@ -22,7 +22,12 @@ inline ArkGameplayVisualsAPI make_ArkGameplayVisualsAPI(
     decltype(ArkGameplayVisualsAPI::get_native_target_screen_rect) get_native_target_screen_rect,
     decltype(ArkGameplayVisualsAPI::set_pause_menu_suspended) set_pause_menu_suspended,
     decltype(ArkGameplayVisualsAPI::reproject_track_targets) reproject_track_targets,
-    decltype(ArkGameplayVisualsAPI::release_native_visual_targets) release_native_visual_targets) noexcept {
+    decltype(ArkGameplayVisualsAPI::release_native_visual_targets) release_native_visual_targets,
+    decltype(ArkGameplayVisualsAPI::attach_video_background) attach_video_background,
+    decltype(ArkGameplayVisualsAPI::sync_video_background) sync_video_background,
+    decltype(ArkGameplayVisualsAPI::release_video_background) release_video_background,
+    decltype(ArkGameplayVisualsAPI::set_anomaly_policy) set_anomaly_policy,
+    decltype(ArkGameplayVisualsAPI::inspect_active_anomaly) inspect_active_anomaly) noexcept {
     return {
         .api_version = ARK_GAMEPLAY_VISUALS_API_VERSION,
         .struct_size = sizeof(ArkGameplayVisualsAPI),
@@ -42,6 +47,11 @@ inline ArkGameplayVisualsAPI make_ArkGameplayVisualsAPI(
         .set_pause_menu_suspended = set_pause_menu_suspended,
         .reproject_track_targets = reproject_track_targets,
         .release_native_visual_targets = release_native_visual_targets,
+        .attach_video_background = attach_video_background,
+        .sync_video_background = sync_video_background,
+        .release_video_background = release_video_background,
+        .set_anomaly_policy = set_anomaly_policy,
+        .inspect_active_anomaly = inspect_active_anomaly,
     };
 }
 

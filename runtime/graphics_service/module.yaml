@@ -14,16 +14,14 @@ sources:
   - runtime/graphics_service/graphics_post_service.cpp
   - runtime/graphics_service/gfx_module.cpp
 depends:
-  - anomaly
   - audio
   - gameplay
   - isolation
+  - note_pipeline
   - ui_bridge
   - vfs
 public_links:
   - ark_arcaea_bindings
-provides_ports:
-  - ISpecialSceneTimelinePort
 required_binding_keys:
   - symbol:Gfx::gameplay_effect_root
   - symbol:Gfx::node_shader_state
@@ -50,10 +48,10 @@ required_binding_keys:
 provided_capabilities:
   - graphics_media
   - graphics_post
-  - specialscene_runtime
 optional_ports:
   - IAudioPort
   - IGameplayPort
+  - INotePipelinePort
   - ISandboxIsolationPort
   - IUiBridgePort
   - IVfsPort

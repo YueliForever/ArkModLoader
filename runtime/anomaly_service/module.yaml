@@ -15,12 +15,20 @@ sources:
   - runtime/anomaly_service/anomaly_module.cpp
 public_depends:
   - isolation
+depends:
+  - gameplay
 public_links:
   - ark_arcaea_bindings
 extra_links:
   - ark_data
+provides_ports:
+  - ISpecialSceneTimelinePort
 requires_ports:
   - ISandboxIsolationPort
+optional_ports:
+  - IGameplayPort
+provided_capabilities:
+  - specialscene_runtime
 core_facets:
   - hook
   - rtti

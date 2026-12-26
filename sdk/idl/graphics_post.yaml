@@ -15,7 +15,7 @@ c_api:
     - ark_api.h
   mod_id: ark
   api_name: graphics_post
-  version: "1.0"
+  version: "1.1"
   doc: |-
     Import using `host->import_mod_api("ark", "graphics_post", ARK_GRAPHICS_POST_API_VERSION, &exp)`.
     Every write entry point requires an active `const ArkModContext* ctx` and enforces
@@ -30,7 +30,7 @@ c_api:
       value: "\"graphics_post\""
     - kind: macro
       name: ARK_GRAPHICS_POST_API_VERSION
-      value: "0x00010000u"
+      value: "0x00010001u"
     - kind: macro
       name: ARK_GRAPHICS_POST_CAP_TEXT_RASTER
       value: "0x0001u"
@@ -58,6 +58,36 @@ c_api:
     - kind: macro
       name: ARK_GRAPHICS_POST_CAP_RENDERER_RECREATED
       value: "0x0100u"
+    - kind: macro
+      name: ARK_GRAPHICS_POST_CAP_FULLSCREEN_POST
+      value: "0x0200u"
+    - kind: macro
+      name: ARK_GRAPHICS_POST_CAP_FB_FETCH_ARM
+      value: "0x0400u"
+    - kind: macro
+      name: ARK_GRAPHICS_POST_CAP_GRAB_PASS
+      value: "0x0800u"
+    - kind: macro
+      name: ARK_GRAPHICS_POST_CAP_HANDLE_COLOR
+      value: "0x1000u"
+    - kind: macro
+      name: ARK_POST_STATE_FLAG_BLOOM_FAST
+      value: "0x0001u"
+    - kind: macro
+      name: ARK_POST_STATE_FLAG_CHROMA_FAST
+      value: "0x0002u"
+    - kind: macro
+      name: ARK_POST_STATE_FLAG_VIGNETTE_ROUNDED
+      value: "0x0004u"
+    - kind: macro
+      name: ARK_POST_STATE_FLAG_EXPOSURE_FIXED
+      value: "0x0008u"
+    - kind: macro
+      name: ARK_POST_STATE_FLAG_RESET_GRAIN_SEED
+      value: "0x0010u"
+    - kind: macro
+      name: ARK_POST_Z_BEFORE_HUD
+      value: "(-2147483647 - 1)"
     - kind: macro
       name: ARK_TEX_WRAP_CLAMP
       value: "0u"
@@ -91,6 +121,9 @@ c_api:
     - kind: macro
       name: ARK_SPRITE_CREATE_SOLID_COLOR
       value: "0x0010u"
+    - kind: macro
+      name: ARK_SPRITE_CREATE_EXPLICIT_BLEND
+      value: "0x0020u"
     - kind: macro
       name: ARK_RICH_TEXT_ALIGN_LEFT
       value: "0u"
@@ -142,6 +175,31 @@ c_api:
           value: "7"
         - name: ARK_GRAPHICS_POST_LIMIT_EXCEEDED
           value: "8"
+    - kind: enum
+      name: ArkPostEffectMask
+      values:
+        - name: ARK_POST_EFFECT_NONE
+          value: "0x0000u"
+        - name: ARK_POST_EFFECT_AUTO_EXPOSURE
+          value: "0x0001u"
+        - name: ARK_POST_EFFECT_BLOOM
+          value: "0x0002u"
+        - name: ARK_POST_EFFECT_CHROMATIC_ABERRATION
+          value: "0x0004u"
+        - name: ARK_POST_EFFECT_COLOR_GRADING
+          value: "0x0008u"
+        - name: ARK_POST_EFFECT_DEPTH_OF_FIELD
+          value: "0x0010u"
+        - name: ARK_POST_EFFECT_GRAIN
+          value: "0x0020u"
+        - name: ARK_POST_EFFECT_LENS_DISTORTION
+          value: "0x0040u"
+        - name: ARK_POST_EFFECT_MOTION_BLUR
+          value: "0x0080u"
+        - name: ARK_POST_EFFECT_VIGNETTE
+          value: "0x0100u"
+        - name: ARK_POST_EFFECT_CORE_7
+          value: "0x016Fu"
     - kind: struct
       name: ArkSpriteCreateDesc
       fields:
@@ -208,6 +266,50 @@ c_api:
           type: uint32_t
         - name: max_chars
           type: uint32_t
+    - kind: struct
+      name: ArkPostProcessState
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: active_mask
+          type: uint32_t
+        - name: flags
+          type: uint32_t
+        - name: grain_frame_seed
+          type: uint32_t
+        - name: lens
+          type: float
+          array: "8"
+        - name: vignette
+          type: float
+          array: "12"
+        - name: chroma
+          type: float
+          array: "4"
+        - name: grain
+          type: float
+          array: "4"
+        - name: bloom_color
+          type: float
+          array: "4"
+        - name: bloom_threshold
+          type: float
+          array: "4"
+        - name: bloom_params
+          type: float
+          array: "4"
+        - name: grade
+          type: float
+          array: "36"
+        - name: exposure
+          type: float
+          array: "4"
+        - name: dof
+          type: float
+          array: "4"
+        - name: motion_blur
+          type: float
+          array: "4"
     - kind: callback
       name: ArkRendererRecreatedFn
       return_type: void
@@ -282,5 +384,23 @@ c_api:
         - name: unregister_mod
           return_type: void
           params: "const char* mod_id"
+        - name: post_attach
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t scene_h, int32_t z_order, uint32_t requested_mask, uint32_t* out_supported_mask, uint64_t* out_pass_id"
+        - name: post_update
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t pass_id, const ArkPostProcessState* state, bool discontinuity"
+        - name: post_release
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t pass_id"
+        - name: set_handle_color
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t handle, uint8_t r, uint8_t g, uint8_t b"
+        - name: set_node_grab_pass_enabled
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t handle, bool enabled"
+        - name: get_renderer_generation
+          return_type: uint64_t
+          params: void
 lua:
   namespaces: []

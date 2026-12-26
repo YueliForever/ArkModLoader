@@ -42,6 +42,7 @@ class ISandboxIsolationPort;
 class ISceneLifecyclePort;
 class IVfsPort;
 class ITouchRouterPort;
+class GameplayVisualsService;
 
 /**
  * Live GameScene Introspection & Sandboxed Control Bridge (`GameplayContext`).
@@ -312,6 +313,11 @@ public:
     [[nodiscard]] std::optional<std::string> get_live_aff_text() override;
     [[nodiscard]] std::optional<LiveChartSnapshot> live_chart_snapshot() override;
 
+    void bind_visuals_service(GameplayVisualsService* visuals) noexcept { visuals_service_ = visuals; }
+    void bind_video_background_backend(VideoBackgroundBackend backend) override;
+    void bind_anomaly_control_backend(AnomalyControlBackend backend) override;
+    void notify_video_background_ready(ArkNodeHandle video_handle) override;
+
     ChartEditResult apply_chart_aff(std::string_view aff_text,
                                     std::optional<int32_t> preserve_time_ms = std::nullopt,
                                     uint64_t expected_revision = 0,
@@ -396,6 +402,7 @@ private:
     ITouchRouterPort* touch_router_ = nullptr;
     IGameplayTimingPort* timing_ = nullptr;
     class ILiveCatalogPort* live_catalog_ = nullptr;
+    GameplayVisualsService* visuals_service_ = nullptr;
     core::ILogger* logger_ = nullptr;
     const CapabilitySnapshot* capabilities_ = nullptr;
     bindings::BindingsHolder bindings_{};

@@ -5,7 +5,6 @@
 
 std::unique_ptr<IRuntimeModule> create_c_abi_bridge_module();
 std::unique_ptr<IRuntimeModule> create_isolation_module();
-std::unique_ptr<IRuntimeModule> create_anomaly_module();
 std::unique_ptr<IRuntimeModule> create_registry_module();
 std::unique_ptr<IRuntimeModule> create_note_pipeline_module();
 std::unique_ptr<IRuntimeModule> create_storage_module();
@@ -25,6 +24,7 @@ std::unique_ptr<IRuntimeModule> create_lifecycle_hooks_module();
 std::unique_ptr<IRuntimeModule> create_live_catalog_module();
 std::unique_ptr<IRuntimeModule> create_timing_module();
 std::unique_ptr<IRuntimeModule> create_gameplay_module();
+std::unique_ptr<IRuntimeModule> create_anomaly_module();
 std::unique_ptr<IRuntimeModule> create_gfx_module();
 std::unique_ptr<IRuntimeModule> create_input_pipeline_module();
 std::unique_ptr<IRuntimeModule> create_song_select_module();
@@ -36,7 +36,6 @@ using GeneratedModuleFactory = std::unique_ptr<IRuntimeModule> (*)();
 inline constexpr GeneratedModuleFactory kKernelModuleFactories[] = {
     &create_c_abi_bridge_module,
     &create_isolation_module,
-    &create_anomaly_module,
     &create_registry_module,
     &create_note_pipeline_module,
     &create_storage_module,
@@ -56,6 +55,7 @@ inline constexpr GeneratedModuleFactory kKernelModuleFactories[] = {
     &create_live_catalog_module,
     &create_timing_module,
     &create_gameplay_module,
+    &create_anomaly_module,
     &create_gfx_module,
     &create_input_pipeline_module,
     &create_song_select_module,

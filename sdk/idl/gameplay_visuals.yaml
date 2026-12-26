@@ -15,7 +15,7 @@ c_api:
     - ark_api.h
   mod_id: ark
   api_name: gameplay_visuals
-  version: "1.1"
+  version: "1.2"
   doc: |-
     Import using `host->import_mod_api("ark", "gameplay_visuals", ARK_GAMEPLAY_VISUALS_API_VERSION, &exp)`.
     Every write entry point requires an active `const ArkModContext* ctx` and enforces
@@ -30,7 +30,7 @@ c_api:
       value: "\"gameplay_visuals\""
     - kind: macro
       name: ARK_GAMEPLAY_VISUALS_API_VERSION
-      value: "0x00010001u"
+      value: "0x00010002u"
     - kind: macro
       name: ARK_SOURCE_TIME_FLAG_ACTIVE
       value: "0x0001u"
@@ -106,6 +106,30 @@ c_api:
     - kind: macro
       name: ARK_GAMEPLAY_VISUALS_CAP_TARGET_BASELINE
       value: "0x0040u"
+    - kind: macro
+      name: ARK_GAMEPLAY_VISUALS_CAP_VIDEO_BG
+      value: "0x0080u"
+    - kind: macro
+      name: ARK_GAMEPLAY_VISUALS_CAP_ANOMALY_CONTROL
+      value: "0x0100u"
+    - kind: macro
+      name: ARK_VIDEO_BG_FLAG_PLAYING
+      value: "0x0001u"
+    - kind: macro
+      name: ARK_VIDEO_BG_FLAG_PAUSED
+      value: "0x0002u"
+    - kind: macro
+      name: ARK_VIDEO_BG_FLAG_SEEK
+      value: "0x0004u"
+    - kind: macro
+      name: ARK_VIDEO_BG_FLAG_LOOP
+      value: "0x0008u"
+    - kind: macro
+      name: ARK_VIDEO_BG_FLAG_VISIBLE
+      value: "0x0010u"
+    - kind: macro
+      name: ARK_VIDEO_BG_FLAG_HIDE_STATIC_BG
+      value: "0x0020u"
     - kind: macro
       name: ARK_VISUAL_TARGET_STATE_POS_X
       value: "0x0001u"
@@ -286,6 +310,32 @@ c_api:
           value: "44"
         - name: ARK_VISUAL_TARGET_RESERVED_MAX
           value: "64"
+    - kind: enum
+      name: ArkAnomalyControlPolicy
+      values:
+        - name: ARK_ANOMALY_POLICY_PASSTHROUGH
+          value: "0"
+        - name: ARK_ANOMALY_POLICY_SUPPRESS
+          value: "1"
+        - name: ARK_ANOMALY_POLICY_CUSTOM_HOOK
+          value: "2"
+    - kind: struct
+      name: ArkVideoBgState
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: flags
+          type: uint32_t
+        - name: source_ms
+          type: double
+        - name: rate
+          type: float
+        - name: offset_ms
+          type: int32_t
+        - name: color_rgba
+          type: uint32_t
+        - name: reserved0
+          type: uint32_t
     - kind: struct
       name: ArkSourceTimeSnapshot
       fields:
@@ -515,5 +565,20 @@ c_api:
         - name: release_native_visual_targets
           return_type: ArkGameplayVisualsStatus
           params: "const ArkModContext* ctx"
+        - name: attach_video_background
+          return_type: ArkGameplayVisualsStatus
+          params: "const ArkModContext* ctx, const char* resource_id, int32_t offset_ms, ArkNativeVisualTargetHandle* out_handle"
+        - name: sync_video_background
+          return_type: ArkGameplayVisualsStatus
+          params: "const ArkModContext* ctx, const ArkNativeVisualTargetHandle* handle, const ArkVideoBgState* state"
+        - name: release_video_background
+          return_type: ArkGameplayVisualsStatus
+          params: "const ArkModContext* ctx, const ArkNativeVisualTargetHandle* handle"
+        - name: set_anomaly_policy
+          return_type: ArkGameplayVisualsStatus
+          params: "const ArkModContext* ctx, const char* class_pattern, ArkAnomalyControlPolicy policy"
+        - name: inspect_active_anomaly
+          return_type: ArkGameplayVisualsStatus
+          params: "const ArkModContext* ctx, char* out_name, size_t out_cap, size_t* out_len"
 lua:
   namespaces: []

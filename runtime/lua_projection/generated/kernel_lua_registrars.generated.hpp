@@ -30,7 +30,6 @@ inline constexpr std::array<LuaRegistrarFn, 6> kBaseLuaRegistrars = {
 
 namespace detail {
 
-inline constexpr std::array<LuaRegistrarFn, 1> kAnomalyLuaRegistrars = {&lua_bind::register_anomaly};
 inline constexpr std::array<LuaRegistrarFn, 2> kRegistryLuaRegistrars = {&lua_bind::register_registry, &lua_bind::register_hooks};
 inline constexpr std::array<LuaRegistrarFn, 1> kNotePipelineLuaRegistrars = {&lua_bind::register_notes};
 inline constexpr std::array<LuaRegistrarFn, 3> kStorageLuaRegistrars = {&lua_bind::register_storage, &lua_bind::register_history, &lua_bind::register_profile};
@@ -45,6 +44,7 @@ inline constexpr std::array<LuaRegistrarFn, 5> kCatalogLuaRegistrars = {&lua_bin
 inline constexpr std::array<LuaRegistrarFn, 1> kChartPipelineLuaRegistrars = {&lua_bind::register_chart_pipeline};
 inline constexpr std::array<LuaRegistrarFn, 1> kLiveCatalogLuaRegistrars = {&lua_bind::register_catalog};
 inline constexpr std::array<LuaRegistrarFn, 1> kGameplayLuaRegistrars = {&lua_bind::register_game};
+inline constexpr std::array<LuaRegistrarFn, 1> kAnomalyLuaRegistrars = {&lua_bind::register_anomaly};
 inline constexpr std::array<LuaRegistrarFn, 1> kGfxLuaRegistrars = {&lua_bind::register_gfx};
 inline constexpr std::array<LuaRegistrarFn, 1> kInputPipelineLuaRegistrars = {&lua_bind::register_input_pipeline};
 inline constexpr std::array<LuaRegistrarFn, 4> kSongSelectLuaRegistrars = {&lua_bind::register_song_select, &lua_bind::register_play, &lua_bind::register_results, &lua_bind::register_scenes};
@@ -55,7 +55,6 @@ inline constexpr std::array<LuaRegistrarFn, 2> kNativeMenuLuaRegistrars = {&lua_
 } // namespace detail
 
 inline constexpr std::array<ModuleLuaRegistrarEntry, 21> kModuleLuaRegistrars = {
-    ModuleLuaRegistrarEntry{"anomaly", std::span<const LuaRegistrarFn>{detail::kAnomalyLuaRegistrars}},
     ModuleLuaRegistrarEntry{"registry", std::span<const LuaRegistrarFn>{detail::kRegistryLuaRegistrars}},
     ModuleLuaRegistrarEntry{"note_pipeline", std::span<const LuaRegistrarFn>{detail::kNotePipelineLuaRegistrars}},
     ModuleLuaRegistrarEntry{"storage", std::span<const LuaRegistrarFn>{detail::kStorageLuaRegistrars}},
@@ -70,6 +69,7 @@ inline constexpr std::array<ModuleLuaRegistrarEntry, 21> kModuleLuaRegistrars = 
     ModuleLuaRegistrarEntry{"chart_pipeline", std::span<const LuaRegistrarFn>{detail::kChartPipelineLuaRegistrars}},
     ModuleLuaRegistrarEntry{"live_catalog", std::span<const LuaRegistrarFn>{detail::kLiveCatalogLuaRegistrars}},
     ModuleLuaRegistrarEntry{"gameplay", std::span<const LuaRegistrarFn>{detail::kGameplayLuaRegistrars}},
+    ModuleLuaRegistrarEntry{"anomaly", std::span<const LuaRegistrarFn>{detail::kAnomalyLuaRegistrars}},
     ModuleLuaRegistrarEntry{"gfx", std::span<const LuaRegistrarFn>{detail::kGfxLuaRegistrars}},
     ModuleLuaRegistrarEntry{"input_pipeline", std::span<const LuaRegistrarFn>{detail::kInputPipelineLuaRegistrars}},
     ModuleLuaRegistrarEntry{"song_select", std::span<const LuaRegistrarFn>{detail::kSongSelectLuaRegistrars}},

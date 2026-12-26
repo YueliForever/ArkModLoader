@@ -201,8 +201,10 @@ private:
     static bool is_valid_name(std::string_view s) noexcept;
     static std::string make_api_key(std::string_view owner, std::string_view name);
     const char* intern_api_string_locked(std::string_view s);
-    void publish_binary_index_locked();
-    void reclaim_retired_binary_indices_locked();
+    void publish_binary_index_locked(
+        std::vector<std::unique_ptr<const BinaryTopicIndex>>& out_reclaimed);
+    void reclaim_retired_binary_indices_locked(
+        std::vector<std::unique_ptr<const BinaryTopicIndex>>& out_reclaimed);
 
     ILogger* logger_ = nullptr;
     mutable std::mutex mutex_;

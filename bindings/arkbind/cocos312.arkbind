@@ -88,6 +88,7 @@ layout CocosNodeLayout cocos_node {
     size_t on_exit_slot slot CocosNodeSlots.OnExit;
     size_t on_exit_trans_start_slot slot CocosNodeSlots.OnExitTransStart;
     size_t cleanup_slot slot CocosNodeSlots.Cleanup;
+    size_t draw_slot slot CocosNodeSlots.Draw;
     size_t visit_slot slot CocosNodeSlots.Visit;
     size_t update_slot slot CocosNodeSlots.Update;
     size_t set_node_to_parent_transform_slot slot CocosNodeSlots.SetNodeToParentTransform;
@@ -150,6 +151,7 @@ layout DirectorLayout director {
     size_t scenes_stack_begin_offset offset DirectorOffsets.ScenesStackBegin;
     size_t scenes_stack_end_offset offset DirectorOffsets.ScenesStackEnd;
     size_t notification_node_offset offset DirectorOffsets.NotificationNode;
+    size_t renderer_offset offset DirectorOffsets.Renderer;
     size_t expected_slot_count slot DirectorSlots.ExpectedSlotCount;
     size_t main_loop_slot slot DirectorSlots.MainLoop;
     size_t scene_alloc_size offset CustomSceneFactorySignatures.SceneAllocSize;
@@ -356,6 +358,7 @@ constants node_abi CocosNodeSlots guarded {
     size_t kOnExit = 98;
     size_t kOnExitTransStart = 99;
     size_t kCleanup = 100;
+    size_t kDraw = 101;
     size_t kVisit = 103;
     size_t kUpdate = 119;
     size_t kSetNodeToParentTransform = 125;
@@ -421,6 +424,7 @@ constants node_abi DirectorOffsets guarded {
     size_t kScenesStackBegin = 0x158;
     size_t kScenesStackEnd = 0x160;
     size_t kNotificationNode = 0x190;
+    size_t kRenderer = 0x198;
 }
 
 constants node_abi DirectorSlots guarded {
@@ -543,6 +547,8 @@ constants node_abi CocosFactorySignatures {
     symbol kLabelCreate "Label::create";
     symbol kEventDispatcherAddCustomListener "EventDispatcher::addCustomEventListener";
     symbol kEventDispatcherRemoveListener "EventDispatcher::removeEventListener";
+    symbol kRendererRender "cocos2d::Renderer::render";
+    symbol kRendererAddCommand "cocos2d::Renderer::addCommand";
 }
 
 view CocosNodeView {
@@ -595,6 +601,7 @@ view DirectorView {
     void** scenes_stack_begin = layout().scenes_stack_begin_offset;
     void** scenes_stack_end = layout().scenes_stack_end_offset;
     void* notification_node = layout().notification_node_offset;
+    void* renderer = layout().renderer_offset;
 }
 
 view CocosTouchView {

@@ -377,10 +377,33 @@ uint32_t NoteGroupRenderService::get_capabilities() const noexcept {
     if (b.gameplay.arc_color_state_id_offset != 0) {
         caps |= ARK_NOTE_GROUP_CAP_ARC_PALETTE;
     }
-    if (b.cocos_node.gl_program_state_offset != 0) {
+    const bool depth_clip_backend_ready =
+        depth_clip_program_state_ != nullptr ||
+        (depth_clip_backend_.ensure_program_state &&
+         (!depth_clip_backend_.is_ready || depth_clip_backend_.is_ready()));
+    if (b.cocos_node.gl_program_state_offset != 0 && depth_clip_backend_ready) {
         caps |= ARK_NOTE_GROUP_CAP_DEPTH_CLIP;
     }
     return caps;
+}
+
+void NoteGroupRenderService::bind_depth_clip_backend(NoteDepthClipBackend backend) {
+    std::lock_guard lock(control_mutex_);
+    depth_clip_backend_ = std::move(backend);
+    if (!depth_clip_test_override_) {
+        depth_clip_program_state_ = nullptr;
+    }
+}
+
+void NoteGroupRenderService::notify_depth_clip_renderer_recreated() noexcept {
+    std::lock_guard lock(control_mutex_);
+    if (depth_clip_test_override_) return;
+    depth_clip_program_state_ = nullptr;
+    if (session_active_.load(std::memory_order_acquire) && depth_clip_mask_ != ARK_NOTE_DEPTH_CLIP_NONE &&
+        depth_clip_backend_.ensure_program_state) {
+        depth_clip_program_state_ =
+            depth_clip_backend_.ensure_program_state(depth_clip_mask_, entrance_plane_.data());
+    }
 }
 
 ArkNoteGroupRenderStatus NoteGroupRenderService::authenticate(const ArkModContext* ctx,
@@ -446,6 +469,9 @@ void NoteGroupRenderService::clear_session_state_locked() noexcept {
     arc_color_states_.clear();
     depth_clip_mask_ = 0;
     entrance_plane_ = {0.0f, 0.0f, 0.0f, 0.0f};
+    if (!depth_clip_test_override_) {
+        depth_clip_program_state_ = nullptr;
+    }
     in_track_layer_pass_ = false;
     active_track_layer_ = nullptr;
     has_last_held_arc_x_.store(false, std::memory_order_release);
@@ -498,6 +524,9 @@ ArkNoteGroupRenderStatus NoteGroupRenderService::begin_group_session(const ArkMo
     if (arc_color_states_.capacity() < 64u) arc_color_states_.reserve(64u);
     depth_clip_mask_ = 0;
     entrance_plane_ = {0.0f, 0.0f, 0.0f, 0.0f};
+    if (!depth_clip_test_override_) {
+        depth_clip_program_state_ = nullptr;
+    }
     ++reproject_epoch_;
 
     active_session_id_ = next_session_id_++;
@@ -687,12 +716,38 @@ ArkNoteGroupRenderStatus NoteGroupRenderService::set_note_depth_clip(const ArkMo
     }
     if (session_owner_mod_ != mod_id) return ARK_NOTE_GROUP_INVALID_SESSION;
 
-    depth_clip_mask_ = clip_mask;
-    if (entrance_plane) {
-        std::memcpy(entrance_plane_.data(), entrance_plane, 4 * sizeof(float));
-    } else {
+    if (clip_mask == ARK_NOTE_DEPTH_CLIP_NONE) {
+        depth_clip_mask_ = 0u;
         entrance_plane_ = {0.0f, 0.0f, 0.0f, 0.0f};
+        if (!depth_clip_test_override_) {
+            depth_clip_program_state_ = nullptr;
+        }
+        return ARK_NOTE_GROUP_OK;
     }
+
+    float plane[4]{0.0f, 0.0f, 0.0f, 0.0f};
+    if (entrance_plane) {
+        std::memcpy(plane, entrance_plane, sizeof(plane));
+    }
+
+    if (!depth_clip_test_override_) {
+        if (!depth_clip_backend_.ensure_program_state ||
+            (depth_clip_backend_.is_ready && !depth_clip_backend_.is_ready())) {
+            depth_clip_program_state_ = nullptr;
+            return ARK_NOTE_GROUP_UNAVAILABLE;
+        }
+        void* state = depth_clip_backend_.ensure_program_state(clip_mask, plane);
+        if (!state) {
+            depth_clip_program_state_ = nullptr;
+            return ARK_NOTE_GROUP_UNAVAILABLE;
+        }
+        depth_clip_program_state_ = state;
+    } else if (!depth_clip_program_state_) {
+        return ARK_NOTE_GROUP_UNAVAILABLE;
+    }
+
+    depth_clip_mask_ = clip_mask;
+    std::memcpy(entrance_plane_.data(), plane, sizeof(plane));
     return ARK_NOTE_GROUP_OK;
 }
 

@@ -643,6 +643,65 @@ AudioCAbiBridge::AudioCAbiBridge(AudioCAbiBridgeConfig cfg) : cfg_(std::move(cfg
         return removed ? ARK_AUDIO_OK : ARK_AUDIO_ERR_NOT_FOUND;
     };
 
+    auto fn_acquire_bgm_fft = +[](const ArkModContext* ctx, uint64_t* out_lease_id) -> int32_t {
+        auto* self = AudioCAbiBridge::active_instance();
+        if (!self || !self->cfg_.audio) return ARK_AUDIO_ERR_UNAVAILABLE;
+        if (!out_lease_id) return ARK_AUDIO_ERR_INVALID_ARG;
+        *out_lease_id = 0;
+        if (!self->check_main_thread()) return ARK_AUDIO_ERR_WRONG_THREAD;
+        int32_t err = ARK_AUDIO_OK;
+        auto owner = self->resolve_caller(ctx, err);
+        if (!owner) return err;
+        core::OwnerScope scope(owner);
+        if (!scope.entered()) return ARK_AUDIO_ERR_UNAUTHORIZED;
+        auto* audio = self->cfg_.audio;
+        const ArkSandboxMode mode = self->cfg_.isolation ? self->cfg_.isolation->sandbox_mode()
+                                                         : audio->sandbox_mode();
+        if (mode != ARK_SANDBOX_OFFLINE) return ARK_AUDIO_ERR_NOT_OFFLINE;
+        if (self->cfg_.isolation &&
+            !self->cfg_.isolation->protect_write(nullptr, 0, "ark_audio_acquire_bgm_fft")) {
+            return ARK_AUDIO_ERR_NOT_OFFLINE;
+        }
+        return audio->acquire_bgm_fft(owner->mod_id, out_lease_id) ? ARK_AUDIO_OK : ARK_AUDIO_ERR_FAILED;
+    };
+
+    auto fn_release_bgm_fft = +[](const ArkModContext* ctx, uint64_t lease_id) -> int32_t {
+        auto* self = AudioCAbiBridge::active_instance();
+        if (!self || !self->cfg_.audio) return ARK_AUDIO_ERR_UNAVAILABLE;
+        if (lease_id == 0) return ARK_AUDIO_ERR_INVALID_ARG;
+        int32_t err = ARK_AUDIO_OK;
+        auto owner = self->resolve_caller(ctx, err);
+        if (!owner) return err;
+        core::OwnerScope scope(owner);
+        if (!scope.entered()) return ARK_AUDIO_ERR_UNAUTHORIZED;
+        return self->cfg_.audio->release_bgm_fft(owner->mod_id, lease_id) ? ARK_AUDIO_OK : ARK_AUDIO_ERR_NOT_FOUND;
+    };
+
+    auto fn_sample_bgm_fft_band = +[](const ArkModContext* ctx, int32_t band_min, int32_t band_max,
+                                      float* out_amp) -> int32_t {
+        auto* self = AudioCAbiBridge::active_instance();
+        if (!self || !self->cfg_.audio) return ARK_AUDIO_ERR_UNAVAILABLE;
+        if (!out_amp) return ARK_AUDIO_ERR_INVALID_ARG;
+        if (ctx && self->cfg_.authenticate_context) {
+            auto caller = self->cfg_.authenticate_context(ctx);
+            if (!caller || !caller->active()) return ARK_AUDIO_ERR_UNAUTHORIZED;
+        }
+        return self->cfg_.audio->sample_bgm_fft_band(band_min, band_max, out_amp)
+                   ? ARK_AUDIO_OK
+                   : ARK_AUDIO_ERR_UNAVAILABLE;
+    };
+
+    auto fn_get_bgm_dsp_time_ms = +[](const ArkModContext* ctx, double* out_time_ms) -> int32_t {
+        auto* self = AudioCAbiBridge::active_instance();
+        if (!self || !self->cfg_.audio) return ARK_AUDIO_ERR_UNAVAILABLE;
+        if (!out_time_ms) return ARK_AUDIO_ERR_INVALID_ARG;
+        if (ctx && self->cfg_.authenticate_context) {
+            auto caller = self->cfg_.authenticate_context(ctx);
+            if (!caller || !caller->active()) return ARK_AUDIO_ERR_UNAUTHORIZED;
+        }
+        return self->cfg_.audio->get_bgm_dsp_time_ms(out_time_ms) ? ARK_AUDIO_OK : ARK_AUDIO_ERR_UNAVAILABLE;
+    };
+
     api_ = idl::make_ArkAudioAPI(
         fn_get_status,
         fn_get_rate_status,
@@ -659,7 +718,11 @@ AudioCAbiBridge::AudioCAbiBridge(AudioCAbiBridgeConfig cfg) : cfg_(std::move(cfg
         fn_cancel_waveform,
         fn_get_waveform_status,
         fn_sub_state,
-        fn_unsub_state);
+        fn_unsub_state,
+        fn_acquire_bgm_fft,
+        fn_release_bgm_fft,
+        fn_sample_bgm_fft_band,
+        fn_get_bgm_dsp_time_ms);
 }
 
 AudioCAbiBridge::~AudioCAbiBridge() {

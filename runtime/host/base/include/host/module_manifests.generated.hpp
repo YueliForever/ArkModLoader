@@ -56,9 +56,6 @@ inline constexpr std::array<std::string_view, 4> kIsolationDeclaredCapabilities 
 inline constexpr std::array<std::string_view, 1> kIsolationProvidesPorts = {"ISandboxIsolationPort"};
 inline constexpr std::array<std::string_view, 1> kIsolationOptionalPorts = {"IRuntimeServicesRegistryPort"};
 inline constexpr std::array<std::string_view, 1> kIsolationCoreFacets = {"hook"};
-inline constexpr std::array<std::string_view, 1> kAnomalyPublicDeps = {"isolation"};
-inline constexpr std::array<std::string_view, 1> kAnomalyRequiresPorts = {"ISandboxIsolationPort"};
-inline constexpr std::array<std::string_view, 2> kAnomalyCoreFacets = {"hook", "rtti"};
 inline constexpr std::array<std::string_view, 2> kRegistryDeclaredCapabilities = {"registry", "hooks"};
 inline constexpr std::array<std::string_view, 2> kRegistryProvidesPorts = {"IHookArbitrationPort", "IRegistryPort"};
 inline constexpr std::array<std::string_view, 1> kRegistryOptionalPorts = {"IRuntimeServicesRegistryPort"};
@@ -195,11 +192,17 @@ inline constexpr std::array<std::string_view, 3> kGameplayProvidesPorts = {"IGam
 inline constexpr std::array<std::string_view, 3> kGameplayRequiresPorts = {"ISandboxIsolationPort", "ISceneDelegateRegistryPort", "IUiBridgePort"};
 inline constexpr std::array<std::string_view, 9> kGameplayOptionalPorts = {"IAudioPort", "IChartPipelinePort", "IGameplayTimingPort", "ILiveCatalogPort", "INotePipelinePort", "ISceneLifecyclePort", "ITelemetryPort", "ITouchRouterPort", "IVfsPort"};
 inline constexpr std::array<std::string_view, 3> kGameplayCoreFacets = {"hook", "rtti", "mod_bus"};
-inline constexpr std::array<std::string_view, 6> kGfxPrivateDeps = {"anomaly", "audio", "gameplay", "isolation", "ui_bridge", "vfs"};
+inline constexpr std::array<std::string_view, 1> kAnomalyPublicDeps = {"isolation"};
+inline constexpr std::array<std::string_view, 1> kAnomalyPrivateDeps = {"gameplay"};
+inline constexpr std::array<std::string_view, 1> kAnomalyDeclaredCapabilities = {"specialscene_runtime"};
+inline constexpr std::array<std::string_view, 1> kAnomalyProvidesPorts = {"ISpecialSceneTimelinePort"};
+inline constexpr std::array<std::string_view, 1> kAnomalyRequiresPorts = {"ISandboxIsolationPort"};
+inline constexpr std::array<std::string_view, 1> kAnomalyOptionalPorts = {"IGameplayPort"};
+inline constexpr std::array<std::string_view, 2> kAnomalyCoreFacets = {"hook", "rtti"};
+inline constexpr std::array<std::string_view, 6> kGfxPrivateDeps = {"audio", "gameplay", "isolation", "note_pipeline", "ui_bridge", "vfs"};
 inline constexpr std::array<std::string_view, 22> kGfxRequiredBindings = {"symbol:Gfx::gameplay_effect_root", "symbol:Gfx::node_shader_state", "symbol:Gfx::screen_fx_host_create", "symbol:Gfx::shader_cache_find", "symbol:Gfx::shader_cache_instance", "symbol:Gfx::shader_create", "symbol:Gfx::shader_refresh", "symbol:Gfx::shader_set_float", "symbol:Gfx::shader_set_int", "symbol:Gfx::shader_set_texture", "symbol:Gfx::shader_set_vec2", "symbol:Gfx::shader_set_vec4", "symbol:Gfx::texture_cache_get", "symbol:Gfx::texture_cache_load", "symbol:Gfx::track_display_hide", "symbol:Gfx::track_display_show", "symbol:Gfx::track_info_mask", "symbol:Gfx::ui_group_opacity", "symbol:Gfx::video_factory", "symbol:cocos2d::Director::getInstance", "symbol:cocos2d::Ref::release", "symbol:cocos2d::Ref::retain"};
-inline constexpr std::array<std::string_view, 3> kGfxDeclaredCapabilities = {"graphics_media", "graphics_post", "specialscene_runtime"};
-inline constexpr std::array<std::string_view, 1> kGfxProvidesPorts = {"ISpecialSceneTimelinePort"};
-inline constexpr std::array<std::string_view, 5> kGfxOptionalPorts = {"IAudioPort", "IGameplayPort", "ISandboxIsolationPort", "IUiBridgePort", "IVfsPort"};
+inline constexpr std::array<std::string_view, 2> kGfxDeclaredCapabilities = {"graphics_media", "graphics_post"};
+inline constexpr std::array<std::string_view, 6> kGfxOptionalPorts = {"IAudioPort", "IGameplayPort", "INotePipelinePort", "ISandboxIsolationPort", "IUiBridgePort", "IVfsPort"};
 inline constexpr std::array<std::string_view, 2> kGfxCoreFacets = {"rtti", "mod_bus"};
 inline constexpr std::array<std::string_view, 2> kInputPipelinePublicDeps = {"gameplay", "touch"};
 inline constexpr std::array<std::string_view, 2> kInputPipelinePrivateDeps = {"chart_pipeline", "isolation"};
@@ -269,24 +272,6 @@ inline constexpr ModuleManifest kIsolation = {
     /* optional_ports */ std::span<const std::string_view>{detail::kIsolationOptionalPorts},
     /* core_facets */ std::span<const std::string_view>{detail::kIsolationCoreFacets},
     /* boot_phase */ 0u,
-    /* capability_binding_keys */ std::span<const CapabilityBindingSpec>{},
-};
-
-inline constexpr ModuleManifest kAnomaly = {
-    /* id */ "anomaly",
-    /* kind */ ModuleKind::Kernel,
-    /* group */ "",
-    /* required_in_safe_mode */ false,
-    /* depends_on */ std::span<const std::string_view>{},
-    /* public_depends */ std::span<const std::string_view>{detail::kAnomalyPublicDeps},
-    /* private_depends */ std::span<const std::string_view>{},
-    /* required_binding_keys */ std::span<const std::string_view>{},
-    /* declared_capabilities */ std::span<const std::string_view>{},
-    /* provides_ports */ std::span<const std::string_view>{},
-    /* requires_ports */ std::span<const std::string_view>{detail::kAnomalyRequiresPorts},
-    /* optional_ports */ std::span<const std::string_view>{},
-    /* core_facets */ std::span<const std::string_view>{detail::kAnomalyCoreFacets},
-    /* boot_phase */ 1u,
     /* capability_binding_keys */ std::span<const CapabilityBindingSpec>{},
 };
 
@@ -632,6 +617,24 @@ inline constexpr ModuleManifest kGameplay = {
     /* capability_binding_keys */ std::span<const CapabilityBindingSpec>{detail::kGameplayCapabilityBindings},
 };
 
+inline constexpr ModuleManifest kAnomaly = {
+    /* id */ "anomaly",
+    /* kind */ ModuleKind::Kernel,
+    /* group */ "",
+    /* required_in_safe_mode */ false,
+    /* depends_on */ std::span<const std::string_view>{},
+    /* public_depends */ std::span<const std::string_view>{detail::kAnomalyPublicDeps},
+    /* private_depends */ std::span<const std::string_view>{detail::kAnomalyPrivateDeps},
+    /* required_binding_keys */ std::span<const std::string_view>{},
+    /* declared_capabilities */ std::span<const std::string_view>{detail::kAnomalyDeclaredCapabilities},
+    /* provides_ports */ std::span<const std::string_view>{detail::kAnomalyProvidesPorts},
+    /* requires_ports */ std::span<const std::string_view>{detail::kAnomalyRequiresPorts},
+    /* optional_ports */ std::span<const std::string_view>{detail::kAnomalyOptionalPorts},
+    /* core_facets */ std::span<const std::string_view>{detail::kAnomalyCoreFacets},
+    /* boot_phase */ 1u,
+    /* capability_binding_keys */ std::span<const CapabilityBindingSpec>{},
+};
+
 inline constexpr ModuleManifest kGfx = {
     /* id */ "gfx",
     /* kind */ ModuleKind::Kernel,
@@ -642,7 +645,7 @@ inline constexpr ModuleManifest kGfx = {
     /* private_depends */ std::span<const std::string_view>{detail::kGfxPrivateDeps},
     /* required_binding_keys */ std::span<const std::string_view>{detail::kGfxRequiredBindings},
     /* declared_capabilities */ std::span<const std::string_view>{detail::kGfxDeclaredCapabilities},
-    /* provides_ports */ std::span<const std::string_view>{detail::kGfxProvidesPorts},
+    /* provides_ports */ std::span<const std::string_view>{},
     /* requires_ports */ std::span<const std::string_view>{},
     /* optional_ports */ std::span<const std::string_view>{detail::kGfxOptionalPorts},
     /* core_facets */ std::span<const std::string_view>{detail::kGfxCoreFacets},
@@ -745,7 +748,6 @@ inline constexpr size_t kExtensionModuleCount = 0;
 inline constexpr std::array<const ModuleManifest*, 28> kAllManifests = {
     &kCAbiBridge,
     &kIsolation,
-    &kAnomaly,
     &kRegistry,
     &kNotePipeline,
     &kStorage,
@@ -765,6 +767,7 @@ inline constexpr std::array<const ModuleManifest*, 28> kAllManifests = {
     &kLiveCatalog,
     &kTiming,
     &kGameplay,
+    &kAnomaly,
     &kGfx,
     &kInputPipeline,
     &kSongSelect,

@@ -420,6 +420,13 @@ void test_p2_online_sync_isolator_write_gates() {
     NoteGroupRenderService ngr(ncfg);
     ngr.set_bindings(bindings_ptr);
     ngr.set_active_run_context(&fake_scene, 42u);
+    int fake_depth_prog = 99;
+    NoteDepthClipBackend mock_clip_backend{};
+    mock_clip_backend.ensure_program_state = [&](uint32_t, const float[4]) -> void* {
+        return &fake_depth_prog;
+    };
+    mock_clip_backend.is_ready = []() { return true; };
+    ngr.bind_depth_clip_backend(std::move(mock_clip_backend));
 
     DummyModCtx dummy_ctx{};
     const auto* ctx = reinterpret_cast<const ArkModContext*>(&dummy_ctx);
@@ -736,6 +743,14 @@ void test_p2_notegroup_pipeline_static_flags_palette_and_depth_clip() {
         {4, 0xAABBCCFFu, 0x010203FFu, ARK_ARC_COLOR_FLAG_HAS_HIGH | ARK_ARC_COLOR_FLAG_HAS_LOW},
     };
     const float clip_plane[4] = {0.0f, 0.0f, 1.0f, -1500.0f};
+    // Without a depth-clip shader backend bound, CAP_DEPTH_CLIP MUST be absent and non-zero depth-clip MUST fail closed!
+    ARK_CHECK((ngr.get_capabilities() & ARK_NOTE_GROUP_CAP_DEPTH_CLIP) == 0u);
+    ARK_CHECK(ngr.set_note_depth_clip(ctx, adapter.session_id(), ARK_NOTE_DEPTH_CLIP_ARC, clip_plane) ==
+              ARK_NOTE_GROUP_UNAVAILABLE);
+
+    int fake_orig_shader = 10, fake_clip_shader = 20;
+    ngr.set_depth_clip_program_state_for_test(&fake_clip_shader);
+    ARK_CHECK((ngr.get_capabilities() & ARK_NOTE_GROUP_CAP_DEPTH_CLIP) != 0u);
     adapter.set_arc_palette_entries(palette);
     adapter.set_depth_clip_config(ARK_NOTE_DEPTH_CLIP_HOLD | ARK_NOTE_DEPTH_CLIP_ARC | ARK_NOTE_DEPTH_CLIP_ARC_CAP, clip_plane);
     ARK_CHECK(adapter.sample_and_push(nullptr, false) == ARK_NOTE_GROUP_OK);
@@ -771,10 +786,8 @@ void test_p2_notegroup_pipeline_static_flags_palette_and_depth_clip() {
     left_head.init_default(b);
     right_head.init_default(b);
 
-    int fake_orig_shader = 10, fake_clip_shader = 20;
     bindings::CocosNodeView(left_face.ptr(), b).set_gl_program_state(&fake_orig_shader);
     bindings::CocosNodeView(right_face.ptr(), b).set_gl_program_state(&fake_orig_shader);
-    ngr.set_depth_clip_program_state_for_test(&fake_clip_shader);
 
     auto write_ptr = [&](SyntheticNodeBuf& obj, size_t off, void* p) {
         std::memcpy(obj.bytes.data() + off, &p, sizeof(p));
@@ -992,6 +1005,102 @@ void test_p2_hot_path_zero_alloc_120hz_and_dirty_skip() {
 }
 
 // -----------------------------------------------------------------------------
+// Parent NoteGroup visibility propagation to static child & grandchild groups
+// -----------------------------------------------------------------------------
+void test_p2_notegroup_parent_visibility_propagation() {
+    using namespace ark::runtime;
+    using namespace ark_scenecontrol;
+    using namespace ark_scenecontrol_ext;
+
+    // Parent tg.1 has animated active: 1 on [0, 500), 0 on [500, 1000), 1 on [1000, inf)
+    // Child tg.2 (static, parent=tg.1), Grandchild tg.3 (static, parent=tg.2),
+    // Self-hidden child tg.4 (static active=0, parent=tg.1).
+    const std::string json = R"([
+      {"Type":"versioning","Properties":[0]},
+      {"Type":"channel.const","Properties":[1]},
+      {"Type":"channel.const","Properties":[0]},
+      {"Type":"channel.key","Properties":["0,1,inconst","500,0,inconst","1000,1,inconst"]},
+      {"Type":"tg.1","Properties":[null,3,false,2,2,2,2,2,2,1,1,1,false,1,1,1,1,2,2,2,false,2,2,2,2,2,1,1,1]},
+      {"Type":"tg.2","Properties":[4,1,false,2,2,2,2,2,2,1,1,1,false,1,1,1,1,2,2,2,false,2,2,2,2,2,1,1,1]},
+      {"Type":"tg.3","Properties":[5,1,false,2,2,2,2,2,2,1,1,1,false,1,1,1,1,2,2,2,false,2,2,2,2,2,1,1,1]},
+      {"Type":"tg.4","Properties":[4,2,false,2,2,2,2,2,2,1,1,1,false,1,1,1,1,2,2,2,false,2,2,2,2,2,1,1,1]}
+    ])";
+    ScGraph g;
+    std::string err;
+    ARK_CHECK(ScGraph::parse_sc_json(json, &g, &err));
+
+    const auto bindings_ptr = std::make_shared<bindings::ResolvedBindings>(bindings::ResolvedBindings::baseline());
+    TestOnlineSyncIsolator isolator;
+    isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    int fake_scene = 9;
+    isolator.begin_gameplay_session("test_p2_vis_prop", &fake_scene);
+    isolator.bind_result_run(&fake_scene, 777u, 9u, 2, 1u);
+
+    NoteGroupRenderServiceConfig ncfg{};
+    ncfg.isolator = &isolator;
+    NoteGroupRenderService ngr(ncfg);
+    ngr.set_bindings(bindings_ptr);
+    ngr.set_active_run_context(&fake_scene, 777u);
+
+    DummyModCtx dummy_ctx{};
+    const auto* ctx = reinterpret_cast<const ArkModContext*>(&dummy_ctx);
+
+    ScNoteGroupAdapter adapter;
+    adapter.bind_host_api(ctx, &ngr.api_table());
+    adapter.prepare(nullptr, &g, 5u, false);
+
+    ScContext sc_ctx{};
+    // Frame 0 (t = 100): parent=1, child=1, grandchild=1, self-hidden=0
+    sc_ctx.timing = 100.0;
+    ARK_CHECK(g.sample(sc_ctx));
+    ARK_CHECK(adapter.sample_and_push(&g, true) == ARK_NOTE_GROUP_OK);
+    ARK_CHECK(ngr.inspect_group_state(1)->visible == 1u);
+    ARK_CHECK(ngr.inspect_group_state(2)->visible == 1u);
+    ARK_CHECK(ngr.inspect_group_state(3)->visible == 1u);
+    ARK_CHECK(ngr.inspect_group_state(4)->visible == 0u);
+
+    // Steady frame (t = 200): 0 pushes, 0 allocations
+    sc_test_begin_alloc_counting();
+    sc_ctx.timing = 200.0;
+    ARK_CHECK(g.sample(sc_ctx));
+    ARK_CHECK(adapter.sample_and_push(&g, false) == ARK_NOTE_GROUP_OK);
+    ARK_CHECK(adapter.last_pushed_count() == 0u);
+
+    // Parent active 1 -> 0 at t = 600: static child & grandchild MUST hide on the SAME frame!
+    sc_ctx.timing = 600.0;
+    ARK_CHECK(g.sample(sc_ctx));
+    ARK_CHECK(adapter.sample_and_push(&g, false) == ARK_NOTE_GROUP_OK);
+    ARK_CHECK(ngr.inspect_group_state(1)->visible == 0u);
+    ARK_CHECK(ngr.inspect_group_state(2)->visible == 0u);
+    ARK_CHECK(ngr.inspect_group_state(3)->visible == 0u);
+    ARK_CHECK(ngr.inspect_group_state(4)->visible == 0u);
+
+    // Steady hidden frame (t = 700): 0 pushes
+    sc_ctx.timing = 700.0;
+    ARK_CHECK(g.sample(sc_ctx));
+    ARK_CHECK(adapter.sample_and_push(&g, false) == ARK_NOTE_GROUP_OK);
+    ARK_CHECK(adapter.last_pushed_count() == 0u);
+
+    // Parent active 0 -> 1 at t = 1100: child & grandchild restore, self-hidden tg.4 stays hidden!
+    sc_ctx.timing = 1100.0;
+    ARK_CHECK(g.sample(sc_ctx));
+    ARK_CHECK(adapter.sample_and_push(&g, false) == ARK_NOTE_GROUP_OK);
+    ARK_CHECK(ngr.inspect_group_state(1)->visible == 1u);
+    ARK_CHECK(ngr.inspect_group_state(2)->visible == 1u);
+    ARK_CHECK(ngr.inspect_group_state(3)->visible == 1u);
+    ARK_CHECK(ngr.inspect_group_state(4)->visible == 0u);
+
+    // Steady restored frame (t = 1200): 0 pushes
+    sc_ctx.timing = 1200.0;
+    ARK_CHECK(g.sample(sc_ctx));
+    ARK_CHECK(adapter.sample_and_push(&g, false) == ARK_NOTE_GROUP_OK);
+    ARK_CHECK(adapter.last_pushed_count() == 0u);
+    ARK_CHECK(sc_test_end_alloc_counting() == 0u);
+
+    adapter.end_session();
+}
+
+// -----------------------------------------------------------------------------
 // P2-2d: Independent C11 + C++20 SDK consumer verification on live RuntimeHost ModBus
 // -----------------------------------------------------------------------------
 void test_p2_c11_and_cpp20_sdk_consumer_verification() {
@@ -1036,6 +1145,7 @@ ARK_REGISTER_TEST(scenecontrol_p2, test_p2_online_sync_isolator_write_gates);
 ARK_REGISTER_TEST(scenecontrol_p2, test_p2_dual_camera_reassert_and_baseline_restore);
 ARK_REGISTER_TEST(scenecontrol_p2, test_p2_notegroup_pipeline_static_flags_palette_and_depth_clip);
 ARK_REGISTER_TEST(scenecontrol_p2, test_p2_hot_path_zero_alloc_120hz_and_dirty_skip);
+ARK_REGISTER_TEST(scenecontrol_p2, test_p2_notegroup_parent_visibility_propagation);
 ARK_REGISTER_TEST(scenecontrol_p2, test_p2_c11_and_cpp20_sdk_consumer_verification);
 
 } // namespace ark::tests

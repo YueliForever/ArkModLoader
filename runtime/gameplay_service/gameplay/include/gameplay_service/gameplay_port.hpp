@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "ark_gameplay_api.h"
+#include "ark_gameplay_visuals_api.h"
 #include "ark_geometry_api.h"
 #include "ark_input_pipeline_api.h"
 #include "gameplay_service/telemetry_port.hpp"
@@ -426,6 +427,21 @@ public:
         bool show_song_banner = true;
         int32_t shutter_style = 0;
     };
+    struct VideoBackgroundBackend {
+        std::function<ArkNodeHandle(std::string_view mod_id, std::string_view resource_id, int32_t offset_ms)> attach;
+        std::function<bool(ArkNodeHandle video_handle, const ArkVideoBgState& state)> sync;
+        std::function<bool(ArkNodeHandle video_handle)> release;
+        std::function<bool()> is_ready;
+    };
+    struct AnomalyControlBackend {
+        std::function<bool(std::string_view mod_id, std::string_view pattern, ArkAnomalyControlPolicy policy)> set_policy;
+        std::function<void(std::string_view mod_id)> unregister_mod;
+        std::function<std::string(const void* game_scene)> inspect_active;
+        std::function<bool()> is_ready;
+    };
+    virtual void bind_video_background_backend(VideoBackgroundBackend backend) { (void)backend; }
+    virtual void bind_anomaly_control_backend(AnomalyControlBackend backend) { (void)backend; }
+    virtual void notify_video_background_ready(ArkNodeHandle video_handle) { (void)video_handle; }
     virtual bool launch_native_game_scene(void* song_ptr,
                                           int32_t difficulty,
                                           std::string* out_error = nullptr,

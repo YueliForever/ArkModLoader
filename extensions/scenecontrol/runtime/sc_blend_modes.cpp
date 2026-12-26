@@ -200,7 +200,7 @@ ScBlendPlan resolve_blend_plan(ScBlendMode mode,
     plan.premultiply_zero_alpha = meta.premul_zero_alpha;
 
     const bool has_shader = (graphics_post_caps & ARK_GRAPHICS_POST_CAP_CUSTOM_SHADER) != 0u;
-    const bool has_fbfetch = (graphics_post_caps & ARK_GRAPHICS_POST_CAP_FB_FETCH) != 0u;
+    const bool has_fbfetch = (graphics_post_caps & (ARK_GRAPHICS_POST_CAP_FB_FETCH | ARK_GRAPHICS_POST_CAP_FB_FETCH_ARM)) != 0u;
     const bool has_blend_eq = (graphics_post_caps & ARK_GRAPHICS_POST_CAP_BLEND_EQUATION) != 0u;
 
     if (meta.tier == ScBlendTier::Tier1Hardware) {
@@ -311,7 +311,9 @@ std::string build_blend_fragment_shader(ScBlendMode mode,
            "    float op = clamp(texCol.a, 0.0, 1.0);\n";
 
     if (strategy == ScBlendStrategy::FramebufferFetchSinglePass) {
-        out += "    vec4 dst = gl_LastFragData[0];\n";
+        out += arm_fbfetch
+                   ? "    vec4 dst = gl_LastFragColorARM;\n"
+                   : "    vec4 dst = gl_LastFragData[0];\n";
     } else if (strategy == ScBlendStrategy::GrabPassScratch) {
         out += "    vec2 screenUv = (gl_FragCoord.xy - u_arkGrabViewport.xy) / max(u_arkGrabViewport.zw, vec2(1.0));\n"
                "    vec4 dst = texture2D(u_arkGrabTex, clamp(screenUv, vec2(0.0), vec2(1.0)));\n";

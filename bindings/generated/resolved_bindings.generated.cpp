@@ -137,6 +137,7 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.cocos_node.on_exit_slot = slot("CocosNodeSlots.OnExit", CocosNodeSlots::kOnExit);
     b.cocos_node.on_exit_trans_start_slot = slot("CocosNodeSlots.OnExitTransStart", CocosNodeSlots::kOnExitTransStart);
     b.cocos_node.cleanup_slot = slot("CocosNodeSlots.Cleanup", CocosNodeSlots::kCleanup);
+    b.cocos_node.draw_slot = slot("CocosNodeSlots.Draw", CocosNodeSlots::kDraw);
     b.cocos_node.visit_slot = slot("CocosNodeSlots.Visit", CocosNodeSlots::kVisit);
     b.cocos_node.update_slot = slot("CocosNodeSlots.Update", CocosNodeSlots::kUpdate);
     b.cocos_node.set_node_to_parent_transform_slot = slot("CocosNodeSlots.SetNodeToParentTransform", CocosNodeSlots::kSetNodeToParentTransform);
@@ -208,6 +209,7 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.director.scenes_stack_begin_offset = off("DirectorOffsets.ScenesStackBegin", DirectorOffsets::kScenesStackBegin);
     b.director.scenes_stack_end_offset = off("DirectorOffsets.ScenesStackEnd", DirectorOffsets::kScenesStackEnd);
     b.director.notification_node_offset = off("DirectorOffsets.NotificationNode", DirectorOffsets::kNotificationNode);
+    b.director.renderer_offset = off("DirectorOffsets.Renderer", DirectorOffsets::kRenderer);
     b.director.expected_slot_count = slot("DirectorSlots.ExpectedSlotCount", DirectorSlots::kExpectedSlotCount);
     b.director.main_loop_slot = slot("DirectorSlots.MainLoop", DirectorSlots::kMainLoop);
     b.director.scene_alloc_size = off("CustomSceneFactorySignatures.SceneAllocSize", CustomSceneFactorySignatures::kSceneAllocSize);

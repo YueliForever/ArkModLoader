@@ -178,9 +178,13 @@ void test_runtime_binding_profile_loader() {
         ARK_CHECK(ark::bindings::kAndroidArm64BaselineBuildId == kBuildId731);
         ARK_CHECK(full_res.profile->profile_id == "android-arm64-831159a0");
         ARK_CHECK(full_res.profile->source == "embedded");
-        ARK_CHECK(full_res.profile->symbols.size() == 244u);
-        ARK_CHECK(full_res.profile->vtable_slots.size() == 186u);
-        ARK_CHECK(full_res.profile->struct_offsets.size() == 419u);
+        ARK_CHECK(full_res.profile->symbols.size() == 246u);
+        ARK_CHECK(full_res.profile->vtable_slots.size() == 187u);
+        ARK_CHECK(full_res.profile->struct_offsets.size() == 420u);
+        ARK_CHECK(full_res.profile->vtable_slot("CocosNodeSlots.Draw", 0) == 101);
+        ARK_CHECK(full_res.profile->struct_offset("DirectorOffsets.Renderer", 0) == 0x198);
+        ARK_CHECK(full_res.profile->find_symbol(ark::bindings::CocosFactorySignatures::kRendererRender.name) != nullptr);
+        ARK_CHECK(full_res.profile->find_symbol(ark::bindings::CocosFactorySignatures::kRendererAddCommand.name) != nullptr);
         ARK_CHECK(full_res.profile->rtti_name("file_utils", "") == "N7cocos2d16FileUtilsAndroidE");
         ARK_CHECK(full_res.profile->platform_symbol("audio_provider_lib", "") == "libfmodProvider.so");
         ARK_CHECK(full_res.profile->find_symbol(ark::bindings::HttpClientSignatures::kSend.name) != nullptr);
@@ -597,8 +601,8 @@ void test_typed_native_views_and_profile_driven_layout() {
     //    and survives JSON serialization round-trip cleanly.
     const BindingProfile* baseline = BindingProfileLoader::baseline_profile();
     ARK_CHECK(baseline != nullptr);
-    ARK_CHECK(baseline->vtable_slots.size() == 186u);
-    ARK_CHECK(baseline->struct_offsets.size() == 419u);
+    ARK_CHECK(baseline->vtable_slots.size() == 187u);
+    ARK_CHECK(baseline->struct_offsets.size() == 420u);
     ARK_CHECK(baseline->struct_offset("CocosNodeOffsets.GlobalZOrder", 0) == 0x138u);
     ARK_CHECK(baseline->vtable_slot("CocosNodeSlots.GetGlobalZOrder", 0) == 9u);
     ARK_CHECK(baseline->vtable_slot("GraphicsMediaSignatures.SpriteSetBlendFuncSlot", 0) == 179u);
@@ -974,8 +978,8 @@ void test_multi_build_id_profiles_and_version_adaptation() {
 
     ARK_CHECK(res_615.exact_build_match && res_615.profile && res_615.profile->profile_id == "android-arm64-74c3213a");
     ARK_CHECK(res_615.profile->source == "embedded");
-    ARK_CHECK(res_615.profile->symbols.size() == 223u);
-    ARK_CHECK(res_615.profile->struct_offsets.size() == 410u);
+    ARK_CHECK(res_615.profile->symbols.size() == 225u);
+    ARK_CHECK(res_615.profile->struct_offsets.size() == 411u);
     ARK_CHECK(res_615.profile->code_patches.size() == 4u);
     ARK_CHECK(res_615.profile->network_environment.has_value());
     ARK_CHECK(res_615.profile->network_environment->official_api_origin == "https://arcapi-v3.lowiro.com");
@@ -1111,9 +1115,9 @@ void test_multi_build_id_profiles_and_version_adaptation() {
         size_t expected_symbols;
     };
     constexpr TargetBinaryCheck kTargets[] = {
-        {"OtherGameLibVersion/Android/7.3.1/arm64-v8a/libcocos2dcpp.so", kBuildId731, "android-arm64-831159a0", 244},
-        {"OtherGameLibVersion/Android/7.3.1c/arm64-v8a/libcocos2dcpp.so", kBuildId731c, "android-arm64-bddf7389", 245},
-        {"OtherGameLibVersion/Android/6.15.0/arm64-v8a/libcocos2dcpp.so", kBuildId615, "android-arm64-74c3213a", 223},
+        {"OtherGameLibVersion/Android/7.3.1/arm64-v8a/libcocos2dcpp.so", kBuildId731, "android-arm64-831159a0", 246},
+        {"OtherGameLibVersion/Android/7.3.1c/arm64-v8a/libcocos2dcpp.so", kBuildId731c, "android-arm64-bddf7389", 247},
+        {"OtherGameLibVersion/Android/6.15.0/arm64-v8a/libcocos2dcpp.so", kBuildId615, "android-arm64-74c3213a", 225},
     };
     const auto resolve_repo_file = [](const char* rel) -> fs::path {
         std::error_code ec;

@@ -22,7 +22,11 @@ inline ArkAudioAPI make_ArkAudioAPI(
     decltype(ArkAudioAPI::cancel_waveform) cancel_waveform,
     decltype(ArkAudioAPI::get_waveform_status) get_waveform_status,
     decltype(ArkAudioAPI::subscribe_audio_state) subscribe_audio_state,
-    decltype(ArkAudioAPI::unsubscribe_audio_state) unsubscribe_audio_state) noexcept {
+    decltype(ArkAudioAPI::unsubscribe_audio_state) unsubscribe_audio_state,
+    decltype(ArkAudioAPI::acquire_bgm_fft) acquire_bgm_fft,
+    decltype(ArkAudioAPI::release_bgm_fft) release_bgm_fft,
+    decltype(ArkAudioAPI::sample_bgm_fft_band) sample_bgm_fft_band,
+    decltype(ArkAudioAPI::get_bgm_dsp_time_ms) get_bgm_dsp_time_ms) noexcept {
     return {
         .api_version = ARK_AUDIO_API_VERSION,
         .struct_size = sizeof(ArkAudioAPI),
@@ -42,6 +46,10 @@ inline ArkAudioAPI make_ArkAudioAPI(
         .get_waveform_status = get_waveform_status,
         .subscribe_audio_state = subscribe_audio_state,
         .unsubscribe_audio_state = unsubscribe_audio_state,
+        .acquire_bgm_fft = acquire_bgm_fft,
+        .release_bgm_fft = release_bgm_fft,
+        .sample_bgm_fft_band = sample_bgm_fft_band,
+        .get_bgm_dsp_time_ms = get_bgm_dsp_time_ms,
     };
 }
 

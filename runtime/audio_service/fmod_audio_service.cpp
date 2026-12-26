@@ -392,6 +392,7 @@ FmodAudioService::~FmodAudioService() {
         detach_pitch_dsp_slot(ch, pitch_dsp_stage2_);
         detach_pitch_dsp_slot(ch, pitch_dsp_);
     }
+    detach_fft_dsp();
     uninstall_provider_hooks();
 }
 
@@ -539,8 +540,13 @@ bool FmodAudioService::resolve_from_loader(const SymbolLookupFn& lookup) {
     t.channel_get_system_object = lookup_fn<decltype(t.channel_get_system_object)>(lookup, "FMOD_Channel_GetSystemObject");
     t.system_create_dsp_by_type = lookup_fn<decltype(t.system_create_dsp_by_type)>(lookup, "FMOD_System_CreateDSPByType");
     t.dsp_set_parameter_float   = lookup_fn<decltype(t.dsp_set_parameter_float)>(lookup, "FMOD_DSP_SetParameterFloat");
+    t.dsp_set_parameter_int     = lookup_fn<decltype(t.dsp_set_parameter_int)>(lookup, "FMOD_DSP_SetParameterInt");
+    t.dsp_get_parameter_data    = lookup_fn<decltype(t.dsp_get_parameter_data)>(lookup, "FMOD_DSP_GetParameterData");
     t.channel_add_dsp           = lookup_fn<decltype(t.channel_add_dsp)>(lookup, "FMOD_Channel_AddDSP");
     t.channel_remove_dsp        = lookup_fn<decltype(t.channel_remove_dsp)>(lookup, "FMOD_Channel_RemoveDSP");
+    t.group_get_system_object   = lookup_fn<decltype(t.group_get_system_object)>(lookup, "FMOD_ChannelGroup_GetSystemObject");
+    t.group_add_dsp             = lookup_fn<decltype(t.group_add_dsp)>(lookup, "FMOD_ChannelGroup_AddDSP");
+    t.group_remove_dsp          = lookup_fn<decltype(t.group_remove_dsp)>(lookup, "FMOD_ChannelGroup_RemoveDSP");
     t.dsp_release               = lookup_fn<decltype(t.dsp_release)>(lookup, "FMOD_DSP_Release");
     t.system_create_sound       = lookup_fn<decltype(t.system_create_sound)>(lookup, "FMOD_System_CreateSound");
     t.sound_get_format          = lookup_fn<decltype(t.sound_get_format)>(lookup, "FMOD_Sound_GetFormat");
@@ -600,8 +606,13 @@ bool FmodAudioService::bind_static_bgm(const core::IBinaryImage& image) {
     bind(api.channel_get_system_object, "FMOD::ChannelControl::getSystemObject");
     bind(api.system_create_dsp_by_type, "FMOD::System::createDSPByType");
     bind(api.dsp_set_parameter_float, "FMOD::DSP::setParameterFloat");
+    bind(api.dsp_set_parameter_int, "FMOD::DSP::setParameterInt");
+    bind(api.dsp_get_parameter_data, "FMOD::DSP::getParameterData");
     bind(api.channel_add_dsp, "FMOD::ChannelControl::addDSP");
     bind(api.channel_remove_dsp, "FMOD::ChannelControl::removeDSP");
+    bind(api.group_get_system_object, "FMOD::ChannelControl::getSystemObject");
+    bind(api.group_add_dsp, "FMOD::ChannelControl::addDSP");
+    bind(api.group_remove_dsp, "FMOD::ChannelControl::removeDSP");
     bind(api.dsp_release, "FMOD::DSP::release");
     bind(api.system_create_sound, "FMOD::System::createSound");
     bind(api.sound_get_format, "FMOD::Sound::getFormat");
@@ -1050,6 +1061,8 @@ void FmodAudioService::invalidate_channel() {
     void* old_ch = pitch_dsp_channel_.exchange(nullptr, std::memory_order_acq_rel);
     detach_pitch_dsp_slot(old_ch, pitch_dsp_stage2_);
     detach_pitch_dsp_slot(old_ch, pitch_dsp_);
+    detach_fft_dsp();
+    reset_dsp_clock_anchor();
 }
 
 void FmodAudioService::on_load_bgm_post(void* provider, const char* path, int slot) {
@@ -1101,6 +1114,10 @@ void FmodAudioService::on_play_bgm_post(void* provider, bool /*loop*/, int start
         // playBGM creates/resumes a fresh channel inside slot 0's ChannelGroup; force rate re-application.
         invalidate_channel();
         emit_state_event(AudioStateEventKind::ChannelRebuilt);
+        if (fft_lease_count_.load(std::memory_order_acquire) > 0u) {
+            std::lock_guard lock(fft_mutex_);
+            ensure_fft_dsp_attached_locked();
+        }
         if (!song_audio_active_.load(std::memory_order_acquire) || interrupted()) return;
         const float rate = desired_song_rate_.load(std::memory_order_acquire);
         (void)set_active_bgm_rate(rate);

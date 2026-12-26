@@ -4,11 +4,13 @@
 #include <string_view>
 #include <vector>
 
-#include "anomaly_service/specialscene_manifest.hpp"
 #include "gameplay_service/gameplay_events.hpp"
+#include "gameplay_service/gameplay_port.hpp"
 #include "generated/gfx_deps.generated.hpp"
 #include "graphics_service/graphics_media_service.hpp"
 #include "graphics_service/graphics_post_service.hpp"
+#include "host/specialscene_events.hpp"
+#include "note_pipeline/note_pipeline_port.hpp"
 
 namespace ark::runtime {
 namespace {
@@ -21,8 +23,8 @@ public:
         gameplay_ctx_ = deps().gameplay;
         fmod_audio_ = deps().audio;
         vfs_hooks_ = deps().vfs;
+        note_pipeline_ = deps().note_pipeline;
 
-        specialscene_timeline_ = std::make_unique<SpecialSceneTimelineEngine>();
         gfx_service_ = std::make_unique<GraphicsMediaService>(cocos_bridge_, gameplay_ctx_, ctx.logger);
         gfx_service_->set_bindings(ctx.bindings);
         gfx_service_->set_asset_reader([this](std::string_view vpath) -> std::optional<std::string> {
@@ -35,15 +37,52 @@ public:
         gfx_post_service_ = std::make_unique<GraphicsPostService>(
             cocos_bridge_, gameplay_ctx_, deps().sandbox_isolation, deps().mod_bus_facet, ctx.logger);
         gfx_post_service_->set_bindings(ctx.bindings);
+        if (const auto* gl_loader = ctx.platform_adapters.get<GlProcLoaderFn>(kGraphicsGlProcLoaderKey);
+            gl_loader && *gl_loader) {
+            gfx_post_service_->set_gl_proc_loader(*gl_loader);
+        }
         (void)gfx_post_service_->bind_host(*ctx.image, bus, rtti);
 
-        specialscene_timeline_->set_action_dispatcher(
-            [this](std::string_view song_id, const SpecialSceneAction& act) {
-                dispatch_specialscene_action(song_id, act);
-            });
+        if (gameplay_ctx_ && gfx_service_) {
+            IGameplayPort::VideoBackgroundBackend vb{};
+            vb.attach = [media = gfx_service_.get()](std::string_view mod_id,
+                                                     std::string_view resource_id,
+                                                     int32_t offset_ms) -> ArkNodeHandle {
+                return media->attach_video_background(mod_id, resource_id, offset_ms, /*hide_static_bg=*/true);
+            };
+            vb.sync = [media = gfx_service_.get()](ArkNodeHandle vh, const ArkVideoBgState& st) -> bool {
+                const bool paused = (st.flags & ARK_VIDEO_BG_FLAG_PAUSED) != 0u;
+                const bool force_seek = (st.flags & ARK_VIDEO_BG_FLAG_SEEK) != 0u;
+                const bool visible = (st.flags & ARK_VIDEO_BG_FLAG_VISIBLE) != 0u ||
+                                     (st.flags & (ARK_VIDEO_BG_FLAG_PLAYING | ARK_VIDEO_BG_FLAG_PAUSED)) == 0u;
+                const uint32_t rgba = st.color_rgba != 0u ? st.color_rgba : 0xFFFFFFFFu;
+                return media->sync_video_background(
+                    vh, st.source_ms, st.rate, st.offset_ms, paused, force_seek, visible, rgba);
+            };
+            vb.release = [media = gfx_service_.get()](ArkNodeHandle vh) -> bool {
+                return media->release_video_background(vh);
+            };
+            vb.is_ready = [media = gfx_service_.get()]() -> bool {
+                return media->is_video_background_ready();
+            };
+            gameplay_ctx_->bind_video_background_backend(std::move(vb));
+        }
 
-        ctx.publish->provide_service(specialscene_timeline_.get());
-        ctx.publish->provide_port<ISpecialSceneTimelinePort>(specialscene_timeline_.get());
+        if (note_pipeline_ && gfx_post_service_) {
+            NoteDepthClipBackend dc{};
+            dc.ensure_program_state = [post = gfx_post_service_.get()](
+                                          uint32_t mask, const float plane[4]) -> void* {
+                return post->acquire_note_depth_clip_program_state(mask, plane);
+            };
+            dc.is_ready = [post = gfx_post_service_.get()]() -> bool {
+                return post->is_note_depth_clip_ready();
+            };
+            note_pipeline_->bind_depth_clip_backend(std::move(dc));
+            gfx_post_service_->set_depth_clip_renderer_recreated_callback([np = note_pipeline_]() {
+                if (np) np->notify_depth_clip_renderer_recreated();
+            });
+        }
+
         ctx.publish->provide_service(gfx_service_.get());
         ctx.publish->provide_service(gfx_post_service_.get());
         if (ctx.events) {
@@ -53,15 +92,11 @@ public:
             subs_.subscribe<PostFrameEvent>(*ctx.events, [this](const PostFrameEvent& ev) {
                 if (gfx_service_) gfx_service_->dispatch_render_passes(ARK_RENDER_PASS_POST_FRAME, ev.dt);
             });
-            subs_.subscribe<ChartReadyEvent>(*ctx.events, [this](const ChartReadyEvent& ev) {
-                if (specialscene_timeline_) (void)specialscene_timeline_->begin_song(ev.chart.song_id);
-            });
-            subs_.subscribe<GameplayFrameEvent>(*ctx.events, [this](const GameplayFrameEvent& ev) {
-                if (specialscene_timeline_ && ev.state) (void)specialscene_timeline_->tick_song(ev.state->time_ms);
+            subs_.subscribe<SpecialSceneActionBusEvent>(*ctx.events, [this](const SpecialSceneActionBusEvent& ev) {
+                if (ev.action) dispatch_specialscene_action(ev.song_id, *ev.action);
             });
             subs_.subscribe<GameplayExitEvent>(*ctx.events, [this](const GameplayExitEvent& ev) {
                 if (!ev.exit || !ev.exit->scene.active_game) return;
-                if (specialscene_timeline_) specialscene_timeline_->end_song();
                 if (gfx_service_) gfx_service_->on_gameplay_exit();
                 if (gfx_post_service_) gfx_post_service_->on_gameplay_exit();
             });
@@ -72,8 +107,14 @@ public:
     void shutdown() override {
         events_ = nullptr;
         subs_.clear();
-        if (specialscene_timeline_) specialscene_timeline_->set_action_dispatcher({});
+        if (gameplay_ctx_) {
+            gameplay_ctx_->bind_video_background_backend({});
+        }
+        if (note_pipeline_) {
+            note_pipeline_->bind_depth_clip_backend({});
+        }
         if (gfx_post_service_) {
+            gfx_post_service_->set_depth_clip_renderer_recreated_callback({});
             gfx_post_service_->unexport_from_mod_bus();
         }
         if (gfx_service_) {
@@ -86,12 +127,11 @@ public:
         std::vector<std::string> out;
         if (gfx_service_ && gfx_service_->is_ready()) out.emplace_back("graphics_media");
         if (gfx_post_service_ && gfx_post_service_->get_capabilities() != 0u) out.emplace_back("graphics_post");
-        if (specialscene_timeline_) out.emplace_back("specialscene_runtime");
         return out;
     }
 
 private:
-    void dispatch_specialscene_action(std::string_view song_id, const SpecialSceneAction& act) {
+    void dispatch_specialscene_action(std::string_view /*song_id*/, const SpecialSceneAction& act) {
         if (gameplay_ctx_) {
             if (act.op == "set_background" && !act.file.empty()) {
                 (void)gameplay_ctx_->set_background_texture(act.file);
@@ -212,9 +252,6 @@ private:
         if (act.op == "play_audio" && fmod_audio_ && !act.file.empty()) {
             (void)fmod_audio_->play_sfx_file(act.file, false, 1.0f);
         }
-        if (events_) {
-            events_->publish(SpecialSceneActionBusEvent{song_id, &act});
-        }
     }
 
     EventSubscriptionScope subs_;
@@ -223,7 +260,7 @@ private:
     IGameplayPort* gameplay_ctx_ = nullptr;
     IAudioPort* fmod_audio_ = nullptr;
     IVfsPort* vfs_hooks_ = nullptr;
-    std::unique_ptr<SpecialSceneTimelineEngine> specialscene_timeline_;
+    INotePipelinePort* note_pipeline_ = nullptr;
     std::unique_ptr<GraphicsMediaService> gfx_service_;
     std::unique_ptr<GraphicsPostService> gfx_post_service_;
 };

@@ -2,6 +2,7 @@
 
 #include "ark/core/owned_callback.hpp"
 
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -94,8 +95,14 @@ struct FmodApiTable {
     int (*channel_get_system_object)(void* channel, void** system) = nullptr;
     int (*system_create_dsp_by_type)(void* system, int type, void** dsp) = nullptr;
     int (*dsp_set_parameter_float)(void* dsp, int index, float value) = nullptr;
+    int (*dsp_set_parameter_int)(void* dsp, int index, int value) = nullptr;
+    int (*dsp_get_parameter_data)(void* dsp, int index, void** data, uint32_t* length,
+                                  char* valuestr, int valuestrlen) = nullptr;
     int (*channel_add_dsp)(void* channel, int index, void* dsp) = nullptr;
     int (*channel_remove_dsp)(void* channel, void* dsp) = nullptr;
+    int (*group_get_system_object)(void* group, void** system) = nullptr;
+    int (*group_add_dsp)(void* group, int index, void* dsp) = nullptr;
+    int (*group_remove_dsp)(void* group, void* dsp) = nullptr;
     int (*dsp_release)(void* dsp) = nullptr;
     /* Optional offline PCM decoding exports for waveform extraction */
     int (*system_create_sound)(void* system, const char* name_or_data, uint32_t mode,
@@ -357,6 +364,34 @@ public:
     [[nodiscard]] int32_t active_bgm_length_ms() override;
     [[nodiscard]] int32_t loaded_song_length_ms(std::string_view song_id);
 
+    /* On-demand FMOD_DSP_TYPE_FFT real-time spectrum & sub-ms DSP clock (ArkAudioAPI v1.1) */
+    static constexpr size_t kFftSpectrumBins = 512u;
+    bool acquire_bgm_fft(std::string_view owner_mod_id, uint64_t* out_lease_id);
+    bool release_bgm_fft(std::string_view owner_mod_id, uint64_t lease_id);
+    bool sample_bgm_fft_band(int32_t band_min, int32_t band_max, float* out_amp) noexcept;
+    bool get_bgm_dsp_time_ms(double* out_time_ms) noexcept;
+    void advance_fft_frame() noexcept;
+
+    /* Deterministic host test injection & leak-verification hooks */
+    void set_test_fft_spectrum(const float* bins, size_t count);
+    void clear_test_fft_spectrum();
+    void set_test_dsp_clock_ms(std::optional<double> time_ms) noexcept;
+    [[nodiscard]] size_t fft_active_lease_count() const noexcept {
+        return fft_lease_count_.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] uint64_t fft_dsp_attach_count() const noexcept {
+        return fft_dsp_attach_count_.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] uint64_t fft_dsp_detach_count() const noexcept {
+        return fft_dsp_detach_count_.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] int64_t fft_dsp_live_count() const noexcept {
+        return fft_dsp_live_count_.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] uint64_t fft_fmod_pull_count() const noexcept {
+        return fft_fmod_pull_count_.load(std::memory_order_acquire);
+    }
+
 private:
     [[nodiscard]] std::string resolve_vfs_audio_path(std::string_view path) const;
 
@@ -430,6 +465,11 @@ private:
     void ensure_symbols_resolved();
     bool apply_pitch_dsp_if_enabled(void* channel, float rate);
     void detach_pitch_dsp_slot(void* channel, std::atomic<void*>& slot) noexcept;
+    void ensure_fft_dsp_attached_locked() noexcept;
+    void detach_fft_dsp_locked() noexcept;
+    void detach_fft_dsp() noexcept;
+    bool refresh_fft_spectrum_locked() noexcept;
+    void reset_dsp_clock_anchor() noexcept;
     void ensure_waveform_worker_locked();
     void waveform_worker_loop();
     MainThreadDispatcher* active_dispatcher() noexcept;
@@ -573,6 +613,40 @@ private:
     std::unordered_map<std::string, std::list<WaveformCacheEntry>::iterator> waveform_cache_idx_;
     std::unordered_map<uint64_t, WaveformRecord> waveform_records_;
     std::deque<uint64_t> waveform_records_order_;
+
+    struct FftLease {
+        uint64_t id = 0;
+        std::string owner_mod_id;
+        core::OwnerToken owner;
+    };
+    mutable std::mutex fft_mutex_;
+    std::vector<FftLease> fft_leases_;
+    uint64_t next_fft_lease_id_ = 1;
+    std::atomic<size_t> fft_lease_count_{0};
+    void* fft_dsp_ = nullptr;
+    void* fft_dsp_target_ = nullptr;
+    bool fft_dsp_on_group_ = false;
+    std::array<float, kFftSpectrumBins> fft_spectrum_{};
+    std::atomic<uint64_t> fft_frame_epoch_{1};
+    uint64_t fft_cached_epoch_ = 0;
+    uint64_t fft_cached_source_gen_ = 0;
+    bool fft_cache_valid_ = false;
+    bool test_fft_override_active_ = false;
+    std::array<float, kFftSpectrumBins> test_fft_spectrum_{};
+    std::atomic<uint64_t> fft_dsp_attach_count_{0};
+    std::atomic<uint64_t> fft_dsp_detach_count_{0};
+    std::atomic<int64_t> fft_dsp_live_count_{0};
+    std::atomic<uint64_t> fft_fmod_pull_count_{0};
+
+    mutable std::mutex dsp_clock_mutex_;
+    bool dsp_anchor_valid_ = false;
+    void* dsp_anchor_channel_ = nullptr;
+    uint64_t dsp_anchor_source_gen_ = 0;
+    uint64_t dsp_anchor_clock_ = 0;
+    double dsp_anchor_stream_ms_ = 0.0;
+    int dsp_anchor_output_rate_ = 0;
+    float dsp_anchor_rate_ = 1.0f;
+    std::optional<double> test_dsp_clock_ms_;
 };
 
 } // namespace ark::runtime

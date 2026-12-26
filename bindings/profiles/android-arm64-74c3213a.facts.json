@@ -6,16 +6,16 @@
   "arch": "arm64-v8a",
   "build_id": "74c3213a586506c8178cce7b5e21e6abe2cc01df",
   "baseline_elf_sha256": "f1d9d0072ce318c3fef79d1aac0844dde0d77727b0822388924413c02a06d393",
-  "layout_digest_sha256": "fcb1feb3f2658adc3df31bb4db0a4127f6b87b2f5e002910e9b6f9adcc62697b",
+  "layout_digest_sha256": "a106d56055b303e2769f9bf8d68637889de9c113580bea29357ae3830b3fe130",
   "counts": {
     "total_rtti_classes": 909,
     "special_scene_count": 23,
     "core_target_names": 77,
     "vn_script_classes": 17,
-    "profile_symbols": 223,
+    "profile_symbols": 225,
     "code_patches": 4,
-    "vtable_slots": 186,
-    "struct_offsets": 410,
+    "vtable_slots": 187,
+    "struct_offsets": 411,
     "data_rvas": 23,
     "inline_hooked_entries": 12,
     "relocation_seeds": 3
@@ -1491,6 +1491,16 @@
     "cocos2d::Ref::retain": {
       "rva": "0x813dfc",
       "prologue_sha256": "b3289eea1f5fac6110473f382e2659fdcf6854f2468aa0ba467ea25e378a3bd6",
+      "inline_safe": true
+    },
+    "cocos2d::Renderer::addCommand": {
+      "rva": "0x90a18c",
+      "prologue_sha256": "4ce335604542c4d9554155b8ef7e27f7ef57f9224ba4764110890fcc836a8cee",
+      "inline_safe": true
+    },
+    "cocos2d::Renderer::render": {
+      "rva": "0x10025fc",
+      "prologue_sha256": "4ceaa7a6ca86b379b639106b5c615611e0381aee68d4a4f0be4e9706679a2fef",
       "inline_safe": true
     },
     "cocos2d::Scene::Scene": {

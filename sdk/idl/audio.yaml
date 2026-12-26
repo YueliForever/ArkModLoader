@@ -15,7 +15,7 @@ c_api:
     - ark_api.h
   mod_id: ark
   api_name: audio
-  version: "1.0"
+  version: "1.1"
   doc: |-
     Independent Audio domain ModBus service (`"ark"`, `"audio"`), exported directly
     by the `audio` kernel module.
@@ -32,7 +32,7 @@ c_api:
       value: "\"audio\""
     - kind: macro
       name: ARK_AUDIO_API_VERSION
-      value: "0x00010000u"
+      value: "0x00010001u"
     - kind: macro
       name: ARK_AUDIO_BGM_FLAG_LOOP
       value: "0x0001u"
@@ -540,3 +540,15 @@ c_api:
           return_type: int32_t
           params: "const ArkModContext* ctx, uint64_t handle"
           lua_equiv: ark.audio.off_state_changed
+        - name: acquire_bgm_fft
+          return_type: int32_t
+          params: "const ArkModContext* ctx, uint64_t* out_lease_id"
+        - name: release_bgm_fft
+          return_type: int32_t
+          params: "const ArkModContext* ctx, uint64_t lease_id"
+        - name: sample_bgm_fft_band
+          return_type: int32_t
+          params: "const ArkModContext* ctx, int32_t band_min, int32_t band_max, float* out_amp"
+        - name: get_bgm_dsp_time_ms
+          return_type: int32_t
+          params: "const ArkModContext* ctx, double* out_time_ms"

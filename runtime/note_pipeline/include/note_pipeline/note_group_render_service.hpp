@@ -151,8 +151,15 @@ public:
                                   uint32_t parent_flags,
                                   VisitFn orig) noexcept;
 
+    /* Depth-clip real shader backend binding & renderer-recreated invalidation */
+    void bind_depth_clip_backend(NoteDepthClipBackend backend);
+    void notify_depth_clip_renderer_recreated() noexcept;
+
     /* Test inspection & synthetic shader injection helpers */
-    void set_depth_clip_program_state_for_test(void* state) noexcept { depth_clip_program_state_ = state; }
+    void set_depth_clip_program_state_for_test(void* state) noexcept {
+        depth_clip_program_state_ = state;
+        depth_clip_test_override_ = (state != nullptr);
+    }
     [[nodiscard]] bool has_active_session() const noexcept {
         return session_active_.load(std::memory_order_acquire);
     }
@@ -219,7 +226,9 @@ private:
     std::vector<ArcColorStateMapping> arc_color_states_;
     uint32_t depth_clip_mask_ = 0;
     std::array<float, 4> entrance_plane_{0.0f, 0.0f, 0.0f, 0.0f};
+    NoteDepthClipBackend depth_clip_backend_{};
     void* depth_clip_program_state_ = nullptr;
+    bool depth_clip_test_override_ = false;
     uint64_t reproject_epoch_ = 0;
 
     /* TrackLayer visit pass state (GL thread) */

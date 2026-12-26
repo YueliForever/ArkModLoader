@@ -9,6 +9,7 @@
 
 #include "ark_gameplay_visuals_api.h"
 #include "ark_graphics_post_api.h"
+#include "ark_note_group_render_api.h"
 #include "ark_ui_tree_api.h"
 
 #include "../core/sc_graph.hpp"
@@ -17,6 +18,8 @@
 #include "sc_rich_text.hpp"
 
 namespace ark_scenecontrol_ext {
+
+class ScNoteGroupAdapter;
 
 enum class ScLayerNodeKind : uint8_t {
     NativeTarget = 0,
@@ -200,6 +203,8 @@ public:
     };
 
     [[nodiscard]] bool inspect_node(size_t entry_idx, NodeInspection& out) const noexcept;
+    [[nodiscard]] bool has_video_bg_controller() const noexcept;
+    [[nodiscard]] bool video_bg_visual_state(bool& out_visible, uint32_t& out_rgba) const noexcept;
 
 private:
     struct LayerNode {
@@ -259,7 +264,8 @@ private:
     static void on_renderer_recreated_trampoline(uint64_t generation, void* user_data) noexcept;
     void on_renderer_recreated(uint64_t generation) noexcept;
     bool rebuild_topo_order();
-    void ensure_blend_program_compiled(const ScBlendPlan& plan);
+    bool ensure_blend_program_compiled(const ScBlendPlan& plan);
+    void apply_blend_material_with_fallback(LayerNode& ln);
     uint64_t resolve_parent_handle_for_node(const LayerNode& node) const noexcept;
     void apply_native_node_frame(LayerNode& node, const ark_scenecontrol::ScGraph& graph, bool force) noexcept;
     void apply_self_node_frame(LayerNode& node, const ark_scenecontrol::ScGraph& graph,
@@ -286,6 +292,8 @@ private:
 
     bool attached_ = false;
     bool tier2_draws_disjoint_ = true;
+    bool use_arm_fbfetch_ = false;
+    uint32_t cached_post_caps_ = 0;
     bool has_authors_pause_ = false;
     bool has_track_targets_ = false;
     bool pending_renderer_rebuild_ = false;
@@ -295,6 +303,60 @@ private:
     size_t self_created_count_ = 0;
     uint64_t text_rasterize_calls_ = 0;
     uint64_t renderer_recreated_events_ = 0;
+};
+
+/**
+ * Source-time synchronized VideoBackground coordinator with automatic NoteGroup
+ * far-entrance depth-clip activation (`ARK_NOTE_DEPTH_CLIP_ENTRANCE_PLANE`).
+ * Strictly zero-allocation on 120Hz `sync_frame()` calls.
+ */
+class ScVideoBackgroundController {
+public:
+    ScVideoBackgroundController() = default;
+    ~ScVideoBackgroundController();
+
+    ScVideoBackgroundController(const ScVideoBackgroundController&) = delete;
+    ScVideoBackgroundController& operator=(const ScVideoBackgroundController&) = delete;
+
+    void bind_host_apis(const ArkModContext* ctx,
+                        const ArkGameplayVisualsAPI* visuals_api,
+                        const ArkNoteGroupRenderAPI* notegroup_api = nullptr,
+                        ScNoteGroupAdapter* notegroup_adapter = nullptr) noexcept;
+
+    void set_entrance_clip_plane(const float plane[4]) noexcept;
+
+    bool attach(std::string_view resource_id, int32_t offset_ms = 0);
+
+    bool sync_frame(double source_ms,
+                    float rate,
+                    bool paused,
+                    bool discontinuity,
+                    bool visible = true,
+                    uint32_t color_rgba = 0xFFFFFFFFu) noexcept;
+
+    void release() noexcept;
+
+    [[nodiscard]] bool is_active() const noexcept { return active_; }
+    [[nodiscard]] bool entrance_clip_auto_enabled() const noexcept { return entrance_clip_enabled_; }
+    [[nodiscard]] ArkNativeVisualTargetHandle handle() const noexcept { return handle_; }
+    [[nodiscard]] uint64_t sync_calls() const noexcept { return sync_calls_; }
+    [[nodiscard]] uint64_t seek_discontinuities() const noexcept { return seek_discontinuities_; }
+
+private:
+    const ArkModContext* ctx_ = nullptr;
+    const ArkGameplayVisualsAPI* visuals_api_ = nullptr;
+    const ArkNoteGroupRenderAPI* notegroup_api_ = nullptr;
+    ScNoteGroupAdapter* notegroup_adapter_ = nullptr;
+
+    bool active_ = false;
+    bool entrance_clip_enabled_ = false;
+    bool synced_once_ = false;
+    int32_t offset_ms_ = 0;
+    double last_source_ms_ = 0.0;
+    uint64_t sync_calls_ = 0;
+    uint64_t seek_discontinuities_ = 0;
+    ArkNativeVisualTargetHandle handle_{};
+    std::array<float, 4> entrance_plane_{0.0f, 0.0f, 1.0f, -1500.0f};
 };
 
 } // namespace ark_scenecontrol_ext

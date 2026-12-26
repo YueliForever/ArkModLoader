@@ -856,6 +856,50 @@ void test_p1_2_sc_graph_validation_degradation_and_grabpass() {
         {4, -1, 1},
     };
     ARK_CHECK(!g.draws_disjoint(dyn_draws, 2));
+
+    // Analytic draws_disjoint edge cases:
+    //  a) Linear sub-interval overlap between 0.25 and 0.50 (missed by coarse 5-point sampling!)
+    //     A: 0.70 -> 0.20 on [0, 1000] (active on [0, 400])
+    //     B: 0.35 -> 0.85 on [0, 1000] (active on [300, 1000]) -> both 0.525 at t=350ms!
+    //  b) Closed endpoint touch: C (1 -> 0) and D (0 -> 1) both == 0.5 at t=500ms -> false!
+    //  c) Strictly disjoint linear ramps: E (1 -> 0 on [0, 400]) vs F (0 -> 1 on [600, 1000]) -> true!
+    //  d) Non-linear easing (insine) -> conservatively false!
+    //  e) Scale zero-out makes otherwise overlapping active intervals disjoint -> true!
+    const std::string analytic_json = R"([
+      {"Type":"versioning","Properties":[7]},
+      {"Type":"channel.const","Properties":[1]},
+      {"Type":"channel.const","Properties":[0]},
+      {"Type":"channel.key","Properties":["0,0.7,l","1000,0.2,l"]},
+      {"Type":"channel.key","Properties":["0,0.35,l","1000,0.85,l"]},
+      {"Type":"channel.key","Properties":["0,1,l","1000,0,l"]},
+      {"Type":"channel.key","Properties":["0,0,l","1000,1,l"]},
+      {"Type":"channel.key","Properties":["0,1,l","400,0,l"]},
+      {"Type":"channel.key","Properties":["600,0,l","1000,1,l"]},
+      {"Type":"channel.key","Properties":["0,1,si","400,0,si"]},
+      {"Type":"channel.key","Properties":["0,0,inconst","1000,1,inconst"]},
+      {"Type":"channel.key","Properties":["0,1,inconst","1000,0,inconst"]}
+    ])";
+    ScGraph ga;
+    err.clear();
+    ARK_CHECK(ScGraph::parse_sc_json(analytic_json, &ga, &err));
+
+    const ScDrawChannels sub_overlap[2] = {{3, -1, 1}, {4, -1, 1}};
+    ARK_CHECK(!ga.draws_disjoint(sub_overlap, 2));
+
+    const ScDrawChannels closed_touch[2] = {{5, -1, 1}, {6, -1, 1}};
+    ARK_CHECK(!ga.draws_disjoint(closed_touch, 2));
+
+    const ScDrawChannels linear_disjoint[2] = {{7, -1, 1}, {8, -1, 1}};
+    ARK_CHECK(ga.draws_disjoint(linear_disjoint, 2));
+
+    const ScDrawChannels nonlinear_conservative[2] = {{9, -1, 1}, {8, -1, 1}};
+    ARK_CHECK(!ga.draws_disjoint(nonlinear_conservative, 2));
+
+    const ScDrawChannels scale_separated[2] = {{1, -1, 10}, {1, -1, 11}};
+    ARK_CHECK(ga.draws_disjoint(scale_separated, 2));
+
+    const ScDrawChannels parent_separated[2] = {{1, 10, 1}, {1, 11, 1}};
+    ARK_CHECK(ga.draws_disjoint(parent_separated, 2));
 }
 
 // -----------------------------------------------------------------------------

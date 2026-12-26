@@ -6,3 +6,4 @@
     [[nodiscard]] void** scenes_stack_begin() const noexcept { return read<void**>(layout().scenes_stack_begin_offset); }
     [[nodiscard]] void** scenes_stack_end() const noexcept { return read<void**>(layout().scenes_stack_end_offset); }
     [[nodiscard]] void* notification_node() const noexcept { return read<void*>(layout().notification_node_offset); }
+    [[nodiscard]] void* renderer() const noexcept { return read<void*>(layout().renderer_offset); }

@@ -21,6 +21,7 @@
 #include "ark_graphics_post_api.h"
 #include "game/views/cocos_views.hpp"
 #include "host/node_handle.hpp"
+#include "host/platform_adapters.hpp"
 
 namespace ark::runtime {
 
@@ -55,24 +56,68 @@ struct GraphicsPostHandleRecord {
     uint32_t blend_src = 0x0302u; // GL_SRC_ALPHA
     uint32_t blend_dst = 0x0303u; // GL_ONE_MINUS_SRC_ALPHA
     uint32_t blend_equation = ARK_BLEND_EQ_ADD;
+    uint8_t color_r = 255u;
+    uint8_t color_g = 255u;
+    uint8_t color_b = 255u;
     float global_z = 0.0f;
     bool cascade_color = true;
     bool flip_x = false;
     bool flip_y = false;
+    bool grab_pass_enabled = false;
     std::array<float, 4> uv_transform{0.0f, 0.0f, 1.0f, 1.0f}; // off_x, off_y, scale_x, scale_y
     std::string program_key;
+    uint64_t program_bind_generation = 0;
+    uint64_t uniform_replay_count = 0;
+    uint64_t grab_capture_count = 0;
+    uint64_t blend_eq_apply_count = 0;
     bool has_text_revision = false;
     uint64_t last_text_revision = 0;
+    uint64_t text_upload_generation = 0;
+    uint64_t text_upload_count = 0;
     uint32_t last_text_pixel_w = 0;
     uint32_t last_text_pixel_h = 0;
     uint64_t text_rasterize_count = 0;
     void* owned_texture = nullptr;
+    std::unordered_map<std::string, float> uniform_floats;
+    std::unordered_map<std::string, std::array<float, 2>> uniform_vec2s;
+    std::unordered_map<std::string, std::array<float, 4>> uniform_vec4s;
+    std::unordered_map<std::string, int32_t> uniform_ints;
+    std::unordered_map<std::string, std::string> uniform_textures;
     core::OwnerToken activation = core::current_owner();
 };
 
+struct DepthClipInspection {
+    uint64_t compiled_generation = 0;
+    uint64_t compile_count = 0;
+    uint64_t uniform_update_count = 0;
+    uint32_t last_clip_mask = 0;
+    std::array<float, 4> last_plane{0.0f, 0.0f, 0.0f, 0.0f};
+    bool ready = false;
+};
+
+struct PostPassInspection {
+    uint64_t pass_id = 0;
+    std::string owner_mod_id;
+    uint64_t scene_handle = kInvalidNodeHandle;
+    uint64_t marker_handle = kInvalidNodeHandle;
+    int32_t z_order = 0;
+    uint32_t requested_mask = 0;
+    uint32_t supported_mask = 0;
+    uint32_t active_mask = 0;
+    uint64_t draw_count = 0;
+    uint64_t bypass_count = 0;
+    uint64_t flush_count = 0;
+    uint64_t recreate_count = 0;
+    uint32_t bloom_levels_last = 0;
+    uint32_t grain_frame_counter = 0;
+    bool gpu_initialized = false;
+    bool gpu_context_lost = false;
+    ArkPostProcessState state{};
+};
+
 /**
- * Managed scene-node, custom shader, blend-state, rich-text rasterization, and
- * renderer-recreation C-ABI service (`ark:graphics_post` v1.0).
+ * Managed scene-node, custom shader, blend-state, rich-text rasterization, full-screen
+ * `hudZ - 1` post-processing, and renderer-recreation C-ABI service (`ark:graphics_post` v1.1).
  *
  * Every mutating C-ABI entry point enforces `ISandboxIsolationPort::protect_write()`
  * and returns `ARK_GRAPHICS_POST_OFFLINE_REQUIRED` whenever offline isolation is inactive.
@@ -100,9 +145,23 @@ public:
     void set_isolation(ISandboxIsolationPort* isolation) noexcept { isolation_ = isolation; }
     void set_mod_bus_facet(core::IModBusFacet* facet) noexcept { mod_bus_facet_ = facet; }
     void set_platform_rasterizer(std::shared_ptr<IRichTextRasterizer> rasterizer);
-    void set_gpu_feature_flags(bool framebuffer_fetch, bool blend_equation_minmax) noexcept {
-        fb_fetch_supported_.store(framebuffer_fetch, std::memory_order_release);
+    void set_gl_proc_loader(GlProcLoaderFn loader);
+    void set_renderer_flush_hook_for_test(std::function<void(void*)> fn);
+    void set_text_upload_hook_for_test(std::function<bool(uint64_t, const RichTextBitmap&)> fn);
+    void set_program_compile_hook_for_test(std::function<bool(std::string_view, std::string_view)> fn);
+    void set_depth_clip_compile_fail_for_test(bool fail) noexcept {
+        depth_clip_compile_fail_for_test_.store(fail, std::memory_order_release);
+    }
+    void set_depth_clip_renderer_recreated_callback(std::function<void()> cb);
+    void set_gpu_feature_flags(bool framebuffer_fetch_ext,
+                               bool blend_equation_minmax,
+                               bool framebuffer_fetch_arm = false,
+                               bool grab_pass = true) noexcept {
+        gpu_feature_flags_overridden_.store(true, std::memory_order_release);
+        fb_fetch_supported_.store(framebuffer_fetch_ext, std::memory_order_release);
+        fb_fetch_arm_supported_.store(framebuffer_fetch_arm, std::memory_order_release);
         blend_eq_supported_.store(blend_equation_minmax, std::memory_order_release);
+        grab_pass_supported_.store(grab_pass, std::memory_order_release);
     }
 
     bool bind_host(const core::IBinaryImage& image,
@@ -195,13 +254,56 @@ public:
                                                                uint64_t* out_token);
     ArkGraphicsPostStatus unregister_renderer_recreated_callback(const ArkModContext* ctx,
                                                                  uint64_t token);
+    ArkGraphicsPostStatus post_attach(const ArkModContext* ctx,
+                                      uint64_t scene_h,
+                                      int32_t z_order,
+                                      uint32_t requested_mask,
+                                      uint32_t* out_supported_mask,
+                                      uint64_t* out_pass_id);
+    ArkGraphicsPostStatus post_update(const ArkModContext* ctx,
+                                      uint64_t pass_id,
+                                      const ArkPostProcessState* state,
+                                      bool discontinuity) noexcept;
+    ArkGraphicsPostStatus post_release(const ArkModContext* ctx, uint64_t pass_id);
+    ArkGraphicsPostStatus set_handle_color(const ArkModContext* ctx,
+                                           uint64_t handle,
+                                           uint8_t r,
+                                           uint8_t g,
+                                           uint8_t b);
+    ArkGraphicsPostStatus set_node_grab_pass_enabled(const ArkModContext* ctx,
+                                                     uint64_t handle,
+                                                     bool enabled);
+    [[nodiscard]] uint64_t get_renderer_generation() const noexcept {
+        return renderer_generation_.load(std::memory_order_acquire);
+    }
     void unregister_mod(std::string_view mod_id);
+
+    /* Real NoteGroup depth-clip shader backend provided to NotePipelineModule */
+    void* acquire_note_depth_clip_program_state(uint32_t clip_mask, const float entrance_plane[4]);
+    [[nodiscard]] bool is_note_depth_clip_ready() const noexcept;
+    [[nodiscard]] DepthClipInspection inspect_depth_clip_state() const;
+
+    /* Executes a registered post-processing pass on the GL thread (invoked by the hudZ-1 marker node
+     * or directly from host unit tests). Immediately returns with zero GL/flush cost when active_mask == 0. */
+    bool execute_post_pass(uint64_t pass_id, void* renderer) noexcept;
+    void on_post_marker_draw(void* raw_node, void* renderer) noexcept;
+
+    /* Executes GrabPass capture & non-ADD glBlendEquation apply/restore around a managed sprite draw. */
+    bool execute_managed_node_draw(uint64_t handle,
+                                   void* renderer,
+                                   const std::function<void()>& inner_draw) noexcept;
+    void on_managed_node_draw(void* raw_node,
+                              void* renderer,
+                              const float* transform,
+                              uint32_t flags) noexcept;
 
     void notify_renderer_recreated();
     void on_gameplay_exit();
 
     // Host test & diagnostics inspection
     [[nodiscard]] std::optional<GraphicsPostHandleRecord> inspect_handle(uint64_t handle) const;
+    [[nodiscard]] std::optional<PostPassInspection> inspect_post_pass(uint64_t pass_id) const;
+    [[nodiscard]] size_t active_post_pass_count() const noexcept;
     [[nodiscard]] uint64_t total_text_rasterizations() const noexcept {
         return total_text_rasterizations_.load(std::memory_order_acquire);
     }
@@ -231,6 +333,12 @@ private:
         core::OwnerToken activation = core::current_owner();
     };
 
+    struct PostPassGpuState;
+    struct PostPassSlot;
+    struct ManagedDrawHook;
+
+    static constexpr size_t kMaxPostPasses = 8u;
+
     [[nodiscard]] ArkGraphicsPostStatus check_write_gate(const ArkModContext* ctx,
                                                          std::string_view op,
                                                          std::string_view* out_mod_id = nullptr,
@@ -239,13 +347,23 @@ private:
                                                          std::string_view& out_mod_id,
                                                          core::OwnerToken& out_owner) const noexcept;
     void init_exported_api_table();
+    void probe_gl_capabilities_locked() noexcept;
     void* compile_native_program(std::string_view vert_src, std::string_view frag_src) const;
     void* upload_rgba_texture(const RichTextBitmap& bitmap, uint32_t wrap_mode) const;
     void apply_texture_wrap_mode(void* raw_sprite, uint32_t wrap_mode) const;
     void* load_texture_2d(std::string_view vfs_path) const;
+    void ensure_managed_draw_hook_locked(uint64_t handle);
+    void remove_managed_draw_hook_locked(uint64_t handle);
+    void replay_handle_uniforms_native(uint64_t handle, GraphicsPostHandleRecord& rec) const;
     void install_native_renderer_listener();
     void remove_native_renderer_listener();
     void release_native_ref(void* ref) const;
+    void destroy_post_pass_slot_locked(PostPassSlot& slot, bool context_lost,
+                                       std::vector<uint64_t>& out_nodes_to_remove);
+    void release_gpu_resources_for_slot(PostPassGpuState& gpu, bool context_lost) const noexcept;
+    void release_grab_gpu_locked(bool context_lost) noexcept;
+    bool ensure_post_gpu_initialized(PostPassGpuState& gpu) const noexcept;
+    bool run_post_gpu_pass(PostPassSlot& slot) noexcept;
     void log(ArkLogLevel level, std::string_view msg) const;
 
     IUiBridgePort* ui_ = nullptr;
@@ -266,6 +384,9 @@ private:
     uintptr_t shader_set_tex_addr_ = 0;
     uintptr_t shader_refresh_addr_ = 0;
     uintptr_t director_inst_addr_ = 0;
+    uintptr_t renderer_render_addr_ = 0;
+    uintptr_t renderer_add_cmd_addr_ = 0;
+    uintptr_t node_create_addr_ = 0;
     uintptr_t tex_cache_get_addr_ = 0;
     uintptr_t tex_cache_load_addr_ = 0;
     uintptr_t tex_ctor_addr_ = 0;
@@ -281,8 +402,13 @@ private:
     uintptr_t deformable_sprite_vt_ = 0;
     void* native_renderer_listener_ = nullptr;
 
+    std::atomic<bool> gpu_feature_flags_overridden_{false};
+    std::atomic<bool> gl_caps_probed_{false};
     std::atomic<bool> fb_fetch_supported_{false};
-    std::atomic<bool> blend_eq_supported_{true};
+    std::atomic<bool> fb_fetch_arm_supported_{false};
+    std::atomic<bool> blend_eq_supported_{false};
+    std::atomic<bool> grab_pass_supported_{false};
+    std::atomic<bool> depth_clip_compile_fail_for_test_{false};
     std::atomic<uint64_t> total_text_rasterizations_{0};
     std::atomic<uint64_t> renderer_generation_{1};
 
@@ -292,11 +418,30 @@ private:
     mutable bool write_latched_ = false;
     mutable uint64_t write_latched_run_id_ = 0;
     std::shared_ptr<IRichTextRasterizer> rasterizer_;
+    GlProcLoaderFn gl_proc_loader_;
+    std::function<void(void*)> test_renderer_flush_hook_;
+    std::function<bool(uint64_t, const RichTextBitmap&)> test_text_upload_hook_;
+    std::function<bool(std::string_view, std::string_view)> test_program_compile_hook_;
+    std::function<void()> depth_clip_recreated_cb_;
     std::unordered_map<uint64_t, GraphicsPostHandleRecord> handles_;
+    std::unordered_map<uint64_t, std::unique_ptr<ManagedDrawHook>> managed_draw_hooks_;
     std::unordered_map<uint64_t, RichTextBitmap> last_bitmaps_;
     std::unordered_map<std::string, CustomProgramRecord> programs_;
     std::vector<RendererCallbackRecord> renderer_callbacks_;
+    std::array<std::unique_ptr<PostPassSlot>, kMaxPostPasses> post_passes_;
+    uint32_t grab_tex_ = 0;
+    int32_t grab_tex_w_ = 0;
+    int32_t grab_tex_h_ = 0;
+    void* depth_clip_native_program_ = nullptr;
+    void* depth_clip_native_state_ = nullptr;
+    uint32_t depth_clip_host_token_ = 0xDC100001u;
+    uint64_t depth_clip_compiled_gen_ = 0;
+    uint64_t depth_clip_compile_count_ = 0;
+    uint64_t depth_clip_uniform_updates_ = 0;
+    uint32_t depth_clip_last_mask_ = 0;
+    std::array<float, 4> depth_clip_last_plane_{0.0f, 0.0f, 0.0f, 0.0f};
     uint64_t next_callback_token_ = 1;
+    uint64_t next_post_pass_id_ = 1;
 };
 
 } // namespace ark::runtime

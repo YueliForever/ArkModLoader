@@ -105,6 +105,7 @@ struct CocosNodeSlots {
     static constexpr size_t kOnExit = 98;
     static constexpr size_t kOnExitTransStart = 99;
     static constexpr size_t kCleanup = 100;
+    static constexpr size_t kDraw = 101;
     static constexpr size_t kVisit = 103;
     static constexpr size_t kUpdate = 119;
     static constexpr size_t kSetNodeToParentTransform = 125;
@@ -176,6 +177,7 @@ struct DirectorOffsets {
     static constexpr size_t kScenesStackBegin = 0x158;
     static constexpr size_t kScenesStackEnd = 0x160;
     static constexpr size_t kNotificationNode = 0x190;
+    static constexpr size_t kRenderer = 0x198;
 };
 #endif
 
@@ -313,6 +315,8 @@ struct CocosFactorySignatures {
     static constexpr core::VerifiedEntry kLabelCreate{"Label::create"};
     static constexpr core::VerifiedEntry kEventDispatcherAddCustomListener{"EventDispatcher::addCustomEventListener"};
     static constexpr core::VerifiedEntry kEventDispatcherRemoveListener{"EventDispatcher::removeEventListener"};
+    static constexpr core::VerifiedEntry kRendererRender{"cocos2d::Renderer::render"};
+    static constexpr core::VerifiedEntry kRendererAddCommand{"cocos2d::Renderer::addCommand"};
 };
 
 } // namespace ark::bindings

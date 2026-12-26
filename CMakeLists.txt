@@ -483,6 +483,9 @@ if (((ANDROID OR IOS OR ARK_MONOLITHIC_BUNDLE) AND ARK_EXT_PRESENTATION) OR ARK_
         extensions/scenecontrol/runtime/sc_blend_modes.cpp
         extensions/scenecontrol/runtime/sc_rect_transform.cpp
         extensions/scenecontrol/runtime/sc_layer_runtime.cpp
+        extensions/scenecontrol/runtime/sc_legacy_specialscene.cpp
+        extensions/scenecontrol/runtime/sc_post_adapter.cpp
+        extensions/scenecontrol/runtime/sc_fft_adapter.cpp
     )
     if (TARGET ark_ext_scenecontrol_plugin)
         target_link_libraries(ark_ext_scenecontrol_plugin PRIVATE lua54)
@@ -783,6 +786,7 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
         tests/test_scenecontrol_p1.cpp
         tests/test_scenecontrol_p2.cpp
         tests/test_scenecontrol_p3.cpp
+        tests/test_scenecontrol_p4.cpp
     )
     target_sources(ark_test_scenecontrol PRIVATE
         extensions/scenecontrol/importer/safe_yaml.cpp
@@ -796,6 +800,9 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
         extensions/scenecontrol/runtime/sc_blend_modes.cpp
         extensions/scenecontrol/runtime/sc_rect_transform.cpp
         extensions/scenecontrol/runtime/sc_layer_runtime.cpp
+        extensions/scenecontrol/runtime/sc_legacy_specialscene.cpp
+        extensions/scenecontrol/runtime/sc_post_adapter.cpp
+        extensions/scenecontrol/runtime/sc_fft_adapter.cpp
     )
     target_link_libraries(ark_test_scenecontrol PRIVATE lua54)
     ark_add_test_suite(ark_test_sdk_audit
