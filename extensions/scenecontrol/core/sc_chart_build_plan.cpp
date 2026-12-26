@@ -140,26 +140,41 @@ bool ScChartBuildPlanner::stage_chart_build(const AcChartBuildRequest& req, AcSt
     }
 
     // Stage 2: Parse complete immutable AcChartDocument + export native compatibility AFF
+    // Use structured provenance manifest (.source/<stem>.provenance.json) to classify
+    // CompatExport vs EditorSaved vs UserReplaced vs LegacyMigrated vs DirectAff without
+    // ever guessing wide-arctap widths or scripts from lossy exported native AFF.
     if (req.inject_failure_at_stage && req.inject_failure_at_stage("parse_ir")) {
         return fail("parse_ir", "Injected failure at parse_ir");
     }
     const auto source = req.read_song_file(".source/" + req.chart_stem + ".aff");
-    rep.used_source_aff = source.has_value();
+    const auto prov_json = req.read_song_file(".source/" + req.chart_stem + ".provenance.json");
+    const AcSlotSourceDecision slot_dec = classify_slot_source(
+        req.incoming_aff_text, source, prov_json, req.read_song_file);
+
+    rep.provenance_loaded = slot_dec.provenance_loaded;
+    rep.source_origin = slot_dec.resolved_origin;
+    rep.dependency_stale = slot_dec.dependency_stale;
+    rep.stale_dependencies = slot_dec.stale_dependencies;
+    rep.dependency_fingerprint = slot_dec.combined_dependency_fingerprint;
+    rep.used_source_aff = slot_dec.use_source_aff;
+    rep.replaced_by_edited_aff = (slot_dec.resolved_origin == AcProvenanceOrigin::UserReplaced);
 
     AcAffParseOptions parse_opts;
     parse_opts.base_dir = req.song_root;
     parse_opts.root_filename = req.chart_stem + ".aff";
     parse_opts.resolve_file = [&](std::string_view rel) {
-        return req.read_song_file((source ? ".source/" + req.chart_stem + "/" : "") + std::string(rel));
+        return req.read_song_file((slot_dec.use_source_aff ? ".source/" + req.chart_stem + "/" : "") + std::string(rel));
     };
     AcAffCompileResult aff = ArcCreateAffCompiler::compile(
-        source ? std::string_view(*source) : req.incoming_aff_text, parse_opts);
+        slot_dec.use_source_aff ? std::string_view(*source) : req.incoming_aff_text, parse_opts);
     if (!aff.ok) {
         if (aff.document) rep.diagnostics = aff.document->diagnostics;
         return fail("parse_ir", aff.error.empty() ? "Failed to parse chart AFF into IR" : aff.error);
     }
 
-    if (source && !req.incoming_aff_text.empty() &&
+    // Legacy pre-P13 fallback (no provenance manifest present): detect user-edited <stem>.aff
+    if (!slot_dec.provenance_loaded && slot_dec.use_source_aff &&
+        !req.incoming_aff_text.empty() &&
         req.incoming_aff_text != aff.native_aff && req.incoming_aff_text != *source) {
         AcAffParseOptions replaced_parse;
         replaced_parse.base_dir = req.song_root;
@@ -172,7 +187,14 @@ bool ScChartBuildPlanner::stage_chart_build(const AcChartBuildRequest& req, AcSt
             aff = std::move(replaced_aff);
             rep.replaced_by_edited_aff = true;
             rep.used_source_aff = false;
+            rep.source_origin = AcProvenanceOrigin::UserReplaced;
         }
+    }
+
+    if (aff.document) {
+        uint32_t tg_cnt = 0;
+        compute_ir_summary_stats(*aff.document, rep.ir_note_count, rep.ir_duration_ms,
+                                 rep.ir_wide_arctap_count, tg_cnt);
     }
 
     // Stage 3: Validate IR diagnostics & unresolved include/fragment references

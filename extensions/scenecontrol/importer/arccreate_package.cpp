@@ -1,6 +1,7 @@
 #include "arccreate_package.hpp"
 
 #include "arccreate_aff.hpp"
+#include "arccreate_provenance.hpp"
 #include "safe_yaml.hpp"
 
 #include <algorithm>
@@ -871,11 +872,19 @@ ArcCreateImportResult ArcCreatePackageImporter::import_package(
             aff_opts.base_dir = path_to_generic_utf8(level_stage_dir);
             // Preserve only files actually resolved by the confined AFF parser.
             // A separate directory per difficulty avoids collisions with other charts.
+            std::vector<AcProvenanceDep> resolved_deps;
+            std::unordered_set<std::string> seen_dep_paths;
             aff_opts.resolve_file = [&](std::string_view relative) -> std::optional<std::string> {
                 auto data = ArcCreateAffCompiler::read_song_file(aff_opts.base_dir, relative);
-                if (data && !write_string_file(song_dir / ".source" / stem / path_from_utf8(relative), *data, lerr)) {
-                    level_ok = false;
-                    return std::nullopt;
+                if (data) {
+                    const std::string dep_rel = ".source/" + stem + "/" + std::string(relative);
+                    if (!write_string_file(song_dir / ".source" / stem / path_from_utf8(relative), *data, lerr)) {
+                        level_ok = false;
+                        return std::nullopt;
+                    }
+                    if (seen_dep_paths.insert(dep_rel).second) {
+                        resolved_deps.push_back({dep_rel, fnv1a64_hex(*data)});
+                    }
                 }
                 return data;
             };
@@ -955,7 +964,43 @@ ArcCreateImportResult ArcCreatePackageImporter::import_package(
                     dinfo.scenecontrol_json = out_sc;
                     imported.has_compiled_scenecontrol = true;
                     used_paths.insert(sc_full);
+                    std::string sc_bytes;
+                    if (read_file_bounded(sc_it->second, opts.max_sc_json_bytes, sc_bytes, lerr)) {
+                        resolved_deps.push_back({out_sc, fnv1a64_hex(sc_bytes)});
+                    }
                 }
+            }
+
+            // 4b. Write structured provenance manifest (.source/<slot>.provenance.json)
+            //     recording source classification, dependency hashes, and unified IR summary stats.
+            {
+                AcChartProvenance prov{};
+                prov.chart_stem = stem;
+                prov.origin = AcProvenanceOrigin::CompatExport;
+                prov.source_aff_hash = fnv1a64_hex(src_aff);
+                prov.exported_native_aff_hash = fnv1a64_hex(compiled_aff.native_aff);
+                if (compiled_aff.document) {
+                    prov.ir_content_fingerprint =
+                        fnv1a64_hex(std::to_string(compiled_aff.document->content_fingerprint));
+                    prov.ir_audio_offset = compiled_aff.document->audio_offset;
+                    compute_ir_summary_stats(*compiled_aff.document,
+                                             prov.ir_note_count,
+                                             prov.ir_duration_ms,
+                                             prov.ir_wide_arctap_count,
+                                             prov.ir_timing_group_count);
+                }
+                prov.dependencies = std::move(resolved_deps);
+                const std::string prov_rel = ".source/" + stem + ".provenance.json";
+                if (!write_string_file(song_dir / ".source" / (stem + ".provenance.json"),
+                                       serialize_provenance_json(prov), lerr)) {
+                    level_ok = false;
+                    break;
+                }
+                dinfo.provenance_file = prov_rel;
+                dinfo.ir_note_count = prov.ir_note_count;
+                dinfo.ir_duration_ms = prov.ir_duration_ms;
+                dinfo.ir_wide_arctap_count = prov.ir_wide_arctap_count;
+                dinfo.ir_timing_group_count = prov.ir_timing_group_count;
             }
 
             // 5. Optional custom backgroundPath
@@ -1390,6 +1435,12 @@ std::string build_arcpkg_manifest_json(const ArcCreateImportResult& res) {
             out += ",\"difficulty_color\":";
             append_json_escaped(out, d.difficulty_color);
             out += ",\"side\":" + std::to_string(d.side);
+            out += ",\"provenance_file\":";
+            append_json_escaped(out, d.provenance_file);
+            out += ",\"ir_note_count\":" + std::to_string(d.ir_note_count);
+            out += ",\"ir_duration_ms\":" + std::to_string(d.ir_duration_ms);
+            out += ",\"ir_wide_arctap_count\":" + std::to_string(d.ir_wide_arctap_count);
+            out += ",\"ir_timing_group_count\":" + std::to_string(d.ir_timing_group_count);
             out.push_back('}');
         }
         out += "]}";

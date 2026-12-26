@@ -44,6 +44,11 @@ struct ArcCreateDifficultyInfo {
     std::string difficulty_label;      /* custom difficulty display label (e.g. "Spherical"); empty for stock names */
     std::string difficulty_color;      /* normalized #RRGGBB or #RRGGBBAA hex color */
     int32_t side = 0;                  /* resolved side for this difficulty: 0=Light, 1=Conflict */
+    std::string provenance_file;       /* e.g. ".source/2.provenance.json" */
+    uint32_t ir_note_count = 0;        /* authoritative IR note count */
+    int32_t ir_duration_ms = 0;        /* authoritative IR chart duration (ms) */
+    uint32_t ir_wide_arctap_count = 0; /* authoritative IR wide-arctap count */
+    uint32_t ir_timing_group_count = 0;/* authoritative IR timing-group count */
     std::vector<uint32_t> arc_palette_rgb;
     std::vector<uint8_t> arc_palette_alpha;
 };

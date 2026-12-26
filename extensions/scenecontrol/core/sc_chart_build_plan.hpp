@@ -11,6 +11,7 @@
 #include "ark_note_group_render_api.h"
 #include "sc_graph.hpp"
 #include "../importer/arccreate_aff.hpp"
+#include "../importer/arccreate_provenance.hpp"
 
 namespace ark_scenecontrol_ext {
 
@@ -55,6 +56,14 @@ struct AcChartBuildReport {
     bool emitted_lowered_text = false;
     bool used_source_aff = false;
     bool replaced_by_edited_aff = false;
+    bool provenance_loaded = false;
+    bool dependency_stale = false;
+    AcProvenanceOrigin source_origin = AcProvenanceOrigin::DirectAff;
+    std::string dependency_fingerprint;
+    std::vector<std::string> stale_dependencies;
+    uint32_t ir_note_count = 0;
+    int32_t ir_duration_ms = 0;
+    uint32_t ir_wide_arctap_count = 0;
 
     bool ok = false;
     bool rolled_back = false;

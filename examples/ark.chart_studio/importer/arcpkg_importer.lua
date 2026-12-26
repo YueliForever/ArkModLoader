@@ -225,22 +225,42 @@ function M.prepare_plan(M_pipe, zip_path, opts, on_ready, on_complete)
             song_obj.set = pack_id
 
             local aff_map = {}
-            local audio_map, jacket_map = {}, {}
+            local audio_map, jacket_map, ir_stats_map = {}, {}, {}
             local first_audio, first_jacket = nil, nil
+            local total_wide_arctaps = 0
             for _, d in ipairs(lv.difficulties or {}) do
                 local rc = tonumber(d.rating_class)
                 if rc and rc >= 0 and rc <= 4 then
                     rc = math.floor(rc)
-                    aff_map[tostring(rc)] = d.aff_file or (tostring(rc) .. ".aff")
+                    local key = tostring(rc)
+                    aff_map[key] = d.aff_file or (key .. ".aff")
                     if type(d.audio_file) == "string" and d.audio_file ~= "" then
-                        audio_map[tostring(rc)] = d.audio_file
+                        audio_map[key] = d.audio_file
                         first_audio = first_audio or d.audio_file
                     end
                     if type(d.jacket_file) == "string" and d.jacket_file ~= "" then
-                        jacket_map[tostring(rc)] = d.jacket_file
+                        jacket_map[key] = d.jacket_file
                         first_jacket = first_jacket or d.jacket_file
                     end
+                    ir_stats_map[key] = {
+                        note_count = tonumber(d.ir_note_count) or 0,
+                        duration_ms = tonumber(d.ir_duration_ms) or 0,
+                        wide_arctap_count = tonumber(d.ir_wide_arctap_count) or 0,
+                        timing_group_count = tonumber(d.ir_timing_group_count) or 0,
+                        provenance_file = type(d.provenance_file) == "string" and d.provenance_file or "",
+                    }
+                    total_wide_arctaps = total_wide_arctaps + ir_stats_map[key].wide_arctap_count
                 end
+            end
+
+            local warnings = summarize_warnings(lv.warnings)
+            if lv.has_compiled_scenecontrol then
+                warnings[#warnings + 1] = "已附带预编译 Scenecontrol 图（.sc.json），游玩时优先加载"
+            elseif lv.has_lua_scenecontrol then
+                warnings[#warnings + 1] = "已附带 Scenecontrol Lua 脚本，游玩时按 IR 指纹编译缓存"
+            end
+            if total_wide_arctaps > 0 then
+                warnings[#warnings + 1] = string.format("包含 %d 个变宽天键（由来源清单校验并在运行时还原）", total_wide_arctaps)
             end
 
             local ev = {
@@ -250,7 +270,7 @@ function M.prepare_plan(M_pipe, zip_path, opts, on_ready, on_complete)
                 raw_set = pack_id,
                 set_status = "existing",
                 bg_status = "native_ok",
-                warnings = summarize_warnings(lv.warnings),
+                warnings = warnings,
                 assets = {
                     dir = lv.output_dir,
                     aff_files = aff_map,
@@ -263,6 +283,7 @@ function M.prepare_plan(M_pipe, zip_path, opts, on_ready, on_complete)
                     difficulties = lv.difficulties or {},
                     audio_map = audio_map,
                     jacket_map = jacket_map,
+                    ir_stats = ir_stats_map,
                 },
             }
             plan.ready_songs[#plan.ready_songs + 1] = ev
