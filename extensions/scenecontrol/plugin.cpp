@@ -881,6 +881,11 @@ AcChartSessionHandle StandaloneScenecontrolExtension::active_session() const {
     return active_session_;
 }
 
+AcFrameTimeSnapshot StandaloneScenecontrolExtension::last_frame_time() const {
+    std::lock_guard lock(mutex_);
+    return last_frame_time_;
+}
+
 void StandaloneScenecontrolExtension::activate(std::string id, std::optional<ark_scenecontrol::ScGraph> graph,
                                                std::optional<AcAffCompileResult> aff, uint32_t mask,
                                                int32_t difficulty, uint64_t generation,
@@ -917,6 +922,9 @@ void StandaloneScenecontrolExtension::activate(std::string id, std::optional<ark
     if (aff) {
         active_aff_ = std::move(*aff);
         active_doc_ = active_aff_.document;
+        if (active_doc_) {
+            active_timeline_.build(*active_doc_);
+        }
         camera_adapter_.bind_aff_cameras(active_aff_.camera_events);
     }
     active_session_ = AcChartSessionHandle{
@@ -985,25 +993,51 @@ void StandaloneScenecontrolExtension::on_gameplay_frame_tick_impl() {
         camera_adapter_.configure_aspect(snap.screen_width / snap.screen_height);
     }
 
+    const bool paused = (snap.flags & ARK_SOURCE_TIME_FLAG_PAUSED) != 0;
+    float bgm_rate = 1.0f;
+    if (audio_api_ && audio_api_->get_rate_status) {
+        ArkAudioRateStatus rst{};
+        rst.struct_size = static_cast<uint32_t>(sizeof(rst));
+        if (audio_api_->get_rate_status(sdk_.ctx(), &rst) == ARK_AUDIO_OK) {
+            const float candidate = rst.has_applied_rate ? rst.applied_rate : rst.requested_rate;
+            if (candidate > 0.0f) bgm_rate = candidate;
+        }
+    }
+    double dsp_ms = 0.0;
+    const bool has_dsp = (!paused && !discontinuity && fft_adapter_.query_bgm_dsp_time_ms(&dsp_ms));
+    const AcFrameTimeSnapshot frame_time = AcFrameTimeSnapshot::build(AcFrameTimeInput{
+        snap.source_ms,
+        active_doc_ ? active_doc_->audio_offset : (has_compiled_aff_ ? active_aff_.audio_offset : 0),
+        snap.global_offset_ms,
+        bgm_rate,
+        has_dsp,
+        dsp_ms,
+        15.0,
+        paused,
+        discontinuity,
+        mirror,
+    });
+    last_frame_time_ = frame_time;
+
     if (has_active_graph_) {
         if (discontinuity) {
             fft_adapter_.reset_smoothing();
         }
-        double effective_timing_ms = snap.source_ms;
-        const bool paused = (snap.flags & ARK_SOURCE_TIME_FLAG_PAUSED) != 0;
-        double dsp_ms = 0.0;
-        if (!paused && !discontinuity && fft_adapter_.query_bgm_dsp_time_ms(&dsp_ms)) {
-            if (std::fabs(dsp_ms - snap.source_ms) <= 15.0) {
-                effective_timing_ms = dsp_ms;
-            }
-        }
+        const double effective_timing_ms = frame_time.scenecontrol_timing_ms();
         ark_scenecontrol::ScContext ctx{};
         ctx.timing = effective_timing_ms;
         ctx.score = static_cast<double>(snap.score);
         ctx.combo = static_cast<double>(snap.combo);
         ctx.drop_rate = static_cast<double>(snap.drop_rate);
-        ctx.bpm = static_cast<double>(snap.current_bpm);
-        ctx.divisor = static_cast<double>(snap.current_divisor);
+        if (!active_timeline_.empty()) {
+            const AcTimingSample base_ts = active_timeline_.sample_at(0, effective_timing_ms);
+            ctx.bpm = static_cast<double>(base_ts.bpm);
+            ctx.divisor = static_cast<double>(base_ts.divisor);
+            ctx.floor = base_ts.floor_position;
+        } else {
+            ctx.bpm = static_cast<double>(snap.current_bpm);
+            ctx.divisor = static_cast<double>(snap.current_divisor);
+        }
         ctx.global_offset = static_cast<double>(snap.global_offset_ms);
         ctx.screen_width = static_cast<double>(snap.screen_width);
         ctx.screen_height = static_cast<double>(snap.screen_height);
@@ -1013,7 +1047,8 @@ void StandaloneScenecontrolExtension::on_gameplay_frame_tick_impl() {
             const ArkModContext* mod_ctx;
             const ArkGameplayVisualsAPI* api;
             ScFftAdapter* fft;
-        } tb{sdk_.ctx(), visuals_api_, &fft_adapter_};
+            const AcChartTimeline* timeline;
+        } tb{sdk_.ctx(), visuals_api_, &fft_adapter_, active_timeline_.empty() ? nullptr : &active_timeline_};
         ctx.userdata = &tb;
         if (fft_adapter_.requires_fft()) {
             ctx.fft_at = [](void* ud, int32_t bmin, int32_t bmax, double min_v, double max_v,
@@ -1026,9 +1061,10 @@ void StandaloneScenecontrolExtension::on_gameplay_frame_tick_impl() {
         }
         ctx.bpm_at = [](void* ud, int32_t tg, double t) -> double {
             const auto* b = static_cast<const TimingBridge*>(ud);
+            if (b && b->timeline) return static_cast<double>(b->timeline->bpm_at(tg, t));
             ArkTimingQueryResult r{};
             r.struct_size = static_cast<uint32_t>(sizeof(r));
-            if (b->api->query_timing && tg >= 0 &&
+            if (b && b->api && b->api->query_timing && tg >= 0 &&
                 b->api->query_timing(b->mod_ctx, static_cast<uint32_t>(tg), t, &r) == ARK_GAMEPLAY_VISUALS_OK) {
                 return static_cast<double>(r.bpm);
             }
@@ -1036,9 +1072,10 @@ void StandaloneScenecontrolExtension::on_gameplay_frame_tick_impl() {
         };
         ctx.divisor_at = [](void* ud, int32_t tg, double t) -> double {
             const auto* b = static_cast<const TimingBridge*>(ud);
+            if (b && b->timeline) return static_cast<double>(b->timeline->divisor_at(tg, t));
             ArkTimingQueryResult r{};
             r.struct_size = static_cast<uint32_t>(sizeof(r));
-            if (b->api->query_timing && tg >= 0 &&
+            if (b && b->api && b->api->query_timing && tg >= 0 &&
                 b->api->query_timing(b->mod_ctx, static_cast<uint32_t>(tg), t, &r) == ARK_GAMEPLAY_VISUALS_OK) {
                 return static_cast<double>(r.divisor);
             }
@@ -1046,16 +1083,17 @@ void StandaloneScenecontrolExtension::on_gameplay_frame_tick_impl() {
         };
         ctx.floor_at = [](void* ud, int32_t tg, double t) -> double {
             const auto* b = static_cast<const TimingBridge*>(ud);
+            if (b && b->timeline) return b->timeline->floor_position_at(tg, t);
             ArkTimingQueryResult r{};
             r.struct_size = static_cast<uint32_t>(sizeof(r));
-            if (b->api->query_timing && tg >= 0 &&
+            if (b && b->api && b->api->query_timing && tg >= 0 &&
                 b->api->query_timing(b->mod_ctx, static_cast<uint32_t>(tg), t, &r) == ARK_GAMEPLAY_VISUALS_OK) {
                 return r.floor_position;
             }
             return 0.0;
         };
         ctx.discontinuity = discontinuity;
-        input_judge_adapter_.prepare_frame_context(ctx, effective_timing_ms, discontinuity, &active_graph_);
+        input_judge_adapter_.prepare_frame_context(ctx, frame_time.judgement_timing_ms(), discontinuity, &active_graph_);
         if (!active_graph_.sample(ctx)) return;
     }
 
@@ -1068,7 +1106,7 @@ void StandaloneScenecontrolExtension::on_gameplay_frame_tick_impl() {
     if (camera_adapter_.has_work()) {
         (void)camera_adapter_.update_and_push(
             has_active_graph_ ? &active_graph_ : nullptr,
-            static_cast<int32_t>(snap.source_ms),
+            frame_time.chart_timing_i32(),
             mirror,
             discontinuity,
             snap.has_held_arc != 0,
@@ -1084,28 +1122,18 @@ void StandaloneScenecontrolExtension::on_gameplay_frame_tick_impl() {
             snap.design_width > 1.0f ? snap.design_width : (snap.screen_width > 1.0f ? snap.screen_width : 1280.0f),
             snap.design_height > 1.0f ? snap.design_height : (snap.screen_height > 1.0f ? snap.screen_height : 720.0f));
         layer_runtime_.set_viewport(vp);
-        layer_runtime_.set_pause_menu_suspended((snap.flags & ARK_SOURCE_TIME_FLAG_PAUSED) != 0);
+        layer_runtime_.set_pause_menu_suspended(paused);
         (void)layer_runtime_.update_frame(&active_graph_, discontinuity);
     }
     if (video_bg_controller_.is_active()) {
         bool vbg_vis = true;
         uint32_t vbg_rgba = 0xFFFFFFFFu;
         (void)layer_runtime_.video_bg_visual_state(vbg_vis, vbg_rgba);
-        float bgm_rate = 1.0f;
-        if (audio_api_ && audio_api_->get_rate_status) {
-            ArkAudioRateStatus rst{};
-            rst.struct_size = static_cast<uint32_t>(sizeof(rst));
-            if (audio_api_->get_rate_status(sdk_.ctx(), &rst) == ARK_AUDIO_OK) {
-                const float candidate = rst.has_applied_rate ? rst.applied_rate : rst.requested_rate;
-                if (candidate > 0.0f) bgm_rate = candidate;
-            }
-        }
-        const bool paused = (snap.flags & ARK_SOURCE_TIME_FLAG_PAUSED) != 0;
         (void)video_bg_controller_.sync_frame(
-            snap.source_ms, bgm_rate, paused, discontinuity, vbg_vis, vbg_rgba);
+            frame_time.video_timing_ms(), frame_time.playback_rate, paused, discontinuity, vbg_vis, vbg_rgba);
     }
     if (legacy_specialscene_.is_song_active()) {
-        (void)legacy_specialscene_.tick_song(static_cast<int32_t>(std::lround(snap.source_ms)));
+        (void)legacy_specialscene_.tick_song(frame_time.chart_timing_i32());
     }
     if (has_active_graph_ && post_adapter_.has_work()) {
         (void)post_adapter_.update_frame(&active_graph_, discontinuity);
@@ -1205,6 +1233,8 @@ void StandaloneScenecontrolExtension::clear_active_locked() noexcept {
     pending_discontinuity_ = true;
     active_session_ = AcChartSessionHandle{};
     active_doc_.reset();
+    active_timeline_.clear();
+    last_frame_time_ = AcFrameTimeSnapshot{};
     active_source_id_.clear();
     active_graph_ = ark_scenecontrol::ScGraph{};
     active_caps_ = ark_scenecontrol::ScCapabilityReport{};

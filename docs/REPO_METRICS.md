@@ -41,7 +41,7 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **443** across **33** suites
+- **Per-test CTest registrations**: **446** across **34** suites
 - **Python tooling tests (`tools/test_tools_suite.py`)**: **40**
 - **libFuzzer untrusted-input targets**: **8** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest, fuzz_sc_graph, fuzz_wasm_module`)
 
@@ -72,6 +72,7 @@
 | `scenecontrol_p4` | 7 |
 | `scenecontrol_p5` | 6 |
 | `scenecontrol_p6` | 3 |
+| `scenecontrol_p7` | 3 |
 | `sdk_audit` | 8 |
 | `sdk_contracts` | 15 |
 | `ui_ipc` | 24 |

@@ -195,29 +195,28 @@ bool evaluate_timing_points(const std::vector<GameplayVisualsService::MockTiming
                             float& out_bpm,
                             float& out_divisor) noexcept {
     if (pts.empty()) return false;
-    out_bpm = pts.front().bpm;
-    out_divisor = pts.front().divisor;
-    double accum = 0.0;
+    // Match ArcCreate TimingGroup.Timing.cs: BisectRight(time_ms) - 1, clamped >= 0.
+    // On duplicate timestamps, the LAST timing point at that ms wins, while zero-length
+    // segments contribute 0 to floor_position.
+    size_t active_idx = 0;
     for (size_t i = 0; i < pts.size(); ++i) {
-        const auto& seg = pts[i];
-        const double seg_start = static_cast<double>(seg.start_ms);
-        const double seg_end = (i + 1 < pts.size())
-                                   ? static_cast<double>(pts[i + 1].start_ms)
-                                   : static_cast<double>(seg.end_ms);
-        if (time_ms >= seg_start) {
-            out_bpm = seg.bpm;
-            out_divisor = seg.divisor;
-        }
-        if (i == 0 && time_ms < seg_start) {
-            accum += (time_ms - seg_start) * static_cast<double>(seg.bpm);
+        if (static_cast<double>(pts[i].start_ms) <= time_ms) {
+            active_idx = i;
+        } else {
             break;
         }
-        if (time_ms <= seg_start) break;
-        const double upper = (i + 1 < pts.size()) ? std::min(time_ms, seg_end) : time_ms;
-        accum += (upper - seg_start) * static_cast<double>(seg.bpm);
-        if (time_ms <= seg_end) break;
     }
+    double accum = 0.0;
+    for (size_t i = 0; i < active_idx; ++i) {
+        const double dt = static_cast<double>(pts[i + 1].start_ms) -
+                          static_cast<double>(pts[i].start_ms);
+        accum += dt * static_cast<double>(pts[i].bpm);
+    }
+    const auto& active = pts[active_idx];
+    accum += (time_ms - static_cast<double>(active.start_ms)) * static_cast<double>(active.bpm);
     out_floor_pos = accum;
+    out_bpm = active.bpm;
+    out_divisor = active.divisor;
     return true;
 }
 
@@ -1014,32 +1013,38 @@ ArkGameplayVisualsStatus GameplayVisualsService::query_timing(const ArkModContex
     if (!ev_begin || !ev_end || ev_end <= ev_begin) return ARK_GAMEPLAY_VISUALS_NOT_FOUND;
     const size_t ev_count = std::min<size_t>(static_cast<size_t>(ev_end - ev_begin), 65536u);
 
-    double accum = 0.0;
-    float cur_bpm = 120.0f;
-    float cur_div = 4.0f;
+    // Match ArcCreate TimingGroup.Timing.cs: last timing point with start_ms <= time_ms
+    // (or first valid point when time_ms < first.start_ms).
+    size_t first_valid = ev_count;
+    size_t active_idx = ev_count;
     for (size_t i = 0; i < ev_count; ++i) {
         void* ev_ptr = ev_begin[i];
         if (!ev_ptr) continue;
-        const bindings::LogicTimingEventView ev(ev_ptr, b);
-        const double seg_start = static_cast<double>(ev.start_ms());
-        const double seg_end = (i + 1 < ev_count && ev_begin[i + 1])
-                                   ? static_cast<double>(bindings::LogicTimingEventView(ev_begin[i + 1], b).start_ms())
-                                   : static_cast<double>(ev.end_ms());
-        const float seg_bpm = ev.raw_bpm();
-        const float seg_div = ev.beats();
-        if (i == 0 || time_ms >= seg_start) {
-            cur_bpm = seg_bpm;
-            cur_div = seg_div;
-        }
-        if (i == 0 && time_ms < seg_start) {
-            accum += (time_ms - seg_start) * static_cast<double>(seg_bpm);
+        if (first_valid == ev_count) first_valid = i;
+        const double seg_start = static_cast<double>(bindings::LogicTimingEventView(ev_ptr, b).start_ms());
+        if (seg_start <= time_ms) {
+            active_idx = i;
+        } else {
             break;
         }
-        if (time_ms <= seg_start) break;
-        const double upper = (i + 1 < ev_count) ? std::min(time_ms, seg_end) : time_ms;
-        accum += (upper - seg_start) * static_cast<double>(seg_bpm);
-        if (time_ms <= seg_end) break;
     }
+    if (first_valid == ev_count) return ARK_GAMEPLAY_VISUALS_NOT_FOUND;
+    if (active_idx == ev_count) active_idx = first_valid;
+
+    double accum = 0.0;
+    size_t prev_valid = first_valid;
+    for (size_t i = first_valid + 1; i <= active_idx; ++i) {
+        if (!ev_begin[i]) continue;
+        const bindings::LogicTimingEventView prev_ev(ev_begin[prev_valid], b);
+        const bindings::LogicTimingEventView next_ev(ev_begin[i], b);
+        const double dt = static_cast<double>(next_ev.start_ms()) - static_cast<double>(prev_ev.start_ms());
+        accum += dt * static_cast<double>(prev_ev.raw_bpm());
+        prev_valid = i;
+    }
+    const bindings::LogicTimingEventView active_ev(ev_begin[active_idx], b);
+    accum += (time_ms - static_cast<double>(active_ev.start_ms())) * static_cast<double>(active_ev.raw_bpm());
+    const float cur_bpm = active_ev.raw_bpm();
+    const float cur_div = active_ev.beats();
 
     out_result->floor_position = accum;
     out_result->bpm = cur_bpm;

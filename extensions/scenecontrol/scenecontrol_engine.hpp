@@ -33,6 +33,7 @@
 #include "ark_ui_tree_api.h"
 
 #include "compiler/sc_lua_compiler.hpp"
+#include "core/sc_chart_timeline.hpp"
 #include "core/sc_graph.hpp"
 #include "importer/arccreate_aff.hpp"
 #include "importer/arccreate_package.hpp"
@@ -107,6 +108,7 @@ public:
     [[nodiscard]] const ArkModContext* mod_context() const noexcept { return sdk_.ctx(); }
     [[nodiscard]] std::shared_ptr<const AcChartDocument> active_document() const;
     [[nodiscard]] AcChartSessionHandle active_session() const;
+    [[nodiscard]] AcFrameTimeSnapshot last_frame_time() const;
 
 private:
     ArcCreateZipOps make_zip_ops() const noexcept;
@@ -157,6 +159,8 @@ private:
     uint64_t next_session_generation_ = 1u;
     AcChartSessionHandle active_session_{};
     std::shared_ptr<const AcChartDocument> active_doc_;
+    AcChartTimeline active_timeline_;
+    AcFrameTimeSnapshot last_frame_time_{};
     std::string active_source_id_;
     ark_scenecontrol::ScGraph active_graph_;
     ark_scenecontrol::ScCapabilityReport active_caps_;
