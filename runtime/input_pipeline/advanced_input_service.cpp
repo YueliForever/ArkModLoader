@@ -152,7 +152,8 @@ extern "C" bool ark_dispatch_arctap_hit_check(
                 return next(game_model, touch_pos, target_pos, is_arctap, *authored);
             }
             float probe_x = touch_pos[0];
-            if (svc->match_widened_arctap_probe(touch_pos[0], target_pos[0], probe_x)) {
+            if (svc->match_arctap_span_probe_for_note(tap, touch_pos[0], target_pos[0], probe_x) ||
+                svc->match_widened_arctap_probe(touch_pos[0], target_pos[0], probe_x)) {
                 float synth_touch[3] = {probe_x, touch_pos[1], touch_pos[2]};
                 return next(game_model, synth_touch, target_pos, is_arctap, pad);
             }
@@ -652,6 +653,31 @@ float AdvancedInputService::authored_arctap_probe_x(float touch_x, float target_
     const float desired_half = 90.0f + std::trunc(authored_pad);
     const float stock_half = bindings::GameplayConstants::kWorldArcTapHalfWidth;
     return target_x + (touch_x - target_x) * (stock_half / desired_half);
+}
+
+float AdvancedInputService::scaled_arctap_probe_x(float touch_x,
+                                                  float target_x,
+                                                  float half_width_px) noexcept {
+    if (!std::isfinite(touch_x) || !std::isfinite(target_x) || !std::isfinite(half_width_px)) {
+        return touch_x;
+    }
+    if (half_width_px <= 0.0f) {
+        return target_x + 1000000.0f;
+    }
+    const float stock_half = bindings::GameplayConstants::kWorldArcTapHalfWidth;
+    return target_x + (touch_x - target_x) * (stock_half / half_width_px);
+}
+
+bool AdvancedInputService::match_arctap_span_probe_for_note(const void* logic_arctap,
+                                                            float touch_x,
+                                                            float target_x,
+                                                            float& out_probe_x) const noexcept {
+    if (!logic_arctap || !has_arctap_spans_.load(std::memory_order_acquire)) return false;
+    std::lock_guard lock(mutex_);
+    const auto it = arctap_spans_.find(logic_arctap);
+    if (it == arctap_spans_.end()) return false;
+    out_probe_x = scaled_arctap_probe_x(touch_x, target_x, it->second.half_width_px);
+    return true;
 }
 
 bool AdvancedInputService::match_widened_arctap_probe(float touch_x, float target_x,

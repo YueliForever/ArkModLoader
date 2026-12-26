@@ -798,6 +798,7 @@ bool StandaloneScenecontrolExtension::prepare_chart_impl(const ArkAffSourceInfo&
 void StandaloneScenecontrolExtension::on_logic_chart_destroyed(void* logic_chart) noexcept {
     if (!logic_chart) return;
     std::lock_guard lock(mutex_);
+    (void)note_identity_.clear_for_chart(logic_chart);
     if (applied_wide_spans_.empty()) return;
     const bool owns_any = std::any_of(
         applied_wide_spans_.begin(), applied_wide_spans_.end(),
@@ -826,48 +827,64 @@ void StandaloneScenecontrolExtension::on_logic_post_build_wide_arctaps(void* log
 void StandaloneScenecontrolExtension::on_logic_post_build_wide_arctaps_impl(void* logic_chart) {
     if (!logic_chart) return;
     std::lock_guard lock(mutex_);
-    if (!chart_api_ || !ARK_API_HAS_FIELD(chart_api_, ArkChartPipelineAPI, get_logic_arctaps)
-        || !chart_api_->get_logic_arctaps || !has_compiled_aff_ || active_aff_.wide_arctaps.empty()) {
+    if (!chart_api_ || !active_doc_ || !active_session_.valid() || active_doc_->all_arctaps.empty()) {
         return;
     }
-    const size_t total = chart_api_->get_logic_arctaps(logic_chart, nullptr, 0);
-    if (total == 0 || total > 65536u) return;
-    std::vector<ArkLogicArcTapInfo> taps(total);
-    const size_t filled = chart_api_->get_logic_arctaps(logic_chart, taps.data(), taps.size());
-    taps.resize(std::min(total, filled));
 
-    const auto specs = active_aff_.wide_arctaps;
-    std::vector<bool> used(taps.size(), false);
+    if (!ARK_API_HAS_FIELD(chart_api_, ArkChartPipelineAPI, get_logic_arctap_details) ||
+        !chart_api_->get_logic_arctap_details) {
+        if (!active_aff_.wide_arctaps.empty()) {
+            sdk_.log(ARK_LOG_WARN, kMetadata.id,
+                     "Host ArkChartPipelineAPI lacks v1.4 get_logic_arctap_details; refusing heuristic wide ArcTap binding for " +
+                     active_source_id_);
+        }
+        return;
+    }
+
+    const size_t total = chart_api_->get_logic_arctap_details(logic_chart, nullptr, 0);
+    if (total == 0u || total > 65536u) return;
+    std::vector<ArkLogicArcTapDetail> details(total);
+    const size_t filled = chart_api_->get_logic_arctap_details(logic_chart, details.data(), details.size());
+    details.resize(std::min(total, filled));
+
+    const auto& ignore_mirror = input_judge_adapter_.ignore_mirror_groups();
+    const AcIdentityBindSummary summary = note_identity_.bind_logic_arctaps(
+        *active_doc_,
+        active_session_.session_generation,
+        logic_chart,
+        details,
+        std::span<const uint32_t>(ignore_mirror.data(), ignore_mirror.size()),
+        active_source_id_);
+
+    for (const auto& diag : summary.diagnostics) {
+        sdk_.log(ARK_LOG_WARN, kMetadata.id,
+                 "ArcTap identity bind diagnostic song=" + diag.song_id +
+                 " group=" + std::to_string(diag.timing_group) +
+                 " event_id=" + std::to_string(diag.event_id) +
+                 " parent_arc_id=" + std::to_string(diag.parent_arc_id) +
+                 " child_index=" + std::to_string(diag.child_index) +
+                 " time_ms=" + std::to_string(diag.time_ms) +
+                 " candidates=" + std::to_string(diag.candidate_count) +
+                 " reason=" + diag.reason);
+    }
+
     std::vector<AppliedWideArctapSpan> found;
-    found.reserve(specs.size());
-    for (const auto& spec : specs) {
-        int32_t best = -1;
-        for (size_t i = 0; i < taps.size(); ++i) {
-            if (!used[i] && taps[i].time_ms == spec.time_ms && taps[i].timing_group == spec.timing_group) {
-                best = static_cast<int32_t>(i);
-                break;
-            }
-        }
-        if (best < 0) {
-            for (size_t i = 0; i < taps.size(); ++i) {
-                if (!used[i] && taps[i].time_ms == spec.time_ms) {
-                    best = static_cast<int32_t>(i);
-                    break;
-                }
-            }
-        }
-        if (best < 0) continue;
-        used[static_cast<size_t>(best)] = true;
-        const float w = std::clamp(spec.width, 0.1f, 8.0f);
-        if (chart_api_->set_note_arctap_scale_x) {
-            chart_api_->set_note_arctap_scale_x(logic_chart, taps[static_cast<size_t>(best)].logic_arctap, w);
+    found.reserve(summary.bound_non_unit_width_count);
+    for (const AcBoundArcTap& bound : note_identity_.bound_arctaps()) {
+        if (!bound.has_non_unit_width || !bound.logic_arctap) continue;
+        if (chart_api_->set_note_arctap_scale_x && bound.metrics.visual_scale_x_px > 0.0f) {
+            chart_api_->set_note_arctap_scale_x(
+                logic_chart, bound.logic_arctap, bound.metrics.visual_scale_x_px);
         }
         AppliedWideArctapSpan entry{};
+        entry.event_id = bound.event_id;
+        entry.parent_arc_id = bound.parent_arc_id;
         entry.logic_chart = logic_chart;
-        entry.logic_arctap = taps[static_cast<size_t>(best)].logic_arctap;
-        entry.center_x = taps[static_cast<size_t>(best)].world_x;
-        entry.half_width_px = 302.0f * w;
-        entry.session_generation = active_session_.session_generation;
+        entry.logic_arctap = bound.logic_arctap;
+        entry.center_x = bound.world_x;
+        entry.half_width_px = bound.metrics.hitbox_half_width_px;
+        entry.visual_scale_x_px = bound.metrics.visual_scale_x_px;
+        entry.session_generation = bound.session_generation;
         found.push_back(entry);
     }
 
@@ -917,6 +934,11 @@ AcFrameTimeSnapshot StandaloneScenecontrolExtension::last_frame_time() const {
 AcChartBuildReport StandaloneScenecontrolExtension::last_build_report() const {
     std::lock_guard lock(mutex_);
     return last_build_report_;
+}
+
+AcIdentityBindSummary StandaloneScenecontrolExtension::last_identity_bind_summary() const {
+    std::lock_guard lock(mutex_);
+    return note_identity_.last_summary();
 }
 
 void StandaloneScenecontrolExtension::activate(std::string id, std::optional<ark_scenecontrol::ScGraph> graph,
@@ -1267,6 +1289,7 @@ void StandaloneScenecontrolExtension::clear_active_locked() noexcept {
     active_session_ = AcChartSessionHandle{};
     active_doc_.reset();
     active_timeline_.clear();
+    note_identity_.clear();
     last_frame_time_ = AcFrameTimeSnapshot{};
     active_source_id_.clear();
     active_graph_ = ark_scenecontrol::ScGraph{};

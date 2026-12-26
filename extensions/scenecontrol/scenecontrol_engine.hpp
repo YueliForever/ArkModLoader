@@ -36,6 +36,7 @@
 #include "core/sc_chart_build_plan.hpp"
 #include "core/sc_chart_timeline.hpp"
 #include "core/sc_graph.hpp"
+#include "core/sc_note_identity.hpp"
 #include "importer/arccreate_aff.hpp"
 #include "importer/arccreate_package.hpp"
 #include "runtime/sc_camera_adapter.hpp"
@@ -49,10 +50,13 @@
 namespace ark_scenecontrol_ext {
 
 struct AppliedWideArctapSpan {
+    AcEventId event_id = kInvalidEventId;
+    AcEventId parent_arc_id = kInvalidEventId;
     void* logic_chart = nullptr;
     void* logic_arctap = nullptr;
     float center_x = 0.0f;
     float half_width_px = 0.0f;
+    float visual_scale_x_px = 0.0f;
     uint64_t session_generation = 0;
 };
 
@@ -112,6 +116,7 @@ public:
     [[nodiscard]] AcChartSessionHandle active_session() const;
     [[nodiscard]] AcFrameTimeSnapshot last_frame_time() const;
     [[nodiscard]] AcChartBuildReport last_build_report() const;
+    [[nodiscard]] AcIdentityBindSummary last_identity_bind_summary() const;
 
 private:
     ArcCreateZipOps make_zip_ops() const noexcept;
@@ -165,6 +170,7 @@ private:
     AcChartSessionHandle active_session_{};
     std::shared_ptr<const AcChartDocument> active_doc_;
     AcChartTimeline active_timeline_;
+    AcNoteIdentityTable note_identity_;
     AcFrameTimeSnapshot last_frame_time_{};
     AcChartBuildReport last_build_report_{};
     std::string active_source_id_;

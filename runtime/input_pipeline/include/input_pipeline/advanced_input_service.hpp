@@ -189,6 +189,13 @@ public:
                                                       int32_t now_ms,
                                                       ArkDynamicAreaBounds& out_bounds) const override;
     [[nodiscard]] bool match_widened_arctap_probe(float touch_x, float target_x, float& out_probe_x) const noexcept;
+    [[nodiscard]] bool match_arctap_span_probe_for_note(const void* logic_arctap,
+                                                        float touch_x,
+                                                        float target_x,
+                                                        float& out_probe_x) const noexcept;
+    [[nodiscard]] static float scaled_arctap_probe_x(float touch_x,
+                                                     float target_x,
+                                                     float half_width_px) noexcept;
     [[nodiscard]] static float widened_probe_x(float touch_x, float target_x, float center_x, float half_width_px) noexcept;
     [[nodiscard]] static float authored_arctap_half_width(float width_px, float cam_scale = 1.0f) noexcept;
     [[nodiscard]] static float authored_arctap_probe_x(float touch_x, float target_x,

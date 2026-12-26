@@ -475,6 +475,7 @@ if (((ANDROID OR IOS OR ARK_MONOLITHIC_BUNDLE) AND ARK_EXT_PRESENTATION) OR ARK_
         extensions/scenecontrol/core/sc_chart_build_plan.cpp
         extensions/scenecontrol/core/sc_chart_timeline.cpp
         extensions/scenecontrol/core/sc_graph.cpp
+        extensions/scenecontrol/core/sc_note_identity.cpp
         extensions/scenecontrol/compiler/sc_lua_compiler.cpp
         extensions/scenecontrol/importer/safe_yaml.cpp
         extensions/scenecontrol/importer/arccreate_aff.cpp
@@ -795,6 +796,7 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
         tests/test_scenecontrol_p6.cpp
         tests/test_scenecontrol_p7.cpp
         tests/test_scenecontrol_p8.cpp
+        tests/test_scenecontrol_p9.cpp
     )
     target_sources(ark_test_scenecontrol PRIVATE
         extensions/scenecontrol/importer/safe_yaml.cpp
@@ -804,6 +806,7 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
         extensions/scenecontrol/core/sc_chart_build_plan.cpp
         extensions/scenecontrol/core/sc_chart_timeline.cpp
         extensions/scenecontrol/core/sc_graph.cpp
+        extensions/scenecontrol/core/sc_note_identity.cpp
         extensions/scenecontrol/compiler/sc_lua_compiler.cpp
         extensions/scenecontrol/runtime/sc_camera_adapter.cpp
         extensions/scenecontrol/runtime/sc_input_judge_adapter.cpp
