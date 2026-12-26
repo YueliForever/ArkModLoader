@@ -130,7 +130,7 @@
 | `ark:note_group_render` | `ark_note_group_render_api.h` | 9 | **619** | 621 | 74 | 19 | 40 | 3 | 28 | `note_pipeline`, `chart_pipeline`, `isolation` |
 | `ark:graphics_post` | `ark_graphics_post_api.h` | 28 | **569** | 2543 | 67 | 66 | 30 | 0 | 22 | `gfx`, `ui_bridge`, `isolation` |
 | `ark:scene` | `ark_scene_api.h` | 12 | **549** | 549 | 61 | 64 | 16 | 0 | 19 | `scene_lifecycle`, `ui_bridge` |
-| `ark:chart_pipeline` | `ark_chart_pipeline_api.h` | 26 | **438** | 621 | 50 | 12 | 35 | 3 | 14 | `chart_pipeline`, `catalog`, `isolation` |
+| `ark:chart_pipeline` | `ark_chart_pipeline_api.h` | 29 | **438** | 621 | 50 | 12 | 35 | 3 | 14 | `chart_pipeline`, `catalog`, `isolation` |
 | `ark:input_pipeline` | `ark_input_pipeline_api.h` | 20 | **304** | 2530 | 53 | 5 | 17 | 0 | 4 | `input_pipeline`, `touch` |
 | `ark:live_catalog` | `ark_live_catalog_api.h` | 28 | **175** | 992 | 27 | 1 | 29 | 0 | 3 | `live_catalog`, `catalog` |
 | `ark:runtime_services` | `ark_runtime_services_api.h` | 68 | **141** | 840 | 21 | 0 | 15 | 0 | 3 | `c_abi_bridge`, `storage`, `registry`, `audio`, `catalog`, `vfs` |

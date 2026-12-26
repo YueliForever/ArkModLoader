@@ -33,6 +33,7 @@
 #include "ark_ui_tree_api.h"
 
 #include "compiler/sc_lua_compiler.hpp"
+#include "core/sc_chart_build_plan.hpp"
 #include "core/sc_chart_timeline.hpp"
 #include "core/sc_graph.hpp"
 #include "importer/arccreate_aff.hpp"
@@ -48,6 +49,7 @@
 namespace ark_scenecontrol_ext {
 
 struct AppliedWideArctapSpan {
+    void* logic_chart = nullptr;
     void* logic_arctap = nullptr;
     float center_x = 0.0f;
     float half_width_px = 0.0f;
@@ -109,6 +111,7 @@ public:
     [[nodiscard]] std::shared_ptr<const AcChartDocument> active_document() const;
     [[nodiscard]] AcChartSessionHandle active_session() const;
     [[nodiscard]] AcFrameTimeSnapshot last_frame_time() const;
+    [[nodiscard]] AcChartBuildReport last_build_report() const;
 
 private:
     ArcCreateZipOps make_zip_ops() const noexcept;
@@ -121,6 +124,7 @@ private:
     void on_gameplay_frame_tick_impl();
     void on_logic_post_build_wide_arctaps_impl(void* logic_chart);
     void on_logic_post_build_wide_arctaps(void* logic_chart) noexcept;
+    void on_logic_chart_destroyed(void* logic_chart) noexcept;
     void apply_wide_arctap_spans_locked() noexcept;
     void activate(std::string id, std::optional<ark_scenecontrol::ScGraph> graph,
                   std::optional<AcAffCompileResult> aff, uint32_t mask,
@@ -132,6 +136,7 @@ private:
     const ArkInputPipelineAPI* input_pipeline_api_ = nullptr;
     uint64_t chart_hook_ = 0;
     uint64_t logic_post_hook_ = 0;
+    uint64_t chart_destroy_hook_ = 0;
     std::vector<AppliedWideArctapSpan> applied_wide_spans_;
     bool wide_spans_pending_reapply_ = false;
     int32_t active_difficulty_ = -1;
@@ -161,6 +166,7 @@ private:
     std::shared_ptr<const AcChartDocument> active_doc_;
     AcChartTimeline active_timeline_;
     AcFrameTimeSnapshot last_frame_time_{};
+    AcChartBuildReport last_build_report_{};
     std::string active_source_id_;
     ark_scenecontrol::ScGraph active_graph_;
     ark_scenecontrol::ScCapabilityReport active_caps_;

@@ -265,6 +265,10 @@ bool StandaloneScenecontrolExtension::init(const ArkModContext* ctx, const ArkHo
 
     chart_api_ = sdk_.import_api<ArkChartPipelineAPI>(
         ARK_CHART_PIPELINE_API_MOD_ID, ARK_CHART_PIPELINE_API_NAME, ARK_CHART_PIPELINE_API_VERSION);
+    if (!chart_api_) {
+        chart_api_ = sdk_.import_api<ArkChartPipelineAPI>(
+            ARK_CHART_PIPELINE_API_MOD_ID, ARK_CHART_PIPELINE_API_NAME, 0x00010002u);
+    }
     if (chart_api_ && ARK_API_HAS_FIELD(chart_api_, ArkChartPipelineAPI, register_aff_source_preprocessor)
         && chart_api_->register_aff_source_preprocessor) {
         chart_hook_ = chart_api_->register_aff_source_preprocessor(kMetadata.id, 1000,
@@ -282,6 +286,14 @@ bool StandaloneScenecontrolExtension::init(const ArkModContext* ctx, const ArkHo
             [](void* logic_chart, void*, uint32_t, void* ud) {
                 auto self = g_ext.acquire_callback(ud);
                 if (self) self->on_logic_post_build_wide_arctaps(logic_chart);
+            }, g_ext.callback_token());
+    }
+    if (chart_api_ && ARK_API_HAS_FIELD(chart_api_, ArkChartPipelineAPI, register_chart_destroy)
+        && chart_api_->register_chart_destroy) {
+        chart_destroy_hook_ = chart_api_->register_chart_destroy(kMetadata.id,
+            [](void* logic_chart, void* ud) {
+                auto self = g_ext.acquire_callback(ud);
+                if (self) self->on_logic_chart_destroyed(logic_chart);
             }, g_ext.callback_token());
     }
     input_pipeline_api_ = sdk_.import_api<ArkInputPipelineAPI>(
@@ -393,8 +405,11 @@ void StandaloneScenecontrolExtension::shutdown() {
         chart_api_->unregister_callback(kMetadata.id, chart_hook_);
     if (logic_post_hook_ && chart_api_ && chart_api_->unregister_callback)
         chart_api_->unregister_callback(kMetadata.id, logic_post_hook_);
+    if (chart_destroy_hook_ && chart_api_ && chart_api_->unregister_callback)
+        chart_api_->unregister_callback(kMetadata.id, chart_destroy_hook_);
     chart_hook_ = 0;
     logic_post_hook_ = 0;
+    chart_destroy_hook_ = 0;
     chart_api_ = nullptr;
     input_pipeline_api_ = nullptr;
     clear_active();
@@ -669,8 +684,16 @@ bool StandaloneScenecontrolExtension::prepare_chart_impl(const ArkAffSourceInfo&
                                                           ArkAffWriteFn writer, void* writer_ctx) {
     const std::string_view origin(info.origin ? info.origin : "");
     if (origin != "native_parse" && origin != "rebuild") return false;
-    auto clear_on_native_miss = [&]() {
-        if (origin == "native_parse") clear_active();
+    auto rollback_on_failure = [&](const AcChartBuildReport& rep) {
+        {
+            std::lock_guard lock(mutex_);
+            last_build_report_ = rep;
+        }
+        if (origin == "native_parse") {
+            clear_active();
+            std::lock_guard lock(mutex_);
+            last_build_report_ = rep;
+        }
     };
     const std::string id(info.song_id ? info.song_id : "");
     std::string path(info.aff_path ? info.aff_path : "");
@@ -688,91 +711,77 @@ bool StandaloneScenecontrolExtension::prepare_chart_impl(const ArkAffSourceInfo&
             path = song.aff_path;
     }
     if (path.empty() || id.empty() || info.difficulty < 0) {
-        clear_on_native_miss();
+        AcChartBuildReport rep{};
+        rep.origin = std::string(origin);
+        rep.song_id = id;
+        rep.difficulty = info.difficulty;
+        rep.scene_generation = info.scene_generation;
+        rep.ok = false;
+        rep.rolled_back = true;
+        rep.failed_stage = "resolve_song";
+        rep.error = "Unable to resolve song path, song_id, or difficulty";
+        rollback_on_failure(rep);
         return false;
     }
     const auto aff_path = path_from_utf8(path);
     const auto dir = aff_path.parent_path();
     const auto root = utf8_path(dir);
     const auto stem = utf8_path(aff_path.stem());
-    auto read = [&](const std::string& rel) { return ArcCreateAffCompiler::read_song_file(root, rel); };
-    if (origin == "native_parse") {
-        const auto selected = read(utf8_path(aff_path.filename()));
-        if (!selected || *selected != text) {
-            clear_on_native_miss();
-            return false;
-        }
+
+    AcChartBuildRequest req{};
+    req.origin = origin;
+    req.song_id = id;
+    req.difficulty = info.difficulty;
+    req.scene_generation = info.scene_generation;
+    req.song_root = root;
+    req.chart_stem = stem;
+    req.incoming_aff_text = text;
+    req.cache_dir = cache_dir_;
+    std::string prev_song_copy;
+    {
+        std::lock_guard lock(mutex_);
+        req.had_active_chart = has_compiled_aff_ || has_active_graph_;
+        prev_song_copy = active_source_id_;
+        req.prev_generation = active_generation_;
     }
-    std::vector<ArkArcColorEntry> palette;
-    const auto songlist = read("songlist");
-    if (songlist && !read_palette(*songlist, info.difficulty, palette)) {
-        clear_on_native_miss();
-        return false;
+    req.prev_song_id = prev_song_copy;
+    if (chart_api_ && ARK_API_HAS_FIELD(chart_api_, ArkChartPipelineAPI, get_build_caps) &&
+        chart_api_->get_build_caps) {
+        req.host_caps.struct_size = static_cast<uint32_t>(sizeof(req.host_caps));
+        req.has_host_caps = chart_api_->get_build_caps(&req.host_caps);
     }
-    const auto source = read(".source/" + stem + ".aff");
-    AcAffParseOptions parse;
-    parse.root_filename = stem + ".aff";
-    parse.resolve_file = [&](std::string_view rel) {
-        return read((source ? ".source/" + stem + "/" : "") + std::string(rel));
+    req.read_song_file = [root](const std::string& rel) {
+        return ArcCreateAffCompiler::read_song_file(root, rel);
     };
-    auto aff = ArcCreateAffCompiler::compile(source ? std::string_view(*source) : text, parse);
-    if (!aff.ok) {
-        clear_on_native_miss();
+    req.parse_palette = [](std::string_view songlist_json, int32_t diff,
+                           std::vector<ArkArcColorEntry>& out_pal) {
+        return read_palette(songlist_json, diff, out_pal);
+    };
+
+    AcStagedChartBuild staged{};
+    if (!ScChartBuildPlanner::stage_chart_build(req, staged)) {
+        rollback_on_failure(staged.report);
         return false;
-    }
-    if (source && !text.empty() && text != aff.native_aff && text != *source) {
-        // Older imports may differ only in native token formatting. Compare both
-        // lowered forms before dropping source-only camera, group and width data.
-        AcAffParseOptions replaced_parse;
-        replaced_parse.base_dir = root;
-        replaced_parse.root_filename = stem + ".aff";
-        replaced_parse.resolve_file = [&](std::string_view rel) {
-            return read(std::string(rel));
-        };
-        auto replaced_aff = ArcCreateAffCompiler::compile(text, replaced_parse);
-        if (replaced_aff.ok && replaced_aff.native_aff != aff.native_aff) aff = std::move(replaced_aff);
-    }
-    for (const auto& warning : aff.warnings) {
-        if (warning.find("unable to resolve referenced AFF") != std::string::npos) {
-            clear_on_native_miss();
-            return false;
-        }
     }
 
-    std::optional<ark_scenecontrol::ScGraph> graph;
-    if (auto json = read(stem + ".sc.json")) {
-        if (!ark_scenecontrol::ScGraph::parse_sc_json(*json, &graph.emplace(), nullptr)) {
-            clear_on_native_miss();
-            return false;
-        }
-    } else if (read("Scenecontrol/init.lua") || read("Scenecontrol/" + stem + ".lua")) {
-        ark_scenecontrol::ScLuaCompileOptions opts;
-        opts.scenecontrol_dir = utf8_path(dir / "Scenecontrol");
-        opts.chart_stem = stem;
-        opts.aff_events = aff.scenecontrol_events;
-        opts.cache_dir = cache_dir_;
-        opts.enable_cache = !cache_dir_.empty();
-        auto result = ark_scenecontrol::ScenecontrolLuaCompiler::compile(opts);
-        if (!result.ok) {
-            clear_on_native_miss();
-            return false;
-        }
-        graph.emplace(std::move(result.graph));
-    }
-    const bool lower = (source || aff.modified_for_native || text.find("include(") != text.npos ||
-                        text.find("fragment(") != text.npos) && aff.native_aff != text;
-    if (lower && !writer(aff.native_aff.data(), aff.native_aff.size(), writer_ctx)) {
-        clear_on_native_miss();
+    if (staged.lower_needed && !writer(staged.aff.native_aff.data(), staged.aff.native_aff.size(), writer_ctx)) {
+        staged.report.ok = false;
+        staged.report.rolled_back = true;
+        staged.report.failed_stage = "emit_compat_aff";
+        staged.report.error = "Host AFF writer rejected compatibility lowered AFF";
+        rollback_on_failure(staged.report);
         return false;
     }
+
     {
         std::lock_guard lock(mutex_);
         layer_runtime_.set_song_dir(root);
     }
-    activate(id, std::move(graph), std::move(aff), ark_scenecontrol::SC_CTX_ALL,
-             info.difficulty, info.scene_generation, palette, /*from_chart_build=*/true);
+    activate(staged.song_id, std::move(staged.graph), std::move(staged.aff), ark_scenecontrol::SC_CTX_ALL,
+             staged.difficulty, staged.scene_generation, staged.palette, /*from_chart_build=*/true);
     {
         std::lock_guard lock(mutex_);
+        last_build_report_ = std::move(staged.report);
         for (const char* vext : {".mp4", ".webm"}) {
             const std::string vid_name = stem + vext;
             std::error_code vec;
@@ -783,7 +792,25 @@ bool StandaloneScenecontrolExtension::prepare_chart_impl(const ArkAffSourceInfo&
             if (video_bg_controller_.attach(vid_name, 0)) break;
         }
     }
-    return lower;
+    return staged.lower_needed;
+}
+
+void StandaloneScenecontrolExtension::on_logic_chart_destroyed(void* logic_chart) noexcept {
+    if (!logic_chart) return;
+    std::lock_guard lock(mutex_);
+    if (applied_wide_spans_.empty()) return;
+    const bool owns_any = std::any_of(
+        applied_wide_spans_.begin(), applied_wide_spans_.end(),
+        [logic_chart](const AppliedWideArctapSpan& e) { return e.logic_chart == logic_chart; });
+    if (!owns_any) return;
+    std::erase_if(applied_wide_spans_,
+                  [logic_chart](const AppliedWideArctapSpan& e) { return e.logic_chart == logic_chart; });
+    if (applied_wide_spans_.empty() && input_pipeline_api_ &&
+        ARK_API_HAS_FIELD(input_pipeline_api_, ArkInputPipelineAPI, unregister_mod) &&
+        input_pipeline_api_->unregister_mod) {
+        input_pipeline_api_->unregister_mod(kMetadata.id);
+        wide_spans_pending_reapply_ = false;
+    }
 }
 
 void StandaloneScenecontrolExtension::on_logic_post_build_wide_arctaps(void* logic_chart) noexcept {
@@ -836,6 +863,7 @@ void StandaloneScenecontrolExtension::on_logic_post_build_wide_arctaps_impl(void
             chart_api_->set_note_arctap_scale_x(logic_chart, taps[static_cast<size_t>(best)].logic_arctap, w);
         }
         AppliedWideArctapSpan entry{};
+        entry.logic_chart = logic_chart;
         entry.logic_arctap = taps[static_cast<size_t>(best)].logic_arctap;
         entry.center_x = taps[static_cast<size_t>(best)].world_x;
         entry.half_width_px = 302.0f * w;
@@ -884,6 +912,11 @@ AcChartSessionHandle StandaloneScenecontrolExtension::active_session() const {
 AcFrameTimeSnapshot StandaloneScenecontrolExtension::last_frame_time() const {
     std::lock_guard lock(mutex_);
     return last_frame_time_;
+}
+
+AcChartBuildReport StandaloneScenecontrolExtension::last_build_report() const {
+    std::lock_guard lock(mutex_);
+    return last_build_report_;
 }
 
 void StandaloneScenecontrolExtension::activate(std::string id, std::optional<ark_scenecontrol::ScGraph> graph,

@@ -388,6 +388,20 @@ void ChartCompilationService::init_exported_api_table() {
         auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
         return (svc && chart) ? svc->get_logic_arctaps(chart, out_items, max_count) : 0u;
     };
+    const auto chart_pipeline_get_build_caps = [](ArkChartBuildCaps* out_caps) -> bool {
+        auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
+        return svc && out_caps && svc->get_build_caps(out_caps);
+    };
+    const auto chart_pipeline_get_logic_notes = [](void* chart, ArkLogicNoteInfo* out_items,
+                                                   size_t max_count) -> size_t {
+        auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
+        return (svc && chart) ? svc->get_logic_notes(chart, out_items, max_count) : 0u;
+    };
+    const auto chart_pipeline_get_logic_arctap_details = [](void* chart, ArkLogicArcTapDetail* out_items,
+                                                            size_t max_count) -> size_t {
+        auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
+        return (svc && chart) ? svc->get_logic_arctap_details(chart, out_items, max_count) : 0u;
+    };
 
     exported_api_ = idl::make_ArkChartPipelineAPI(
         chart_pipeline_is_ready,
@@ -415,7 +429,10 @@ void ChartCompilationService::init_exported_api_table() {
         chart_pipeline_register_aff_preprocessor,
         chart_pipeline_register_sky_ranges,
         register_source,
-        chart_pipeline_get_logic_arctaps);
+        chart_pipeline_get_logic_arctaps,
+        chart_pipeline_get_build_caps,
+        chart_pipeline_get_logic_notes,
+        chart_pipeline_get_logic_arctap_details);
 }
 
 
@@ -1022,6 +1039,233 @@ size_t ChartCompilationService::get_logic_arctaps(void* logic_chart,
                 item.time_ms = read_at<int32_t>(tap, b.gameplay.logic_note_start_time_ms_offset);
                 item.timing_group = read_at<int32_t>(tap, b.gameplay.logic_note_timing_group_offset);
                 item.world_x = read_at<float>(tap, b.gameplay.logic_arctap_world_pos_offset);
+                out_items[total] = item;
+            }
+            ++total;
+        }
+    }
+    return total;
+}
+
+bool ChartCompilationService::get_build_caps(ArkChartBuildCaps* out_caps) const {
+    if (!out_caps) return false;
+    if (out_caps->struct_size != 0u && out_caps->struct_size < sizeof(ArkChartBuildCaps)) {
+        return false;
+    }
+    ArkChartBuildCaps caps{};
+    caps.struct_size = static_cast<uint32_t>(sizeof(ArkChartBuildCaps));
+    uint32_t cflags = ARK_CHART_BUILD_CAP_AFF_PREPROCESS | ARK_CHART_BUILD_CAP_LOGIC_INSPECT;
+    if (host_base_ && timing_ctor_addr_ && timing_init_addr_ &&
+        timing_push_addr_ && ref_autorelease_addr_) {
+        cflags |= ARK_CHART_BUILD_CAP_TIMING_INJECT;
+    }
+    if (aff_parse_addr_ && ast_destroy_addr_) {
+        cflags |= ARK_CHART_BUILD_CAP_SYNTHETIC_AST;
+    }
+    if (hooks_.aff_parse_hooked || aff_parse_addr_ != 0) {
+        cflags |= ARK_CHART_BUILD_CAP_HOT_REBUILD_BRIDGE;
+    }
+    // Note: ARK_CHART_BUILD_CAP_DIRECT_NOTE_CTOR is intentionally left unset (0).
+    // Current binding profiles expose AffParse / LogicChart::create / LogicTimingEvent ctors
+    // and LogicNote field views, but do NOT expose native constructors, sizeof, or vtable RVAs
+    // for Ast*/Logic{Tap,Hold,Arc,ArcTap}Note. Callers must use the compatibility text bridge
+    // for base note shells and structured logic inspection + IR metadata for ArcCreate parity.
+    caps.capability_flags = cflags;
+
+    uint32_t sflags = 0u;
+    if (hooks_.installed) sflags |= (1u << 0);
+    if (hooks_.parser_stage_hooked) sflags |= (1u << 1);
+    if (hooks_.timinggroup_stage_hooked) sflags |= (1u << 2);
+    if (hooks_.logic_stage_hooked) sflags |= (1u << 3);
+    if (hooks_.render_stage_hooked) sflags |= (1u << 4);
+    if (hooks_.aff_parse_hooked) sflags |= (1u << 5);
+    if (hooks_.ast_parse_hooked) sflags |= (1u << 6);
+    caps.stage_flags = sflags;
+
+    *out_caps = caps;
+    return true;
+}
+
+size_t ChartCompilationService::get_logic_notes(void* logic_chart,
+                                                ArkLogicNoteInfo* out_items,
+                                                size_t max_count) const {
+    using namespace chart_pipeline_detail;
+    if (!logic_chart) return 0u;
+    const auto& b = bindings_.get();
+    const bindings::LogicChartView chart_view(logic_chart, b);
+    const uint8_t mirror_flag = chart_view.is_mirror() ? 1u : 0u;
+    const auto all_notes = read_at<RawPtrVec>(logic_chart, b.gameplay.logic_chart_all_notes_begin_offset);
+    size_t note_count = 0;
+    if (!safe_ptr_vec_count(all_notes, note_count)) return 0u;
+
+    auto resolve_group = [](const bindings::LogicNoteView& nv) noexcept -> int32_t {
+        const int32_t g = nv.timing_group();
+        if (g != 0) return g;
+        const int32_t gidx = nv.timing_group_idx();
+        return gidx != 0 ? gidx : g;
+    };
+
+    std::unordered_set<void*> emitted_arctaps;
+    size_t total = 0u;
+
+    auto emit = [&](const ArkLogicNoteInfo& item) {
+        if (out_items && total < max_count) {
+            out_items[total] = item;
+        }
+        ++total;
+    };
+
+    for (size_t i = 0; i < note_count; ++i) {
+        void* note = all_notes.begin[i];
+        if (!note) continue;
+        const std::string rtti = rtti_name_of(note);
+        uint8_t kind = ARK_LOGIC_NOTE_KIND_UNKNOWN;
+        if (rtti == "12LogicTapNote") {
+            kind = ARK_LOGIC_NOTE_KIND_TAP;
+        } else if (rtti == "13LogicHoldNote") {
+            kind = ARK_LOGIC_NOTE_KIND_HOLD;
+        } else if (rtti == "12LogicArcNote") {
+            kind = ARK_LOGIC_NOTE_KIND_ARC;
+        } else if (rtti == "15LogicArcTapNote") {
+            if (emitted_arctaps.contains(note)) continue;
+            kind = ARK_LOGIC_NOTE_KIND_ARCTAP;
+        } else {
+            continue;
+        }
+
+        const bindings::LogicNoteView nv(note, b);
+        ArkLogicNoteInfo info{};
+        info.struct_size = static_cast<uint32_t>(sizeof(ArkLogicNoteInfo));
+        info.note_kind = kind;
+        info.chart_is_mirror = mirror_flag;
+        info.logic_note = note;
+        info.timing_group = resolve_group(nv);
+        info.start_time_ms = nv.start_time_ms();
+        info.end_time_ms = nv.end_time_ms();
+
+        if (kind == ARK_LOGIC_NOTE_KIND_TAP || kind == ARK_LOGIC_NOTE_KIND_HOLD) {
+            if (const auto sp = nv.start_pos()) {
+                info.start_x = sp.lane();
+                info.start_y = sp.y();
+            }
+            emit(info);
+        } else if (kind == ARK_LOGIC_NOTE_KIND_ARC) {
+            const bindings::LogicArcNoteView av(note, b);
+            info.is_skyline = (av.void_type() != 0) ? 1u : 0u;
+            info.arc_color = av.color();
+            if (const auto sp = av.start_pos()) {
+                info.start_x = sp.sky_touch();
+            }
+            if (const auto ep = av.end_pos()) {
+                info.end_x = ep.sky_touch();
+            }
+            info.start_y = av.start_y_factor();
+            info.end_y = av.end_y_factor();
+            emit(info);
+
+            const auto taps = read_at<RawPtrVec>(note, b.gameplay.logic_arc_arctaps_begin_offset);
+            size_t tap_count = 0;
+            if (safe_ptr_vec_count(taps, tap_count)) {
+                for (size_t j = 0; j < tap_count; ++j) {
+                    void* tap = taps.begin[j];
+                    if (!tap) continue;
+                    emitted_arctaps.insert(tap);
+                    const bindings::LogicArcTapNoteView tv(tap, b);
+                    ArkLogicNoteInfo tinfo{};
+                    tinfo.struct_size = static_cast<uint32_t>(sizeof(ArkLogicNoteInfo));
+                    tinfo.note_kind = ARK_LOGIC_NOTE_KIND_ARCTAP;
+                    tinfo.is_skyline = info.is_skyline;
+                    tinfo.chart_is_mirror = mirror_flag;
+                    tinfo.logic_note = tap;
+                    tinfo.parent_logic_arc = note;
+                    tinfo.timing_group = resolve_group(tv);
+                    tinfo.start_time_ms = tv.start_time_ms();
+                    tinfo.end_time_ms = tv.start_time_ms();
+                    tinfo.child_index = static_cast<uint32_t>(j);
+                    tinfo.arc_color = info.arc_color;
+                    const auto wp = tv.world_pos();
+                    tinfo.start_x = wp.x;
+                    tinfo.start_y = wp.y;
+                    emit(tinfo);
+                }
+            }
+        } else if (kind == ARK_LOGIC_NOTE_KIND_ARCTAP) {
+            emitted_arctaps.insert(note);
+            const bindings::LogicArcTapNoteView tv(note, b);
+            info.parent_logic_arc = tv.parent_arc();
+            info.end_time_ms = info.start_time_ms;
+            const auto wp = tv.world_pos();
+            info.start_x = wp.x;
+            info.start_y = wp.y;
+            emit(info);
+        }
+    }
+    return total;
+}
+
+size_t ChartCompilationService::get_logic_arctap_details(void* logic_chart,
+                                                         ArkLogicArcTapDetail* out_items,
+                                                         size_t max_count) const {
+    using namespace chart_pipeline_detail;
+    if (!logic_chart) return 0u;
+    const auto& b = bindings_.get();
+    const bindings::LogicChartView chart_view(logic_chart, b);
+    const uint8_t mirror_flag = chart_view.is_mirror() ? 1u : 0u;
+    const auto all_notes = read_at<RawPtrVec>(logic_chart, b.gameplay.logic_chart_all_notes_begin_offset);
+    size_t note_count = 0;
+    if (!safe_ptr_vec_count(all_notes, note_count)) return 0u;
+
+    auto resolve_group = [](const bindings::LogicNoteView& nv) noexcept -> int32_t {
+        const int32_t g = nv.timing_group();
+        if (g != 0) return g;
+        const int32_t gidx = nv.timing_group_idx();
+        return gidx != 0 ? gidx : g;
+    };
+
+    size_t total = 0u;
+    for (size_t i = 0; i < note_count; ++i) {
+        void* arc_ptr = all_notes.begin[i];
+        if (!arc_ptr || rtti_name_of(arc_ptr) != "12LogicArcNote") continue;
+        const bindings::LogicArcNoteView av(arc_ptr, b);
+        const auto taps = read_at<RawPtrVec>(arc_ptr, b.gameplay.logic_arc_arctaps_begin_offset);
+        size_t tap_count = 0;
+        if (!safe_ptr_vec_count(taps, tap_count) || tap_count == 0u) continue;
+
+        const int32_t arc_group = resolve_group(av);
+        const int32_t arc_start_ms = av.start_time_ms();
+        const int32_t arc_end_ms = av.end_time_ms();
+        const int32_t arc_color = av.color();
+        const uint8_t arc_skyline = (av.void_type() != 0) ? 1u : 0u;
+        const float arc_sx = av.start_pos() ? av.start_pos().sky_touch() : 0.0f;
+        const float arc_ex = av.end_pos() ? av.end_pos().sky_touch() : 0.0f;
+        const float arc_sy = av.start_y_factor();
+        const float arc_ey = av.end_y_factor();
+
+        for (size_t j = 0; j < tap_count; ++j) {
+            void* tap_ptr = taps.begin[j];
+            if (!tap_ptr) continue;
+            if (out_items && total < max_count) {
+                const bindings::LogicArcTapNoteView tv(tap_ptr, b);
+                const auto wp = tv.world_pos();
+                ArkLogicArcTapDetail item{};
+                item.struct_size = static_cast<uint32_t>(sizeof(ArkLogicArcTapDetail));
+                item.child_index = static_cast<uint32_t>(j);
+                item.logic_arctap = tap_ptr;
+                item.parent_logic_arc = arc_ptr;
+                item.time_ms = tv.start_time_ms();
+                const int32_t tg = resolve_group(tv);
+                item.timing_group = (tg != 0 || arc_group == 0) ? tg : arc_group;
+                item.parent_start_ms = arc_start_ms;
+                item.parent_end_ms = arc_end_ms;
+                item.parent_color = arc_color;
+                item.parent_is_skyline = arc_skyline;
+                item.chart_is_mirror = mirror_flag;
+                item.world_x = wp.x;
+                item.world_y = wp.y;
+                item.parent_start_x = arc_sx;
+                item.parent_end_x = arc_ex;
+                item.parent_start_y = arc_sy;
+                item.parent_end_y = arc_ey;
                 out_items[total] = item;
             }
             ++total;

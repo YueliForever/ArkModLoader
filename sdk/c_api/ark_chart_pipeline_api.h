@@ -14,7 +14,18 @@ extern "C" {
 
 #define ARK_CHART_PIPELINE_API_MOD_ID "ark"
 #define ARK_CHART_PIPELINE_API_NAME "chart_pipeline"
-#define ARK_CHART_PIPELINE_API_VERSION ((1u << 16) | 3u)
+#define ARK_CHART_PIPELINE_API_VERSION ((1u << 16) | 4u)
+#define ARK_CHART_BUILD_CAP_AFF_PREPROCESS (1u << 0)
+#define ARK_CHART_BUILD_CAP_TIMING_INJECT (1u << 1)
+#define ARK_CHART_BUILD_CAP_SYNTHETIC_AST (1u << 2)
+#define ARK_CHART_BUILD_CAP_LOGIC_INSPECT (1u << 3)
+#define ARK_CHART_BUILD_CAP_DIRECT_NOTE_CTOR (1u << 4)
+#define ARK_CHART_BUILD_CAP_HOT_REBUILD_BRIDGE (1u << 5)
+#define ARK_LOGIC_NOTE_KIND_UNKNOWN 0u
+#define ARK_LOGIC_NOTE_KIND_TAP 1u
+#define ARK_LOGIC_NOTE_KIND_HOLD 2u
+#define ARK_LOGIC_NOTE_KIND_ARC 3u
+#define ARK_LOGIC_NOTE_KIND_ARCTAP 4u
 
 typedef struct ArkTokenStreamOps {
     bool (*peek_token_text)(void* token_stream, char* out_buf, size_t buf_size);
@@ -82,6 +93,53 @@ typedef struct ArkLogicArcTapInfo {
     float world_x;
 } ArkLogicArcTapInfo;
 
+typedef struct ArkChartBuildCaps {
+    uint32_t struct_size;
+    uint32_t capability_flags;
+    uint32_t stage_flags;
+    uint32_t reserved;
+} ArkChartBuildCaps;
+
+typedef struct ArkLogicNoteInfo {
+    uint32_t struct_size;
+    uint8_t note_kind;
+    uint8_t is_skyline;
+    uint8_t chart_is_mirror;
+    uint8_t reserved;
+    void* logic_note;
+    void* parent_logic_arc;
+    int32_t timing_group;
+    int32_t start_time_ms;
+    int32_t end_time_ms;
+    uint32_t child_index;
+    int32_t arc_color;
+    float start_x;
+    float end_x;
+    float start_y;
+    float end_y;
+} ArkLogicNoteInfo;
+
+typedef struct ArkLogicArcTapDetail {
+    uint32_t struct_size;
+    uint32_t child_index;
+    void* logic_arctap;
+    void* parent_logic_arc;
+    int32_t time_ms;
+    int32_t timing_group;
+    int32_t parent_start_ms;
+    int32_t parent_end_ms;
+    int32_t parent_color;
+    uint8_t parent_is_skyline;
+    uint8_t chart_is_mirror;
+    uint8_t reserved[2];
+    float world_x;
+    float world_y;
+    float parent_start_x;
+    float parent_end_x;
+    float parent_start_y;
+    float parent_end_y;
+} ArkLogicArcTapDetail;
+
 typedef struct ArkChartPipelineAPI {
     uint32_t api_version;
     uint32_t struct_size;
@@ -112,6 +170,9 @@ typedef struct ArkChartPipelineAPI {
     uint64_t (*register_sky_ranges)(const char* mod_id, ArkSkyRangesFn fn, void* user_data);
     uint64_t (*register_aff_source_preprocessor)(const char* mod_id, int32_t priority, ArkAffSourcePreprocessFn fn, void* user_data);
     size_t (*get_logic_arctaps)(void* logic_chart, ArkLogicArcTapInfo* out_items, size_t max_count);
+    bool (*get_build_caps)(ArkChartBuildCaps* out_caps);
+    size_t (*get_logic_notes)(void* logic_chart, ArkLogicNoteInfo* out_items, size_t max_count);
+    size_t (*get_logic_arctap_details)(void* logic_chart, ArkLogicArcTapDetail* out_items, size_t max_count);
 } ArkChartPipelineAPI;
 
 #ifdef __cplusplus
