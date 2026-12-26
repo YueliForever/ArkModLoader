@@ -207,6 +207,7 @@ struct IrValChan {
 
     Kind kind = Kind::Const;
     std::string name;
+    bool has_name = false;
     float const_val = 0.0f;
     int32_t int_param[2] = {0, 0};
     float float_param[4] = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -380,6 +381,8 @@ struct CompilerEnv {
     std::map<std::string, std::string> disk_modules;
     bool cacheable = true;
     const ScLuaCompileOptions* opts = nullptr;
+    const ark_scenecontrol_ext::AcChartTimeline* timeline = nullptr;
+    ark_scenecontrol_ext::AcChartTimeline owned_timeline;
     lua_State* L = nullptr;
     uint64_t instructions = 0;
     uint64_t instruction_limit = kDefaultScLuaInstructionLimit;
@@ -646,9 +649,45 @@ struct CompilerEnv {
             }
             case IrValChan::Kind::CtxTiming:
                 return static_cast<float>(timing);
+            case IrValChan::Kind::CtxBpm:
+                return timeline ? timeline->bpm_at(ch.int_param[0], static_cast<double>(timing)) : 100.0f;
+            case IrValChan::Kind::CtxDivisor:
+                return timeline ? timeline->divisor_at(ch.int_param[0], static_cast<double>(timing)) : 4.0f;
+            case IrValChan::Kind::CtxFloor:
+                return timeline ? static_cast<float>(timeline->floor_position_at(ch.int_param[0], static_cast<double>(timing))) : 0.0f;
+            case IrValChan::Kind::CtxDropRate:
+                return opts ? opts->default_drop_rate : 5.0f;
+            case IrValChan::Kind::CtxGlobalOffset:
+                return (opts && opts->document) ? static_cast<float>(opts->document->audio_offset) : 0.0f;
+            case IrValChan::Kind::CtxScreenWidth:
+                return opts ? opts->default_screen_width : 1280.0f;
+            case IrValChan::Kind::CtxScreenHeight:
+                return opts ? opts->default_screen_height : 720.0f;
+            case IrValChan::Kind::CtxIs16By9: {
+                const float sw = opts ? opts->default_screen_width : 1280.0f;
+                const float sh = opts ? opts->default_screen_height : 720.0f;
+                return (sh > 0.0f && (sw / sh) >= 1.75f) ? 1.0f : 0.0f;
+            }
+            case IrValChan::Kind::CtxIsMirrorOn:
+                return (opts && opts->default_mirror) ? 1.0f : 0.0f;
             default:
                 return 0.0f;
         }
+    }
+
+    std::string eval_str_compile_time(uint32_t sid, int32_t timing) const {
+        if (sid >= schans.size()) return {};
+        const auto& keys = schans[sid].keys;
+        if (keys.empty()) return {};
+        if (keys.size() == 1 || timing <= keys.front().timing) return keys.front().value;
+        if (timing >= keys.back().timing) return keys.back().value;
+        size_t lo = 0, hi = keys.size();
+        while (lo < hi) {
+            const size_t mid = lo + ((hi - lo) >> 1);
+            if (keys[mid].timing <= timing) lo = mid + 1;
+            else hi = mid;
+        }
+        return keys[(lo > 0) ? (lo - 1) : 0].value;
     }
 
     uint32_t find_val_by_name(uint32_t vid, std::string_view target_name, int depth = 0) const {
@@ -1097,6 +1136,34 @@ void push_handle(lua_State* L, uint32_t id, const char* mt) {
     luaL_setmetatable(L, mt);
 }
 
+int push_bound_method(lua_State* L, lua_CFunction fn) {
+    lua_pushvalue(L, 1);
+    lua_pushcclosure(L, fn, 1);
+    return 1;
+}
+
+template <typename T>
+T* resolve_bound_self(lua_State* L, const char* mt, int min_args, int* out_base) {
+    if (auto* up = static_cast<T*>(luaL_testudata(L, lua_upvalueindex(1), mt))) {
+        if (lua_gettop(L) >= min_args + 1 && lua_rawequal(L, 1, lua_upvalueindex(1))) {
+            *out_base = 2;
+        } else {
+            *out_base = 1;
+        }
+        return up;
+    }
+    *out_base = 2;
+    return static_cast<T*>(luaL_checkudata(L, 1, mt));
+}
+
+void push_bound_self_for_return(lua_State* L, int base) {
+    if (base == 1 && !lua_isnoneornil(L, lua_upvalueindex(1))) {
+        lua_pushvalue(L, lua_upvalueindex(1));
+    } else {
+        lua_pushvalue(L, 1);
+    }
+}
+
 uint32_t coerce_val_chan(lua_State* L, int idx, CompilerEnv* env) {
     if (auto* ud = static_cast<HandleUd*>(luaL_testudata(L, idx, kMtValChan))) {
         return ud->id;
@@ -1436,8 +1503,9 @@ int lua_add_scenecontrol(lua_State* L) {
 // XY / XYZ / RGBA / HSVA / Convert metatables
 // -----------------------------------------------------------------------------
 int xy_mirror_x(lua_State* L) {
-    auto* v = static_cast<LuaXY*>(luaL_checkudata(L, 1, kMtXY));
-    const float axis = static_cast<float>(luaL_optnumber(L, 2, 0.5));
+    int base = 2;
+    auto* v = resolve_bound_self<LuaXY>(L, kMtXY, 0, &base);
+    const float axis = static_cast<float>(luaL_optnumber(L, base, 0.5));
     auto* out = static_cast<LuaXY*>(lua_newuserdatauv(L, sizeof(LuaXY), 0));
     *out = LuaXY{axis + axis - v->x, v->y};
     luaL_setmetatable(L, kMtXY);
@@ -1445,8 +1513,9 @@ int xy_mirror_x(lua_State* L) {
 }
 
 int xy_mirror_y(lua_State* L) {
-    auto* v = static_cast<LuaXY*>(luaL_checkudata(L, 1, kMtXY));
-    const float axis = static_cast<float>(luaL_optnumber(L, 2, 0.5));
+    int base = 2;
+    auto* v = resolve_bound_self<LuaXY>(L, kMtXY, 0, &base);
+    const float axis = static_cast<float>(luaL_optnumber(L, base, 0.5));
     auto* out = static_cast<LuaXY*>(lua_newuserdatauv(L, sizeof(LuaXY), 0));
     *out = LuaXY{v->x, axis + axis - v->y};
     luaL_setmetatable(L, kMtXY);
@@ -1458,8 +1527,8 @@ int xy_index(lua_State* L) {
     const std::string k = to_lower_ascii(luaL_checkstring(L, 2));
     if (k == "x") { lua_pushnumber(L, v->x); return 1; }
     if (k == "y") { lua_pushnumber(L, v->y); return 1; }
-    if (k == "mirrorx") { lua_pushcfunction(L, xy_mirror_x); return 1; }
-    if (k == "mirrory") { lua_pushcfunction(L, xy_mirror_y); return 1; }
+    if (k == "mirrorx") return push_bound_method(L, xy_mirror_x);
+    if (k == "mirrory") return push_bound_method(L, xy_mirror_y);
     return 0;
 }
 
@@ -1659,32 +1728,35 @@ int conv_index(lua_State* L) {
 // -----------------------------------------------------------------------------
 int vchan_add_key(lua_State* L) {
     auto* env = get_env(L);
-    auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtValChan));
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtValChan, 2, &base);
     if (ud->id >= env->vchans.size() || env->vchans[ud->id].kind != IrValChan::Kind::Key) {
         return luaL_error(L, "addKey can only be called on a KeyChannel");
     }
-    const int32_t timing = round_i32(luaL_checknumber(L, 2));
-    const float value = static_cast<float>(luaL_checknumber(L, 3));
-    const char* easing = luaL_optstring(L, 4, nullptr);
+    const int32_t timing = round_i32(luaL_checknumber(L, base));
+    const float value = static_cast<float>(luaL_checknumber(L, base + 1));
+    const char* easing = luaL_optstring(L, base + 2, nullptr);
     env->key_channel_add(ud->id, timing, value, easing ? std::string_view(easing) : std::string_view{});
-    lua_pushvalue(L, 1);
+    push_bound_self_for_return(L, base);
     return 1;
 }
 
 int vchan_set_default_easing(lua_State* L) {
     auto* env = get_env(L);
-    auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtValChan));
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtValChan, 1, &base);
     if (ud->id < env->vchans.size()) {
-        env->vchans[ud->id].default_easing_str = luaL_checkstring(L, 2);
+        env->vchans[ud->id].default_easing_str = luaL_checkstring(L, base);
     }
-    lua_pushvalue(L, 1);
+    push_bound_self_for_return(L, base);
     return 1;
 }
 
 int vchan_remove_key(lua_State* L) {
     auto* env = get_env(L);
-    auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtValChan));
-    const int32_t timing = round_i32(luaL_checknumber(L, 2));
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtValChan, 1, &base);
+    const int32_t timing = round_i32(luaL_checknumber(L, base));
     if (ud->id < env->vchans.size() && env->vchans[ud->id].kind == IrValChan::Kind::Key) {
         auto& keys = env->vchans[ud->id].keys;
         for (auto it = keys.begin(); it != keys.end(); ++it) {
@@ -1694,22 +1766,24 @@ int vchan_remove_key(lua_State* L) {
             }
         }
     }
-    lua_pushvalue(L, 1);
+    push_bound_self_for_return(L, base);
     return 1;
 }
 
 int vchan_value_at(lua_State* L) {
     auto* env = get_env(L);
-    auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtValChan));
-    const int32_t timing = round_i32(luaL_checknumber(L, 2));
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtValChan, 1, &base);
+    const int32_t timing = round_i32(luaL_checknumber(L, base));
     lua_pushnumber(L, env->eval_val_compile_time(ud->id, timing));
     return 1;
 }
 
 int vchan_find(lua_State* L) {
     auto* env = get_env(L);
-    auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtValChan));
-    const char* target = luaL_checkstring(L, 2);
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtValChan, 1, &base);
+    const char* target = luaL_checkstring(L, base);
     const uint32_t found = env->find_val_by_name(ud->id, target);
     if (found == kInvalidNode) {
         lua_pushnil(L);
@@ -1721,12 +1795,13 @@ int vchan_find(lua_State* L) {
 
 int vchan_set_base_value(lua_State* L) {
     auto* env = get_env(L);
-    auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtValChan));
-    const uint32_t base = coerce_val_chan(L, 2, env);
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtValChan, 1, &base);
+    const uint32_t base_v = coerce_val_chan(L, base, env);
     if (ud->id < env->vchans.size()) {
-        env->vchans[ud->id].base_value = base;
+        env->vchans[ud->id].base_value = base_v;
     }
-    lua_pushvalue(L, 1);
+    push_bound_self_for_return(L, base);
     return 1;
 }
 
@@ -1734,14 +1809,18 @@ int vchan_index(lua_State* L) {
     auto* env = get_env(L);
     auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtValChan));
     const std::string k = to_lower_ascii(luaL_checkstring(L, 2));
-    if (k == "addkey") { lua_pushcfunction(L, vchan_add_key); return 1; }
-    if (k == "setdefaulteasing") { lua_pushcfunction(L, vchan_set_default_easing); return 1; }
-    if (k == "removekeyattiming") { lua_pushcfunction(L, vchan_remove_key); return 1; }
-    if (k == "valueat") { lua_pushcfunction(L, vchan_value_at); return 1; }
-    if (k == "find") { lua_pushcfunction(L, vchan_find); return 1; }
-    if (k == "setbasevalue") { lua_pushcfunction(L, vchan_set_base_value); return 1; }
+    if (k == "addkey") return push_bound_method(L, vchan_add_key);
+    if (k == "setdefaulteasing") return push_bound_method(L, vchan_set_default_easing);
+    if (k == "removekeyattiming") return push_bound_method(L, vchan_remove_key);
+    if (k == "valueat") return push_bound_method(L, vchan_value_at);
+    if (k == "find") return push_bound_method(L, vchan_find);
+    if (k == "setbasevalue") return push_bound_method(L, vchan_set_base_value);
     if (k == "name" && ud->id < env->vchans.size()) {
-        lua_pushlstring(L, env->vchans[ud->id].name.data(), env->vchans[ud->id].name.size());
+        if (!env->vchans[ud->id].has_name) {
+            lua_pushnil(L);
+        } else {
+            lua_pushlstring(L, env->vchans[ud->id].name.data(), env->vchans[ud->id].name.size());
+        }
         return 1;
     }
     if (k == "keycount" && ud->id < env->vchans.size()) {
@@ -1756,7 +1835,13 @@ int vchan_newindex(lua_State* L) {
     auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtValChan));
     const std::string k = to_lower_ascii(luaL_checkstring(L, 2));
     if (k == "name" && ud->id < env->vchans.size()) {
-        env->vchans[ud->id].name = luaL_optstring(L, 3, "");
+        if (lua_isnil(L, 3)) {
+            env->vchans[ud->id].name.clear();
+            env->vchans[ud->id].has_name = false;
+        } else {
+            env->vchans[ud->id].name = luaL_checkstring(L, 3);
+            env->vchans[ud->id].has_name = true;
+        }
     }
     return 0;
 }
@@ -2009,10 +2094,11 @@ int chan_builder_index(lua_State* L) {
 // -----------------------------------------------------------------------------
 int schan_add_key(lua_State* L) {
     auto* env = get_env(L);
-    auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtStrChan));
-    const int32_t timing = round_i32(luaL_checknumber(L, 2));
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtStrChan, 2, &base);
+    const int32_t timing = round_i32(luaL_checknumber(L, base));
     size_t len = 0;
-    const char* s = luaL_checklstring(L, 3, &len);
+    const char* s = luaL_checklstring(L, base + 1, &len);
     if (ud->id < env->schans.size()) {
         auto& keys = env->schans[ud->id].keys;
         int32_t ov = 0;
@@ -2022,7 +2108,17 @@ int schan_add_key(lua_State* L) {
             return a.timing != b.timing ? a.timing < b.timing : a.override_idx < b.override_idx;
         });
     }
-    lua_pushvalue(L, 1);
+    push_bound_self_for_return(L, base);
+    return 1;
+}
+
+int schan_value_at(lua_State* L) {
+    auto* env = get_env(L);
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtStrChan, 1, &base);
+    const int32_t timing = round_i32(luaL_checknumber(L, base));
+    const std::string val = env->eval_str_compile_time(ud->id, timing);
+    lua_pushlstring(L, val.data(), val.size());
     return 1;
 }
 
@@ -2030,7 +2126,8 @@ int schan_index(lua_State* L) {
     auto* env = get_env(L);
     auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtStrChan));
     const std::string k = to_lower_ascii(luaL_checkstring(L, 2));
-    if (k == "addkey") { lua_pushcfunction(L, schan_add_key); return 1; }
+    if (k == "addkey") return push_bound_method(L, schan_add_key);
+    if (k == "valueat") return push_bound_method(L, schan_value_at);
     if (k == "keycount" && ud->id < env->schans.size()) {
         lua_pushinteger(L, static_cast<lua_Integer>(env->schans[ud->id].keys.size()));
         return 1;
@@ -2063,11 +2160,12 @@ int str_builder_index(lua_State* L) {
 
 int tchan_add_key(lua_State* L) {
     auto* env = get_env(L);
-    auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtTxtChan));
-    const int32_t timing = round_i32(luaL_checknumber(L, 2));
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtTxtChan, 1, &base);
+    const int32_t timing = round_i32(luaL_checknumber(L, base));
     size_t len = 0;
-    const char* s = luaL_optlstring(L, 3, "", &len);
-    const char* easing = luaL_optstring(L, 4, nullptr);
+    const char* s = luaL_optlstring(L, base + 1, "", &len);
+    const char* easing = luaL_optstring(L, base + 2, nullptr);
     if (ud->id < env->tchans.size() && env->tchans[ud->id].kind == IrTxtChan::Kind::Key) {
         auto& tc = env->tchans[ud->id];
         const std::string val(s, len);
@@ -2088,31 +2186,34 @@ int tchan_add_key(lua_State* L) {
             return a.timing != b.timing ? a.timing < b.timing : a.override_idx < b.override_idx;
         });
     }
-    lua_pushvalue(L, 1);
+    push_bound_self_for_return(L, base);
     return 1;
 }
 
 int tchan_set_default_easing(lua_State* L) {
     auto* env = get_env(L);
-    auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtTxtChan));
-    if (ud->id < env->tchans.size()) env->tchans[ud->id].default_easing_str = luaL_checkstring(L, 2);
-    lua_pushvalue(L, 1);
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtTxtChan, 1, &base);
+    if (ud->id < env->tchans.size()) env->tchans[ud->id].default_easing_str = luaL_checkstring(L, base);
+    push_bound_self_for_return(L, base);
     return 1;
 }
 
 int tchan_tr_start(lua_State* L) {
     auto* env = get_env(L);
-    auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtTxtChan));
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtTxtChan, 0, &base);
     if (ud->id < env->tchans.size()) env->tchans[ud->id].transition_from_first_diff = false;
-    lua_pushvalue(L, 1);
+    push_bound_self_for_return(L, base);
     return 1;
 }
 
 int tchan_tr_diff(lua_State* L) {
     auto* env = get_env(L);
-    auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtTxtChan));
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtTxtChan, 0, &base);
     if (ud->id < env->tchans.size()) env->tchans[ud->id].transition_from_first_diff = true;
-    lua_pushvalue(L, 1);
+    push_bound_self_for_return(L, base);
     return 1;
 }
 
@@ -2141,10 +2242,10 @@ int tchan_index(lua_State* L) {
     auto* env = get_env(L);
     auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtTxtChan));
     const std::string k = to_lower_ascii(luaL_checkstring(L, 2));
-    if (k == "addkey") { lua_pushcfunction(L, tchan_add_key); return 1; }
-    if (k == "setdefaulteasing") { lua_pushcfunction(L, tchan_set_default_easing); return 1; }
-    if (k == "transitionfromstart") { lua_pushcfunction(L, tchan_tr_start); return 1; }
-    if (k == "transitionfromfirstdifference") { lua_pushcfunction(L, tchan_tr_diff); return 1; }
+    if (k == "addkey") return push_bound_method(L, tchan_add_key);
+    if (k == "setdefaulteasing") return push_bound_method(L, tchan_set_default_easing);
+    if (k == "transitionfromstart") return push_bound_method(L, tchan_tr_start);
+    if (k == "transitionfromfirstdifference") return push_bound_method(L, tchan_tr_diff);
     if (k == "keycount" && ud->id < env->tchans.size()) {
         lua_pushinteger(L, static_cast<lua_Integer>(env->tchans[ud->id].keys.size()));
         return 1;
@@ -2199,50 +2300,55 @@ int txt_builder_index(lua_State* L) {
 // -----------------------------------------------------------------------------
 int trig_go_above(lua_State* L) {
     auto* env = get_env(L);
-    auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtTrigger));
-    if (ud->id < env->triggers.size()) env->triggers[ud->id].above = coerce_val_chan(L, 2, env);
-    lua_pushvalue(L, 1);
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtTrigger, 1, &base);
+    if (ud->id < env->triggers.size()) env->triggers[ud->id].above = coerce_val_chan(L, base, env);
+    push_bound_self_for_return(L, base);
     return 1;
 }
 
 int trig_go_below(lua_State* L) {
     auto* env = get_env(L);
-    auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtTrigger));
-    if (ud->id < env->triggers.size()) env->triggers[ud->id].below = coerce_val_chan(L, 2, env);
-    lua_pushvalue(L, 1);
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtTrigger, 1, &base);
+    if (ud->id < env->triggers.size()) env->triggers[ud->id].below = coerce_val_chan(L, base, env);
+    push_bound_self_for_return(L, base);
     return 1;
 }
 
 int trig_dispatch(lua_State* L) {
     auto* env = get_env(L);
-    auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtTrigger));
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtTrigger, 1, &base);
     if (ud->id < env->triggers.size()) {
         auto& tr = env->triggers[ud->id];
-        tr.disp_value = coerce_val_chan(L, 2, env);
-        tr.disp_duration = lua_isnoneornil(L, 3) ? env->make_const(1.0f) : coerce_val_chan(L, 3, env);
-        if (!lua_isnoneornil(L, 4)) {
-            tr.disp_easing = luaL_checkstring(L, 4);
+        tr.disp_value = coerce_val_chan(L, base, env);
+        tr.disp_duration = lua_isnoneornil(L, base + 1) ? env->make_const(1.0f) : coerce_val_chan(L, base + 1, env);
+        if (!lua_isnoneornil(L, base + 2)) {
+            tr.disp_easing = luaL_checkstring(L, base + 2);
             tr.has_easing = true;
         }
     }
-    lua_pushvalue(L, 1);
+    push_bound_self_for_return(L, base);
     return 1;
 }
 
 int trig_of_tg(lua_State* L) {
     auto* env = get_env(L);
-    auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtTrigger));
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtTrigger, 1, &base);
     if (ud->id < env->triggers.size()) {
-        env->triggers[ud->id].target_timing_group = round_i32(luaL_checknumber(L, 2));
+        env->triggers[ud->id].target_timing_group = round_i32(luaL_checknumber(L, base));
     }
-    lua_pushvalue(L, 1);
+    push_bound_self_for_return(L, base);
     return 1;
 }
 
 template <int Which>
 int trig_flag_fn(lua_State* L) {
     auto* env = get_env(L);
-    auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtTrigger));
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtTrigger, 0, &base);
     if (ud->id < env->triggers.size()) {
         auto& tr = env->triggers[ud->id];
         if constexpr (Which == 0) { tr.on_max = true; }
@@ -2256,26 +2362,26 @@ int trig_flag_fn(lua_State* L) {
         else if constexpr (Which == 8) { tr.on_miss_early = true; }
         else if constexpr (Which == 9) { tr.on_miss_late = true; }
     }
-    lua_pushvalue(L, 1);
+    push_bound_self_for_return(L, base);
     return 1;
 }
 
 int trig_index(lua_State* L) {
     const std::string k = to_lower_ascii(luaL_checkstring(L, 2));
-    if (k == "goabove") { lua_pushcfunction(L, trig_go_above); return 1; }
-    if (k == "gobelow") { lua_pushcfunction(L, trig_go_below); return 1; }
-    if (k == "dispatch") { lua_pushcfunction(L, trig_dispatch); return 1; }
-    if (k == "oftiminggroup") { lua_pushcfunction(L, trig_of_tg); return 1; }
-    if (k == "onmax") { lua_pushcfunction(L, trig_flag_fn<0>); return 1; }
-    if (k == "onperfect") { lua_pushcfunction(L, trig_flag_fn<1>); return 1; }
-    if (k == "onperfectearly") { lua_pushcfunction(L, trig_flag_fn<2>); return 1; }
-    if (k == "onperfectlate") { lua_pushcfunction(L, trig_flag_fn<3>); return 1; }
-    if (k == "ongood") { lua_pushcfunction(L, trig_flag_fn<4>); return 1; }
-    if (k == "ongoodearly") { lua_pushcfunction(L, trig_flag_fn<5>); return 1; }
-    if (k == "ongoodlate") { lua_pushcfunction(L, trig_flag_fn<6>); return 1; }
-    if (k == "onmiss") { lua_pushcfunction(L, trig_flag_fn<7>); return 1; }
-    if (k == "onmissearly") { lua_pushcfunction(L, trig_flag_fn<8>); return 1; }
-    if (k == "onmisslate") { lua_pushcfunction(L, trig_flag_fn<9>); return 1; }
+    if (k == "goabove") return push_bound_method(L, trig_go_above);
+    if (k == "gobelow") return push_bound_method(L, trig_go_below);
+    if (k == "dispatch") return push_bound_method(L, trig_dispatch);
+    if (k == "oftiminggroup") return push_bound_method(L, trig_of_tg);
+    if (k == "onmax") return push_bound_method(L, trig_flag_fn<0>);
+    if (k == "onperfect") return push_bound_method(L, trig_flag_fn<1>);
+    if (k == "onperfectearly") return push_bound_method(L, trig_flag_fn<2>);
+    if (k == "onperfectlate") return push_bound_method(L, trig_flag_fn<3>);
+    if (k == "ongood") return push_bound_method(L, trig_flag_fn<4>);
+    if (k == "ongoodearly") return push_bound_method(L, trig_flag_fn<5>);
+    if (k == "ongoodlate") return push_bound_method(L, trig_flag_fn<6>);
+    if (k == "onmiss") return push_bound_method(L, trig_flag_fn<7>);
+    if (k == "onmissearly") return push_bound_method(L, trig_flag_fn<8>);
+    if (k == "onmisslate") return push_bound_method(L, trig_flag_fn<9>);
     return 0;
 }
 
@@ -2350,11 +2456,28 @@ int tchan_builder_index(lua_State* L) {
 // -----------------------------------------------------------------------------
 // Context singleton
 // -----------------------------------------------------------------------------
+int32_t resolve_lua_tg_arg(lua_State* L, int idx, const CompilerEnv* env, int32_t default_tg) {
+    if (lua_isnoneornil(L, idx)) return default_tg;
+    if (lua_type(L, idx) == LUA_TSTRING) {
+        size_t len = 0;
+        const char* s = lua_tolstring(L, idx, &len);
+        const std::string name(s ? s : "", len);
+        if (env && env->opts && env->opts->document) {
+            if (auto it = env->opts->document->group_name_to_id.find(name);
+                it != env->opts->document->group_name_to_id.end()) {
+                return it->second;
+            }
+        }
+        return -1;
+    }
+    return round_i32(luaL_checknumber(L, idx));
+}
+
 template <IrValChan::Kind Kind>
 int ctx_tg_method(lua_State* L) {
     auto* env = get_env(L);
     const int base = luaL_testudata(L, 1, kMtContext) ? 2 : 1;
-    const int32_t tg = std::max<int32_t>(0, round_i32(luaL_optnumber(L, base, 0.0)));
+    const int32_t tg = std::max<int32_t>(0, resolve_lua_tg_arg(L, base, env, 0));
     const uint32_t id = env->make_val_op(Kind);
     env->vchans[id].int_param[0] = tg;
     push_handle(L, id, kMtValChan);
@@ -2364,7 +2487,7 @@ int ctx_tg_method(lua_State* L) {
 int ctx_beat_length(lua_State* L) {
     auto* env = get_env(L);
     const int base = luaL_testudata(L, 1, kMtContext) ? 2 : 1;
-    const int32_t tg = std::max<int32_t>(0, round_i32(luaL_optnumber(L, base, 0.0)));
+    const int32_t tg = std::max<int32_t>(0, resolve_lua_tg_arg(L, base, env, 0));
     const uint32_t bpm = env->make_val_op(IrValChan::Kind::CtxBpm);
     env->vchans[bpm].int_param[0] = tg;
     const uint32_t inv = env->make_val_op(IrValChan::Kind::Inverse, bpm);
@@ -2419,7 +2542,8 @@ int context_newindex(lua_State* L) {
 // -----------------------------------------------------------------------------
 int ctrl_copy(lua_State* L) {
     auto* env = get_env(L);
-    auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtCtrl));
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtCtrl, 0, &base);
     const uint32_t new_id = env->clone_controller(ud->id);
     push_handle(L, new_id, kMtCtrl);
     return 1;
@@ -2427,11 +2551,21 @@ int ctrl_copy(lua_State* L) {
 
 int ctrl_set_parent(lua_State* L) {
     auto* env = get_env(L);
-    auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtCtrl));
-    auto* parent_ud = static_cast<HandleUd*>(luaL_checkudata(L, 2, kMtCtrl));
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtCtrl, 1, &base);
+    auto* parent_ud = static_cast<HandleUd*>(luaL_checkudata(L, base, kMtCtrl));
     if (ud->id >= env->ctrls.size() || parent_ud->id >= env->ctrls.size()) return 0;
     if (env->ctrls[ud->id].is_persistent) {
         return luaL_error(L, "Cannot change parent of a persistent controller");
+    }
+    uint32_t walk = parent_ud->id;
+    size_t hops = 0;
+    while (walk != kInvalidNode && walk < env->ctrls.size() && hops <= env->ctrls.size()) {
+        if (walk == ud->id) {
+            return luaL_error(L, "Circular parent hierarchy detected in setParent()");
+        }
+        walk = env->ctrls[walk].custom_parent;
+        ++hops;
     }
     env->ctrls[ud->id].custom_parent = parent_ud->id;
     env->add_referenced_ctrl(parent_ud->id);
@@ -2440,16 +2574,18 @@ int ctrl_set_parent(lua_State* L) {
 
 int ctrl_copy_all_from(lua_State* L) {
     auto* env = get_env(L);
-    auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtCtrl));
-    auto* src_ud = static_cast<HandleUd*>(luaL_checkudata(L, 2, kMtCtrl));
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtCtrl, 1, &base);
+    auto* src_ud = static_cast<HandleUd*>(luaL_checkudata(L, base, kMtCtrl));
     env->copy_all_channels(ud->id, src_ud->id);
     return 0;
 }
 
 int ctrl_set_font(lua_State* L) {
     auto* env = get_env(L);
-    auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtCtrl));
-    const char* font = luaL_checkstring(L, 2);
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtCtrl, 1, &base);
+    const char* font = luaL_checkstring(L, base);
     if (ud->id < env->ctrls.size()) {
         env->ctrls[ud->id].custom_font = font;
         env->ctrls[ud->id].has_custom_font = true;
@@ -2460,8 +2596,9 @@ int ctrl_set_font(lua_State* L) {
 
 int ctrl_set_track_sprite(lua_State* L) {
     auto* env = get_env(L);
-    auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtCtrl));
-    const char* skin = luaL_checkstring(L, 2);
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtCtrl, 1, &base);
+    const char* skin = luaL_checkstring(L, base);
     if (ud->id < env->ctrls.size() && !env->ctrls[ud->id].is_persistent) {
         env->ctrls[ud->id].custom_skin = to_lower_ascii(skin);
         env->ctrls[ud->id].has_custom_skin = true;
@@ -2530,11 +2667,11 @@ int ctrl_index(lua_State* L) {
     const auto& c = env->ctrls[ud->id];
     const std::string k = to_lower_ascii(luaL_checkstring(L, 2));
 
-    if (k == "copy") { lua_pushcfunction(L, ctrl_copy); return 1; }
-    if (k == "setparent") { lua_pushcfunction(L, ctrl_set_parent); return 1; }
-    if (k == "copyallchannelsfrom") { lua_pushcfunction(L, ctrl_copy_all_from); return 1; }
-    if (k == "setfont") { lua_pushcfunction(L, ctrl_set_font); return 1; }
-    if (k == "settracksprite") { lua_pushcfunction(L, ctrl_set_track_sprite); return 1; }
+    if (k == "copy") return push_bound_method(L, ctrl_copy);
+    if (k == "setparent") return push_bound_method(L, ctrl_set_parent);
+    if (k == "copyallchannelsfrom") return push_bound_method(L, ctrl_copy_all_from);
+    if (k == "setfont") return push_bound_method(L, ctrl_set_font);
+    if (k == "settracksprite") return push_bound_method(L, ctrl_set_track_sprite);
 
     if (k == "active") { push_handle(L, c.active, kMtValChan); return 1; }
     if (k == "serializedtype") { lua_pushlstring(L, c.serialized_type.data(), c.serialized_type.size()); return 1; }
@@ -2825,7 +2962,7 @@ int scene_create_text(lua_State* L) {
 int scene_get_notegroup(lua_State* L) {
     auto* env = get_env(L);
     const int base = luaL_testudata(L, 1, kMtScene) ? 2 : 1;
-    const int32_t tg = round_i32(luaL_checknumber(L, base));
+    const int32_t tg = resolve_lua_tg_arg(L, base, env, -1);
     if (tg < 0) {
         lua_pushnil(L);
         return 1;
@@ -3325,7 +3462,10 @@ bool read_file_if_present(const fs::path& p, size_t max_bytes, std::string* out,
 
 std::string ScenecontrolLuaCompiler::compute_input_hash(const ScLuaCompileOptions& opts) {
     Hash128 h;
-    h.update("ark.sc.lua.v2");
+    h.update("ark.sc.lua.v3");
+    if (opts.document) {
+        h.update(std::to_string(opts.document->content_fingerprint));
+    }
     h.update(std::to_string(opts.memory_limit_bytes));
     h.update(std::to_string(opts.instruction_limit));
     h.update(std::to_string(opts.max_module_bytes));
@@ -3384,6 +3524,12 @@ ScLuaCompileResult ScenecontrolLuaCompiler::compile(const ScLuaCompileOptions& o
 
     CompilerEnv env;
     env.opts = &opts;
+    if (opts.timeline) {
+        env.timeline = opts.timeline;
+    } else if (opts.document) {
+        env.owned_timeline.build(*opts.document);
+        env.timeline = &env.owned_timeline;
+    }
     env.instruction_limit = opts.instruction_limit > 0 ? opts.instruction_limit : kDefaultScLuaInstructionLimit;
 
     if (!opts.scenecontrol_dir.empty()) {

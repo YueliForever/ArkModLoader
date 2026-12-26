@@ -34,8 +34,15 @@ struct AcBuildCategoryEntry {
     std::string detail;
 };
 
+enum class AcScSourceKind : uint8_t {
+    None = 0,
+    ScJson = 1,
+    LuaCompiled = 2,
+};
+
 struct AcChartBuildReport {
     AcBuildTrigger trigger = AcBuildTrigger::Unknown;
+    AcScSourceKind scenecontrol_source = AcScSourceKind::None;
     std::string origin;
     std::string song_id;
     int32_t difficulty = -1;
@@ -67,6 +74,7 @@ struct AcChartBuildRequest {
     std::string chart_stem;
     std::string_view incoming_aff_text;
     std::string cache_dir;
+    bool prefer_lua_over_sc_json = false;
 
     bool had_active_chart = false;
     std::string_view prev_song_id;

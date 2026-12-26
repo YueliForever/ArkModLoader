@@ -2,10 +2,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
+#include "../core/sc_chart_timeline.hpp"
 #include "../core/sc_graph.hpp"
 #include "../importer/arccreate_aff.hpp"
 
@@ -41,6 +43,15 @@ struct ScLuaCompileOptions {
 
     // AFF scenecontrol(...) events to dispatch after running init.lua and <chart_stem>.lua.
     std::vector<ark_scenecontrol_ext::AcScenecontrolEvent> aff_events;
+
+    // Optional immutable Chart IR & prebuilt timeline for compile-time Context.bpm/divisor/floorPosition
+    // `.valueAt(t)` evaluation and named timing group resolution (`Scene.getNoteGroup("name")`).
+    std::shared_ptr<const ark_scenecontrol_ext::AcChartDocument> document;
+    const ark_scenecontrol_ext::AcChartTimeline* timeline = nullptr;
+    float default_drop_rate = 5.0f;
+    float default_screen_width = 1280.0f;
+    float default_screen_height = 720.0f;
+    bool default_mirror = false;
 
     // Metadata defaults for built-in Title / Composer / DifficultyText controllers.
     std::string song_title;

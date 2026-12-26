@@ -187,21 +187,29 @@ bool ScChartBuildPlanner::stage_chart_build(const AcChartBuildRequest& req, AcSt
     }
 
     // Stage 4: Load .sc.json or compile Scenecontrol Lua directory
+    // Precedence matches ArcCreate GameplayLoader.cs:68 (.sc.json takes precedence in play mode)
+    // unless caller explicitly requests live Lua compilation (`prefer_lua_over_sc_json`).
     if (req.inject_failure_at_stage && req.inject_failure_at_stage("load_scenecontrol")) {
         return fail("load_scenecontrol", "Injected failure at load_scenecontrol");
     }
     std::optional<ark_scenecontrol::ScGraph> graph;
-    if (auto json = req.read_song_file(req.chart_stem + ".sc.json")) {
+    const bool has_lua_entry =
+        req.read_song_file("Scenecontrol/init.lua").has_value() ||
+        req.read_song_file("Scenecontrol/" + req.chart_stem + ".lua").has_value();
+    const auto sc_json_opt = req.read_song_file(req.chart_stem + ".sc.json");
+
+    if (sc_json_opt && !(req.prefer_lua_over_sc_json && has_lua_entry)) {
         std::string sc_err;
-        if (!ark_scenecontrol::ScGraph::parse_sc_json(*json, &graph.emplace(), &sc_err)) {
+        if (!ark_scenecontrol::ScGraph::parse_sc_json(*sc_json_opt, &graph.emplace(), &sc_err)) {
             return fail("load_scenecontrol", sc_err.empty() ? "Failed to parse .sc.json" : sc_err);
         }
-    } else if (req.read_song_file("Scenecontrol/init.lua") ||
-               req.read_song_file("Scenecontrol/" + req.chart_stem + ".lua")) {
+        rep.scenecontrol_source = AcScSourceKind::ScJson;
+    } else if (has_lua_entry) {
         ark_scenecontrol::ScLuaCompileOptions opts;
         opts.scenecontrol_dir = req.song_root + "/Scenecontrol";
         opts.chart_stem = req.chart_stem;
         opts.aff_events = aff.scenecontrol_events;
+        opts.document = aff.document;
         opts.cache_dir = req.cache_dir;
         opts.enable_cache = !req.cache_dir.empty();
         auto result = ark_scenecontrol::ScenecontrolLuaCompiler::compile(opts);
@@ -209,6 +217,9 @@ bool ScChartBuildPlanner::stage_chart_build(const AcChartBuildRequest& req, AcSt
             return fail("load_scenecontrol", result.error.empty() ? "Lua scenecontrol compilation failed" : result.error);
         }
         graph.emplace(std::move(result.graph));
+        rep.scenecontrol_source = AcScSourceKind::LuaCompiled;
+    } else {
+        rep.scenecontrol_source = AcScSourceKind::None;
     }
 
     // Stage 5: Decide compatibility text bridge emission

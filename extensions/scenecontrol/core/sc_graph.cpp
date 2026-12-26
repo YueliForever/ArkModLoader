@@ -2022,6 +2022,24 @@ bool ScGraph::finalize(std::string* out_error) {
     for (uint32_t uid : topo_order_) {
         const Node& node = nodes_[uid];
         if (node.op != ScNodeOp::TriggerObserve) continue;
+        // Exact O(1) analytic landmarks for direct CtxTiming compared against constant thresholds
+        // (common pattern in real ArcCreate charts like taishou: Trigger.observe(Context.currentTiming).goAbove(T)).
+        if (nodes_[node.arg[0]].op == ScNodeOp::CtxTiming &&
+            !nodes_[node.arg[1]].varies && !nodes_[node.arg[2]].varies) {
+            const double hi_thr = static_cast<double>(read_val(node.arg[1]));
+            const double lo_thr = static_cast<double>(read_val(node.arg[2]));
+            if (is_finite_double(hi_thr) && hi_thr > -1e8 && hi_thr < 1e8) {
+                const int32_t cross = static_cast<int32_t>(std::ceil(hi_thr));
+                if (cross > INT32_MIN) observe_landmarks_.push_back(cross - 1);
+                observe_landmarks_.push_back(cross);
+            }
+            if (is_finite_double(lo_thr) && lo_thr > -1e8 && lo_thr < 1e8) {
+                const int32_t cross = static_cast<int32_t>(std::floor(lo_thr));
+                if (cross > INT32_MIN) observe_landmarks_.push_back(cross - 1);
+                observe_landmarks_.push_back(cross);
+            }
+            continue;
+        }
         // Walk transitive dependencies of observed target/above/below to collect keyframe timings.
         std::vector<uint32_t> stack{node.arg[0], node.arg[1], node.arg[2]};
         std::vector<int32_t> knots;
@@ -2573,8 +2591,9 @@ void ScGraph::evaluate_node(uint32_t node_id, const ScContext& ctx,
         case ScNodeOp::Inverse: {
             const float d = read_val(node.arg[0]);
             const float r = (d == 0.0f) ? 0.0f : (1.0f / d);
-            node.value = static_cast<double>(r);
-            node.number_valid = (d != 0.0f) && is_finite_float(r);
+            const bool valid = (d != 0.0f) && is_finite_float(r);
+            node.value = valid ? static_cast<double>(r) : 0.0;
+            node.number_valid = valid;
             return;
         }
 
@@ -2998,15 +3017,18 @@ bool ScGraph::sample_with_history(const ScContext& ctx) noexcept {
     }
 
     constexpr double kNoTime = 1e18;
-    constexpr size_t kMaxSteps = 200000u;
+    constexpr double kFixedStepMinTiming = -10000.0; // Sentinel keyframes at -999999/-1000000 visit as O(1) landmarks.
+    constexpr size_t kMaxSteps = 600000u;
     size_t steps = 0;
     ScContext frame = ctx;
 
-    const double start = observe_landmarks_.empty() ? 0.0 : std::min(0.0, double(observe_landmarks_.front()));
+    const double raw_start = observe_landmarks_.empty() ? 0.0 : std::min(0.0, double(observe_landmarks_.front()));
+    const double fixed_floor = std::max(kFixedStepMinTiming, raw_start);
+    const double bounded_start = std::max(kFixedStepMinTiming, fixed_step_start_);
     if (needs_fixed_steps_) {
         const double step_from = history_sampled_
-            ? last_history_timing_
-            : (fixed_step_unbounded_ ? start : std::min(start, fixed_step_start_));
+            ? std::max(kFixedStepMinTiming, last_history_timing_)
+            : (fixed_step_unbounded_ ? fixed_floor : std::min(fixed_floor, bounded_start));
         const double step_to = fixed_step_unbounded_ ? target_timing : std::min(target_timing, fixed_step_end_);
         if (step_to > step_from && (step_to - step_from) >= kMaxSteps - 1) return false;
     }
@@ -3026,8 +3048,9 @@ bool ScGraph::sample_with_history(const ScContext& ctx) noexcept {
         double at = target_timing;
         if (needs_fixed_steps_) {
             const double next_step = history_sampled_
-                ? std::max(fixed_step_unbounded_ ? -1e18 : fixed_step_start_, std::floor(last_history_timing_) + 1.0)
-                : (fixed_step_unbounded_ ? start : fixed_step_start_);
+                ? std::max(fixed_step_unbounded_ ? fixed_floor : bounded_start,
+                           std::floor(last_history_timing_) + 1.0)
+                : (fixed_step_unbounded_ ? fixed_floor : bounded_start);
             if (fixed_step_unbounded_ || next_step <= fixed_step_end_) {
                 at = std::min(at, next_step);
             }
@@ -3081,13 +3104,15 @@ bool ScGraph::sample_with_history(const ScContext& ctx) noexcept {
             }
         }
         const ScContext& final_ctx = (batch_cnt > 0) ? frame : ctx;
-        bool all_valid = true;
         for (uint32_t uid : active_eval_order_) {
             const double prev_val = nodes_[uid].value;
             const bool prev_valid = nodes_[uid].number_valid;
             evaluate_node(uid, final_ctx, batch_ptr, batch_cnt, true);
             if (nodes_[uid].is_numeric) {
-                if (!nodes_[uid].number_valid) all_valid = false;
+                if (!is_finite_double(nodes_[uid].value)) {
+                    nodes_[uid].value = 0.0;
+                    nodes_[uid].number_valid = false;
+                }
                 if (!prev_valid || nodes_[uid].revision == 0 || nodes_[uid].value != prev_val) {
                     ++nodes_[uid].revision;
                 }
@@ -3095,7 +3120,7 @@ bool ScGraph::sample_with_history(const ScContext& ctx) noexcept {
         }
         history_sampled_ = true;
         last_history_timing_ = target_timing;
-        return all_valid;
+        return true;
     }
 
     return false;
@@ -3113,19 +3138,21 @@ bool ScGraph::sample(const ScContext& ctx) noexcept {
 
     history_sampled_ = false;
     ++evaluation_step_;
-    bool all_valid = true;
     for (uint32_t uid : active_eval_order_) {
         const double prev_val = nodes_[uid].value;
         const bool prev_valid = nodes_[uid].number_valid;
         evaluate_node(uid, ctx, ctx.judgements, ctx.judgement_count, true);
         if (nodes_[uid].is_numeric) {
-            if (!nodes_[uid].number_valid) all_valid = false;
+            if (!is_finite_double(nodes_[uid].value)) {
+                nodes_[uid].value = 0.0;
+                nodes_[uid].number_valid = false;
+            }
             if (!prev_valid || nodes_[uid].revision == 0 || nodes_[uid].value != prev_val) {
                 ++nodes_[uid].revision;
             }
         }
     }
-    return all_valid;
+    return true;
 }
 
 bool ScGraph::draws_disjoint(const ScDrawChannels* draws, size_t count) const noexcept {

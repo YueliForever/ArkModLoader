@@ -799,6 +799,7 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
         tests/test_scenecontrol_p8.cpp
         tests/test_scenecontrol_p9.cpp
         tests/test_scenecontrol_p10.cpp
+        tests/test_scenecontrol_p11.cpp
     )
     target_sources(ark_test_scenecontrol PRIVATE
         extensions/scenecontrol/importer/safe_yaml.cpp

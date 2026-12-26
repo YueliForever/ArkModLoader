@@ -630,6 +630,7 @@ bool StandaloneScenecontrolExtension::compile_lua_dir(
             return false;
         }
         opts.aff_events = aff->scenecontrol_events;
+        opts.document = aff->document;
     }
 
     auto compiled = ark_scenecontrol::ScenecontrolLuaCompiler::compile(opts);
