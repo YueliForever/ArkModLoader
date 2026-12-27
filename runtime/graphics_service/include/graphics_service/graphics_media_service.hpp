@@ -18,6 +18,7 @@
 #include "ark/core/trampoline_slot_pool.hpp"
 #include "ark_graphics_media_api.h"
 #include "game/views/gameplay_views.hpp"
+#include "game/views/video_layer.hpp"
 #include "host/node_handle.hpp"
 
 namespace ark::runtime {
@@ -222,7 +223,11 @@ private:
     uintptr_t ref_release_addr_ = 0;
     uintptr_t sprite_vt_ = 0;
     uintptr_t deformable_sprite_vt_ = 0;
-    uintptr_t video_factory_addr_ = 0;
+    bindings::VideoLayer video_layer_{};
+    uintptr_t file_utils_addr_ = 0;
+    void* create_video_layer(std::string_view resource_id, int32_t offset_ms);
+    ArkNodeHandle mount_video_node(std::string_view mod_id, ArkNodeHandle parent,
+                                   std::string_view resource_id, int32_t offset_ms, int z_order);
     uintptr_t track_display_hide_addr_ = 0;
     uintptr_t track_display_show_addr_ = 0;
     uintptr_t track_info_mask_addr_ = 0;
@@ -234,7 +239,6 @@ private:
     mutable std::mutex mutex_;
     AssetReader asset_reader_;
     std::unordered_map<std::string, void*> compiled_programs_;
-    std::unordered_map<std::string, std::string> shader_sources_;
     std::string active_screen_shader_key_;
     std::vector<RenderPassEntry> render_passes_;
     uint64_t next_pass_handle_ = 1;

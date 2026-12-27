@@ -496,7 +496,7 @@ struct GraphicsMediaSignatures {
     static constexpr core::VerifiedEntry kGameplayEffectRoot{"Gfx::gameplay_effect_root"};
 #ifndef ARK_RUNTIME_FORBID_RAW_BINDING_OFFSETS
     static constexpr size_t kNodeSetGLProgramSlot = 93;
-    static constexpr size_t kSpriteSetTextureSlot = 163;
+    static constexpr size_t kSpriteSetTextureSlot = 164;
     static constexpr size_t kSpriteGetTextureSlot = 165;
     static constexpr size_t kSpriteSetTextureRectSlot = 166;
     static constexpr size_t kSpriteSetBlendFuncSlot = 179;

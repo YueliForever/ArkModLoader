@@ -182,8 +182,11 @@ private:
     ScInputJudgeAdapter input_judge_adapter_;
     ScNoteGroupAdapter notegroup_adapter_;
     ScLayerRuntime layer_runtime_;
+    size_t reported_layer_diagnostics_ = 0;
     ScVideoBackgroundController video_bg_controller_;
     std::vector<std::string> pending_video_resources_;
+    unsigned video_attempts_ = 0;
+    unsigned video_retry_frames_ = 0;
     ScLegacySpecialSceneAdapter legacy_specialscene_;
     ScPostProcessAdapter post_adapter_;
 };

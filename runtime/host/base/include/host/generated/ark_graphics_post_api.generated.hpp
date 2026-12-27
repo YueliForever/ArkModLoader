@@ -34,7 +34,8 @@ inline ArkGraphicsPostAPI make_ArkGraphicsPostAPI(
     decltype(ArkGraphicsPostAPI::post_release) post_release,
     decltype(ArkGraphicsPostAPI::set_handle_color) set_handle_color,
     decltype(ArkGraphicsPostAPI::set_node_grab_pass_enabled) set_node_grab_pass_enabled,
-    decltype(ArkGraphicsPostAPI::get_renderer_generation) get_renderer_generation) noexcept {
+    decltype(ArkGraphicsPostAPI::get_renderer_generation) get_renderer_generation,
+    decltype(ArkGraphicsPostAPI::set_node_order) set_node_order) noexcept {
     return {
         .api_version = ARK_GRAPHICS_POST_API_VERSION,
         .struct_size = sizeof(ArkGraphicsPostAPI),
@@ -66,6 +67,7 @@ inline ArkGraphicsPostAPI make_ArkGraphicsPostAPI(
         .set_handle_color = set_handle_color,
         .set_node_grab_pass_enabled = set_node_grab_pass_enabled,
         .get_renderer_generation = get_renderer_generation,
+        .set_node_order = set_node_order,
     };
 }
 

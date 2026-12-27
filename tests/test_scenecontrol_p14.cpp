@@ -1,4 +1,5 @@
 #include "support/test_assert.hpp"
+#include "support/test_ace_corpus.hpp"
 #include "support/test_dso.hpp"
 #include "support/test_files.hpp"
 #include "support/test_runtime_config.hpp"
@@ -63,7 +64,7 @@ void test_p14_1_heavy_real_charts_load_time_zero_alloc_and_120hz_percentiles() {
     using namespace ark_scenecontrol_ext;
     namespace fs = std::filesystem;
 
-    const fs::path ace_root("D:/WorkingTable/arcaea/Ace-Test");
+    const auto ace_root = ace_corpus_root();
     if (!fs::exists(ace_root)) {
         ARK_SKIP("Ace-Test corpus not present");
     }

@@ -655,7 +655,7 @@ struct CompilerEnv {
             case IrValChan::Kind::CtxFloor:
                 return timeline ? static_cast<float>(timeline->floor_position_at(ch.int_param[0], static_cast<double>(timing))) : 0.0f;
             case IrValChan::Kind::CtxDropRate:
-                return opts ? opts->default_drop_rate : 5.0f;
+                return opts ? opts->default_drop_rate : ark_scenecontrol_ext::kDefaultDropRate;
             case IrValChan::Kind::CtxGlobalOffset:
                 return (opts && opts->document) ? static_cast<float>(opts->document->audio_offset) : 0.0f;
             case IrValChan::Kind::CtxScreenWidth:

@@ -111,6 +111,7 @@ public:
     void bind_touch_router(ITouchRouterPort* touch_router) noexcept { touch_router_ = touch_router; }
     bool set_game_input_blocked(std::string_view mod_id, bool blocked, GameInputBlockOptions opts = {});
     [[nodiscard]] bool is_game_input_blocked() const;
+    [[nodiscard]] bool has_arctap_judge_site() const noexcept { return arctap_judge_return_ != 0; }
     [[nodiscard]] bool is_arctap_judge_caller(uintptr_t caller) const noexcept {
         return arctap_judge_return_ != 0 && caller == arctap_judge_return_;
     }

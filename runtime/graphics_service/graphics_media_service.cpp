@@ -52,7 +52,6 @@ using TexCacheLoadFn     = void* (*)(void* cache, const bindings::GameStdString*
 using ScreenFxCreateFn   = void* (*)(uint32_t kind, uint32_t flags);
 using RefRetainFn        = void (*)(void* ref);
 using RefReleaseFn       = void (*)(void* ref);
-using VideoFactoryFn     = void* (*)(const bindings::GameStdString* resource_id, int32_t offset_ms);
 using TrackDisplayHideFn = void (*)(void* track_layer);
 using TrackDisplayShowFn = void (*)(void* track_layer, int32_t mode);
 using TrackInfoMaskFn    = void (*)(void* ui_layer, bool masked);
@@ -104,7 +103,12 @@ GraphicsMediaSignatureStatus GraphicsMediaService::verify_host_signatures(
                           sig.verify_entry(S::kTextureCacheGet).has_value() &&
                           sig.verify_entry(S::kTextureCacheLoad).has_value();
     st.screen_fx_host_ok = sig.verify_entry(S::kScreenFxHostCreate).has_value();
-    st.video_factory_ok = sig.verify_entry(S::kVideoFactory).has_value();
+    // A matching SpecialSceneVideoChallenge prologue says nothing about CCVideoLayer.
+    core::RttiResolver rtti(image);
+    if (rtti.build_index()) {
+        st.video_factory_ok = bindings::VideoLayer::resolve(
+            image, &rtti, sig.verify_entry(bindings::GameplayHotRebuildSignatures::kRefAutorelease).value_or(0)).ctor != 0;
+    }
     st.presentation_controls_ok = sig.verify_entry(S::kTrackDisplayHide).has_value() &&
                                   sig.verify_entry(S::kTrackDisplayShow).has_value() &&
                                   sig.verify_entry(S::kTrackInfoMask).has_value() &&
@@ -281,7 +285,8 @@ bool GraphicsMediaService::bind_host(const core::IBinaryImage& image,
     screen_fx_host_create_addr_= v(S::kScreenFxHostCreate);
     ref_retain_addr_           = v(H::kRefRetain);
     ref_release_addr_          = v(H::kRefRelease);
-    video_factory_addr_        = v(S::kVideoFactory);
+    video_layer_ = bindings::VideoLayer::resolve(image, rtti, v(H::kRefAutorelease));
+    file_utils_addr_ = v(bindings::CocosFactorySignatures::kFileUtilsGetInstance);
     track_display_hide_addr_   = v(S::kTrackDisplayHide);
     track_display_show_addr_   = v(S::kTrackDisplayShow);
     track_info_mask_addr_      = v(S::kTrackInfoMask);
@@ -293,7 +298,7 @@ bool GraphicsMediaService::bind_host(const core::IBinaryImage& image,
     }
 
     bound_ = (shader_create_addr_ != 0 && node_shader_state_addr_ != 0) ||
-             (video_factory_addr_ != 0) || (ui_group_opacity_addr_ != 0);
+             (video_layer_.ctor != 0) || (ui_group_opacity_addr_ != 0);
 
     active_guard_.bind(this);
     mod_bus_ = mod_bus;
@@ -305,7 +310,7 @@ bool GraphicsMediaService::bind_host(const core::IBinaryImage& image,
         "Bound GraphicsMediaService: shaders=" +
             std::string(shader_create_addr_ ? "1" : "0") +
             " screen_fx=" + (screen_fx_host_create_addr_ ? "1" : "0") +
-            " video=" + (video_factory_addr_ ? "1" : "0") +
+            " video=" + (video_layer_.ctor ? "1" : "0") +
             " presentation=" + (ui_group_opacity_addr_ ? "1" : "0"));
     return bound_;
 }
@@ -320,6 +325,9 @@ void GraphicsMediaService::unexport_from_mod_bus() {
 
 void GraphicsMediaService::unbind() {
     unexport_from_mod_bus();
+    (void)release_video_background(kInvalidNodeHandle);
+    video_layer_ = {};
+    file_utils_addr_ = 0;
     bound_ = false;
     std::vector<void*> to_release;
     {
@@ -330,7 +338,6 @@ void GraphicsMediaService::unbind() {
             }
         }
         compiled_programs_.clear();
-        shader_sources_.clear();
         active_screen_shader_key_.clear();
         render_passes_.clear();
     }
@@ -347,9 +354,9 @@ GraphicsMediaStatus GraphicsMediaService::status() const {
     st.bound = bound_;
     st.shader_ready = (shader_create_addr_ != 0 && shader_cache_inst_addr_ != 0 && node_shader_state_addr_ != 0);
     st.screen_fx_ready = st.shader_ready && screen_fx_host_create_addr_ != 0;
-    st.video_ready = (video_factory_addr_ != 0);
+    st.video_ready = (video_layer_.ctor != 0);
     st.presentation_ready = (ui_group_opacity_addr_ != 0 && track_info_mask_addr_ != 0);
-    st.compiled_shader_count = shader_sources_.size();
+    st.compiled_shader_count = compiled_programs_.size();
     st.render_pass_count = render_passes_.size();
     return st;
 }
@@ -361,15 +368,7 @@ void GraphicsMediaService::set_asset_reader(AssetReader reader) {
 
 bool GraphicsMediaService::compile_shader_source(std::string_view key, std::string_view fragment_source) {
     if (key.empty() || fragment_source.empty()) return false;
-    {
-        std::lock_guard lock(mutex_);
-        shader_sources_[std::string(key)] = std::string(fragment_source);
-    }
-    if (!shader_create_addr_) {
-        // Record source on host/non-native environments cleanly
-        return true;
-    }
-
+    if (!shader_create_addr_ || !ref_retain_addr_ || !ref_release_addr_) return false;
     std::string src_owned(fragment_source);
     void* program = reinterpret_cast<ShaderCreateFn>(shader_create_addr_)(
         kDefaultSpriteVertexShader, src_owned.c_str(), true, false);
@@ -384,9 +383,7 @@ bool GraphicsMediaService::compile_shader_source(std::string_view key, std::stri
     {
         std::lock_guard lock(mutex_);
         auto it = compiled_programs_.find(std::string(key));
-        if (it != compiled_programs_.end() && it->second != program) {
-            prev_program = it->second;
-        }
+        if (it != compiled_programs_.end()) prev_program = it->second;
         compiled_programs_[std::string(key)] = program;
     }
     if (prev_program && ref_release_addr_) {
@@ -401,8 +398,7 @@ bool GraphicsMediaService::compile_shader_file(std::string_view key, std::string
     {
         std::lock_guard lock(mutex_);
         const std::string key_str(key);
-        if (compiled_programs_.contains(key_str) ||
-            ((!shader_create_addr_ || !shader_cache_inst_addr_) && shader_sources_.contains(key_str))) {
+        if (compiled_programs_.contains(key_str)) {
             return true;
         }
         reader = asset_reader_;
@@ -639,14 +635,38 @@ bool GraphicsMediaService::get_handle_quad_vertices(ArkNodeHandle sprite_handle,
     return raw && get_sprite_quad_vertices(raw, out_verts);
 }
 
+void* GraphicsMediaService::create_video_layer(std::string_view resource_id, int32_t offset_ms) {
+    std::string path(resource_id);
+    if (!video_layer_.ctor || path.empty()) return nullptr;
+    if (path.front() != '/' && file_utils_addr_ && bindings::GameStdStringBridge::bound_delete_fn()) {
+        void* files = reinterpret_cast<void* (*)()>(file_utils_addr_)();
+        if (!files) return nullptr;
+        using Resolve = bindings::GameStdString (*)(void*, const bindings::GameStdString*, bool);
+        const auto resolve = bindings::CocosFileUtilsView(files, bindings_.get()).full_path_for_filename_fn<Resolve>();
+        if (!resolve) return nullptr;
+        StackGameString source(resource_id);
+        auto full = resolve(files, source.ptr(), false);
+        path.assign(full.view());
+        bindings::GameStdStringBridge::destroy(&full);
+    }
+    try {
+        void* node = video_layer_.create(path);
+        if (!node) return nullptr;
+        if (offset_ms > 0) video_layer_.seek(node, static_cast<float>(offset_ms) / 1000.0f);
+        return node;
+    } catch (...) {
+        log(ARK_LOG_WARN, "Native video initialization failed");
+        return nullptr;
+    }
+}
+
 bool GraphicsMediaService::play_video(std::string_view resource_id, int32_t offset_ms) {
-    if (resource_id.empty() || !video_factory_addr_ || !gameplay_ || !gameplay_->is_active()) {
+    if (resource_id.empty() || !video_layer_.ctor || !gameplay_ || !gameplay_->is_active()) {
         return false;
     }
     void* scene = gameplay_->active_scene();
     if (!scene) return false;
-    StackGameString gs(resource_id);
-    void* video_node = reinterpret_cast<VideoFactoryFn>(video_factory_addr_)(gs.ptr(), offset_ms);
+    void* video_node = create_video_layer(resource_id, offset_ms);
     if (!video_node) return false;
 
     const auto& b = bindings_.get();
@@ -657,13 +677,30 @@ bool GraphicsMediaService::play_video(std::string_view resource_id, int32_t offs
     auto** pvt = *reinterpret_cast<void***>(parent);
     if (!pvt) return false;
     bindings::CocosNodeView(parent, b).add_child(video_node, 1);
+    if (bindings::CocosNodeView(video_node, b).get_parent() != parent) return false;
+    video_layer_.play(video_node);
     return true;
 }
 
 ArkNodeHandle GraphicsMediaService::play_video_on_node(std::string_view mod_id, ArkNodeHandle parent,
                                                         std::string_view resource_id, int32_t offset_ms,
                                                         int z_order) {
-    if (resource_id.empty() || !video_factory_addr_ || !ui_) return kInvalidNodeHandle;
+    const auto handle = mount_video_node(mod_id, parent, resource_id, offset_ms, z_order);
+    if (handle != kInvalidNodeHandle) {
+        auto* video = ui_->raw_node_of(handle);
+        if (!video_layer_.owns(video)) {
+            (void)ui_->remove_node(handle);
+            return kInvalidNodeHandle;
+        }
+        video_layer_.play(video);
+    }
+    return handle;
+}
+
+ArkNodeHandle GraphicsMediaService::mount_video_node(std::string_view mod_id, ArkNodeHandle parent,
+                                                     std::string_view resource_id, int32_t offset_ms,
+                                                     int z_order) {
+    if (resource_id.empty() || !video_layer_.ctor || !ui_) return kInvalidNodeHandle;
     void* node = ui_->raw_node_of(parent);
     void* scene = ui_->owner_scene_of(parent);
     if (!node || !scene) return kInvalidNodeHandle;
@@ -672,22 +709,23 @@ ArkNodeHandle GraphicsMediaService::play_video_on_node(std::string_view mod_id, 
     const size_t add_child_slot = b.cocos_node.add_child_z_order_slot;
     if (!vtable || !vtable[add_child_slot]) return kInvalidNodeHandle;
 
-    bindings::GameStdString id{};
-    if ((resource_id.size() > bindings::GameStdString::kMaxShortLen &&
-         !bindings::GameStdStringBridge::bound_delete_fn()) ||
-        !bindings::GameStdStringBridge::init_from_view(&id, resource_id)) return kInvalidNodeHandle;
-    void* video = reinterpret_cast<VideoFactoryFn>(video_factory_addr_)(&id, offset_ms);
-    bindings::GameStdStringBridge::destroy(&id);
+    void* video = create_video_layer(resource_id, offset_ms);
     if (!video) return kInvalidNodeHandle;
     const auto handle = ui_->wrap_mod_node(mod_id, video, scene, parent);
     if (handle == kInvalidNodeHandle) return handle;
     bindings::CocosNodeView(node, b).add_child(video, z_order);
+    if (bindings::CocosNodeView(video, b).get_parent() != node) {
+        (void)ui_->remove_node(handle);
+        return kInvalidNodeHandle;
+    }
+    if (const auto mask = ui_->get_camera_mask(parent); mask && *mask) {
+        (void)ui_->set_camera_mask(handle, *mask, true);
+    }
     return handle;
 }
 
 bool GraphicsMediaService::is_video_background_ready() const noexcept {
-    if (video_factory_addr_ != 0) return true;
-    return ui_ != nullptr && !ui_->has_native_cocos_nodes();
+    return ui_ && ui_->has_native_cocos_nodes() && video_layer_.ctor != 0;
 }
 
 ArkNodeHandle GraphicsMediaService::attach_video_background(std::string_view mod_id,
@@ -698,23 +736,29 @@ ArkNodeHandle GraphicsMediaService::attach_video_background(std::string_view mod
     // Release any previous video background cleanly before creating a replacement.
     (void)release_video_background(kInvalidNodeHandle);
 
-    ArkNodeHandle bg_layer = kInvalidNodeHandle;
-    ArkNodeHandle scene_root = kInvalidNodeHandle;
-    if (gameplay_ && gameplay_->is_active()) {
-        bg_layer = gameplay_->background_layer_handle();
-        scene_root = gameplay_->scene_handle();
-    }
-    const ArkNodeHandle parent = (bg_layer != kInvalidNodeHandle && ui_->is_valid(bg_layer)) ? bg_layer : scene_root;
+    if (!gameplay_ || !gameplay_->is_active()) return kInvalidNodeHandle;
+    // A missing background is transient. Never parent a video above the HUD.
+    const auto bg_layer = gameplay_->background_layer_handle();
+    const auto parent = bg_layer;
     if (parent == kInvalidNodeHandle || !ui_->is_valid(parent)) return kInvalidNodeHandle;
 
-    ArkNodeHandle vh = kInvalidNodeHandle;
-    if (video_factory_addr_ != 0 && ui_->has_native_cocos_nodes()) {
-        vh = play_video_on_node(mod_id, parent, resource_id, offset_ms, 0);
-    } else if (!ui_->has_native_cocos_nodes()) {
-        vh = ui_->create_sprite(mod_id.empty() ? std::string_view("ark:videobg") : mod_id,
-                                parent, resource_id, 0);
+    if (!is_video_background_ready()) return kInvalidNodeHandle;
+    // The first sync applies the source time including the offset exactly once.
+    const ArkNodeHandle vh = mount_video_node(mod_id, parent, resource_id, 0, 0);
+    if (vh == kInvalidNodeHandle) return vh;
+    const auto size = ui_->get_content_size(vh);
+    auto viewport = ui_->get_content_size(parent).value_or(ui_->get_win_size());
+    if (viewport.x <= 0 || viewport.y <= 0) viewport = ui_->get_win_size();
+    if (!size || !(size->x > 0 && size->y > 0 && viewport.x > 0 && viewport.y > 0)) {
+        (void)ui_->remove_node(vh);
+        return kInvalidNodeHandle;
     }
-    if (vh == kInvalidNodeHandle) return kInvalidNodeHandle;
+    const float scale = viewport.x / size->x;
+    if (!ui_->set_anchor(vh, 0.5f, 0.5f) || !ui_->set_scale(vh, scale, scale) ||
+        !ui_->set_position(vh, viewport.x * 0.5f, viewport.y * 0.5f)) {
+        (void)ui_->remove_node(vh);
+        return kInvalidNodeHandle;
+    }
 
     ArkNodeHandle hidden_bg = kInvalidNodeHandle;
     bool hidden_bg_orig_vis = true;
@@ -775,20 +819,40 @@ bool GraphicsMediaService::sync_video_background(ArkNodeHandle video_handle,
     const float clamped_rate = (std::isfinite(rate) && rate > 0.0f) ? std::clamp(rate, 0.05f, 4.0f) : 1.0f;
     const double target_ms = std::max(0.0, source_ms + static_cast<double>(offset_ms));
 
-    ArkNodeHandle target_handle = kInvalidNodeHandle;
+    if (!std::isfinite(rate) || rate <= 0.0f) return false;
+    // Do not copy resource names or allocate on the frame path.
+    VideoBackgroundSessionState previous{};
+    {
+        std::lock_guard lock(mutex_);
+        previous.active = video_bg_.active;
+        previous.video_handle = video_bg_.video_handle;
+        previous.sync_count = video_bg_.sync_count;
+        previous.last_target_ms = video_bg_.last_target_ms;
+        previous.paused = video_bg_.paused;
+        previous.playback_rate = video_bg_.playback_rate;
+    }
+    const auto h = previous.video_handle;
+    if (!previous.active || h == kInvalidNodeHandle ||
+        (video_handle != kInvalidNodeHandle && video_handle != h) || !ui_->is_valid(h)) return false;
+    const bool first = previous.sync_count == 0;
+    const bool jumped = force_seek || (!first && (target_ms < previous.last_target_ms ||
+                         target_ms - previous.last_target_ms > 120.0));
+    bool sought = false;
+    if (!video_layer_.sync(ui_->raw_node_of(h), target_ms, clamped_rate, paused, jumped,
+                           first, previous.paused, clamped_rate != previous.playback_rate,
+                           previous.sync_count % 8 == 0, sought)) return false;
+    const auto r = static_cast<uint8_t>(color_rgba >> 24);
+    const auto g = static_cast<uint8_t>(color_rgba >> 16);
+    const auto b = static_cast<uint8_t>(color_rgba >> 8);
+    const auto a = static_cast<uint8_t>(color_rgba);
+    if (!ui_->set_visible(h, visible) || !ui_->set_color(h, {r, g, b}) || !ui_->set_opacity(h, a)) return false;
+
     VideoBackgroundSessionState snap{};
     VideoSyncObserverFn obs;
     {
         std::lock_guard lock(mutex_);
-        if (!video_bg_.active || video_bg_.video_handle == kInvalidNodeHandle) return false;
-        if (video_handle != kInvalidNodeHandle && video_handle != video_bg_.video_handle) return false;
-        target_handle = video_bg_.video_handle;
-
-        const bool jumped = force_seek ||
-                            (video_bg_.sync_count > 0 && std::fabs(target_ms - video_bg_.last_target_ms) > 120.0);
-        if (jumped) {
-            ++video_bg_.seek_count;
-        }
+        if (!video_bg_.active || video_bg_.video_handle != h) return false;
+        if (sought) ++video_bg_.seek_count;
         video_bg_.offset_ms = offset_ms;
         video_bg_.last_target_ms = target_ms;
         video_bg_.playback_rate = clamped_rate;
@@ -796,18 +860,8 @@ bool GraphicsMediaService::sync_video_background(ArkNodeHandle video_handle,
         video_bg_.visible = visible;
         video_bg_.color_rgba = color_rgba;
         ++video_bg_.sync_count;
-        snap = video_bg_;
         obs = test_video_sync_observer_;
-    }
-
-    if (ui_->is_valid(target_handle)) {
-        (void)ui_->set_visible(target_handle, visible);
-        const uint8_t r = static_cast<uint8_t>((color_rgba >> 24) & 0xFFu);
-        const uint8_t g = static_cast<uint8_t>((color_rgba >> 16) & 0xFFu);
-        const uint8_t b = static_cast<uint8_t>((color_rgba >> 8) & 0xFFu);
-        const uint8_t a = static_cast<uint8_t>(color_rgba & 0xFFu);
-        (void)ui_->set_color(target_handle, {r, g, b});
-        (void)ui_->set_opacity(target_handle, a);
+        if (obs) snap = video_bg_;
     }
     if (obs) obs(snap);
     return true;
@@ -830,6 +884,7 @@ bool GraphicsMediaService::release_video_background(ArkNodeHandle video_handle) 
     }
     if (ui_) {
         if (to_remove != kInvalidNodeHandle && ui_->is_valid(to_remove)) {
+            if (auto* node = ui_->raw_node_of(to_remove); video_layer_.owns(node)) video_layer_.pause(node);
             (void)ui_->remove_node(to_remove);
         }
         if (bg_to_restore != kInvalidNodeHandle && ui_->is_valid(bg_to_restore)) {

@@ -171,12 +171,11 @@ void test_p12b_notegroup_droprate_priority_layer_color_alpha_and_blend_text() {
     using namespace ark_scenecontrol;
     using namespace ark_scenecontrol_ext;
 
-    // 1) AFF dropRate (>0) MUST take priority over Scenecontrol DropRateSC (GroupProperties.cs:145),
-    //    while SC DropRateSC (>0) takes effect when AFF dropRate is unset, and SC DropRateSC <= 0 clears override!
+    // GroupProperties.cs:102-116 uses NaN as the unset sentinel. Zero and negative rates are explicit.
     const std::string aff =
         "AudioOffset:0\n-\n"
         "timing(0,120.00,4.00);\n"
-        "timinggroup(droprate=7.5){\n"
+        "timinggroup(droprate=150,anglex=10,angley=-5){\n"
         "  timing(0,120.00,4.00);\n"
         "  (500,1);\n"
         "};\n"
@@ -190,15 +189,16 @@ void test_p12b_notegroup_droprate_priority_layer_color_alpha_and_blend_text() {
     ScLuaCompileOptions lopts{};
     lopts.document = compiled_aff.document;
     lopts.init_lua_source = R"lua(
-        -- tg 1 has AFF dropRate=7.5 -> AFF MUST win over SC 3.0!
         Scene.getNoteGroup(1).dropRate = Channel.constant(3.0)
-        -- tg 2 has NO AFF dropRate -> SC 4.5 applies at t=0, and <=0 at t=1000 clears override!
-        Scene.getNoteGroup(2).dropRate = Channel.keyframe().addKey(0, 4.5, "cnsti").addKey(1000, 0.0, "cnsti")
+        Scene.getNoteGroup(1).angleX = Channel.constant(15)
+        Scene.getNoteGroup(1).angleY = Channel.constant(20)
+        Scene.getNoteGroup(2).dropRate = Channel.keyframe().addKey(0, 75, "cnsti").addKey(1000, 0, "cnsti").addKey(2000, -75, "cnsti")
     )lua";
     const auto lres = ScenecontrolLuaCompiler::compile(lopts);
     ARK_CHECK(lres.ok);
 
     struct MockNgSink {
+        bool reject_once = true;
         ArkNoteGroupRenderState last_state[4]{};
         bool seen[4]{false, false, false, false};
     } sink{};
@@ -216,6 +216,10 @@ void test_p12b_notegroup_droprate_priority_layer_color_alpha_and_blend_text() {
     ng_api.set_group_render_state = +[](const ArkModContext* c, uint64_t, uint32_t gid,
                                         const ArkNoteGroupRenderState* st) -> ArkNoteGroupRenderStatus {
         auto* s = const_cast<MockNgSink*>(reinterpret_cast<const MockNgSink*>(c));
+        if (s->reject_once) {
+            s->reject_once = false;
+            return ARK_NOTE_GROUP_UNAVAILABLE;
+        }
         if (gid < 4u && st) {
             s->last_state[gid] = *st;
             s->seen[gid] = true;
@@ -234,17 +238,30 @@ void test_p12b_notegroup_droprate_priority_layer_color_alpha_and_blend_text() {
     ScContext ctx{};
     ctx.timing = 0.0;
     ARK_CHECK(g.sample(ctx));
-    ARK_CHECK(ng_adapter.sample_and_push(&g, true) == ARK_NOTE_GROUP_OK);
+    ARK_CHECK(ng_adapter.sample_and_push(&g, true) == ARK_NOTE_GROUP_UNAVAILABLE);
+    ARK_CHECK(ng_adapter.sample_and_push(&g, false) == ARK_NOTE_GROUP_OK);
     ARK_CHECK(sink.seen[1] && (sink.last_state[1].flags & ARK_NOTE_GROUP_STATE_DROPRATE));
-    ARK_CHECK(near_f(sink.last_state[1].drop_rate, 7.5f)); // AFF won over SC 3.0!
+    ARK_CHECK(near_f(sink.last_state[1].drop_rate, 1.0f)); // AFF 150 at speed 5.
+    ARK_CHECK(near_f(sink.last_state[1].angle_x, 25.0f));
+    ARK_CHECK(near_f(sink.last_state[1].angle_y, 15.0f));
     ARK_CHECK(sink.seen[2] && (sink.last_state[2].flags & ARK_NOTE_GROUP_STATE_DROPRATE));
-    ARK_CHECK(near_f(sink.last_state[2].drop_rate, 4.5f)); // SC applied when AFF unset!
+    ARK_CHECK(near_f(sink.last_state[2].drop_rate, 0.5f)); // SC 75 at speed 5.
+    ARK_CHECK(ng_adapter.sample_and_push(&g, false, true, 90.0f) == ARK_NOTE_GROUP_OK);
+    ARK_CHECK(near_f(sink.last_state[1].drop_rate, 150.0f / 90.0f));
+    ARK_CHECK(near_f(sink.last_state[1].angle_x, 25.0f));
+    ARK_CHECK(near_f(sink.last_state[1].angle_y, -15.0f));
+    ARK_CHECK(near_f(sink.last_state[2].drop_rate, 75.0f / 90.0f));
 
     ctx.timing = 1000.0;
     ARK_CHECK(g.sample(ctx));
     ARK_CHECK(ng_adapter.sample_and_push(&g, false) == ARK_NOTE_GROUP_OK);
-    // SC DropRate <= 0 clears ARK_NOTE_GROUP_STATE_DROPRATE so player's global DropRate setting applies!
-    ARK_CHECK((sink.last_state[2].flags & ARK_NOTE_GROUP_STATE_DROPRATE) == 0u);
+    ARK_CHECK((sink.last_state[2].flags & ARK_NOTE_GROUP_STATE_DROPRATE) != 0u);
+    ARK_CHECK(near_f(sink.last_state[2].drop_rate, 0.0f));
+    ctx.timing = 2000.0;
+    ARK_CHECK(g.sample(ctx));
+    ARK_CHECK(ng_adapter.sample_and_push(&g, false) == ARK_NOTE_GROUP_OK);
+    ARK_CHECK(near_f(sink.last_state[2].drop_rate, -0.5f));
+    ARK_CHECK(near_f(sink.last_state[1].angle_y, 15.0f));
     ng_adapter.reset_all();
 
     // 2) Native SpriteController target (Scene.track) with BOTH Color (colorA=128) AND Layer (sort=5, alpha=255):

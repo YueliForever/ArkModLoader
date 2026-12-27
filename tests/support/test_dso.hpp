@@ -36,9 +36,14 @@ public:
     bool open(const std::string& path, std::string* out_error = nullptr) {
         close();
 #if defined(_WIN32)
-        handle_ = LoadLibraryA(path.c_str());
+        // CMake emits UTF-8 plugin paths, independent of the Windows ANSI code page.
+        const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), -1, nullptr, 0);
+        std::wstring wide(size, L'\0');
+        if (size && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), -1, wide.data(), size)) {
+            handle_ = LoadLibraryW(wide.c_str());
+        }
         if (!handle_ && out_error) {
-            *out_error = "LoadLibraryA failed for " + path + " (err=" + std::to_string(GetLastError()) + ")";
+            *out_error = "LoadLibraryW failed for " + path + " (err=" + std::to_string(GetLastError()) + ")";
         }
 #else
         handle_ = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);

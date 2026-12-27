@@ -61,9 +61,8 @@ struct InputJudgeExtSignatureStatus {
  * Judgment & Input Extension Kernel Service (`ark:input_judge_ext` v1.0).
  *
  * Preallocates contiguous per-group judgment transform slots at `begin_judge_session` so
- * 120Hz lane-range clamping, per-group `JudgeOffset`/`JudgeSize` evaluation, 5-site feedback
- * projection shifts, `ignoremirror`/`autoplay`/`judgemap`/`noclip`/`earlyjudge`/`sloppyjudge`
- * enforcement, and post-judgement event streaming execute with zero heap allocations.
+ * lane-range clamping, hit testing, feedback projection and post-judgement stream
+ * dispatch can run without allocating. get_capabilities() reports installed integrations.
  *
  * Every mutating C-ABI entry enforces `OnlineSyncIsolator::protect_write()`.
  */
@@ -232,7 +231,9 @@ public:
                                                   float design_height,
                                                   const float arctap_screen_scale[2],
                                                   const GroupJudgeState& group,
-                                                  const float projected_screen[2]) noexcept;
+                                                  const float projected_screen[2],
+                                                  float half_width = -1.0f,
+                                                  const float native_point[2] = nullptr) noexcept;
     [[nodiscard]] static bool evaluate_arc_hit(const float center[2],
                                                float start_y_factor,
                                                bool zero_duration,
@@ -283,13 +284,21 @@ public:
     }
 
     /* Hook entry points called by static detours */
+    using TouchStartFn = void (*)(void* game_model, void* touch, int32_t lane_override);
+    [[nodiscard]] bool can_stage_tap_lanes() const noexcept { return tap_settle_installed_; }
+    void on_touch_start(void* game_model, void* touch, int32_t lane_override, TouchStartFn next);
+    [[nodiscard]] std::optional<bool> on_arctap_hit(void* game_model, const void* tap,
+                                                   const void* parent_arc, const float point[3],
+                                                   const float center[2], float width, float half_width) const;
+    static void restore_tap_lanes(void* game_model) noexcept;
     uint64_t on_ground_ray_to_lane(void* game_model,
                                    const float* ray,
                                    uint64_t native_result) noexcept;
-    bool on_arc_matches_point(void* game_model,
-                              void* logic_arc,
-                              const float* native_point,
-                              bool native_result) noexcept;
+    using ArcMatchesPointFn = bool (*)(void*, const float*, void*, bool);
+    bool on_arc_matches_point(void* game_model, const float* point, void* logic_arc, bool mode,
+                              ArcMatchesPointFn next) noexcept;
+    [[nodiscard]] std::optional<bool> on_arc_hit(void* game_model, const float* native_point,
+                                                 const float* center) const noexcept;
     void on_score_register_judge(void* score_state,
                                  void* logic_note,
                                  uint32_t judge_type,
@@ -348,6 +357,8 @@ private:
     std::vector<uint64_t> hook_handles_;
     bool installed_ = false;
     bool score_hooks_installed_ = false;
+    uint32_t installed_input_caps_ = 0;
+    bool tap_settle_installed_ = false;
     uintptr_t camera_controller_project_addr_ = 0;
     uintptr_t cocos_camera_project_addr_ = 0;
 

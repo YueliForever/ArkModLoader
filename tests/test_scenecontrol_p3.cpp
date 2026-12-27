@@ -500,7 +500,13 @@ void test_p3_native_targets_35_baseline_and_zero_residue_restore() {
 
     auto ops_owned = std::make_unique<MockNodeOps>();
     auto* ops = ops_owned.get();
-    CocosBridge bridge(std::move(ops_owned));
+    struct FailableBridge final : CocosBridge {
+        using CocosBridge::CocosBridge;
+        bool reject_visible = false;
+        bool set_visible(ArkNodeHandle h, bool visible) override {
+            return !reject_visible && CocosBridge::set_visible(h, visible);
+        }
+    } bridge(std::move(ops_owned));
 
     P3TestOnlineSyncIsolator isolator;
     isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
@@ -607,6 +613,16 @@ void test_p3_native_targets_35_baseline_and_zero_residue_restore() {
     }
     ARK_CHECK(visuals.authors_pause());
 
+    ArkNativeTargetState probe{};
+    probe.struct_size = sizeof(probe);
+    probe.state_mask = ARK_VISUAL_TARGET_STATE_VISIBLE;
+    bridge.reject_visible = true;
+    ARK_CHECK(api.apply_native_target_state(ctx, &attached[ARK_VISUAL_TARGET_TRACK], &probe) ==
+              ARK_GAMEPLAY_VISUALS_UNAVAILABLE);
+    bridge.reject_visible = false;
+    ARK_CHECK(api.apply_native_target_state(ctx, &attached[ARK_VISUAL_TARGET_TRACK], &probe) ==
+              ARK_GAMEPLAY_VISUALS_OK);
+
     // Darken fallback creation (1024x1024 black sprite)
     ArkNativeVisualTargetHandle darken_h{};
     darken_h.struct_size = sizeof(darken_h);
@@ -705,6 +721,41 @@ void test_p3_native_targets_35_baseline_and_zero_residue_restore() {
         if (s.text) ARK_CHECK(n->text == s.text);
     }
 
+    // Reapply short text after the hosted vector moves and a later non-text frame.
+    ArkNativeVisualTargetHandle pause{};
+    ARK_CHECK(api.attach_native_visual_target(ctx, ARK_VISUAL_TARGET_PAUSE_BUTTON, nullptr, 0u, &pause) ==
+              ARK_GAMEPLAY_VISUALS_OK);
+    probe.state_mask = ARK_VISUAL_TARGET_STATE_TEXT;
+    probe.text_utf8 = "PAUSE";
+    ARK_CHECK(api.apply_native_target_state(ctx, &pause, &probe) == ARK_GAMEPLAY_VISUALS_OK);
+    ops->add_child(mock_nodes[ARK_VISUAL_TARGET_HUD], mock_nodes[ARK_VISUAL_TARGET_JACKET], 0);
+    for (size_t i = 0; i < 128; ++i) {
+        ArkNativeVisualTargetHandle overlay{};
+        ARK_CHECK(api.attach_native_visual_target(ctx, ARK_VISUAL_TARGET_JACKET, "jacket",
+                                                 ARK_VISUAL_TARGET_FLAG_CLONE, &overlay) == ARK_GAMEPLAY_VISUALS_OK);
+    }
+    ARK_CHECK(visuals.hosted_target_count() == 129u);
+    probe.state_mask = ARK_VISUAL_TARGET_STATE_VISIBLE;
+    probe.text_utf8 = nullptr;
+    ARK_CHECK(api.apply_native_target_state(ctx, &pause, &probe) == ARK_GAMEPLAY_VISUALS_OK);
+    ARK_CHECK(api.set_pause_menu_suspended(ctx, true) == ARK_GAMEPLAY_VISUALS_OK);
+    mock_nodes[ARK_VISUAL_TARGET_PAUSE_BUTTON]->text = "menu";
+    ARK_CHECK(api.set_pause_menu_suspended(ctx, false) == ARK_GAMEPLAY_VISUALS_OK);
+    ARK_CHECK(mock_nodes[ARK_VISUAL_TARGET_PAUSE_BUTTON]->text == "PAUSE");
+    ARK_CHECK(api.release_native_visual_targets(ctx) == ARK_GAMEPLAY_VISUALS_OK);
+
+    // Distinct target IDs cannot control the same fallback, and a forged ID is rejected.
+    target_map[ARK_VISUAL_TARGET_PREDICTED_GRADE_BG] = target_map[ARK_VISUAL_TARGET_JACKET_BG];
+    visuals.set_mock_native_targets_for_test(target_map);
+    ArkNativeVisualTargetHandle jacket{}, grade{};
+    ARK_CHECK(api.attach_native_visual_target(ctx, ARK_VISUAL_TARGET_JACKET_BG, nullptr, 0u, &jacket) ==
+              ARK_GAMEPLAY_VISUALS_OK);
+    ARK_CHECK(api.attach_native_visual_target(ctx, ARK_VISUAL_TARGET_PREDICTED_GRADE_BG, nullptr, 0u, &grade) ==
+              ARK_GAMEPLAY_VISUALS_UNAVAILABLE);
+    jacket.target_id = ARK_VISUAL_TARGET_PREDICTED_GRADE_BG;
+    ARK_CHECK(api.apply_native_target_state(ctx, &jacket, &vbg_state) == ARK_GAMEPLAY_VISUALS_NOT_FOUND);
+    ARK_CHECK(api.release_native_visual_targets(ctx) == ARK_GAMEPLAY_VISUALS_OK);
+
     // 4. Verify on_scene_exit, on_sandbox_mode_changed, and unregister_mod also restore 100%
     auto attach_and_mutate_combo = [&]() {
         ArkNativeVisualTargetHandle ch{};
@@ -778,6 +829,7 @@ void test_p3_graphics_post_and_visuals_offline_isolation_gates() {
     ARK_CHECK(papi.set_node_blend_func(ctx, root_h, 0x0302u, 0x0303u) == ARK_GRAPHICS_POST_OFFLINE_REQUIRED);
     ARK_CHECK(papi.set_node_blend_equation(ctx, root_h, ARK_BLEND_EQ_MIN) == ARK_GRAPHICS_POST_OFFLINE_REQUIRED);
     ARK_CHECK(papi.set_node_global_z(ctx, root_h, 5.0f) == ARK_GRAPHICS_POST_OFFLINE_REQUIRED);
+    ARK_CHECK(papi.set_node_order(ctx, root_h, 3, 5.0f, 4u) == ARK_GRAPHICS_POST_OFFLINE_REQUIRED);
     ARK_CHECK(papi.set_node_cascade_color(ctx, root_h, true) == ARK_GRAPHICS_POST_OFFLINE_REQUIRED);
     ARK_CHECK(papi.set_sprite_flipped(ctx, root_h, true, false) == ARK_GRAPHICS_POST_OFFLINE_REQUIRED);
     ARK_CHECK(papi.set_sprite_texture_rect(ctx, root_h, 0, 0, 16, 16) == ARK_GRAPHICS_POST_OFFLINE_REQUIRED);
@@ -804,6 +856,55 @@ void test_p3_graphics_post_and_visuals_offline_isolation_gates() {
     ARK_CHECK(papi.create_textured_sprite(ctx, root_h, "img/white.png", &sdesc, &sh) == ARK_GRAPHICS_POST_OK);
     ARK_CHECK(sh != 0u);
     ARK_CHECK(papi.destroy_node(ctx, sh) == ARK_GRAPHICS_POST_OK);
+
+    // The graph host can simulate shaders, a native renderer without bindings cannot.
+    {
+        struct UnboundNativeBridge final : CocosBridge {
+            using CocosBridge::CocosBridge;
+            bool has_native_cocos_nodes() const noexcept override { return true; }
+        };
+        auto native_ops = std::make_unique<MockNodeOps>();
+        auto* dummy = native_ops->alloc_node("unbound");
+        UnboundNativeBridge native(std::move(native_ops));
+        const auto h = native.wrap_borrowed_node(dummy, &fake_scene);
+        GraphicsPostService unbound(&native, nullptr, &isolator, nullptr, nullptr);
+        const auto& api = unbound.api_table();
+        ARK_CHECK(!(api.get_capabilities() & ARK_GRAPHICS_POST_CAP_CUSTOM_SHADER));
+        ARK_CHECK(api.compile_custom_program(ctx, "missing", nullptr, "void main(){}") == ARK_GRAPHICS_POST_UNAVAILABLE);
+        ARK_CHECK(api.set_handle_uniform_float(ctx, h, "f", 1) == ARK_GRAPHICS_POST_UNAVAILABLE);
+        ARK_CHECK(api.set_handle_uniform_vec2(ctx, h, "v", 1, 2) == ARK_GRAPHICS_POST_UNAVAILABLE);
+        ARK_CHECK(api.set_handle_uniform_vec4(ctx, h, "c", 1, 2, 3, 4) == ARK_GRAPHICS_POST_UNAVAILABLE);
+        ARK_CHECK(api.set_handle_uniform_int(ctx, h, "k", 1) == ARK_GRAPHICS_POST_UNAVAILABLE);
+        ARK_CHECK(api.set_handle_uniform_texture(ctx, h, "tex", "a") == ARK_GRAPHICS_POST_UNAVAILABLE);
+        ARK_CHECK(api.set_sprite_uv_transform(ctx, h, 1, 2, 3, 4) == ARK_GRAPHICS_POST_UNAVAILABLE);
+        ARK_CHECK(!(api.get_capabilities() & ARK_GRAPHICS_POST_CAP_TEXT_RASTER));
+        ArkSpriteCreateDesc box{};
+        box.struct_size = sizeof(box);
+        box.flags = ARK_SPRITE_CREATE_CONTAINER | ARK_SPRITE_CREATE_CASCADE_OPACITY;
+        uint64_t box_h = 0;
+        ARK_CHECK(api.create_textured_sprite(ctx, h, nullptr, &box, &box_h) == ARK_GRAPHICS_POST_OK);
+        ArkRichTextDesc plain{};
+        plain.struct_size = sizeof(plain);
+        plain.max_width = 100.0f;
+        plain.max_height = 80.0f;
+        plain.font_size = 48.0f;
+        plain.base_rgba = 0x123456FFu;
+        plain.text_utf8 = "ABC";
+        plain.text_len = 3;
+        plain.h_align = ARK_RICH_TEXT_ALIGN_CENTER;
+        ARK_CHECK(api.rasterize_rich_text_to_sprite(ctx, box_h, &plain, nullptr, nullptr) == ARK_GRAPHICS_POST_OK);
+        auto* parent = static_cast<MockNode*>(native.raw_node_of(box_h));
+        ARK_CHECK(parent && parent->texture.empty() && parent->children.size() == 1u);
+        auto* label = parent->children.front();
+        ARK_CHECK(label && label->text == "ABC" && label->color.g == 0x34);
+        ARK_CHECK(near_f(label->pos.x, 50.0f) && near_f(label->scale.x, 2.0f));
+        plain.text_utf8 = "XYZ";
+        ARK_CHECK(api.rasterize_rich_text_to_sprite(ctx, box_h, &plain, nullptr, nullptr) == ARK_GRAPHICS_POST_OK);
+        ARK_CHECK(parent->children.size() == 1u && label->text == "XYZ");
+        ARK_CHECK(api.set_node_order(ctx, box_h, 4, 10.0f, 8) == ARK_GRAPHICS_POST_OK);
+        ARK_CHECK(label->camera_mask == 8 && near_f(label->global_z, 10.0f));
+        ARK_CHECK(api.destroy_node(ctx, box_h) == ARK_GRAPHICS_POST_OK);
+    }
 
     // Live RuntimeHost export + C11 + C++20 independent consumer verification
     const auto temp_root = files::make_temp_dir("p3_sdk_consumer");
@@ -851,6 +952,8 @@ void test_p3_layer_tree_set_parent_cycle_uv_and_120hz_zero_alloc_steady_frame() 
         "local root_canvas = Scene.createCanvas(false)\n"
         "local bg_spr = Scene.createSprite('fx_scroll.png', 'overlay', 'overlay')\n"
         "bg_spr:setParent(root_canvas)\n"
+        "bg_spr.layer = StringChannel.create():addKey(0, 'Default'):addKey(5000, 'Background')\n"
+        "bg_spr.sort = Channel.keyframe():addKey(0, 1):addKey(5000, 9, 'l')\n"
         "bg_spr.translationX = Channel.keyframe():addKey(0, 0):addKey(2000, 120, 'l')\n"
         "bg_spr.textureOffsetX = Channel.keyframe():addKey(0, 0):addKey(2000, 4, 'l')\n"
         "bg_spr.textureScaleX = Channel.constant(2)\n"
@@ -960,7 +1063,11 @@ void test_p3_layer_tree_set_parent_cycle_uv_and_120hz_zero_alloc_steady_frame() 
 
     // Attach to scene & verify initial warm-up frame
     ARK_CHECK(layer_rt.attach_to_scene());
+    ARK_CHECK(!layer_rt.set_parent(idx_img, static_cast<int32_t>(idx_canvas)));
     ARK_CHECK(post.managed_handle_count() == 4u);
+    ScLayerRuntime::NodeInspection canvas_info{};
+    ARK_CHECK(layer_rt.inspect_node(idx_canvas, canvas_info));
+    ARK_CHECK(ops->as_mock(bridge.raw_node_of(canvas_info.node_handle))->texture.empty());
     ARK_CHECK(post.has_compiled_program("ark.sc.fb.overlay")); // FBFetch shader compiled once!
 
     ScContext sc_ctx{};
@@ -1008,6 +1115,11 @@ void test_p3_layer_tree_set_parent_cycle_uv_and_120hz_zero_alloc_steady_frame() 
     ARK_CHECK(layer_rt.update_frame(&compiled.graph, false));
     ARK_CHECK(layer_rt.text_rasterize_calls() == rasters_before_steady + 1u);
     ARK_CHECK(post.total_text_rasterizations() == svc_rasters_before_steady + 1u);
+    ARK_CHECK(layer_rt.inspect_node(idx_spr, spr_info));
+    const auto* sorted = ops->as_mock(bridge.raw_node_of(spr_info.node_handle));
+    ARK_CHECK(sorted && sorted->z_order == 9 && sorted->camera_mask == 8);
+    ARK_CHECK(near_f(sorted->global_z, -100.0f + 9e-4f, 1e-5f));
+    ARK_CHECK(near_f(combo_node->pos.y, 540.0f + 620.0f * 720.0f / 1080.0f));
 
     ScLayerRuntime::NodeInspection txt_info{};
     ARK_CHECK(layer_rt.inspect_node(idx_text, txt_info));
@@ -1313,19 +1425,135 @@ void test_p3_track_resolves_road_sprite_without_mock_target_map() {
 
     GameplayContext gameplay(&bridge);
     gameplay.attach_game_scene(scene.data(), "track_fixture", 2);
-    GameplayVisualsService visuals({.gameplay = &gameplay, .cocos_bridge = &bridge});
+    P3TestOnlineSyncIsolator isolator;
+    isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    isolator.begin_gameplay_session("track_fixture", scene.data());
+    isolator.bind_result_run(scene.data(), 91u, 2u, 2, 1u);
+    GameplayVisualsServiceConfig config{};
+    config.gameplay = &gameplay;
+    config.cocos_bridge = &bridge;
+    config.isolator = &isolator;
+    GameplayVisualsService visuals(config);
     P3DummyModCtx dummy{};
     const auto* ctx = reinterpret_cast<const ArkModContext*>(&dummy);
     ArkNativeVisualTargetHandle handle{};
     ARK_CHECK(visuals.resolve_native_visual_target(ctx, ARK_VISUAL_TARGET_TRACK, nullptr, &handle) ==
               ARK_GAMEPLAY_VISUALS_OK);
     ARK_CHECK(bridge.raw_node_of(handle.node_handle) == road);
+    road->opacity = 137;
+    ARK_CHECK(visuals.attach_native_visual_target(ctx, ARK_VISUAL_TARGET_TRACK, nullptr, 0u, &handle) ==
+              ARK_GAMEPLAY_VISUALS_OK);
+    ArkNativeTargetState state{};
+    state.state_mask = ARK_VISUAL_TARGET_STATE_OPACITY;
+    state.color_rgba = 0xFFFFFF10u;
+    ARK_CHECK(visuals.apply_native_target_state(ctx, &handle, &state) == ARK_GAMEPLAY_VISUALS_OK);
+    ARK_CHECK(road->opacity == 16);
+    ARK_CHECK(visuals.release_native_visual_targets(ctx) == ARK_GAMEPLAY_VISUALS_OK);
+    ARK_CHECK(road->opacity == 137);
     // An unready track must not fall back to its shared render parent.
     put(base, layout.track_base_sprite_offset, nullptr);
     ARK_CHECK(visuals.resolve_native_visual_target(ctx, ARK_VISUAL_TARGET_TRACK, nullptr, &handle) ==
               ARK_GAMEPLAY_VISUALS_NOT_FOUND);
 }
 
+void test_p3_delayed_target_track_uniforms_and_retry() {
+    using namespace ark_scenecontrol;
+    using namespace ark_scenecontrol_ext;
+    ScLuaCompileOptions options{};
+    options.init_lua_source = R"lua(
+        local track = Scene.track
+        track.edgeLAlpha = Channel.constant(20)
+        track.edgeRAlpha = Channel.constant(40)
+        track.lane1Alpha = Channel.constant(60)
+        track.lane2Alpha = Channel.constant(80)
+        track.lane3Alpha = Channel.constant(100)
+        track.lane4Alpha = Channel.keyframe():addKey(0, 120):addKey(1000, 240, 'l')
+        local badge = Scene.createImage("badge.png", "default", "overlay")
+        badge:setParent(Scene.jacket)
+    )lua";
+    auto compiled = ScenecontrolLuaCompiler::compile(options);
+    ARK_CHECK(compiled.ok);
+    struct Sink {
+        int track_attaches = 0;
+        int track_writes = 0;
+        int parent_attaches = 0;
+        int sprites = 0;
+        uint64_t parent = 0;
+        int compiles = 0;
+        std::array<float, 4> lanes{};
+        std::array<float, 2> edges{};
+    } sink;
+    const auto* ctx = reinterpret_cast<const ArkModContext*>(&sink);
+    ArkGameplayVisualsAPI vis{};
+    vis.struct_size = sizeof(vis);
+    vis.resolve_native_visual_target = [](const ArkModContext*, ArkNativeVisualTargetId id, const char*,
+                                          ArkNativeVisualTargetHandle* h) {
+        h->target_id = id;
+        h->node_handle = 12u;
+        return ARK_GAMEPLAY_VISUALS_OK;
+    };
+    vis.attach_native_visual_target = [](const ArkModContext* c, ArkNativeVisualTargetId id, const char*, uint32_t,
+                                         ArkNativeVisualTargetHandle* h) {
+        auto& s = *reinterpret_cast<Sink*>(const_cast<ArkModContext*>(c));
+        h->target_id = id;
+        if (id == ARK_VISUAL_TARGET_TRACK) {
+            ++s.track_attaches;
+            h->node_handle = 22;
+        } else if (id == ARK_VISUAL_TARGET_JACKET) {
+            if (++s.parent_attaches == 1) return ARK_GAMEPLAY_VISUALS_NOT_FOUND;
+            h->node_handle = 33;
+        } else return ARK_GAMEPLAY_VISUALS_NOT_FOUND;
+        return ARK_GAMEPLAY_VISUALS_OK;
+    };
+    vis.apply_native_target_state = [](const ArkModContext* c, const ArkNativeVisualTargetHandle* h,
+                                       const ArkNativeTargetState*) {
+        auto& s = *reinterpret_cast<Sink*>(const_cast<ArkModContext*>(c));
+        if (h->node_handle == 22 && ++s.track_writes == 1) return ARK_GAMEPLAY_VISUALS_UNAVAILABLE;
+        return ARK_GAMEPLAY_VISUALS_OK;
+    };
+    ArkGraphicsPostAPI post{};
+    post.struct_size = sizeof(post);
+    post.create_textured_sprite = [](const ArkModContext* c, uint64_t p, const char*, const ArkSpriteCreateDesc*, uint64_t* h) {
+        auto& s = *reinterpret_cast<Sink*>(const_cast<ArkModContext*>(c));
+        ++s.sprites;
+        s.parent = p;
+        *h = 44;
+        return ARK_GRAPHICS_POST_OK;
+    };
+    post.compile_custom_program = [](const ArkModContext* c, const char*, const char*, const char*) {
+        ++reinterpret_cast<Sink*>(const_cast<ArkModContext*>(c))->compiles;
+        return ARK_GRAPHICS_POST_OK;
+    };
+    post.apply_program_to_handle = [](const ArkModContext*, uint64_t h, const char*) {
+        return h == 22 ? ARK_GRAPHICS_POST_OK : ARK_GRAPHICS_POST_INVALID_ARG;
+    };
+    post.set_handle_uniform_vec4 = [](const ArkModContext* c, uint64_t, const char* key,
+                                      float x, float y, float z, float w) {
+        auto& s = *reinterpret_cast<Sink*>(const_cast<ArkModContext*>(c));
+        if (std::strcmp(key, "u_scEdges") == 0) s.edges = {x, y};
+        if (std::strcmp(key, "u_scLanes") == 0) s.lanes = {x, y, z, w};
+        return ARK_GRAPHICS_POST_OK;
+    };
+    ScLayerRuntime runtime;
+    runtime.bind_host_apis(ctx, &vis, &post, nullptr);
+    ARK_CHECK(runtime.bind_graph(&compiled.graph));
+    ScContext at{};
+    ARK_CHECK(compiled.graph.sample(at));
+    ARK_CHECK(runtime.update_frame(&compiled.graph, false));
+    ARK_CHECK(runtime.has_pending_attachments() && !runtime.is_attached());
+    ARK_CHECK(sink.track_attaches == 1 && sink.sprites == 0 && sink.compiles == 0);
+    ARK_CHECK(runtime.update_frame(&compiled.graph, false));
+    ARK_CHECK(runtime.is_attached() && sink.track_attaches == 1 && sink.parent_attaches == 2);
+    ARK_CHECK(sink.sprites == 1 && sink.parent == 33 && sink.track_writes == 2);
+    ARK_CHECK(sink.compiles == 1);
+    ARK_CHECK(near_f(sink.edges[0], 20.0f/255) && near_f(sink.edges[1], 40.0f/255));
+    for (size_t i = 0; i < 4; ++i) ARK_CHECK(near_f(sink.lanes[i], (60.0f + 20.0f * i)/255));
+    at.timing = 1000;
+    ARK_CHECK(compiled.graph.sample(at) && runtime.update_frame(&compiled.graph, false));
+    ARK_CHECK(sink.compiles == 1 && sink.sprites == 1 && near_f(sink.lanes[3], 240.0f/255));
+}
+
+ARK_REGISTER_TEST(scenecontrol_p3, test_p3_delayed_target_track_uniforms_and_retry);
 ARK_REGISTER_TEST(scenecontrol_p3, test_p3_track_resolves_road_sprite_without_mock_target_map);
 ARK_REGISTER_TEST(scenecontrol_p3, test_p3_rect_transform_multi_resolution);
 ARK_REGISTER_TEST(scenecontrol_p3, test_p3_tmp_rich_text_parser_edge_cases);

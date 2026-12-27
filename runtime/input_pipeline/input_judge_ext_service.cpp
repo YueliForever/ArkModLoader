@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <span>
 
 #include "ark/core/signature_resolver.hpp"
 #include "game/arctap_entry.hpp"
@@ -37,6 +38,7 @@ using RenderArcClipFn = void (*)(void* render_arc);
 struct JudgeExtHookState {
     std::atomic<InputJudgeExtService*> instance{nullptr};
     std::atomic<void* const*> next_ground_ray{nullptr};
+    std::atomic<void* const*> next_tap_settle{nullptr};
     std::atomic<void* const*> next_arc_matches{nullptr};
     std::atomic<void* const*> next_camera_project{nullptr};
     std::atomic<void* const*> next_score_judge{nullptr};
@@ -83,6 +85,49 @@ struct ScopedFeedbackNote {
     }
 };
 
+// Native touch_start compares NotePosition::touch_lane inline against two packed lanes.
+// Stage only the differing comparisons, then undo them before native scoring/feedback.
+struct TouchCandidates {
+    struct Change {
+        bindings::NotePositionView position;
+        int32_t original;
+        int32_t candidate;
+        size_t references = 0;
+    };
+    void* model;
+    float x, y, height;
+    float radius[2]{};
+    bool projected = false;
+    bool ground_processed = false;
+    // Keep touch_start allocation-free. On overflow leave the entire candidate set native.
+    std::array<Change, 64> lanes;
+    size_t count = 0;
+    TouchCandidates* previous = nullptr;
+    static thread_local TouchCandidates* current;
+
+    TouchCandidates(void* game, float tx, float ty, const Vec2f& win)
+        : model(game), x(tx), y(ty), height(win.y), previous(current) {
+        projected = InputJudgeExtService::compute_ground_radius(win.x, win.y, radius);
+        current = this;
+    }
+    void restore() noexcept {
+        for (size_t i = 0; i < count; ++i) lanes[i].position.set_touch_lane(lanes[i].original);
+        count = 0;
+    }
+    ~TouchCandidates() {
+        restore();
+        current = previous;
+    }
+};
+thread_local TouchCandidates* TouchCandidates::current = nullptr;
+
+bool hooked_tap_settle(void* model, void* note, int32_t touch_id) {
+    InputJudgeExtService::restore_tap_lanes(model);
+    using Fn = bool (*)(void*, void*, int32_t);
+    auto next = load_next<Fn>(judge_ext_hooks().next_tap_settle);
+    return next && next(model, note, touch_id);
+}
+
 uint64_t hooked_ground_ray_to_lane(void* game_model, const float* ray) {
     auto next = load_next<GroundRayToLaneFn>(judge_ext_hooks().next_ground_ray);
     const uint64_t native_res = next ? next(game_model, ray) : 0u;
@@ -92,17 +137,23 @@ uint64_t hooked_ground_ray_to_lane(void* game_model, const float* ray) {
     return native_res;
 }
 
+// arcMatchesPoint performs native timing/trace/state checks before its shared
+// collision call. Only the latter is allowed to replace the spatial predicate.
+struct ScopedArcTarget {
+    void* model;
+    void* arc;
+    static thread_local ScopedArcTarget* current;
+    ScopedArcTarget* previous = current;
+    ScopedArcTarget(void* game, void* note) : model(game), arc(note) { current = this; }
+    ~ScopedArcTarget() { current = previous; }
+};
+thread_local ScopedArcTarget* ScopedArcTarget::current = nullptr;
+
 bool hooked_arc_matches_point(void* game_model, const float* point, void* logic_arc, bool mode) {
     auto next = load_next<ArcMatchesPointFn>(judge_ext_hooks().next_arc_matches);
     auto* svc = judge_ext_hooks().instance.load(std::memory_order_acquire);
-    if (svc && svc->is_note_manual_input_blocked(logic_arc)) {
-        return false;
-    }
-    const bool native_res = next ? next(game_model, point, logic_arc, mode) : false;
-    if (svc) {
-        return svc->on_arc_matches_point(game_model, logic_arc, point, native_res);
-    }
-    return native_res;
+    if (svc) return svc->on_arc_matches_point(game_model, point, logic_arc, mode, next);
+    return next && next(game_model, point, logic_arc, mode);
 }
 
 void dispatch_camera_project_hook(void* camera, const float* world, float* out_screen) noexcept {
@@ -369,6 +420,8 @@ bool InputJudgeExtService::install(const core::IBinaryImage& image,
 
     const bool lane_ok = install_inline(
         AI::kGroundRayToLane, reinterpret_cast<void*>(&hooked_ground_ray_to_lane), 20, g.next_ground_ray);
+    tap_settle_installed_ = lane_ok && install_inline(
+        AI::kTapSettle, reinterpret_cast<void*>(&hooked_tap_settle), 20, g.next_tap_settle);
     const bool arc_ok = install_inline(
         AI::kArcMatchesPoint, reinterpret_cast<void*>(&hooked_arc_matches_point), 20, g.next_arc_matches);
 
@@ -397,9 +450,21 @@ bool InputJudgeExtService::install(const core::IBinaryImage& image,
     const bool clip_ok = install_inline(
         GS::kRenderArcClip, reinterpret_cast<void*>(&hooked_render_arc_clip), 20, g.next_arc_clip);
 
+    if (lane_ok) installed_input_caps_ |= ARK_INPUT_JUDGE_CAP_LANE_RANGE;
+    if (clip_ok) installed_input_caps_ |= ARK_INPUT_JUDGE_CAP_NO_CLIP;
+    if (score_hooks_installed_ && sh_ok && smiss_ok) installed_input_caps_ |= ARK_INPUT_JUDGE_CAP_JUDGE_MAP;
+    if (proj_ok && sh_ok && smiss_ok && burst_ok && sust_ok) installed_input_caps_ |= ARK_INPUT_JUDGE_CAP_FEEDBACK_OFFSET;
+    const auto input = adv_input_ ? adv_input_->status() : AdvancedInputStatus{};
+    if (input.continuous_hooked) installed_input_caps_ |= ARK_INPUT_JUDGE_CAP_AUTOPLAY;
+    if (tap_settle_installed_ && arc_ok && input.touch_start_hooked && input.arctap_hit_hooked &&
+        adv_input_->has_arctap_judge_site() && camera_controller_project_addr_ && cfg_.gameplay) {
+        installed_input_caps_ |= ARK_INPUT_JUDGE_CAP_JUDGE_TRANSFORM;
+    }
     installed_ = lane_ok || arc_ok || proj_ok || sj_ok || sm_ok || sh_ok || smiss_ok || burst_ok || sust_ok || clip_ok;
     log(ARK_LOG_INFO,
         "Installed input_judge_ext hooks (lane=" + std::to_string(lane_ok) +
+            " tap_settle=" + std::to_string(tap_settle_installed_) +
+            " transform=" + std::to_string((installed_input_caps_ & ARK_INPUT_JUDGE_CAP_JUDGE_TRANSFORM) != 0) +
             " arc=" + std::to_string(arc_ok) +
             " proj=" + std::to_string(proj_ok) +
             " score=" + std::to_string(score_hooks_installed_) +
@@ -419,6 +484,9 @@ void InputJudgeExtService::uninstall() {
         registry_ = nullptr;
     }
     g.next_ground_ray.store(nullptr, std::memory_order_release);
+    g.next_tap_settle.store(nullptr, std::memory_order_release);
+    tap_settle_installed_ = false;
+    installed_input_caps_ = 0;
     g.next_arc_matches.store(nullptr, std::memory_order_release);
     g.next_camera_project.store(nullptr, std::memory_order_release);
     g.next_score_judge.store(nullptr, std::memory_order_release);
@@ -475,16 +543,8 @@ void InputJudgeExtService::on_scene_exit(void* /*scene*/) noexcept {
 }
 
 uint32_t InputJudgeExtService::get_capabilities() const noexcept {
-    return ARK_INPUT_JUDGE_CAP_LANE_RANGE |
-           ARK_INPUT_JUDGE_CAP_JUDGE_TRANSFORM |
-           ARK_INPUT_JUDGE_CAP_FEEDBACK_OFFSET |
-           ARK_INPUT_JUDGE_CAP_IGNORE_MIRROR |
-           ARK_INPUT_JUDGE_CAP_AUTOPLAY |
-           ARK_INPUT_JUDGE_CAP_JUDGE_MAP |
-           ARK_INPUT_JUDGE_CAP_NO_CLIP |
-           ARK_INPUT_JUDGE_CAP_EARLY_JUDGE |
-           ARK_INPUT_JUDGE_CAP_SLOPPY_JUDGE |
-           ARK_INPUT_JUDGE_CAP_POST_STREAM;
+    // Availability of a helper or an exported API does not imply an installed detour.
+    return installed_input_caps_ | ARK_INPUT_JUDGE_CAP_IGNORE_MIRROR | ARK_INPUT_JUDGE_CAP_POST_STREAM;
 }
 
 ArkInputJudgeExtStatus InputJudgeExtService::authenticate(const ArkModContext* ctx,
@@ -1002,12 +1062,11 @@ bool InputJudgeExtService::project_world(const void* camera_or_ctrl,
         test_project_fn_(camera_or_ctrl, world, out_screen, test_project_ud_);
         return true;
     }
-    const uintptr_t addr = camera_controller_project_addr_ != 0
-                               ? camera_controller_project_addr_
-                               : cocos_camera_project_addr_;
-    if (!addr || !camera_or_ctrl) return false;
-    bindings::call_camera_project_x8(addr, camera_or_ctrl, world, out_screen);
-    return true;
+    if (!camera_or_ctrl || !camera_controller_project_addr_ ||
+        !bindings::CameraControllerView(camera_or_ctrl, bindings_.get()).camera()) return false;
+    // All callers supply a CameraController. A cocos2d::Camera is a different receiver.
+    bindings::call_camera_project_x8(camera_controller_project_addr_, camera_or_ctrl, world, out_screen);
+    return std::isfinite(out_screen[0]) && std::isfinite(out_screen[1]);
 }
 
 void InputJudgeExtService::push_feedback_note(const void* logic_note) noexcept {
@@ -1160,22 +1219,31 @@ bool InputJudgeExtService::evaluate_arctap_hit(const float center[2],
                                                float design_height,
                                                const float arctap_screen_scale[2],
                                                const GroupJudgeState& group,
-                                               const float projected_screen[2]) noexcept {
+                                               const float projected_screen[2],
+                                               float half_width,
+                                               const float native_point[2]) noexcept {
     if (!center) return false;
     if ((group.flags & (ARK_JUDGE_GROUP_FLAG_AUTOPLAY | ARK_JUDGE_GROUP_FLAG_NO_INPUT)) != 0u) {
         return false;
     }
     const float effective_w = (std::isfinite(width) && width > 0.0f) ? width : 1.0f;
-    const float x_radius = (302.0f + 212.5f * (effective_w - 1.0f)) * group.size[0];
+    if (half_width == 0.0f) return false; // Non-positive authored hitbox, marked by sc_note_identity.
+    const float base = half_width > 0.0f ? half_width : 302.0f + 212.5f * (effective_w - 1.0f);
+    const float x_radius = base * group.size[0];
     const float y_down = 310.0f * group.size[1];
     const float y_up = 250.0f * group.size[1];
 
     float world[3] = {center[0], center[1], 0.0f};
     shift_feedback_world(group, world, world);
 
-    if (touch_ray && std::fabs(touch_ray[5]) >= 1e-6f) {
+    if (native_point || (touch_ray && std::fabs(touch_ray[5]) >= 1e-6f)) {
         float pt[2]{};
-        sky_ray_intersect_z0(touch_ray, pt);
+        if (native_point) {
+            pt[0] = native_point[0];
+            pt[1] = native_point[1];
+        } else {
+            sky_ray_intersect_z0(touch_ray, pt);
+        }
         if (world[1] <= kSkyInputY) pt[1] = std::min(pt[1], kSkyInputY);
         const float dy = pt[1] - world[1];
         if (std::fabs(pt[0] - world[0]) <= x_radius && dy >= -y_down && dy <= y_up) {
@@ -1301,34 +1369,149 @@ ArkJudgementKind InputJudgeExtService::native_to_judgement_kind(int32_t grade,
     return early_miss ? ARK_JUDGEMENT_MISS_EARLY : ARK_JUDGEMENT_MISS_LATE;
 }
 
-uint64_t InputJudgeExtService::on_ground_ray_to_lane(void* /*game_model*/,
+void InputJudgeExtService::on_touch_start(void* model, void* touch, int32_t lane_override, TouchStartFn next) {
+    if (!next) return;
+    if (!model || !touch || !cfg_.gameplay || !cfg_.gameplay->is_gameplay_thread() ||
+        !has_active_session() || !cfg_.isolator || cfg_.isolator->sandbox_mode() != ARK_SANDBOX_OFFLINE ||
+        cfg_.isolator->is_playfield_controlled()) {
+        next(model, touch, lane_override);
+        return;
+    }
+    const bindings::CocosTouchView point(touch, bindings_.get());
+    TouchCandidates scope(model, point.point_x(), point.point_y(), cfg_.gameplay->win_size());
+    // A nonzero lane supplied by the caller skips groundRayToLane in the native function.
+    // Preserve that explicit input path. ArcTap can still use the screen projection.
+    scope.ground_processed = lane_override != 0;
+    next(model, touch, lane_override);
+}
+
+void InputJudgeExtService::restore_tap_lanes(void* model) noexcept {
+    auto* touch = TouchCandidates::current;
+    if (touch && touch->model == model) touch->restore();
+}
+
+uint64_t InputJudgeExtService::on_ground_ray_to_lane(void* model,
                                                      const float* ray,
                                                      uint64_t native_result) noexcept {
     float lo = 1.0f, hi = 4.0f;
-    if (!ray || !has_active_lane_range(lo, hi)) return native_result;
-    return compute_ground_ray_lane(ray, ray + 3, lo, hi);
+    const bool clamped = ray && has_active_lane_range(lo, hi);
+    const uint64_t lanes = clamped ? compute_ground_ray_lane(ray, ray + 3, lo, hi) : native_result;
+    auto* touch = TouchCandidates::current;
+    if (!model || !ray || !touch || touch->model != model || touch->ground_processed ||
+        !cfg_.gameplay || !has_active_session()) return lanes;
+    touch->ground_processed = true;
+    const auto& b = bindings_.get();
+    const bindings::GameModelView game(model, b);
+    auto* begin = game.notes_begin();
+    auto* end = game.notes_end();
+    if (!begin || !end || end <= begin || end - begin > 65536) return lanes;
+    const int32_t first = static_cast<int32_t>(lanes & 0xffffffffu);
+    const int32_t second = static_cast<int32_t>(lanes >> 32);
+    const auto controller = game.camera_controller();
+    const auto clock = game.timeline();
+    const int32_t now = clock ? clock.effective_time_ms() : 0;
+    const int32_t arc_create_lane = static_cast<int32_t>(compute_ground_ray_lane(ray, ray + 3, lo, hi));
+    for (auto it = begin; it != end; ++it) {
+        const bindings::LogicNoteView note(*it, b);
+        if (!note || !note.active_flag() || note.judged_flag() || note.missed_flag()) continue;
+        // The original tap_settle rejects all candidates outside +/-120 ms.
+        if (clock && std::abs(static_cast<int64_t>(note.start_time_ms()) - now) > 120) continue;
+        const auto* group = inspect_group(static_cast<uint32_t>(note.timing_group_idx()));
+        if (!group) continue;
+        const bool blocked = (group->flags & (ARK_JUDGE_GROUP_FLAG_NO_INPUT | ARK_JUDGE_GROUP_FLAG_AUTOPLAY)) != 0;
+        if (!blocked && !group->has_transform()) continue;
+        if (cfg_.gameplay->classify_note(*it) != NoteKind::Tap) continue;
+        const auto pos = note.start_pos();
+        if (!pos) continue;
+        const int32_t lane = pos.touch_lane();
+        const bool native_match = lane == first || lane == second;
+        bool hit = false;
+        if (!blocked) {
+            float world[3]{}, screen[2]{};
+            shift_ground_feedback_world(*group, static_cast<float>(lane), world);
+            const bool projected = touch->projected && controller && project_world(controller.raw(), world, screen);
+            if (!projected && group->offset[1] != 0.0f) continue;
+            hit = evaluate_ground_note_hit(static_cast<float>(lane), arc_create_lane,
+                                           touch->x, touch->y, touch->height, touch->radius, *group,
+                                           projected ? screen : nullptr);
+        }
+        if (hit != native_match) {
+            // A projected hit can have first == 0. Native code tests equality even then.
+            if (touch->count == touch->lanes.size()) {
+                touch->count = 0;
+                return lanes;
+            }
+            touch->lanes[touch->count++] = {pos, lane, hit ? first : -1};
+        }
+    }
+    if (!touch->count) return lanes;
+    // Never edit a position shared by multiple active notes. Some custom carriers alias
+    // positions, in which case keep the stock comparison rather than affecting a sibling.
+    std::span changes(touch->lanes.data(), touch->count);
+    const auto key = [](const auto& change) { return change.position.raw(); };
+    std::ranges::sort(changes, {}, key);
+    for (auto it = begin; it != end; ++it) {
+        const bindings::LogicNoteView other(*it, b);
+        if (!other || !other.active_flag()) continue;
+        void* pos = other.start_pos().raw();
+        const auto found = std::ranges::lower_bound(changes, pos, {}, key);
+        if (found != changes.end() && key(*found) == pos) ++found->references;
+    }
+    touch->count = 0;
+    for (const auto& change : changes) {
+        if (change.references != 1) continue;
+        touch->lanes[touch->count++] = change;
+        change.position.set_touch_lane(change.candidate);
+    }
+    return lanes;
 }
 
-bool InputJudgeExtService::on_arc_matches_point(void* game_model,
-                                                void* logic_arc,
-                                                const float* native_point,
-                                                bool native_result) noexcept {
-    if (!logic_arc || !native_point || !session_active_.load(std::memory_order_acquire)) {
-        return native_result;
-    }
+std::optional<bool> InputJudgeExtService::on_arctap_hit(
+    void* model, const void* tap, const void* parent_arc, const float point[3],
+    const float center[2], float width, float half_width) const {
+    if (!model || !tap || !point || !center || !has_active_session()) return std::nullopt;
     const auto& b = bindings_.get();
-    const bindings::LogicArcNoteView av(logic_arc, b);
-    const int32_t gid = av.timing_group_idx();
-    if (gid < 0) return native_result;
-    const auto* gs = inspect_group(static_cast<uint32_t>(gid));
-    if (!gs) return native_result;
-    if ((gs->flags & (ARK_JUDGE_GROUP_FLAG_AUTOPLAY | ARK_JUDGE_GROUP_FLAG_NO_INPUT)) != 0u) {
-        return false;
-    }
-    if (!gs->has_transform()) return native_result;
+    int32_t gid = bindings::LogicNoteView(tap, b).timing_group_idx();
+    // Match get_logic_arctap_details when the child has no separate group index.
+    if (gid == 0 && parent_arc) gid = bindings::LogicArcNoteView(parent_arc, b).timing_group_idx();
+    const auto* group = inspect_group(static_cast<uint32_t>(gid));
+    if (!group) return std::nullopt;
+    if (group->flags & (ARK_JUDGE_GROUP_FLAG_AUTOPLAY | ARK_JUDGE_GROUP_FLAG_NO_INPUT)) return false;
+    if (!group->has_transform() && half_width < 0.0f) return std::nullopt;
 
-    const auto tp = av.touch_point();
-    const float center[2] = {tp.x, tp.y};
+    const auto* touch = TouchCandidates::current;
+    const bool scoped = touch && touch->model == model;
+    float world[3]{center[0], center[1], 0.0f};
+    shift_feedback_world(*group, world, world);
+    float screen[2]{}, scale[2]{};
+    const auto camera = bindings::GameModelView(model, b).camera_controller();
+    const bool projected = scoped && touch->projected && camera && project_world(camera.raw(), world, screen);
+    if (projected) {
+        scale[0] = touch->radius[0] * (2.0f / 425.0f);
+        scale[1] = touch->radius[1] * (2.0f / 425.0f);
+    }
+    return evaluate_arctap_hit(center, width, nullptr,
+                               scoped ? touch->x : 0.0f, scoped ? touch->y : 0.0f,
+                               scoped ? touch->height : 0.0f, scale, *group,
+                               projected ? screen : nullptr, half_width, point);
+}
+
+bool InputJudgeExtService::on_arc_matches_point(void* game_model, const float* point,
+                                                void* logic_arc, bool mode, ArcMatchesPointFn next) noexcept {
+    if (!next || is_note_manual_input_blocked(logic_arc)) return false;
+    ScopedArcTarget scope(game_model, logic_arc);
+    return next(game_model, point, logic_arc, mode);
+}
+
+std::optional<bool> InputJudgeExtService::on_arc_hit(void* game_model, const float* native_point,
+                                                      const float* center) const noexcept {
+    const auto* target = ScopedArcTarget::current;
+    if (!target || target->model != game_model || !target->arc || !native_point || !center ||
+        !has_active_session()) return std::nullopt;
+    const auto& b = bindings_.get();
+    const bindings::LogicArcNoteView av(target->arc, b);
+    const auto* gs = inspect_group(static_cast<uint32_t>(av.timing_group_idx()));
+    if (!gs || !gs->has_transform()) return std::nullopt;
     const bool zero_dur = (av.start_time_ms() == av.end_time_ms());
     float radius[2]{};
     float scale[2]{};

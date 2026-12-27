@@ -1,4 +1,5 @@
 #include "support/test_assert.hpp"
+#include "support/test_ace_corpus.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -426,7 +427,7 @@ void test_p6_2_arccreate_diagnostics_cycles_expressions_and_edit_mapping() {
 
 // -----------------------------------------------------------------------------
 // SC-P6 Real Ace-Test Corpus Verification:
-//   Recursively discover all AFF files under D:/WorkingTable/arcaea/Ace-Test
+//   Recursively discover all AFF files under the configured Ace-Test directory
 //   excluding .project_backup, verify every single chart builds a complete,
 //   immutable AcChartDocument with parent-arc disambiguation for all 34 known
 //   same-group same-ms differing-width ArcTap conflicts.
@@ -435,10 +436,10 @@ void test_p6_3_ace_test_corpus_all_28_charts_ir_and_ambiguous_arctaps() {
     using namespace ark_scenecontrol_ext;
     namespace fs = std::filesystem;
 
-    const fs::path ace_root("D:/WorkingTable/arcaea/Ace-Test");
+    const auto ace_root = ace_corpus_root();
     std::error_code ec;
     if (!fs::is_directory(ace_root, ec) || ec) {
-        return; // Local sample corpus absent on CI machines
+        ARK_SKIP("Ace-Test corpus not present");
     }
 
     std::vector<fs::path> aff_files;

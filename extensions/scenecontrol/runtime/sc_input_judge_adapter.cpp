@@ -322,6 +322,8 @@ void ScInputJudgeAdapter::prepare(const AcAffCompileResult* aff,
     uint32_t cnt_transform = 0;
 
     if (aff) {
+        // A width-only AFF still needs the current touch for the projected hitbox.
+        if (!aff->wide_arctaps.empty()) has_work_ = true;
         for (const auto& tg : aff->timing_groups) {
             if (tg.id < 0 || static_cast<uint32_t>(tg.id) >= groups_.size()) continue;
             auto& dst = groups_[static_cast<size_t>(tg.id)];
@@ -360,14 +362,12 @@ void ScInputJudgeAdapter::prepare(const AcAffCompileResult* aff,
                 dst.aff_offset[0] = p.judge_offset_x;
                 dst.aff_offset[1] = p.judge_offset_y;
                 dst.aff_offset[2] = p.judge_offset_z;
-                dst.base_flags |= ARK_JUDGE_GROUP_FLAG_OFFSET_SIZE;
                 ++cnt_transform;
                 dst.has_any_config = true;
             }
             if (p.has_judge_size) {
                 dst.aff_size[0] = p.judge_size_x;
                 dst.aff_size[1] = p.judge_size_y;
-                dst.base_flags |= ARK_JUDGE_GROUP_FLAG_OFFSET_SIZE;
                 ++cnt_transform;
                 dst.has_any_config = true;
             }
@@ -432,7 +432,6 @@ void ScInputJudgeAdapter::prepare(const AcAffCompileResult* aff,
                     }
                     if (any_ref) {
                         dst.has_dynamic_channels = true;
-                        dst.base_flags |= ARK_JUDGE_GROUP_FLAG_OFFSET_SIZE;
                         dst.has_any_config = true;
                         ++cnt_transform;
                         has_work_ = true;
@@ -468,6 +467,9 @@ void ScInputJudgeAdapter::prepare(const AcAffCompileResult* aff,
              "Host lacks sloppyjudge relaxed hold/arc tail window");
     disclose("judge_transform", ARK_INPUT_JUDGE_CAP_JUDGE_TRANSFORM, cnt_transform,
              "Host lacks JudgeOffset/JudgeSize spatial transform");
+    disclose("arctap_width", ARK_INPUT_JUDGE_CAP_JUDGE_TRANSFORM,
+             aff ? static_cast<uint32_t>(aff->wide_arctaps.size()) : 0u,
+             "Host lacks per-note projected ArcTap hit testing");
     disclose("lane_range", ARK_INPUT_JUDGE_CAP_LANE_RANGE, has_lane_range_ ? 1u : 0u,
              "Host lacks dynamic Context.LaneFrom/LaneTo clamping");
 }
@@ -491,7 +493,8 @@ bool ScInputJudgeAdapter::stage_build_ignore_mirror(std::string_view song_id,
 
 bool ScInputJudgeAdapter::begin_session() {
     if (!ctx_ || !api_ || !has_work_) return false;
-    if (session_id_ == 0u && api_->begin_judge_session) {
+    const bool new_session = session_id_ == 0u;
+    if (new_session && api_->begin_judge_session) {
         const uint32_t gcount = std::max<uint32_t>(1u, static_cast<uint32_t>(groups_.size()));
         uint64_t sid = 0u;
         if (api_->begin_judge_session(ctx_, gcount, &sid) == ARK_INPUT_JUDGE_OK && sid != 0u) {
@@ -507,15 +510,15 @@ bool ScInputJudgeAdapter::begin_session() {
             stream_sub_id_ = sub_id;
         }
     }
-    if (session_id_ != 0u && api_->set_group_judge_transform) {
+    if (new_session && session_id_ != 0u && api_->set_group_judge_transform) {
         const float zero_off[3]{0.0f, 0.0f, 0.0f};
         const float unit_sz[2]{1.0f, 1.0f};
         for (auto& g : groups_) {
             if (!g.has_any_config) continue;
             g.cached_transform = synthesize_transform(
                 g.base_flags, g.aff_offset, zero_off, g.aff_size, unit_sz, g.result_map);
-            (void)api_->set_group_judge_transform(ctx_, session_id_, g.group_id, &g.cached_transform);
-            g.pushed_once = true;
+            g.pushed_once = api_->set_group_judge_transform(
+                ctx_, session_id_, g.group_id, &g.cached_transform) == ARK_INPUT_JUDGE_OK;
         }
     }
     return session_id_ != 0u || stream_sub_id_ != 0u;
@@ -557,7 +560,7 @@ void ScInputJudgeAdapter::prepare_frame_context(ark_scenecontrol::ScContext& ctx
                                                 double source_ms,
                                                 bool discontinuity,
                                                 ark_scenecontrol::ScGraph* graph) noexcept {
-    if (has_work_ && session_id_ == 0u && stream_sub_id_ == 0u) {
+    if (has_work_ && (session_id_ == 0u || (has_judgement_triggers_ && stream_sub_id_ == 0u))) {
         (void)begin_session();
     }
 
@@ -578,7 +581,7 @@ void ScInputJudgeAdapter::prepare_frame_context(ark_scenecontrol::ScContext& ctx
 
     ctx.judgements = history_.data();
     ctx.judgement_count = history_.size();
-    ctx.judgement_history_available = true;
+    ctx.judgement_history_available = !has_judgement_triggers_ || stream_sub_id_ != 0u || history_.replay_mode();
 }
 
 bool ScInputJudgeAdapter::sample_and_push(const ark_scenecontrol::ScGraph* graph,
@@ -609,6 +612,8 @@ bool ScInputJudgeAdapter::sample_and_push(const ark_scenecontrol::ScGraph* graph
                     last_lane_to_ = lt;
                     lane_range_pushed_ = true;
                     pushed_any = true;
+                } else {
+                    lane_range_pushed_ = false;
                 }
             }
             last_lane_from_rev_ = r_from;
@@ -625,6 +630,8 @@ bool ScInputJudgeAdapter::sample_and_push(const ark_scenecontrol::ScGraph* graph
                         ARK_INPUT_JUDGE_OK) {
                         g.pushed_once = true;
                         pushed_any = true;
+                    } else {
+                        g.pushed_once = false;
                     }
                 }
                 continue;
@@ -640,15 +647,13 @@ bool ScInputJudgeAdapter::sample_and_push(const ark_scenecontrol::ScGraph* graph
             }
             if (!dirty) continue;
 
-            const float sc_off[3] = {
-                (g.dyn_refs[0] != ark_scenecontrol::kInvalidNode) ? graph->number_value_or(g.dyn_refs[0], 0.0f) : 0.0f,
-                (g.dyn_refs[1] != ark_scenecontrol::kInvalidNode) ? graph->number_value_or(g.dyn_refs[1], 0.0f) : 0.0f,
-                (g.dyn_refs[2] != ark_scenecontrol::kInvalidNode) ? graph->number_value_or(g.dyn_refs[2], 0.0f) : 0.0f,
+            // Controller.SerializeProperties and sc_lua_compiler both write SizeXY before OffsetXYZ.
+            const auto sample = [&](size_t k, float fallback) {
+                return g.dyn_refs[k] != ark_scenecontrol::kInvalidNode
+                           ? graph->number_value_or(g.dyn_refs[k], fallback) : fallback;
             };
-            const float sc_sz[2] = {
-                (g.dyn_refs[3] != ark_scenecontrol::kInvalidNode) ? graph->number_value_or(g.dyn_refs[3], 1.0f) : 1.0f,
-                (g.dyn_refs[4] != ark_scenecontrol::kInvalidNode) ? graph->number_value_or(g.dyn_refs[4], 1.0f) : 1.0f,
-            };
+            const float sc_sz[2] = {sample(0, 1.0f), sample(1, 1.0f)};
+            const float sc_off[3] = {sample(2, 0.0f), sample(3, 0.0f), sample(4, 0.0f)};
             const ArkGroupJudgeTransform next = synthesize_transform(
                 g.base_flags, g.aff_offset, sc_off, g.aff_size, sc_sz, g.result_map);
             if (!g.pushed_once || discontinuity || !transforms_equal(next, g.cached_transform)) {
@@ -657,6 +662,9 @@ bool ScInputJudgeAdapter::sample_and_push(const ark_scenecontrol::ScGraph* graph
                     g.cached_transform = next;
                     g.pushed_once = true;
                     pushed_any = true;
+                } else {
+                    g.pushed_once = false;
+                    continue;
                 }
             }
             std::memcpy(g.last_revs, revs, sizeof(revs));

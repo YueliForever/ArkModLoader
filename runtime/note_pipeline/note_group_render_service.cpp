@@ -20,7 +20,7 @@ constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
 struct VisitHookGlobals {
     std::atomic<NoteGroupRenderService*> owner{nullptr};
     std::atomic<NoteGroupRenderService*> c_abi_owner{nullptr};
-    std::atomic<void* const*> next[5]{};
+    std::atomic<void* const*> next[6]{};
 };
 
 VisitHookGlobals& visit_hooks() {
@@ -37,7 +37,7 @@ void hooked_note_visit(void* self, void* renderer, const float* parent_transform
         if (orig) orig(self, renderer, parent_transform, parent_flags, camera_mask);
         return;
     }
-    if constexpr (Index == 4) {
+    if constexpr (Index == 5) {
         svc->handle_arc_segment_visit(self, renderer, parent_transform, parent_flags, camera_mask, orig);
     } else {
         svc->handle_render_note_visit(static_cast<StockNoteKind>(Index),
@@ -109,18 +109,16 @@ void mat4_apply_individual_pivot(const float parent[16],
 void mat4_build_travel_skew(float angle_x_deg,
                             float angle_y_deg,
                             float drop_rate_scale,
-                            bool mirrored,
                             float out[16]) noexcept {
     mat4_identity(out);
     const float rx = angle_x_deg * kDegToRad;
-    const float ry = (mirrored ? -angle_y_deg : angle_y_deg) * kDegToRad;
+    const float ry = angle_y_deg * kDegToRad;
     const float sx = std::sin(rx), cx = std::cos(rx);
     const float sy = std::sin(ry), cy = std::cos(ry);
-    const float scale = (drop_rate_scale > 0.0f && std::isfinite(drop_rate_scale)) ? drop_rate_scale : 1.0f;
-    // Column 2 maps note travel along Z to skewed 3D travel direction
-    out[8]  = sy * cx * scale;
-    out[9]  = -sx * scale;
-    out[10] = cy * cx * scale;
+    // FallDirection is authored in Unity space. Cocos reflects X, independently of mirror.
+    out[8]  = -sy * cx * drop_rate_scale;
+    out[9]  = -sx * drop_rate_scale;
+    out[10] = cy * cx * drop_rate_scale;
 }
 
 uint8_t clamp_u8_color(float v) noexcept {
@@ -301,19 +299,21 @@ bool NoteGroupRenderService::install_visit_hooks(const core::RttiResolver& resol
     if (visit_slot == 0) return false;
 
     using T = bindings::CoreTargetNames;
-    static constexpr std::string_view kClassNames[5] = {
+    static constexpr std::string_view kClassNames[6] = {
         T::kRenderTapNote,
         T::kRenderHoldNote,
         T::kRenderArcNote,
         T::kRenderArcTapNote,
+        "RenderFlickNote",
         T::kArcSegment,
     };
-    static constexpr VisitFn kDetours[5] = {
+    static constexpr VisitFn kDetours[6] = {
         &hooked_note_visit<0>,
         &hooked_note_visit<1>,
         &hooked_note_visit<2>,
         &hooked_note_visit<3>,
         &hooked_note_visit<4>,
+        &hooked_note_visit<5>,
     };
 
     hook_registry_ = &hook_registry;
@@ -321,7 +321,7 @@ bool NoteGroupRenderService::install_visit_hooks(const core::RttiResolver& resol
     g.owner.store(this, std::memory_order_release);
 
     size_t hooked = 0;
-    for (size_t i = 0; i < 5; ++i) {
+    for (size_t i = 0; i < visit_hook_handles_.size(); ++i) {
         const auto* cls = resolver.find_class(kClassNames[i]);
         if (!cls || cls->vtable_vaddr == 0 || visit_slot >= cls->vfunc_count()) continue;
         auto** vt = reinterpret_cast<void**>(cls->vtable_vaddr);
@@ -485,6 +485,8 @@ void NoteGroupRenderService::clear_session_state_locked() noexcept {
     session_owner_mod_.clear();
     session_owner_token_.reset();
     groups_.clear();
+    visited_notes_.clear();
+    collect_visits_ = false;
     arc_palette_.clear();
     arc_color_states_.clear();
     depth_clip_mask_ = 0;
@@ -538,6 +540,7 @@ ArkNoteGroupRenderStatus NoteGroupRenderService::begin_group_session(const ArkMo
 
     // One-time contiguous allocation for all TimingGroups in this session
     groups_.assign(group_count, TimingGroupRenderState{});
+    visited_notes_.reserve(4096);
     if (staged_palette_active_.load(std::memory_order_acquire) && staged_palette_owner_mod_ == mod_id) {
         // Adopt build-stage palette and LogicChart color-state mappings recorded before scene enter.
         arc_palette_ = std::move(staged_arc_palette_);
@@ -687,6 +690,13 @@ ArkNoteGroupRenderStatus NoteGroupRenderService::set_group_render_state(
     } else {
         dst.static_flags = 0;
     }
+    // Z component of GroupMatrix * (base + travel * z). The constant term tracks
+    // group translation. X/Y-to-Z rotation of each lane is left to the visit matrix.
+    float travel[16];
+    mat4_build_travel_skew(dst.angle_x, dst.angle_y,
+                           (f & ARK_NOTE_GROUP_STATE_DROPRATE) ? dst.drop_rate : 1.0f, travel);
+    dst.depth_multiplier = dst.matrix[2] * travel[8] + dst.matrix[6] * travel[9] + dst.matrix[10] * travel[10];
+    dst.depth_offset = dst.matrix[14];
     ++dst.revision;
     return ARK_NOTE_GROUP_OK;
 }
@@ -879,8 +889,100 @@ void NoteGroupRenderService::on_track_layer_visit_begin(void* track_layer, uint3
     in_track_layer_pass_ = true;
     current_camera_mask_ = camera_mask;
     active_track_layer_ = track_layer;
+    visited_notes_.clear();
+    collect_visits_ = false;
+    if (has_active_session()) {
+        for (auto& group : groups_) {
+            group.sampled_floor = false;
+            if (group.visible && (std::fabs(group.depth_multiplier - 1.0f) > kMatrixEpsilon ||
+                                  std::fabs(group.depth_offset) > kMatrixEpsilon)) collect_visits_ = true;
+        }
+    }
     held_arc_x_sum_ = 0.0f;
     held_arc_count_ = 0;
+}
+
+std::optional<int32_t> NoteGroupRenderService::point_depth_for_render(void* logic_note) const noexcept {
+    if (!in_track_layer_pass_ || !has_active_session() || !logic_note) return std::nullopt;
+    const bindings::LogicNoteView note(logic_note, bindings_.get());
+    const auto gid = static_cast<size_t>(note.timing_group_idx());
+    if (gid >= groups_.size() || note.group_hidden() || note.judged_flag() || note.missed_flag()) return std::nullopt;
+    const auto& group = groups_[gid];
+    if (!group.visible || (group.depth_multiplier == 1.0f && group.depth_offset == 0.0f)) return std::nullopt;
+    const float z = static_cast<float>(note.progress_z()) * group.depth_multiplier + group.depth_offset;
+    if (!std::isfinite(z)) return std::nullopt;
+    // Leave the original positive-Z lifetime gate to the game. Farther than -9000 is already transparent.
+    return static_cast<int32_t>(std::clamp(z, -10000.0f, 5350.0f));
+}
+
+void NoteGroupRenderService::visit_displaced_notes(void* track_layer, void* renderer, const float* parent_transform,
+                                                   uint32_t parent_flags, uint16_t camera_mask,
+                                                   const NotePipelineVTables& types, FloorPositionFn floor_position) noexcept {
+    if (!collect_visits_ || !in_track_layer_pass_ || !has_active_session() || !active_scene_ ||
+        active_track_layer_ != track_layer || !renderer || !parent_transform || !floor_position ||
+        !cfg_.isolator || cfg_.isolator->sandbox_mode() != ARK_SANDBOX_OFFLINE) return;
+    collect_visits_ = false;
+    const auto& b = bindings_.get();
+    // The paired absolute Z values after progress_z were checked in these builds only.
+    if (!b.verified_layout || (b.profile_id != "android-arm64-831159a0" &&
+        b.profile_id != "android-arm64-bddf7389" && b.profile_id != "ios-arm64-e0598f23")) return;
+    const bindings::GameSceneView scene(active_scene_, b);
+    if (scene.track_layer().raw() != track_layer) return;
+    const auto game = scene.game_model();
+    if (!game || !game.timeline() || !game.logic_chart()) return;
+    const auto chart = game.logic_chart();
+    auto** begin = chart.all_notes_begin();
+    auto** end = chart.all_notes_end();
+    auto** timings = chart.timing_vecs_begin();
+    auto** timing_end = chart.timing_vecs_end();
+    if (!begin || !end || end <= begin || end - begin > 65536 ||
+        !timings || !timing_end || timing_end <= timings || timing_end - timings > ARK_NOTE_GROUP_MAX_GROUPS) return;
+    const auto now = game.timeline().effective_time_ms();
+    std::sort(visited_notes_.begin(), visited_notes_.end());
+
+    // Keep the gameplay model's active set untouched. Use only existing, correctly paired
+    // ground renderers. ArcTap placement needs its parent arc mesh and cannot be replayed alone.
+    for (auto** it = begin; it != end; ++it) {
+        const bindings::LogicNoteView note(*it, b);
+        if (!note) continue;
+        const auto vt = note.vtable_ptr();
+        if (!vt || (vt != types.logic_tap && vt != types.logic_hold)) continue;
+        const auto gid = static_cast<size_t>(note.timing_group_idx());
+        if (gid >= groups_.size() || gid >= static_cast<size_t>(timing_end - timings) || !timings[gid]) continue;
+        auto& group = groups_[gid];
+        if (!group.visible || (group.depth_multiplier == 1.0f && group.depth_offset == 0.0f) ||
+            note.judged_flag() || note.missed_flag() || note.group_hidden() ||
+            std::max(note.start_time_ms(), note.end_time_ms()) < now) continue;
+        if (std::binary_search(visited_notes_.begin(), visited_notes_.end(), reinterpret_cast<uintptr_t>(*it))) continue;
+        if (!group.sampled_floor) {
+            group.frame_floor = floor_position(chart.raw(), now, static_cast<int32_t>(gid));
+            group.sampled_floor = true;
+        }
+        // LogicTap/Hold::update reads int32[2] at +0x38, adds -floor and truncates to +0x30.
+        // Calling the logic update itself would also reset Hold's hit flags.
+        const auto initial = bindings::detail::read_mem<std::array<int32_t, 2>>(
+            *it, b.gameplay.logic_note_progress_z_offset + 2 * sizeof(int32_t));
+        const float z0 = static_cast<float>(initial[0]) - group.frame_floor;
+        const float z1 = static_cast<float>(initial[1]) - group.frame_floor;
+        if (!(std::fabs(z0) < 1.0e9f && std::fabs(z1) < 1.0e9f)) continue;
+        const float a = z0 * group.depth_multiplier + group.depth_offset;
+        const float c = z1 * group.depth_multiplier + group.depth_offset;
+        if (!std::isfinite(a) || !std::isfinite(c) || std::max(a, c) < -10000.0f || std::min(a, c) > 5350.0f) continue;
+        const auto render = note.render_note();
+        const auto expected = (vt == types.logic_tap) ? types.render_tap : types.render_hold;
+        if (!render || !expected || render.vtable_ptr() != expected || render.logic_note() != *it ||
+            !render.visible_field() || !note.start_pos() || !note.timing_event()) continue;
+        const auto visit = bindings::detail::vslot_fn<VisitFn>(render.raw(), b.gameplay.track_layer_visit_slot);
+        if (!visit) continue;
+        const int32_t saved_start = note.progress_z();
+        const int32_t saved_end = note.end_progress_z();
+        note.set_progress_z(static_cast<int32_t>(z0));
+        note.set_end_progress_z(static_cast<int32_t>(z1));
+        render.update_vcall(now);
+        visit(render.raw(), renderer, parent_transform, parent_flags | 1u, camera_mask);
+        note.set_progress_z(saved_start);
+        note.set_end_progress_z(saved_end);
+    }
 }
 
 void NoteGroupRenderService::on_track_layer_visit_end(void* track_layer) noexcept {
@@ -1044,7 +1146,14 @@ void NoteGroupRenderService::handle_render_note_visit(StockNoteKind kind,
     if (!st.visible) {
         return;
     }
-    // Negative native Z includes approaching notes. Leave lifetime and reverse scroll to the game.
+    if (collect_visits_ && (kind == StockNoteKind::Tap || kind == StockNoteKind::Hold)) {
+        if (visited_notes_.size() == visited_notes_.capacity()) {
+            // Never risk double drawing if the entire visit set could not be recorded.
+            collect_visits_ = false;
+        } else {
+            visited_notes_.push_back(reinterpret_cast<uintptr_t>(logic_note));
+        }
+    }
 
     // 1. Compose parent transform: group matrix -> travel angle/drop_rate -> individual pivot
     float composed[16];
@@ -1062,13 +1171,20 @@ void NoteGroupRenderService::handle_render_note_visit(StockNoteKind kind,
         ((st.active_flags & ARK_NOTE_GROUP_STATE_ANGLE) != 0 &&
          (std::fabs(st.angle_x) > kMatrixEpsilon || std::fabs(st.angle_y) > kMatrixEpsilon)) ||
         ((st.active_flags & ARK_NOTE_GROUP_STATE_DROPRATE) != 0 &&
-         st.drop_rate > 0.0f && std::fabs(st.drop_rate - 1.0f) > kMatrixEpsilon);
+         std::fabs(st.drop_rate - 1.0f) > kMatrixEpsilon);
     if (has_travel_skew) {
         float skew[16];
-        const float dr = ((st.active_flags & ARK_NOTE_GROUP_STATE_DROPRATE) != 0 && st.drop_rate > 0.0f)
-                             ? st.drop_rate
-                             : 1.0f;
-        mat4_build_travel_skew(st.angle_x, st.angle_y, dr, /*mirrored=*/false, skew);
+        const float dr = (st.active_flags & ARK_NOTE_GROUP_STATE_DROPRATE) ? st.drop_rate : 1.0f;
+        mat4_build_travel_skew(st.angle_x, st.angle_y, dr, skew);
+        if (kind == StockNoteKind::Tap || kind == StockNoteKind::ArcTap || kind == StockNoteKind::Flick) {
+            // A point note's travel moves its centre. Scaling its mesh by DropRate collapses it at zero.
+            const float z = static_cast<float>(lview.progress_z());
+            skew[12] = z * skew[8];
+            skew[13] = z * skew[9];
+            skew[14] = z * (skew[10] - 1.0f);
+            skew[8] = skew[9] = 0.0f;
+            skew[10] = 1.0f;
+        }
         float skewed[16];
         mat4_mul(eff_parent, skew, skewed);
         std::memcpy(composed, skewed, sizeof(composed));

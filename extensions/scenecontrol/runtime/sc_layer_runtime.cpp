@@ -396,7 +396,8 @@ void ScLayerRuntime::bind_host_apis(const ArkModContext* ctx,
                                     const ArkGameplayVisualsAPI* visuals_api,
                                     const ArkGraphicsPostAPI* graphics_post_api,
                                     const ArkUiTreeAPI* ui_api) noexcept {
-    if (attached_ && (ctx_ != ctx || visuals_api_ != visuals_api || graphics_post_api_ != graphics_post_api)) {
+    if ((attached_ || renderer_cb_token_) &&
+        (ctx_ != ctx || visuals_api_ != visuals_api || graphics_post_api_ != graphics_post_api || ui_api_ != ui_api)) {
         teardown();
     }
     ctx_ = ctx;
@@ -426,6 +427,7 @@ bool ScLayerRuntime::bind_graph(const ark_scenecontrol::ScGraph* graph,
     nodes_.reserve(ctrls.size());
     std::vector<int32_t> graph_to_entry(graph->node_count(), -1);
 
+    size_t track_count = 0;
     for (uint32_t nid : ctrls) {
         if (!graph->node_is_runnable(nid)) continue;
         ScControllerDescriptor desc{};
@@ -468,6 +470,26 @@ bool ScLayerRuntime::bind_graph(const ark_scenecontrol::ScGraph* graph,
         ln.has_rect = fill_refs(ark_scenecontrol::ScModuleId::Rect, ln.rect_refs, 8);
         ln.has_texture = fill_refs(ark_scenecontrol::ScModuleId::Texture, ln.tex_refs, 4);
         ln.has_track = fill_refs(ark_scenecontrol::ScModuleId::Track, ln.track_refs, 6);
+        if (ln.has_track) {
+            // A GLProgramState can be shared by sprites using the same GLProgram.
+            // Keep a distinct key per track and reuse the same ordinals across songs.
+            ln.track_program = "ark.sc.track." + std::to_string(track_count++);
+            ark_scenecontrol::ScModuleSpan span{};
+            if (ln.desc.is_clone && graph->module_span(nid, ark_scenecontrol::ScModuleId::Track, &span) &&
+                span.prop_count >= 7) {
+                const auto skin = graph->property_string(nid, span.first_prop + 6);
+                if (iequals(skin, "light")) ln.track_skin = "img/track.png";
+                else if (iequals(skin, "conflict") || iequals(skin, "dark")) ln.track_skin = "img/track_dark.png";
+                else if (iequals(skin, "colorless")) ln.track_skin = "img/track_colorless.png";
+                else if (!skin.empty()) {
+                    ln.track_skin = resolve_sprite_asset_path(skin, song_dir_);
+                    if (ln.track_skin.empty()) {
+                        diagnostics_.push_back({nid, "track", ScBlendDiagnosticCode::None,
+                                                "Invalid track skin path; preserving cloned texture"});
+                    }
+                }
+            }
+        }
 
         {
             ark_scenecontrol::ScModuleSpan span{};
@@ -583,6 +605,14 @@ bool ScLayerRuntime::bind_graph(const ark_scenecontrol::ScGraph* graph,
     use_arm_fbfetch_ = ((caps & ARK_GRAPHICS_POST_CAP_FB_FETCH) == 0u) &&
                        ((caps & ARK_GRAPHICS_POST_CAP_FB_FETCH_ARM) != 0u);
     for (auto& ln : nodes_) {
+        if (ln.desc.kind == ScLayerNodeKind::SelfText && graphics_post_api_ &&
+            graphics_post_api_->get_capabilities && !(caps & ARK_GRAPHICS_POST_CAP_TEXT_RASTER) &&
+            ARK_API_HAS_FIELD(graphics_post_api_, ArkGraphicsPostAPI, set_node_order) &&
+            graphics_post_api_->set_node_order) {
+            ln.native_plain_text = true;
+            diagnostics_.push_back({ln.graph_node_id, "text", ScBlendDiagnosticCode::None,
+                                    "Font rasterizer unavailable; using native plain text without TMP styles"});
+        }
         if (ln.desc.kind == ScLayerNodeKind::SelfSprite || ln.desc.kind == ScLayerNodeKind::SelfImage) {
             ln.blend_plan = resolve_blend_plan(ln.desc.blend_mode, caps, ln.global_z, tier2_draws_disjoint_);
             if (ln.blend_plan.degraded) {
@@ -660,6 +690,8 @@ bool ScLayerRuntime::set_parent(size_t child_entry_idx, int32_t parent_entry_idx
     if (nodes_[child_entry_idx].desc.kind == ScLayerNodeKind::NativeTarget) return false;
 
     const int32_t prev = nodes_[child_entry_idx].parent_idx;
+    // Raw native reparenting would leave the bridge's ownership tree stale.
+    if (parent_entry_idx < -1 || (nodes_[child_entry_idx].self_handle && prev != parent_entry_idx)) return false;
     nodes_[child_entry_idx].parent_idx = parent_entry_idx;
     if (!rebuild_topo_order()) {
         nodes_[child_entry_idx].parent_idx = prev;
@@ -681,6 +713,7 @@ void ScLayerRuntime::on_renderer_recreated(uint64_t /*generation*/) noexcept {
     pending_renderer_rebuild_ = true;
     for (auto& ln : nodes_) {
         ln.text_initialized = false;
+        ln.track_material_bound = false;
         ln.state_pushed = false;
     }
 }
@@ -804,7 +837,7 @@ uint64_t ScLayerRuntime::resolve_parent_handle_for_node(const LayerNode& node) c
         if (p.desc.kind == ScLayerNodeKind::NativeTarget && p.native_handle.node_handle != 0) {
             return p.native_handle.node_handle;
         }
-        if (p.self_handle != 0) return p.self_handle;
+        return p.self_handle; // A missing explicit parent must wait, never jump to a root.
     }
     if (node.desc.render_space == ScRenderSpace::World && world_canvas_handle_ != 0) {
         return world_canvas_handle_;
@@ -817,7 +850,7 @@ uint64_t ScLayerRuntime::resolve_parent_handle_for_node(const LayerNode& node) c
 }
 
 bool ScLayerRuntime::attach_to_scene() {
-    if (attached_) return true;
+    if (attached_ && !pending_attachments_) return true;
     if (!ctx_ || nodes_.empty()) return false;
 
     for (auto& cache : jackets_) cache = {};
@@ -856,6 +889,10 @@ bool ScLayerRuntime::attach_to_scene() {
     bool any_attached = false;
     for (size_t idx : topo_order_) {
         LayerNode& ln = nodes_[idx];
+        if (ln.self_handle || ln.native_handle.target_id != ARK_VISUAL_TARGET_NONE) {
+            any_attached = true;
+            continue;
+        }
         if (ln.desc.kind == ScLayerNodeKind::NativeTarget) {
             if (!visuals_api_ || !ARK_API_HAS_FIELD(visuals_api_, ArkGameplayVisualsAPI, attach_native_visual_target) ||
                 !visuals_api_->attach_native_visual_target) {
@@ -876,7 +913,8 @@ bool ScLayerRuntime::attach_to_scene() {
             h.struct_size = static_cast<uint32_t>(sizeof(h));
             const auto st = visuals_api_->attach_native_visual_target(
                 ctx_, ln.desc.native_target_id, ln.desc.native_target_name.c_str(), aflags, &h);
-            if (st == ARK_GAMEPLAY_VISUALS_OK) {
+            if (st == ARK_GAMEPLAY_VISUALS_OK && h.target_id == static_cast<uint32_t>(ln.desc.native_target_id) &&
+                (h.node_handle || (h.flags & ARK_VISUAL_TARGET_HANDLE_FLAG_DEFERRED_VIDEO))) {
                 ln.native_handle = h;
                 any_attached = true;
             }
@@ -902,8 +940,10 @@ bool ScLayerRuntime::attach_to_scene() {
         sdesc.blend_dst = ln.blend_plan.blend_dst;
         sdesc.blend_equation = ln.blend_plan.blend_equation;
         sdesc.solid_rgba = (ln.desc.kind == ScLayerNodeKind::SelfCanvas) ? 0xFFFFFF00u : 0xFFFFFFFFu;
-        if (ln.desc.kind == ScLayerNodeKind::SelfCanvas) {
-            sdesc.flags |= ARK_SPRITE_CREATE_SOLID_COLOR;
+        if (ln.desc.kind == ScLayerNodeKind::SelfCanvas || ln.native_plain_text) {
+            sdesc.flags |= (ARK_API_HAS_FIELD(graphics_post_api_, ArkGraphicsPostAPI, set_node_order) &&
+                            graphics_post_api_->set_node_order) ? ARK_SPRITE_CREATE_CONTAINER :
+                                                                  ARK_SPRITE_CREATE_SOLID_COLOR;
         }
 
         std::string resolved_asset;
@@ -911,7 +951,8 @@ bool ScLayerRuntime::attach_to_scene() {
         if ((ln.desc.kind == ScLayerNodeKind::SelfSprite || ln.desc.kind == ScLayerNodeKind::SelfImage) &&
             !ln.desc.asset_or_font.empty()) {
             resolved_asset = resolve_sprite_asset_path(ln.desc.asset_or_font, song_dir_);
-            asset_path = resolved_asset.empty() ? "img/white.png" : resolved_asset.c_str();
+            if (resolved_asset.empty()) continue;
+            asset_path = resolved_asset.c_str();
         }
 
         uint64_t out_h = 0;
@@ -924,6 +965,17 @@ bool ScLayerRuntime::attach_to_scene() {
         }
     }
 
+    pending_attachments_ = false;
+    for (auto& ln : nodes_) {
+        if (ln.self_handle || ln.native_handle.target_id != ARK_VISUAL_TARGET_NONE) continue;
+        pending_attachments_ = true;
+        if (!ln.attach_warning) {
+            ln.attach_warning = true;
+            diagnostics_.push_back({ln.graph_node_id, ln.desc.native_target_name.empty() ? ln.desc.asset_or_font :
+                                   ln.desc.native_target_name, ScBlendDiagnosticCode::None,
+                                   "Target, parent or resource unavailable; attachment pending"});
+        }
+    }
     attached_ = any_attached || nodes_.empty();
     return attached_;
 }
@@ -996,6 +1048,114 @@ void ScLayerRuntime::set_pause_menu_suspended(bool paused) noexcept {
     }
 }
 
+bool ScLayerRuntime::update_layer_order(LayerNode& node, const ark_scenecontrol::ScGraph& graph, bool force) {
+    if (!node.has_layer) return true;
+    const auto layer_name = graph.text_value(node.layer_refs[0]);
+    const auto layer = layer_name.empty() ? node.desc.initial_layer : parse_sc_sort_layer(layer_name);
+    const auto sort = static_cast<int32_t>(std::clamp(graph.number_value_or(node.layer_refs[1], 0.0f),
+                                                       -32768.0f, 32767.0f));
+    if (!force && layer == node.sort_layer && sort == node.local_z) return true;
+    const float z = global_z_for_space_and_layer(node.desc.render_space, layer, sort);
+    const auto mask = camera_mask_for_space_and_layer(node.desc.render_space, layer);
+    const uint64_t handle = node.self_handle ? node.self_handle : node.native_handle.node_handle;
+    const bool supported = graphics_post_api_ &&
+                           ARK_API_HAS_FIELD(graphics_post_api_, ArkGraphicsPostAPI, set_node_order) &&
+                           graphics_post_api_->set_node_order;
+    if (handle && supported &&
+        graphics_post_api_->set_node_order(ctx_, handle, sort, z, mask) != ARK_GRAPHICS_POST_OK) {
+        if (!node.order_warning) {
+            diagnostics_.push_back({node.graph_node_id, node.desc.native_target_name,
+                                    ScBlendDiagnosticCode::None, "Layer order write failed; retrying"});
+            node.order_warning = true;
+        }
+        return false;
+    }
+    if (handle && !supported && (layer != node.sort_layer || sort != node.local_z)) {
+        // The original public table only exposes global Z for self-created nodes.
+        if (node.self_handle && graphics_post_api_ && graphics_post_api_->set_node_global_z &&
+            graphics_post_api_->set_node_global_z(ctx_, handle, z) != ARK_GRAPHICS_POST_OK) return false;
+        if (!node.order_warning) {
+            diagnostics_.push_back({node.graph_node_id, node.desc.native_target_name,
+                                    ScBlendDiagnosticCode::None, "Host lacks dynamic camera mask/order support"});
+            node.order_warning = true;
+        }
+    }
+    if (node.self_handle && z != node.global_z && sc_blend_mode_reads_destination(node.desc.blend_mode)) {
+        const auto revised = resolve_blend_plan(node.desc.blend_mode, cached_post_caps_, z, tier2_draws_disjoint_);
+        if (revised.strategy != node.blend_plan.strategy) {
+            node.blend_plan = revised;
+            if (graphics_post_api_ &&
+                ARK_API_HAS_FIELD(graphics_post_api_, ArkGraphicsPostAPI, set_node_grab_pass_enabled) &&
+                graphics_post_api_->set_node_grab_pass_enabled) {
+                (void)graphics_post_api_->set_node_grab_pass_enabled(ctx_, handle, false);
+            }
+            apply_blend_material_with_fallback(node);
+            node.has_uv_applied = false;
+        }
+    }
+    node.sort_layer = layer;
+    node.local_z = sort;
+    node.global_z = z;
+    node.camera_mask = mask;
+    return true;
+}
+
+bool ScLayerRuntime::update_track_material(LayerNode& node, const ark_scenecontrol::ScGraph& graph) {
+    // ArcCreate Track.mat uses 3.5% margins and four equally wide lanes.
+    static constexpr const char* fragment = R"glsl(
+#ifdef GL_ES
+precision mediump float;
+varying lowp vec4 v_fragmentColor;
+varying mediump vec2 v_texCoord;
+#else
+varying vec4 v_fragmentColor;
+varying vec2 v_texCoord;
+#endif
+uniform vec4 u_scEdges;
+uniform vec4 u_scLanes;
+uniform vec4 u_arkUvTransform;
+void main() {
+    vec2 uv = fract((v_texCoord + u_arkUvTransform.xy) * u_arkUvTransform.zw);
+    float x = uv.x;
+    float a = x <= 0.035 ? u_scEdges.x : x <= 0.2675 ? u_scLanes.x :
+              x <= 0.5 ? u_scLanes.y : x <= 0.7325 ? u_scLanes.z :
+              x <= 0.965 ? u_scLanes.w : u_scEdges.y;
+    vec4 color = texture2D(CC_Texture0, uv) * v_fragmentColor;
+    gl_FragColor = vec4(color.rgb * mix(1.0, a, u_scEdges.z), color.a * a);
+}
+)glsl";
+    const auto h = node.native_handle.node_handle;
+    if (!node.track_skin.empty() && !node.track_skin_applied) {
+        if (!ui_api_ || !ui_api_->set_handle_sprite_texture ||
+            !ui_api_->set_handle_sprite_texture(h, node.track_skin.c_str())) {
+            diagnostics_.push_back({node.graph_node_id, node.track_skin, ScBlendDiagnosticCode::None,
+                                    "Track skin unavailable; preserving cloned texture"});
+        }
+        // An unknown skin uses the original texture, never a white fallback.
+        node.track_skin_applied = true;
+    }
+    const auto* api = graphics_post_api_;
+    if (!h || !api || !api->compile_custom_program || !api->apply_program_to_handle ||
+        !api->set_handle_uniform_vec4) return false;
+    if (!node.track_material_bound) {
+        const auto* key = node.track_program.c_str();
+        if (api->compile_custom_program(ctx_, key, nullptr, fragment) != ARK_GRAPHICS_POST_OK ||
+            api->apply_program_to_handle(ctx_, h, key) != ARK_GRAPHICS_POST_OK) return false;
+        node.track_material_bound = true;
+    }
+    auto alpha = [&](size_t k) {
+        return std::clamp(graph.number_value_or(node.track_refs[k], 255.0f) / 255.0f, 0.0f, 1.0f);
+    };
+    auto uv = [&](size_t k) { return graph.number_value_or(node.tex_refs[k], k < 2 ? 0.0f : 1.0f); };
+    return api->set_handle_uniform_vec4(ctx_, h, "u_arkUvTransform", uv(0), uv(1), uv(2), uv(3)) ==
+               ARK_GRAPHICS_POST_OK &&
+           api->set_handle_uniform_vec4(ctx_, h, "u_scEdges", alpha(0), alpha(1),
+                                        (node.native_handle.flags & ARK_VISUAL_TARGET_HANDLE_FLAG_PREMULTIPLIED) ?
+                                        1.0f : 0.0f, 0.0f) == ARK_GRAPHICS_POST_OK &&
+           api->set_handle_uniform_vec4(ctx_, h, "u_scLanes", alpha(2), alpha(3), alpha(4), alpha(5)) ==
+               ARK_GRAPHICS_POST_OK;
+}
+
 void ScLayerRuntime::apply_native_node_frame(LayerNode& node,
                                              const ark_scenecontrol::ScGraph& graph,
                                              bool force) noexcept {
@@ -1010,11 +1170,15 @@ void ScLayerRuntime::apply_native_node_frame(LayerNode& node,
     const uint64_t pos_rev = node.has_pos ? combine_revs(graph, node.pos_refs, 9) : 0ULL;
     const uint64_t col_rev = node.has_color ? combine_revs(graph, node.color_refs, 7) : 0ULL;
     const uint64_t lyr_rev = node.has_layer ? combine_revs(graph, node.layer_refs, 3) : 0ULL;
+    const uint64_t track_rev = node.has_track ? combine_revs(graph, node.track_refs, 6) : 0ULL;
+    const uint64_t tex_rev = node.has_track && node.has_texture ? combine_revs(graph, node.tex_refs, 4) : 0ULL;
     const uint64_t txt_rev = (node.has_text && node.text_refs[2] != ark_scenecontrol::kInvalidNode)
                                  ? graph.text_revision(node.text_refs[2])
                                  : 0ULL;
 
     const bool changed = force || !node.state_pushed ||
+                         node.last_viewport != viewport_revision_ ||
+                         track_rev != node.last_track_rev || tex_rev != node.last_tex_rev ||
                          act_rev != node.last_active_rev ||
                          pos_rev != node.last_pos_rev ||
                          col_rev != node.last_color_rev ||
@@ -1041,6 +1205,25 @@ void ScLayerRuntime::apply_native_node_frame(LayerNode& node,
         st.scale_x = graph.number_value_or(node.pos_refs[6], 1.0f);
         st.scale_y = graph.number_value_or(node.pos_refs[7], 1.0f);
         st.scale_z = graph.number_value_or(node.pos_refs[8], 1.0f);
+        if (node.desc.render_space == ScRenderSpace::World) {
+            ScWorldTransformResult world{};
+            resolve_world_space_transform(st.pos_x, st.pos_y, st.pos_z, st.rot_x, st.rot_y, st.rot_z,
+                                          st.scale_x, st.scale_y, st.scale_z, world);
+            st.pos_x = world.pos_x;
+            st.pos_y = world.pos_y;
+            st.pos_z = world.pos_z;
+            st.rot_x = world.rot_x;
+            st.rot_y = world.rot_y;
+            st.rot_z = world.rot_z;
+        } else {
+            // The original HUD already has a native anchor. Apply the Unity canvas
+            // offset relative to the captured position, never to last frame's result.
+            const float scale = compute_canvas_scale(viewport_);
+            st.pos_x *= scale;
+            st.pos_y *= scale;
+            st.pos_z *= scale;
+            st.state_mask |= ARK_VISUAL_TARGET_STATE_ANCHORED_OFFSET;
+        }
         if (node.desc.native_target_id == ARK_VISUAL_TARGET_BEATLINES) {
             st.state_mask |= ARK_VISUAL_TARGET_STATE_SCALE_X;
         } else {
@@ -1070,13 +1253,24 @@ void ScLayerRuntime::apply_native_node_frame(LayerNode& node,
 
     if (node.has_layer) {
         // Never clobber Color.colorA on SpriteController targets (track/videobg/darken/etc.)
-        // when Layer module is active for sorting order; multiply alpha cleanly just like self nodes.
-        const float layer_alpha = std::clamp(graph.number_value_or(node.layer_refs[2], 255.0f) / 255.0f, 0.0f, 1.0f);
-        resolved_rgba[3] *= layer_alpha;
+        // when Layer is enabled only to control sort order.
+        if (!update_layer_order(node, graph, force || !node.state_pushed)) {
+            node.state_pushed = false;
+            return;
+        }
+        // SpriteController.UpdateLayer changes ordering only. Alpha belongs to CanvasGroup.
+        if (node.desc.native_target_id == ARK_VISUAL_TARGET_WORLD_CANVAS ||
+            node.desc.native_target_id == ARK_VISUAL_TARGET_SCREEN_CANVAS ||
+            node.desc.native_target_id == ARK_VISUAL_TARGET_CAMERA_CANVAS ||
+            node.desc.native_target_id == ARK_VISUAL_TARGET_HUD) {
+            resolved_rgba[3] *= std::clamp(graph.number_value_or(node.layer_refs[2], 255.0f) / 255.0f, 0.0f, 1.0f);
+            st.state_mask |= ARK_VISUAL_TARGET_STATE_OPACITY;
+        }
         const uint8_t a8 = static_cast<uint8_t>(std::clamp(std::lround(resolved_rgba[3] * 255.0f), 0L, 255L));
         st.color_rgba = (st.color_rgba & 0xFFFFFF00u) | static_cast<uint32_t>(a8);
-        st.local_z = static_cast<int32_t>(std::clamp(graph.number_value_or(node.layer_refs[1], 0.0f), -32768.0f, 32767.0f));
-        st.state_mask |= ARK_VISUAL_TARGET_STATE_OPACITY | ARK_VISUAL_TARGET_STATE_LOCAL_Z;
+        st.local_z = node.local_z;
+        st.global_z = node.global_z;
+        st.state_mask |= ARK_VISUAL_TARGET_STATE_LOCAL_Z | ARK_VISUAL_TARGET_STATE_GLOBAL_Z;
         node.last_text_rgba = st.color_rgba;
     }
 
@@ -1088,11 +1282,37 @@ void ScLayerRuntime::apply_native_node_frame(LayerNode& node,
         (void)n;
         st.text_utf8 = text_scratch_.data();
         st.state_mask |= ARK_VISUAL_TARGET_STATE_TEXT;
-        node.text_initialized = true;
     }
 
-    (void)visuals_api_->apply_native_target_state(ctx_, &node.native_handle, &st);
+    const auto status = visuals_api_->apply_native_target_state(ctx_, &node.native_handle, &st);
+    if (status != ARK_GAMEPLAY_VISUALS_OK) {
+        node.state_pushed = false;
+        if (status == ARK_GAMEPLAY_VISUALS_NOT_FOUND || status == ARK_GAMEPLAY_VISUALS_NO_ACTIVE_SCENE) {
+            node.native_handle = {};
+            node.text_initialized = false;
+            node.track_material_bound = false;
+            node.track_skin_applied = false;
+            pending_attachments_ = true;
+        }
+        return;
+    }
+    if (st.state_mask & ARK_VISUAL_TARGET_STATE_TEXT) node.text_initialized = true;
+    if (node.has_track && (force || !node.state_pushed || track_rev != node.last_track_rev ||
+                           tex_rev != node.last_tex_rev)) {
+        if (!update_track_material(node, graph)) {
+            if (!node.track_warning) {
+                node.track_warning = true;
+                diagnostics_.push_back({node.graph_node_id, "track", ScBlendDiagnosticCode::ProgramCompileOrAttachFailed,
+                                        "Track program or uniforms unavailable; lane alpha not confirmed"});
+            }
+            node.state_pushed = false;
+            return;
+        }
+        node.last_track_rev = track_rev;
+        node.last_tex_rev = tex_rev;
+    }
 
+    node.last_viewport = viewport_revision_;
     node.state_pushed = true;
     node.last_active_rev = act_rev;
     node.last_pos_rev = pos_rev;
@@ -1129,6 +1349,12 @@ void ScLayerRuntime::apply_self_node_frame(LayerNode& node,
     }
     if (!self_active) {
         node.state_pushed = true;
+        return;
+    }
+
+    if ((active_changed || lyr_rev != node.last_layer_rev) &&
+        !update_layer_order(node, graph, active_changed)) {
+        node.state_pushed = false;
         return;
     }
 
@@ -1261,7 +1487,7 @@ void ScLayerRuntime::apply_self_node_frame(LayerNode& node,
 
     // 2. Color + Opacity (including RGB tint for Sprite/Image and Exclusion premultiplied zero-alpha semantics)
     uint32_t current_rgba = node.last_text_rgba;
-    if (force || !node.state_pushed || col_rev != node.last_color_rev || lyr_rev != node.last_layer_rev) {
+    if (active_changed || col_rev != node.last_color_rev || lyr_rev != node.last_layer_rev) {
         float rgba[4]{1.0f, 1.0f, 1.0f, 1.0f};
         if (node.has_color) {
             const float r = graph.number_value_or(node.color_refs[0], 255.0f);
@@ -1273,7 +1499,7 @@ void ScLayerRuntime::apply_self_node_frame(LayerNode& node,
             const float v = graph.number_value_or(node.color_refs[6], 0.0f);
             synthesize_arccreate_rgba_hsv(r, g, b, a, h, s, v, rgba, nullptr);
         }
-        if (node.has_layer) {
+        if (node.has_layer && node.desc.kind == ScLayerNodeKind::SelfCanvas) {
             const float layer_alpha = std::clamp(graph.number_value_or(node.layer_refs[2], 255.0f) / 255.0f, 0.0f, 1.0f);
             rgba[3] *= layer_alpha;
         }
@@ -1303,6 +1529,7 @@ void ScLayerRuntime::apply_self_node_frame(LayerNode& node,
         if (color_write_ok) {
             node.last_color_rev = col_rev;
             node.last_layer_rev = lyr_rev;
+            if (node.desc.kind != ScLayerNodeKind::SelfText) node.last_text_rgba = current_rgba;
         }
     }
 
@@ -1323,9 +1550,12 @@ void ScLayerRuntime::apply_self_node_frame(LayerNode& node,
                 node.last_uv[2] = sx;
                 node.last_uv[3] = sy;
                 node.has_uv_applied = true;
+            } else {
+                node.has_uv_applied = false;
             }
         }
-        node.last_tex_rev = tex_rev;
+        if (node.has_uv_applied && ox == node.last_uv[0] && oy == node.last_uv[1] &&
+            sx == node.last_uv[2] && sy == node.last_uv[3]) node.last_tex_rev = tex_rev;
     }
 
     // 4. TMP Rich Text rasterization (strictly dirty-gated on text_revision + font metrics!)
@@ -1372,6 +1602,16 @@ void ScLayerRuntime::apply_self_node_frame(LayerNode& node,
             rdesc.base_rgba = current_rgba;
             rdesc.max_chars = 1024u;
 
+            ScRichTextDocument plain;
+            if (node.native_plain_text) {
+                ScRichTextParseOptions options{};
+                options.max_codepoints = rdesc.max_chars;
+                if (!parse_tmp_rich_text(raw_text, options, plain)) return;
+                rdesc.text_utf8 = plain.plain_utf8.c_str();
+                rdesc.text_len = plain.plain_utf8.size();
+                rdesc.flags = 0;
+            }
+
             uint32_t pw = 0, ph = 0;
             if (graphics_post_api_->rasterize_rich_text_to_sprite(ctx_, node.self_handle, &rdesc, &pw, &ph) ==
                 ARK_GRAPHICS_POST_OK) {
@@ -1393,7 +1633,7 @@ void ScLayerRuntime::apply_self_node_frame(LayerNode& node,
 
 bool ScLayerRuntime::update_frame(const ark_scenecontrol::ScGraph* graph, bool discontinuity) noexcept {
     if (!graph || nodes_.empty()) return true;
-    if (!attached_) {
+    if (!attached_ || pending_attachments_) {
         if (!attach_to_scene()) return false;
     }
 
@@ -1463,6 +1703,8 @@ void ScLayerRuntime::teardown() noexcept {
         ln.state_pushed = false;
         ln.text_initialized = false;
         ln.has_uv_applied = false;
+        ln.track_material_bound = false;
+        ln.track_skin_applied = false;
     }
 
     for (auto& cache : jackets_) cache = {};
@@ -1473,6 +1715,7 @@ void ScLayerRuntime::teardown() noexcept {
     camera_canvas_handle_ = 0;
     compiled_programs_.fill(false);
     attached_ = false;
+    pending_attachments_ = false;
     pending_renderer_rebuild_ = false;
     pause_suspended_ = false;
 }
@@ -1567,7 +1810,7 @@ bool ScVideoBackgroundController::attach(std::string_view resource_id, int32_t o
     ArkNativeVisualTargetHandle h{};
     h.struct_size = static_cast<uint32_t>(sizeof(h));
     if (visuals_api_->attach_video_background(ctx_, res_owned.c_str(), offset_ms, &h) !=
-        ARK_GAMEPLAY_VISUALS_OK) {
+        ARK_GAMEPLAY_VISUALS_OK || !h.node_handle) {
         return false;
     }
     active_ = true;
@@ -1608,10 +1851,6 @@ bool ScVideoBackgroundController::sync_frame(double source_ms,
     const double clamped_source_ms = std::max(0.0, source_ms);
     const bool jumped = discontinuity ||
                         (synced_once_ && std::fabs(clamped_source_ms - last_source_ms_) > 120.0);
-    if (jumped) {
-        ++seek_discontinuities_;
-    }
-
     ArkVideoBgState st{};
     st.struct_size = static_cast<uint32_t>(sizeof(st));
     st.flags = (paused ? ARK_VIDEO_BG_FLAG_PAUSED : ARK_VIDEO_BG_FLAG_PLAYING) |
@@ -1625,6 +1864,7 @@ bool ScVideoBackgroundController::sync_frame(double source_ms,
 
     const bool ok = (visuals_api_->sync_video_background(ctx_, &handle_, &st) == ARK_GAMEPLAY_VISUALS_OK);
     if (ok) {
+        if (jumped) ++seek_discontinuities_;
         last_source_ms_ = clamped_source_ms;
         synced_once_ = true;
         ++sync_calls_;

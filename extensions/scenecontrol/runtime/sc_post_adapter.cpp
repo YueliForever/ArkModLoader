@@ -471,6 +471,7 @@ bool ScPostProcessAdapter::update_frame(const ark_scenecontrol::ScGraph* graph,
     rebuild_state_from_effects(supported_mask_, discontinuity);
     if (!ctx_ || !post_api_ || !ARK_API_HAS_FIELD(post_api_, ArkGraphicsPostAPI, post_update) ||
         !post_api_->post_update) {
+        state_dirty_ = true;
         return false;
     }
     const auto st = post_api_->post_update(ctx_, pass_id_, &cached_state_, discontinuity);
@@ -478,6 +479,8 @@ bool ScPostProcessAdapter::update_frame(const ark_scenecontrol::ScGraph* graph,
         ++push_count_;
         return true;
     }
+    if (st == ARK_GRAPHICS_POST_NOT_FOUND || st == ARK_GRAPHICS_POST_NO_ACTIVE_SCENE) teardown();
+    state_dirty_ = true;
     return false;
 }
 

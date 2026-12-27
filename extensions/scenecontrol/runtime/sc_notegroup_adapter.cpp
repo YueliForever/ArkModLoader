@@ -281,7 +281,7 @@ void ScNoteGroupAdapter::prepare(const AcAffCompileResult* aff,
             const uint32_t theme_mask = player_forced_theme
                 ? ~(ARK_NOTE_GROUP_STATIC_LIGHT | ARK_NOTE_GROUP_STATIC_CONFLICT) : ~0u;
             const bool has_ang = tg.props.has_angle_x || tg.props.has_angle_y;
-            const bool has_dr = tg.props.has_drop_rate && tg.props.drop_rate > 0.0f;
+            const bool has_dr = tg.props.has_drop_rate && std::isfinite(tg.props.drop_rate);
             if (sflags != 0 || has_ang || has_dr) {
                 StaticGroupEntry se{};
                 se.group_id = gid;
@@ -395,18 +395,16 @@ void ScNoteGroupAdapter::prepare(const AcAffCompileResult* aff,
                         rb.ctrl.base_state_flags |= ARK_NOTE_GROUP_STATE_STATIC_FLAGS;
                         rb.ctrl.cached_state.static_flags = se.static_flags;
                     }
-                    if (se.has_angle && !(rb.ctrl.base_state_flags & ARK_NOTE_GROUP_STATE_ANGLE)) {
+                    if (se.has_angle) {
                         rb.ctrl.base_state_flags |= ARK_NOTE_GROUP_STATE_ANGLE;
-                        rb.ctrl.cached_state.angle_x = se.angle_x;
-                        rb.ctrl.cached_state.angle_y = se.angle_y;
+                        rb.ctrl.aff_angle_x = se.angle_x;
+                        rb.ctrl.aff_angle_y = se.angle_y;
                     }
                     if (se.has_drop_rate) {
-                        // Exact ArcCreate GroupProperties.cs:145:
-                        // CurrentDropRate => DropRate > 0 ? DropRate : DropRateSC > 0 ? DropRateSC : Settings.DropRate.Value
-                        // AFF DropRate (>0) strictly overrides Scenecontrol DropRateSC!
+                        // GroupProperties.DropRateSC checks NaN, so zero and negative rates are explicit.
+                        rb.ctrl.has_aff_drop_rate = true;
                         rb.ctrl.aff_drop_rate = se.drop_rate;
                         rb.ctrl.base_state_flags |= ARK_NOTE_GROUP_STATE_DROPRATE;
-                        rb.ctrl.cached_state.drop_rate = se.drop_rate;
                     }
                     break;
                 }
@@ -512,10 +510,33 @@ void ScNoteGroupAdapter::ensure_session_started_and_upload_static() noexcept {
 }
 
 ArkNoteGroupRenderStatus ScNoteGroupAdapter::sample_and_push(const ark_scenecontrol::ScGraph* graph,
-                                                             bool discontinuity) noexcept {
+                                                             bool discontinuity,
+                                                             bool mirror,
+                                                             float global_drop_rate) noexcept {
     last_pushed_count_ = 0;
     if (!has_any_work_) return ARK_NOTE_GROUP_OK;
     if (!api_ || !ctx_) return ARK_NOTE_GROUP_UNAVAILABLE;
+
+    // Reevaluate constant channels too when a host setting changes without a graph revision.
+    if (mirror != mirror_ || global_drop_rate != global_drop_rate_) {
+        mirror_ = mirror;
+        global_drop_rate_ = global_drop_rate;
+        for (auto& se : static_groups_) {
+            if (se.has_angle || se.has_drop_rate) se.pushed = false;
+        }
+        for (auto& e : entries_) {
+            if (e.base_state_flags & (ARK_NOTE_GROUP_STATE_ANGLE | ARK_NOTE_GROUP_STATE_DROPRATE)) e.sampled = false;
+        }
+    }
+    const auto send = [&](uint32_t gid, ArkNoteGroupRenderState state) noexcept {
+        if (mirror && (state.flags & ARK_NOTE_GROUP_STATE_ANGLE)) state.angle_y = -state.angle_y;
+        if (state.flags & ARK_NOTE_GROUP_STATE_DROPRATE) {
+            if (!std::isfinite(global_drop_rate) || global_drop_rate <= 0.0f) return ARK_NOTE_GROUP_UNAVAILABLE;
+            // The host scales an already-scrolled native Z. The graph uses absolute DropRate.
+            state.drop_rate /= global_drop_rate;
+        }
+        return api_->set_group_render_state(ctx_, session_id_, gid, &state);
+    };
 
     if (session_id_ == 0) {
         if (!api_->begin_group_session) return ARK_NOTE_GROUP_UNAVAILABLE;
@@ -562,7 +583,7 @@ ArkNoteGroupRenderStatus ScNoteGroupAdapter::sample_and_push(const ark_scenecont
             st.flags |= ARK_NOTE_GROUP_STATE_DROPRATE;
             st.drop_rate = se.drop_rate;
         }
-        const ArkNoteGroupRenderStatus pst = api_->set_group_render_state(ctx_, session_id_, se.group_id, &st);
+        const ArkNoteGroupRenderStatus pst = send(se.group_id, st);
         if (pst != ARK_NOTE_GROUP_OK) return pst;
         se.pushed = true;
         ++last_pushed_count_;
@@ -608,7 +629,8 @@ ArkNoteGroupRenderStatus ScNoteGroupAdapter::sample_and_push(const ark_scenecont
         const bool now_active = parent_active && (val(IN_ACTIVE, 1.0f) >= 0.5f);
         const bool active_changed = (now_active != e.active);
         e.active = now_active;
-        e.sampled = true;
+        // A failed matrix build or a rejected submission must be retried even for constant channels.
+        e.sampled = false;
 
         bool bumped_child_rev = false;
         if (active_changed) {
@@ -617,6 +639,7 @@ ArkNoteGroupRenderStatus ScNoteGroupAdapter::sample_and_push(const ark_scenecont
         }
 
         if (!reset && !active_changed && !now_active) {
+            e.sampled = true;
             continue;
         }
 
@@ -660,30 +683,20 @@ ArkNoteGroupRenderStatus ScNoteGroupAdapter::sample_and_push(const ark_scenecont
             }
             if ((e.base_state_flags & ARK_NOTE_GROUP_STATE_ANGLE) != 0 &&
                 (reset || active_changed || (changed_mask & kAngleMask) != 0u)) {
-                if (e.input_mask & (1u << IN_ANGLE_X)) dst.angle_x = val(IN_ANGLE_X, 0.0f);
-                if (e.input_mask & (1u << IN_ANGLE_Y)) dst.angle_y = val(IN_ANGLE_Y, 0.0f);
+                dst.angle_x = e.aff_angle_x + val(IN_ANGLE_X, 0.0f);
+                dst.angle_y = e.aff_angle_y + val(IN_ANGLE_Y, 0.0f);
             }
             if ((e.base_state_flags & ARK_NOTE_GROUP_STATE_DROPRATE) != 0 &&
                 (reset || active_changed || (changed_mask & kDropRateMask) != 0u)) {
-                if (e.aff_drop_rate > 0.0f) {
-                    dst.drop_rate = e.aff_drop_rate;
-                } else if (e.input_mask & (1u << IN_DROPRATE)) {
-                    const float sc_dr = val(IN_DROPRATE, 0.0f);
-                    if (sc_dr > 0.0f) {
-                        dst.drop_rate = sc_dr;
-                    } else {
-                        dst.drop_rate = 0.0f;
-                        dst.flags &= ~ARK_NOTE_GROUP_STATE_DROPRATE;
-                    }
-                }
+                dst.drop_rate = e.has_aff_drop_rate ? e.aff_drop_rate : val(IN_DROPRATE, 0.0f);
             }
         }
 
         auto pushed = dst;
         pushed.static_flags &= theme_mask;
-        const ArkNoteGroupRenderStatus pst =
-            api_->set_group_render_state(ctx_, session_id_, e.group_id, &pushed);
+        const ArkNoteGroupRenderStatus pst = send(e.group_id, pushed);
         if (pst != ARK_NOTE_GROUP_OK) return pst;
+        e.sampled = true;
         ++last_pushed_count_;
     }
 

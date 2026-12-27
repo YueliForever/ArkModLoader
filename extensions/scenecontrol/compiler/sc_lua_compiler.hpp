@@ -48,7 +48,7 @@ struct ScLuaCompileOptions {
     // `.valueAt(t)` evaluation and named timing group resolution (`Scene.getNoteGroup("name")`).
     std::shared_ptr<const ark_scenecontrol_ext::AcChartDocument> document;
     const ark_scenecontrol_ext::AcChartTimeline* timeline = nullptr;
-    float default_drop_rate = 5.0f;
+    float default_drop_rate = ark_scenecontrol_ext::kDefaultDropRate;
     float default_screen_width = 1280.0f;
     float default_screen_height = 720.0f;
     bool default_mirror = false;

@@ -1,4 +1,5 @@
 #include "support/test_assert.hpp"
+#include "support/test_ace_corpus.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -325,7 +326,7 @@ void test_p11_3_ace_test_all_sc_json_and_real_lua_compilation() {
     using namespace ark_scenecontrol;
     using namespace ark_scenecontrol_ext;
 
-    const std::filesystem::path ace_root("D:/WorkingTable/arcaea/Ace-Test");
+    const auto ace_root = ace_corpus_root();
     if (!std::filesystem::exists(ace_root)) {
         ARK_SKIP("Ace-Test corpus not present");
     }

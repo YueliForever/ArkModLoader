@@ -338,7 +338,11 @@ void GameplayContext::update_live_timing_scroll_factor(void* game, float note_sp
                 if (!ev) continue;
                 const float raw_bpm = ev.raw_bpm();
                 const float eff_bpm = raw_bpm * scroll_factor;
-                const float spb = (std::fabs(eff_bpm) > 1e-6f) ? (60.0f / eff_bpm) : 0.0f;
+                // Native floor accumulation divides elapsed time by this
+                // field. A stopped segment must contribute zero distance.
+                const float spb = eff_bpm == 0.0f
+                                      ? std::copysign(std::numeric_limits<float>::infinity(), eff_bpm)
+                                      : (60.0f / eff_bpm);
                 ev.set_eff_bpm(eff_bpm);
                 ev.set_sec_per_beat(spb);
             }

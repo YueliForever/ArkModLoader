@@ -42,6 +42,12 @@ inline int32_t round_to_int_unity(float v) noexcept {
     return static_cast<int32_t>(r);
 }
 
+inline int32_t trigger_duration(float value) noexcept {
+    if (!(value > 1.0f)) return 1;
+    if (value >= static_cast<float>(INT32_MAX)) return INT32_MAX;
+    return static_cast<int32_t>(value);
+}
+
 inline bool as_exact_i32(double v, int32_t* out) noexcept {
     if (!is_finite_double(v)) return false;
     if (v < static_cast<double>(INT32_MIN) || v > static_cast<double>(INT32_MAX)) return false;
@@ -98,7 +104,8 @@ inline float perlin_grad(int32_t hash, float x) noexcept {
 
 inline float perlin_noise_1d(float x) noexcept {
     const float fl = std::floor(x);
-    const int32_t xi = static_cast<int32_t>(fl) & 0xFF;
+    if (!is_finite_float(fl)) return 0.0f;
+    const int32_t xi = static_cast<int32_t>(std::fmod(fl, 256.0f)) & 0xFF;
     const float xf = x - fl;
     const float u = perlin_fade(xf);
     const float a = perlin_grad(kPerlinPerm[xi], xf);
@@ -2335,7 +2342,7 @@ void ScGraph::dispatch_to_channel(ScTriggerChanState& tc_state, ScNodeOp tc_op,
         case ScNodeOp::TriggerAccumulate:
             if (!tc_state.complete) {
                 const int32_t denom = std::max<int32_t>(1, tc_state.pending.duration);
-                const float t = static_cast<float>(ev.start_timing - tc_state.pending.start_timing) /
+                const float t = static_cast<float>(int64_t(ev.start_timing) - tc_state.pending.start_timing) /
                                 static_cast<float>(denom);
                 tc_state.current_value +=
                     eval_sc_easing(tc_state.pending.easing, 0.0f, tc_state.pending.value, std::clamp(t, 0.0f, 1.0f));
@@ -2393,7 +2400,7 @@ void ScGraph::poll_trigger_into(uint32_t trig_id, ScTriggerChanState& tc_state, 
             if (obs.crossings) {
                 obs.event.value = read_val(trig.arg[3]);
                 obs.event.start_timing = timing_i;
-                obs.event.duration = std::max<int32_t>(1, static_cast<int32_t>(read_val(trig.arg[4])));
+                obs.event.duration = trigger_duration(read_val(trig.arg[4]));
                 obs.event.easing = trig.easing;
             }
             obs.last_diff_above = above;
@@ -2427,7 +2434,7 @@ void ScGraph::poll_trigger_into(uint32_t trig_id, ScTriggerChanState& tc_state, 
                 ScDispatchEvent ev{};
                 ev.value = read_val(trig.arg[0]);
                 ev.start_timing = timing_i;
-                ev.duration = std::max<int32_t>(1, static_cast<int32_t>(read_val(trig.arg[1])));
+                ev.duration = trigger_duration(read_val(trig.arg[1]));
                 ev.easing = trig.easing;
                 dispatch_to_channel(tc_state, tc_op, ev);
             }
@@ -2462,28 +2469,28 @@ void ScGraph::eval_trigger_channel(Node& node, uint32_t node_id, const ScContext
     float out_v = 0.0f;
     switch (node.op) {
         case ScNodeOp::TriggerAccumulate:
-            if (!st.complete && timing_i >= st.pending.start_timing + st.pending.duration) {
+            if (!st.complete && int64_t(timing_i) - st.pending.start_timing >= st.pending.duration) {
                 st.complete = true;
                 st.current_value += st.pending.value;
             }
             if (st.complete) {
                 out_v = st.current_value;
             } else {
-                const float t = static_cast<float>(timing_i - st.pending.start_timing) /
+                const float t = static_cast<float>(int64_t(timing_i) - st.pending.start_timing) /
                                 static_cast<float>(std::max<int32_t>(1, st.pending.duration));
                 out_v = st.current_value + eval_sc_easing(st.pending.easing, 0.0f, st.pending.value, t);
             }
             break;
 
         case ScNodeOp::TriggerLoop:
-            if (!st.complete && timing_i >= st.pending.start_timing + st.pending.duration) {
+            if (!st.complete && int64_t(timing_i) - st.pending.start_timing >= st.pending.duration) {
                 st.complete = true;
                 st.current_value = st.pending.value;
             }
             if (st.complete) {
                 out_v = st.current_value;
             } else {
-                const float t = static_cast<float>(timing_i - st.pending.start_timing) /
+                const float t = static_cast<float>(int64_t(timing_i) - st.pending.start_timing) /
                                 static_cast<float>(std::max<int32_t>(1, st.pending.duration));
                 out_v = eval_sc_easing(st.pending.easing, 0.0f, st.pending.value, t);
             }
@@ -2493,14 +2500,14 @@ void ScGraph::eval_trigger_channel(Node& node, uint32_t node_id, const ScContext
             float partial = 0.0f;
             for (int32_t i = static_cast<int32_t>(st.stack_count) - 1; i >= 0; --i) {
                 const ScDispatchEvent& ev = stack_pool_[st.stack_offset + static_cast<uint32_t>(i)];
-                if (timing_i >= ev.start_timing + ev.duration) {
+                if (int64_t(timing_i) - ev.start_timing >= ev.duration) {
                     st.current_value += ev.value;
                     // Swap-pop (O(1), unordered like ArcCreate's UnorderedList).
                     stack_pool_[st.stack_offset + static_cast<uint32_t>(i)] =
                         stack_pool_[st.stack_offset + st.stack_count - 1];
                     --st.stack_count;
                 } else {
-                    const float t = static_cast<float>(timing_i - ev.start_timing) /
+                    const float t = static_cast<float>(int64_t(timing_i) - ev.start_timing) /
                                     static_cast<float>(std::max<int32_t>(1, ev.duration));
                     partial += eval_sc_easing(ev.easing, 0.0f, ev.value, t);
                 }
@@ -2566,7 +2573,7 @@ void ScGraph::evaluate_node(uint32_t node_id, const ScContext& ctx,
                 node.value = static_cast<double>(k1.ordinal > k2.ordinal ? k1.value : k2.value);
             } else {
                 const float p = static_cast<float>((ctx.timing - static_cast<double>(k1.timing)) /
-                                                   static_cast<double>(k2.timing - k1.timing));
+                                                   (static_cast<double>(k2.timing) - k1.timing));
                 node.value = static_cast<double>(eval_sc_easing(k1.easing, k1.value, k2.value, p));
             }
             node.number_valid = is_finite_double(node.value);
@@ -2702,7 +2709,7 @@ void ScGraph::evaluate_node(uint32_t node_id, const ScContext& ctx,
             const float min_v = read_val(node.arg[2]);
             const float max_v = read_val(node.arg[3]);
             const float offset = read_val(node.arg[4]);
-            const int32_t oct = std::clamp(static_cast<int32_t>(std::max(oct_f, 1.0f)), 1, 32);
+            const int32_t oct = static_cast<int32_t>(std::clamp(is_finite_float(oct_f) ? oct_f : 1.0f, 1.0f, 32.0f));
             const float at = ((timing_f + offset) / 1000.0f) * freq;
             float n = (oct == 1) ? perlin_noise_1d(at) : perlin_fbm_1d(at, oct);
             n = (n * 0.5f) + 0.5f;
@@ -2912,7 +2919,7 @@ void ScGraph::evaluate_node(uint32_t node_id, const ScContext& ctx,
             }
 
             const float p = static_cast<float>((ctx.timing - static_cast<double>(k1.timing)) /
-                                               static_cast<double>(k2.timing - k1.timing));
+                                               (static_cast<double>(k2.timing) - k1.timing));
             const int32_t tr_from = static_cast<int32_t>(k2.transition_from);
             const int32_t k1_factor = static_cast<int32_t>(k1.utf16_units) - tr_from;
             const int32_t k2_factor = static_cast<int32_t>(k2.utf16_units) - tr_from;
@@ -3127,7 +3134,7 @@ bool ScGraph::sample_with_history(const ScContext& ctx) noexcept {
 }
 
 bool ScGraph::sample(const ScContext& ctx) noexcept {
-    if (!is_finite_double(ctx.timing)) return false;
+    if (!is_finite_double(ctx.timing) || ctx.timing < INT32_MIN || ctx.timing > INT32_MAX) return false;
 
     if (ctx.discontinuity) reset_triggers();
     const bool use_history = (ctx.judgement_history_available || !observe_states_.empty()) &&
@@ -3254,7 +3261,7 @@ bool ScGraph::draws_disjoint(const ScDrawChannels* draws, size_t count) const no
             return static_cast<double>(k1.ordinal > k2.ordinal ? k1.value : k2.value);
         }
         const float p = static_cast<float>((t - static_cast<double>(k1.timing)) /
-                                           static_cast<double>(k2.timing - k1.timing));
+                                           (static_cast<double>(k2.timing) - k1.timing));
         return static_cast<double>(eval_sc_easing(k1.easing, k1.value, k2.value, p));
     };
 

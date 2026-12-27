@@ -20,7 +20,7 @@ namespace ark::runtime {
 
 namespace {
 
-using TouchStartFn       = void (*)(void* game_model, void* touch, void* event);
+using TouchStartFn       = InputJudgeExtService::TouchStartFn;
 using TouchMoveActiveFn  = void* (*)(void* game_model);
 using ContinuousUpdateFn = void (*)(void* game_model, void* unused);
 using ArcTapHitCheckFn   = bool (*)(void* game_model, float* touch_pos, float* target_pos, int32_t is_arctap, float pad);
@@ -87,7 +87,7 @@ bool has_unjudged_long_note_points(const bindings::LogicLongNoteView& lnv) noexc
     return false;
 }
 
-void hooked_touch_start(void* game_model, void* touch, void* event) {
+void hooked_touch_start(void* game_model, void* touch, int32_t lane_override) {
     if (auto* svc = input_hook_state().instance.load(std::memory_order_acquire)) {
         if (svc->should_suppress_player_gameplay_input()) {
             // Suppress only note-playfield hits during replay playback; native Cocos2d-x UI
@@ -96,7 +96,12 @@ void hooked_touch_start(void* game_model, void* touch, void* event) {
         }
     }
     if (auto next = load_next<TouchStartFn>(input_hook_state().next_touch_start)) {
-        next(game_model, touch, event);
+        if (auto* judge = InputJudgeExtService::active_instance();
+            judge && judge->has_active_session() && judge->can_stage_tap_lanes()) {
+            judge->on_touch_start(game_model, touch, lane_override, next);
+        } else {
+            next(game_model, touch, lane_override);
+        }
     }
 }
 
@@ -126,38 +131,52 @@ void hooked_continuous_update(void* game_model, void* unused) {
 
 extern "C" bool ark_dispatch_arctap_hit_check(
     void* game_model, float* touch_pos, float* target_pos, int32_t is_arctap, float pad,
-    const void* tap, uintptr_t caller) {
+    const void* tap, uintptr_t caller, const void* parent_arc) {
     auto next = load_next<ArcTapHitCheckFn>(input_hook_state().next_arctap_hit);
     if (!next) return false;
-    if ((is_arctap & 1) != 0 && touch_pos && target_pos) {
+    if ((is_arctap & 1) == 0) {
+        if (auto* judge = InputJudgeExtService::active_instance()) {
+            if (const auto hit = judge->on_arc_hit(game_model, touch_pos, target_pos)) return *hit;
+        }
+    } else if (touch_pos && target_pos) {
         if (auto* svc = input_hook_state().instance.load(std::memory_order_acquire)) {
-            // The shared collision routine also serves Arc. Only the verified ArcTap
-            // call site keeps a LogicArcTapNote in x28.
-            if (!svc->is_arctap_judge_caller(caller)) tap = nullptr;
-            if (tap) {
-                auto* judge = InputJudgeExtService::active_instance();
-                if (judge && judge->is_note_manual_input_blocked(tap)) return false;
+            // Never interpret callee-saved registers as note pointers from another call site.
+            if (!tap || !svc->is_arctap_judge_caller(caller)) {
+                return next(game_model, touch_pos, target_pos, is_arctap, pad);
             }
-            if (auto authored = svc->authored_arctap_pad(tap, caller)) {
+            const auto span = svc->arctap_span_for(tap);
+            if (span && span->second == 0.0f) return false;
+            const auto authored = span ? std::nullopt : svc->authored_arctap_pad(tap, caller);
+            if (auto* judge = InputJudgeExtService::active_instance(); judge && judge->has_active_session()) {
+                // The bound span already contains the ArcCreate width formula. An authored
+                // visual width alone is expressed as a multiple of 446.25 world units.
+                const float width = authored ? *authored / 212.0f : 1.0f;
+                const auto hit = judge->on_arctap_hit(game_model, tap, parent_arc, touch_pos, target_pos,
+                                                      width, span ? span->second : -1.0f);
+                if (hit.has_value()) return *hit;
+            }
+            if (authored) {
                 const auto& b = svc->resolved_bindings();
                 const auto logic_chart = game_model
                     ? bindings::GameModelView(game_model, b).logic_chart()
                     : bindings::LogicChartView(nullptr, b);
                 const bool chart_honors_pad = logic_chart && logic_chart.sky_input_flip() != 0;
                 if (!chart_honors_pad) {
-                    float synth_touch[2] = {
+                    float synth_touch[3] = {
                         AdvancedInputService::authored_arctap_probe_x(
                             touch_pos[0], target_pos[0], *authored, false),
-                        touch_pos[1]};
+                        touch_pos[1], touch_pos[2]};
                     return next(game_model, synth_touch, target_pos, is_arctap, *authored);
                 }
                 return next(game_model, touch_pos, target_pos, is_arctap, *authored);
             }
-            float probe_x = touch_pos[0];
-            if (svc->match_arctap_span_probe_for_note(tap, touch_pos[0], target_pos[0], probe_x) ||
-                svc->match_widened_arctap_probe(touch_pos[0], target_pos[0], probe_x)) {
-                float synth_touch[2] = {probe_x, touch_pos[1]};
-                return next(game_model, synth_touch, target_pos, is_arctap, pad);
+            if (span) {
+                // Fallback before the first sampled frame. Do not apply a separate visual
+                // pad on top of the requested world-space half width.
+                const float probe_x = AdvancedInputService::scaled_arctap_probe_x(
+                    touch_pos[0], target_pos[0], span->second);
+                float synth_touch[3] = {probe_x, touch_pos[1], touch_pos[2]};
+                return next(game_model, synth_touch, target_pos, is_arctap, 212.0f);
             }
         }
     }
@@ -705,7 +724,7 @@ bool AdvancedInputService::match_widened_arctap_probe(float touch_x, float targe
 
 std::optional<std::pair<float, float>> AdvancedInputService::arctap_span_for(
     const void* logic_arctap) const {
-    if (!logic_arctap) return std::nullopt;
+    if (!logic_arctap || !has_arctap_spans_.load(std::memory_order_acquire)) return std::nullopt;
     std::lock_guard lock(mutex_);
     auto it = arctap_spans_.find(logic_arctap);
     if (it == arctap_spans_.end()) return std::nullopt;

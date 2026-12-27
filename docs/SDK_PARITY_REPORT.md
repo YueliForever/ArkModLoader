@@ -6,7 +6,7 @@
 ## Summary
 
 - **C-ABI Contract Version**: `v2.2` (FROZEN)
-- **Total C-ABI Table Methods**: `744` (`344` mapped to Lua = **46.2%**; `400` native-only ABI/hook/binary-event primitives)
+- **Total C-ABI Table Methods**: `745` (`344` mapped to Lua = **46.2%**; `401` native-only ABI/hook/binary-event primitives)
 - **Total Lua SDK Functions**: `960` (`267` mapped directly to C-ABI = **27.8%**; `693` Lua-only ergonomics & kernel services)
 
 ## Per-Domain Parity Matrix
@@ -36,7 +36,7 @@
 | [`input_judge_ext`](../sdk/idl/input_judge_ext.yaml) | `ArkInputJudgeExtAPI` | 10 | 0 | 0 | 0 |
 | [`ui_tree`](../sdk/idl/ui_tree.yaml) | `ArkUiTreeAPI` | 80 | 45 | 166 | 34 |
 | [`graphics_media`](../sdk/idl/graphics_media.yaml) | `ArkGraphicsMediaAPI` | 25 | 8 | 21 | 7 |
-| [`graphics_post`](../sdk/idl/graphics_post.yaml) | `ArkGraphicsPostAPI` | 28 | 0 | 0 | 0 |
+| [`graphics_post`](../sdk/idl/graphics_post.yaml) | `ArkGraphicsPostAPI` | 29 | 0 | 0 | 0 |
 | [`platform_bridge`](../sdk/idl/platform_bridge.yaml) | `ArkPlatformBridgeAPI` | 28 | 18 | 51 | 18 |
 | [`webview`](../sdk/idl/webview.yaml) | `ArkWebViewAPI` | 12 | 9 | 14 | 9 |
 | [`i18n_theme`](../sdk/idl/i18n_theme.yaml) | `ArkI18nThemeAPI` | 11 | 6 | 21 | 6 |
@@ -178,8 +178,8 @@
 
 ### Domain: `graphics_post` — Managed Scene Nodes, Custom Shaders, Blend State, Rich-Text Rasterization & Renderer Recreation C-ABI
 
-- **C-ABI Table**: `ArkGraphicsPostAPI` (0/28 methods mapped to Lua)
-  - Native/C-only (28): `get_capabilities`, `create_textured_sprite`, `destroy_node`, `set_node_blend_func`, `set_node_blend_equation`, `set_node_global_z`, `set_node_cascade_color`, `set_sprite_flipped`, `set_sprite_texture_rect`, `set_sprite_uv_transform`, `set_clipping_params`, `compile_custom_program`, `apply_program_to_handle`, `set_handle_uniform_float`, `set_handle_uniform_vec2`, `set_handle_uniform_vec4`, `set_handle_uniform_int`, `set_handle_uniform_texture`, `rasterize_rich_text_to_sprite`, `register_renderer_recreated_callback`, `unregister_renderer_recreated_callback`, `unregister_mod`, `post_attach`, `post_update`, `post_release`, `set_handle_color`, `set_node_grab_pass_enabled`, `get_renderer_generation`
+- **C-ABI Table**: `ArkGraphicsPostAPI` (0/29 methods mapped to Lua)
+  - Native/C-only (29): `get_capabilities`, `create_textured_sprite`, `destroy_node`, `set_node_blend_func`, `set_node_blend_equation`, `set_node_global_z`, `set_node_cascade_color`, `set_sprite_flipped`, `set_sprite_texture_rect`, `set_sprite_uv_transform`, `set_clipping_params`, `compile_custom_program`, `apply_program_to_handle`, `set_handle_uniform_float`, `set_handle_uniform_vec2`, `set_handle_uniform_vec4`, `set_handle_uniform_int`, `set_handle_uniform_texture`, `rasterize_rich_text_to_sprite`, `register_renderer_recreated_callback`, `unregister_renderer_recreated_callback`, `unregister_mod`, `post_attach`, `post_update`, `post_release`, `set_handle_color`, `set_node_grab_pass_enabled`, `get_renderer_generation`, `set_node_order`
 
 ### Domain: `platform_bridge` — Native OS Dialogs, SAF Pickers, Asset Import & Key-Value Storage
 

@@ -140,6 +140,8 @@ public:
     void set_active_run_context(void* scene, uint64_t run_id) noexcept override;
     void on_scene_exit_visuals(void* scene) noexcept override;
     void on_track_layer_visit_begin(void* track_layer, uint32_t camera_mask) noexcept override;
+    void visit_displaced_notes(void* track_layer, void* renderer, const float* parent_transform,
+                               uint32_t parent_flags, uint16_t camera_mask) noexcept override;
     void on_track_layer_visit_end(void* track_layer) noexcept override;
     [[nodiscard]] std::optional<float> held_arc_x_snapshot() const noexcept override;
     [[nodiscard]] bool map_authored_arc_color(int32_t authored_id,
@@ -223,6 +225,7 @@ private:
     }
 
     NotePipelineVTables vtables_{};
+    float (*native_floor_position_)(const void*, int32_t, int32_t) = nullptr;
     core::NativeHookRegistry* render_hook_registry_ = nullptr;
     core::NativeHookRegistry* long_note_hook_registry_ = nullptr;
     core::ILogger* logger_ = nullptr;

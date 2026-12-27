@@ -412,9 +412,10 @@ bool is_valid_judgement_name(std::string_view lower) noexcept {
 
 int32_t degrees_to_native_tenths(float deg) noexcept {
     if (!std::isfinite(deg)) return 0;
-    long long tenths = static_cast<long long>(std::round(static_cast<double>(deg) * 10.0)) % 3600ll;
-    if (tenths < 0) tenths += 3600ll;
-    return static_cast<int32_t>(tenths);
+    // Limit the magnitude before conversion. A finite AFF float may still exceed int64.
+    const double wrapped = std::fmod(static_cast<double>(deg), 360.0);
+    const int32_t tenths = static_cast<int32_t>(std::round(wrapped * 10.0)) % 3600;
+    return tenths < 0 ? tenths + 3600 : tenths;
 }
 
 std::string normalize_arc_sfx_path(std::string_view sfx) {

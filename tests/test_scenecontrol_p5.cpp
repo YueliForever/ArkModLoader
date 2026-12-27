@@ -1,4 +1,5 @@
 #include "support/test_assert.hpp"
+#include "support/test_ace_corpus.hpp"
 #include "support/test_files.hpp"
 #include "support/test_nodes.hpp"
 #include "support/test_runtime_config.hpp"
@@ -260,7 +261,9 @@ void test_p5_1_judge_offset_size_4_note_types_and_5_feedback_sites() {
     GameplayContext gameplay;
     gameplay.attach_game_scene(scene.data(), "test_p5_transform", 2);
     isolator.begin_gameplay_session("test_p5_transform", scene.data());
-    isolator.bind_result_run(scene.data(), 520u, 52u, 2, 1u);
+    gameplay.mark_gameplay_entered(scene.data());
+    const auto run = gameplay.run_snapshot();
+    isolator.bind_result_run(scene.data(), run.run_id, run.scene_generation, 2, run.chart_revision);
 
     InputJudgeExtService svc(InputJudgeExtServiceConfig{.gameplay = &gameplay, .isolator = &isolator});
     P5DummyModCtx dummy_ctx{};
@@ -295,7 +298,7 @@ void test_p5_1_judge_offset_size_4_note_types_and_5_feedback_sites() {
         null,1,
         false,2,2,2,2,2,2,1,1,1,
         false,2,2,2,2,2,2,2,
-        true,2,2,2,2,2,1,1,1, 3,4,5,6,7
+        true,2,2,2,2,2,1,1,1, 6,7,3,4,5
       ]}
     ])";
     ScGraph g;
@@ -418,6 +421,109 @@ void test_p5_1_judge_offset_size_4_note_types_and_5_feedback_sites() {
     ARK_CHECK(!svc.project_sustain_feedback(note_buf.data(), screen_out));
     ARK_CHECK(!projected);
 
+    // Exercise the actual touch_start -> groundRayToLane and ArcTap dispatch methods.
+    // The original function is emulated here, including its comparison of the second lane.
+    constexpr uintptr_t tap_vtable = 0x8120;
+    gameplay.set_note_vtables(tap_vtable, 0, 0, 0, 0);
+    std::memcpy(note_buf.data(), &tap_vtable, sizeof(tap_vtable));
+    nv.set_timing_group_idx(1);
+    nv.set_active_flag(1);
+    alignas(16) std::array<uint8_t, 512> model{}, child{}, finger{};
+    std::array<void*, 1> notes{note_buf.data()};
+    void** begin = notes.data();
+    void** end = begin + 1;
+    std::memcpy(model.data() + bindings.gameplay.game_notes_vector_begin_offset, &begin, sizeof(begin));
+    std::memcpy(model.data() + bindings.gameplay.game_notes_vector_end_offset, &end, sizeof(end));
+    std::memcpy(model.data() + bindings.gameplay.game_camera_controller_offset, &controller, sizeof(controller));
+    auto set_finger = [&](float x, float y) {
+        std::memcpy(finger.data() + bindings.gameplay.cocos_touch_point_x_offset, &x, sizeof(x));
+        std::memcpy(finger.data() + bindings.gameplay.cocos_touch_point_y_offset, &y, sizeof(y));
+    };
+    set_finger(227.5f, 210.0f);
+    svc.on_touch_start(model.data(), finger.data(), 0, [](void* game, void*, int32_t lane_override) {
+        ARK_CHECK(lane_override == 0);
+        auto* service = InputJudgeExtService::active_instance();
+        const auto& b = service->resolved_bindings();
+        const bindings::GameModelView gm(game, b);
+        const auto* note = *gm.notes_begin();
+        const auto pos = bindings::LogicNoteView(note, b).start_pos();
+        const float ray[6]{900, 900, 900, 0, -1, -1};
+        ARK_CHECK(service->on_ground_ray_to_lane(game, ray, 5u) == 5u);
+        ARK_CHECK(pos.touch_lane() == 5); // screen hit, original lane mismatch
+        service->restore_tap_lanes(game); // tap_settle must see the original lane
+        ARK_CHECK(pos.touch_lane() == 3);
+        const float center[2]{-212.5f, 0.0f};
+        const float point[3]{9999.0f, -900.0f, 0.0f};
+        ARK_CHECK(service->on_arctap_hit(game, note, nullptr, point, center, 1.0f, -1.0f).value_or(false));
+    });
+    set_finger(1200.0f, 710.0f);
+    svc.on_touch_start(model.data(), finger.data(), 0, [](void* game, void*, int32_t) {
+        auto* service = InputJudgeExtService::active_instance();
+        const auto& b = service->resolved_bindings();
+        const bindings::GameModelView gm(game, b);
+        const auto pos = bindings::LogicNoteView(*gm.notes_begin(), b).start_pos();
+        const float ray[6]{-212.5f, 900, 900, 0, -1, -1};
+        constexpr uint64_t packed = (uint64_t{3} << 32) | 2u;
+        ARK_CHECK(service->on_ground_ray_to_lane(game, ray, packed) == packed);
+        ARK_CHECK(pos.touch_lane() == -1); // shifted away even though lane 3 matches
+    });
+    ARK_CHECK(pv.touch_lane() == 3); // early return without settling must also restore
+    const float center[2]{0, 0};
+    const float point[3]{850, 150, 0};
+    // Child group zero falls back to parent group 1. Width is applied exactly once.
+    ARK_CHECK(!svc.on_arctap_hit(model.data(), child.data(), nullptr, point, center, 1, -1).has_value());
+    ARK_CHECK(!svc.on_arctap_hit(model.data(), child.data(), note_buf.data(), point, center, 1, -1).value_or(true));
+    ARK_CHECK(svc.on_arctap_hit(model.data(), child.data(), note_buf.data(), point, center, 1, 514.5f).value_or(false));
+    // A rejected native Arc never reaches the inner collision. The target computed by
+    // native code already includes X from the start position, unlike arc.touch_point().
+    const auto never_collide = [](void*, const float*, void*, bool) { return false; };
+    ARK_CHECK(!svc.on_arc_matches_point(model.data(), point, note_buf.data(), true, never_collide));
+    const auto collide = [](void* game, const float* p, void*, bool) {
+        const float native_target[2]{1050.0f, 0.0f};
+        return InputJudgeExtService::active_instance()->on_arc_hit(game, p, native_target).value_or(false);
+    };
+    ARK_CHECK(svc.on_arc_matches_point(model.data(), point, note_buf.data(), true, collide));
+    ARK_CHECK(!svc.on_arc_hit(model.data(), point, center).has_value());
+    adapter.reset_all();
+
+    // Explicit width alone needs the projected branch, even without NoteGroup channels.
+    const auto width_only = ArcCreateAffCompiler::compile(
+        "AudioOffset:0\n-\ntiming(0,120,4);\narc(0,500,0,1,s,0,1,0,none,true)[arctap(250,2)];\n");
+    ARK_CHECK(width_only.ok && width_only.wide_arctaps.size() == 1u);
+    adapter.prepare(&width_only, nullptr, 1u);
+    ARK_CHECK(adapter.has_work() && adapter.begin_session());
+    notes[0] = child.data();
+    set_finger(640, 360);
+    svc.on_touch_start(model.data(), finger.data(), 0, [](void* game, void*, int32_t) {
+        auto* service = InputJudgeExtService::active_instance();
+        const auto* tap = *bindings::GameModelView(game, service->resolved_bindings()).notes_begin();
+        const float target[2]{0, 0};
+        const float offscreen[3]{9000, 0, 0};
+        ARK_CHECK(service->on_arctap_hit(game, tap, nullptr, offscreen, target, 1, 514.5f).value_or(false));
+        ARK_CHECK(!service->on_arctap_hit(game, tap, nullptr, offscreen, target, 1, 0).value_or(true));
+        ARK_CHECK(!service->on_arctap_hit(game, tap, nullptr, offscreen, target, 1, -1).has_value());
+    });
+    adapter.reset_all();
+
+    // A failed write must not consume the static state or the dynamic channel revisions.
+    ArkInputJudgeExtAPI retry_api = svc.api_table();
+    static int attempts = 0;
+    attempts = 0;
+    retry_api.set_group_judge_transform = [](const ArkModContext*, uint64_t, uint32_t,
+                                              const ArkGroupJudgeTransform*) {
+        return (++attempts % 2 == 1) ? ARK_INPUT_JUDGE_UNAVAILABLE : ARK_INPUT_JUDGE_OK;
+    };
+    adapter.bind_host_api(ctx, &retry_api);
+    adapter.prepare(&aff, nullptr, 2u);
+    ARK_CHECK(adapter.begin_session());
+    ARK_CHECK(adapter.sample_and_push(nullptr, false));
+    ARK_CHECK(!adapter.sample_and_push(nullptr, false) && attempts == 2);
+    adapter.prepare(&aff, &g, 2u);
+    ARK_CHECK(adapter.begin_session());
+    ARK_CHECK(adapter.sample_and_push(&g, false));
+    ARK_CHECK(!adapter.sample_and_push(&g, true)); // discontinuity re-send fails once
+    ARK_CHECK(adapter.sample_and_push(&g, false)); // unchanged channel revisions
+    ARK_CHECK(attempts == 6);
     adapter.reset_all();
 }
 
@@ -514,11 +620,11 @@ void test_p5_1_per_group_ignoremirror_autoplay_judgemap_and_extra_flags() {
     ARK_CHECK(!svc.is_group_ignore_mirror_staged(2u, 4u));
     ARK_CHECK(adapter.begin_session());
 
-    // Structured capability disclosure check (all host capabilities supported)
+    // This host has no native detours. The presence of helper functions is not a live capability.
     ARK_CHECK(!adapter.disclosures().empty());
     bool saw_noclip = false, saw_early = false, saw_sloppy = false;
     for (const auto& d : adapter.disclosures()) {
-        ARK_CHECK(d.supported_by_host);
+        ARK_CHECK(d.supported_by_host == (d.capability_key == "ignoremirror"));
         if (d.capability_key == "noclip") saw_noclip = true;
         if (d.capability_key == "earlyjudge") saw_early = true;
         if (d.capability_key == "sloppyjudge") saw_sloppy = true;
@@ -638,11 +744,24 @@ void test_p5_2_judgement_trigger_10_states_same_ms_rewind_and_replay_v4() {
     ARK_CHECK(ScGraph::parse_sc_json(trig_json, &g, &err));
 
     ScInputJudgeAdapter adapter;
-    adapter.bind_host_api(ctx, &svc.api_table());
+    ArkInputJudgeExtAPI trigger_api = svc.api_table();
+    static int sub_attempts = 0;
+    sub_attempts = 0;
+    trigger_api.subscribe_post_judgement_stream = [](const ArkModContext* cb_ctx,
+                                                      ArkPostJudgementStreamFn cb,
+                                                      void* ud, uint64_t* out_id) {
+        if (++sub_attempts == 1) return ARK_INPUT_JUDGE_UNAVAILABLE;
+        return InputJudgeExtService::active_instance()->subscribe_post_judgement_stream(cb_ctx, cb, ud, out_id);
+    };
+    adapter.bind_host_api(ctx, &trigger_api);
     adapter.prepare(nullptr, &g, 4u);
     ARK_CHECK(adapter.history().capacity() >= JudgementHistoryBuffer::kInitialCapacity);
     ARK_CHECK(adapter.begin_session());
-    ARK_CHECK(adapter.stream_sub_id() != 0u);
+    const auto sid = adapter.session_id();
+    ARK_CHECK(sid != 0u && adapter.stream_sub_id() == 0u);
+    ScContext retry_ctx{};
+    adapter.prepare_frame_context(retry_ctx, 0.0, false, &g);
+    ARK_CHECK(adapter.stream_sub_id() != 0u && adapter.session_id() == sid && sub_attempts == 2);
 
     auto push_stream = [&](int32_t t_ms, ArkJudgementKind kind, int32_t tg, int32_t score, int32_t combo) {
         ArkJudgementStreamEvent ev{};
@@ -797,8 +916,11 @@ void test_p5_2_ace_test_scaling_clones_extensionless_blend0_and_webm_disclosure(
 
     MockNode* scene_node = ops->alloc_node("GameScene");
     MockNode* crit0 = ops->alloc_node("critline0");
-    crit0->parent = scene_node;
-    scene_node->children.push_back(crit0);
+    ops->add_child(scene_node, crit0, 7);
+    crit0->texture = "img/track_judgeline.png";
+    auto* glow = ops->alloc_node("glow");
+    glow->texture = "img/glow.png";
+    ops->add_child(crit0, glow, 3);
     crit0->pos.x = 10.0f;
     crit0->pos.y = 20.0f;
 
@@ -848,9 +970,15 @@ void test_p5_2_ace_test_scaling_clones_extensionless_blend0_and_webm_disclosure(
     sc_ctx.timing = 0.0;
     ARK_CHECK(cg.sample(sc_ctx));
     ARK_CHECK(rt.update_frame(&cg, true));
-    ARK_CHECK(near_f(bridge.get_position(ni0.node_handle)->x, 100.0f));
-    ARK_CHECK(near_f(bridge.get_position(ni1.node_handle)->x, 250.0f));
-    ARK_CHECK(near_f(bridge.get_position(ni2.node_handle)->x, 400.0f));
+    // These are Unity world coordinates, just like standalone sprites.
+    ARK_CHECK(near_f(bridge.get_position(ni0.node_handle)->x, -10000.0f));
+    ARK_CHECK(near_f(bridge.get_position(ni1.node_handle)->x, -25000.0f));
+    ARK_CHECK(near_f(bridge.get_position(ni2.node_handle)->x, -40000.0f));
+    const auto* copy = ops->as_mock(bridge.raw_node_of(ni1.node_handle));
+    ARK_CHECK(copy && copy->texture == crit0->texture && copy->z_order == 7);
+    ARK_CHECK(copy->children.size() == 1u && copy->children[0] != glow);
+    ARK_CHECK(copy->children[0]->texture == glow->texture && copy->children[0]->z_order == 3);
+    ARK_CHECK(copy->children[0]->parent == copy && glow->parent == crit0);
 
     rt.teardown();
     ARK_CHECK(near_f(crit0->pos.x, 10.0f) && near_f(crit0->pos.y, 20.0f)); // Original baseline restored!
@@ -889,8 +1017,14 @@ void test_p5_2_ace_test_scaling_clones_extensionless_blend0_and_webm_disclosure(
         ARK_CHECK(big_g.node_count() == 70001u);
     }
 
+}
+
+void test_p5_2_ace_corpus_graphs_and_aff() {
+    using namespace ark::runtime;
+    using namespace ark_scenecontrol;
+    using namespace ark_scenecontrol_ext;
     // 5. Guarded local Ace-Test smoke test (strictly read-only, recursive discovery excluding .project_backup)
-    const std::filesystem::path ace_root("D:/WorkingTable/arcaea/Ace-Test");
+    const auto ace_root = ace_corpus_root();
     std::error_code ec;
     if (std::filesystem::is_directory(ace_root, ec) && !ec) {
         size_t discovered_aff = 0;
@@ -948,6 +1082,8 @@ void test_p5_2_ace_test_scaling_clones_extensionless_blend0_and_webm_disclosure(
         ARK_CHECK(executed_grode_sc);
         ARK_CHECK(executed_inv_sc);
         ARK_CHECK(executed_grode_aff);
+    } else {
+        ARK_SKIP("Ace-Test corpus not present");
     }
 }
 
@@ -1066,6 +1202,7 @@ ARK_REGISTER_TEST(scenecontrol_p5, test_p5_1_judge_offset_size_4_note_types_and_
 ARK_REGISTER_TEST(scenecontrol_p5, test_p5_1_per_group_ignoremirror_autoplay_judgemap_and_extra_flags);
 ARK_REGISTER_TEST(scenecontrol_p5, test_p5_2_judgement_trigger_10_states_same_ms_rewind_and_replay_v4);
 ARK_REGISTER_TEST(scenecontrol_p5, test_p5_2_ace_test_scaling_clones_extensionless_blend0_and_webm_disclosure);
+ARK_REGISTER_TEST(scenecontrol_p5, test_p5_2_ace_corpus_graphs_and_aff);
 ARK_REGISTER_TEST(scenecontrol_p5, test_p5_3_offline_isolation_c11_cpp20_and_120hz_zero_alloc_1000_frames);
 
 } // namespace ark::tests

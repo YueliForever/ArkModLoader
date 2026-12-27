@@ -194,7 +194,8 @@ public:
     void reset_all() noexcept;
 
     [[nodiscard]] bool has_work() const noexcept { return !nodes_.empty(); }
-    [[nodiscard]] bool is_attached() const noexcept { return attached_; }
+    [[nodiscard]] bool is_attached() const noexcept { return attached_ && !pending_attachments_; }
+    [[nodiscard]] bool has_pending_attachments() const noexcept { return pending_attachments_; }
     [[nodiscard]] size_t node_count() const noexcept { return nodes_.size(); }
     [[nodiscard]] size_t native_node_count() const noexcept { return native_count_; }
     [[nodiscard]] size_t self_created_node_count() const noexcept { return self_created_count_; }
@@ -250,6 +251,14 @@ private:
         uint32_t tex_refs[4]{};
         bool has_track = false;
         uint32_t track_refs[6]{};
+        std::string track_skin;
+        std::string track_program;
+        bool track_material_bound = false;
+        bool track_skin_applied = false;
+        bool track_warning = false;
+        bool attach_warning = false;
+        bool order_warning = false;
+        uint64_t last_track_rev = 0;
 
         // Resolved layer/sorting/blend plan
         ScSortLayer sort_layer = ScSortLayer::Default;
@@ -266,6 +275,7 @@ private:
         ScResolvedRect resolved_rect{};
         bool active = true;
         bool state_pushed = false;
+        bool native_plain_text = false;
         bool text_initialized = false;
         uint64_t last_active_rev = 0;
         uint64_t last_pos_rev = 0;
@@ -289,6 +299,8 @@ private:
     static void on_renderer_recreated_trampoline(uint64_t generation, void* user_data) noexcept;
     void on_renderer_recreated(uint64_t generation) noexcept;
     bool rebuild_topo_order();
+    bool update_layer_order(LayerNode& node, const ark_scenecontrol::ScGraph& graph, bool force);
+    bool update_track_material(LayerNode& node, const ark_scenecontrol::ScGraph& graph);
     bool ensure_blend_program_compiled(const ScBlendPlan& plan);
     void apply_blend_material_with_fallback(LayerNode& ln);
     uint64_t resolve_parent_handle_for_node(const LayerNode& node) const noexcept;
@@ -333,6 +345,7 @@ private:
     uint64_t renderer_cb_token_ = 0;
 
     bool attached_ = false;
+    bool pending_attachments_ = false;
     bool tier2_draws_disjoint_ = true;
     bool use_arm_fbfetch_ = false;
     uint32_t cached_post_caps_ = 0;

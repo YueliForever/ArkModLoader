@@ -789,9 +789,7 @@ bool StandaloneScenecontrolExtension::prepare_chart_impl(const ArkAffSourceInfo&
             if (!fs::is_regular_file(dir / vid_name, vec) || vec) continue;
             // The AFF reader can run before GameScene exists or while the previous
             // scene still owns the background. Resolve paths here, create nodes later.
-            pending_video_resources_.push_back("songs/" + id + "/" + vid_name);
-            pending_video_resources_.push_back(root + "/" + vid_name);
-            pending_video_resources_.push_back(vid_name);
+            pending_video_resources_.push_back(utf8_path(dir / vid_name));
         }
     }
     return staged.lower_needed;
@@ -995,6 +993,7 @@ void StandaloneScenecontrolExtension::activate(std::string id, std::optional<ark
         active_caps_ = active_graph_.apply_available_context(mask);
         (void)fft_adapter_.bind_graph(&active_graph_);
         (void)layer_runtime_.bind_graph(&active_graph_);
+        reported_layer_diagnostics_ = 0;
         (void)post_adapter_.bind_graph(&active_graph_);
     }
     auto* bound = has_active_graph_ ? &active_graph_ : nullptr;
@@ -1041,18 +1040,30 @@ void StandaloneScenecontrolExtension::on_gameplay_frame_tick_impl() {
 
     if (active_generation_ && snap.scene_generation && active_generation_ != snap.scene_generation) return;
     if (active_difficulty_ >= 0 && !active_generation_) active_generation_ = snap.scene_generation;
-    if (!pending_video_resources_.empty()) {
-        for (const auto& resource : pending_video_resources_) {
-            if (video_bg_controller_.attach(resource, 0)) break;
+    constexpr unsigned max_video_attempts = 6;
+    if (!video_bg_controller_.is_active() && !pending_video_resources_.empty() &&
+        video_attempts_ < max_video_attempts) {
+        if (video_retry_frames_ > 0) {
+            --video_retry_frames_;
+        } else {
+            ++video_attempts_;
+            for (const auto& resource : pending_video_resources_) {
+                if (video_bg_controller_.attach(resource, 0)) break;
+            }
+            if (!video_bg_controller_.is_active()) {
+                if (video_attempts_ == 1 || video_attempts_ == max_video_attempts) {
+                    sdk_.log(ARK_LOG_WARN, kMetadata.id, video_attempts_ == 1
+                        ? "Video background unavailable, retrying on the active scene"
+                        : "Video background unavailable after retries, retaining static background");
+                }
+                video_retry_frames_ = 15;
+            }
         }
-        if (!video_bg_controller_.is_active()) {
-            sdk_.log(ARK_LOG_WARN, kMetadata.id, "Video background creation failed on the active gameplay scene");
-        }
-        pending_video_resources_.clear();
     }
     awaiting_first_frame_ = false;
     notegroup_adapter_.set_player_forced_theme((snap.flags & ARK_SOURCE_TIME_FLAG_FORCED_THEME) != 0);
     const bool mirror = (snap.flags & ARK_SOURCE_TIME_FLAG_MIRROR) != 0;
+    const float global_drop_rate = snap.drop_rate * kDropRateScalar;
     const bool discontinuity = pending_discontinuity_ || ((snap.flags & ARK_SOURCE_TIME_FLAG_DISCONTINUITY) != 0);
     pending_discontinuity_ = false;
     if (snap.screen_width > 1.0f && snap.screen_height > 1.0f) {
@@ -1094,7 +1105,7 @@ void StandaloneScenecontrolExtension::on_gameplay_frame_tick_impl() {
         ctx.timing = effective_timing_ms;
         ctx.score = static_cast<double>(snap.score);
         ctx.combo = static_cast<double>(snap.combo);
-        ctx.drop_rate = static_cast<double>(snap.drop_rate);
+        ctx.drop_rate = static_cast<double>(global_drop_rate);
         if (!active_timeline_.empty()) {
             const AcTimingSample base_ts = active_timeline_.sample_at(0, effective_timing_ms);
             ctx.bpm = static_cast<double>(base_ts.bpm);
@@ -1181,7 +1192,7 @@ void StandaloneScenecontrolExtension::on_gameplay_frame_tick_impl() {
     if (notegroup_adapter_.has_work()) {
         (void)notegroup_adapter_.sample_and_push(
             has_active_graph_ ? &active_graph_ : nullptr,
-            discontinuity);
+            discontinuity, mirror, global_drop_rate);
     }
     if (has_active_graph_ && layer_runtime_.has_work()) {
         ScViewportMetrics vp = ScViewportMetrics::make_16_by_9(
@@ -1190,13 +1201,24 @@ void StandaloneScenecontrolExtension::on_gameplay_frame_tick_impl() {
         layer_runtime_.set_viewport(vp);
         layer_runtime_.set_pause_menu_suspended(paused);
         (void)layer_runtime_.update_frame(&active_graph_, discontinuity);
+        const auto& issues = layer_runtime_.diagnostics();
+        while (reported_layer_diagnostics_ < issues.size()) {
+            const auto& issue = issues[reported_layer_diagnostics_++];
+            sdk_.log(ARK_LOG_WARN, kMetadata.id,
+                     "SceneControl node " + std::to_string(issue.node_id) + " (" + issue.controller_type +
+                     ") " + issue.message);
+        }
     }
     if (video_bg_controller_.is_active()) {
         bool vbg_vis = true;
         uint32_t vbg_rgba = 0xFFFFFFFFu;
         (void)layer_runtime_.video_bg_visual_state(vbg_vis, vbg_rgba);
-        (void)video_bg_controller_.sync_frame(
-            frame_time.video_timing_ms(), frame_time.playback_rate, paused, discontinuity, vbg_vis, vbg_rgba);
+        if (!video_bg_controller_.sync_frame(
+                frame_time.video_timing_ms(), frame_time.playback_rate, paused, discontinuity, vbg_vis, vbg_rgba)) {
+            sdk_.log(ARK_LOG_WARN, kMetadata.id, "Video sync failed, restoring static background");
+            video_bg_controller_.release();
+            video_retry_frames_ = 15;
+        }
     }
     if (legacy_specialscene_.is_song_active()) {
         (void)legacy_specialscene_.tick_song(frame_time.chart_timing_i32());
@@ -1229,6 +1251,7 @@ bool StandaloneScenecontrolExtension::sample_active(
         ctx.score = score;
         ctx.combo = combo;
         ctx.bpm = bpm;
+        ctx.drop_rate = kDefaultDropRate;
         ctx.is_mirror_on = is_mirror_on ? 1.0 : 0.0;
         if (fft_adapter_.requires_fft()) {
             ctx.userdata = &fft_adapter_;
@@ -1248,7 +1271,7 @@ bool StandaloneScenecontrolExtension::sample_active(
                 graph_ptr, static_cast<int32_t>(timing_ms), is_mirror_on, disc, false, 0.0f);
         }
         if (notegroup_api_ && notegroup_adapter_.has_work()) {
-            (void)notegroup_adapter_.sample_and_push(graph_ptr, disc);
+            ok = notegroup_adapter_.sample_and_push(graph_ptr, disc, is_mirror_on) == ARK_NOTE_GROUP_OK;
         }
         if (has_active_graph_ && (visuals_api_ || graphics_post_api_) && layer_runtime_.has_work()) {
             (void)layer_runtime_.update_frame(&active_graph_, disc);
@@ -1280,6 +1303,7 @@ void StandaloneScenecontrolExtension::clear_active_locked() noexcept {
     awaiting_first_frame_ = false;
     active_palette_.clear();
     pending_video_resources_.clear();
+    video_attempts_ = video_retry_frames_ = 0;
     video_bg_controller_.release();
     legacy_specialscene_.end_song();
     camera_adapter_.reset_state();

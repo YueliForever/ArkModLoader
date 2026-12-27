@@ -329,13 +329,17 @@ AcFrameTimeSnapshot AcFrameTimeSnapshot::build(const AcFrameTimeInput& in) noexc
     snap.mirrored = in.mirrored;
 
     double canonical = snap.host_source_ms;
-    if (!in.paused && !in.discontinuity && in.has_dsp_ms && std::isfinite(in.dsp_chart_ms)) {
-        const double delta = in.dsp_chart_ms - snap.host_source_ms;
+    // The timing service may scale the device offset at non-unity rates.
+    // Its policy is not in the frame snapshot. Keep host time if ambiguous.
+    const bool known_origin = in.global_offset_ms == 0 || std::fabs(snap.playback_rate - 1.0f) < 1e-4f;
+    if (known_origin && !in.paused && !in.discontinuity && in.has_dsp_ms && std::isfinite(in.dsp_stream_ms)) {
+        const double dsp_chart_ms = in.dsp_stream_ms - in.chart_audio_offset_ms - in.global_offset_ms;
+        const double delta = dsp_chart_ms - snap.host_source_ms;
         const double max_corr = (std::isfinite(in.dsp_max_correction_ms) && in.dsp_max_correction_ms > 0.0)
                                     ? in.dsp_max_correction_ms
                                     : 15.0;
         if (std::fabs(delta) <= max_corr) {
-            canonical = in.dsp_chart_ms;
+            canonical = dsp_chart_ms;
             snap.dsp_applied = true;
             snap.dsp_delta_ms = delta;
         }
@@ -485,7 +489,7 @@ AcVec2 eval_arc_world_xy_cocos(const AcEvent& arc, int32_t time_ms, bool mirrore
 AcVec3 AcGroupSpaceState::fall_direction_unity() const noexcept {
     // Matches ArcCreate GroupProperties.cs:139-151 exactly
     const double angle_xf = (90.0 - static_cast<double>(angle_x_deg)) * kDegToRad;
-    const double angle_yf = static_cast<double>(angle_y_deg) * (effective_mirror() ? -1.0 : 1.0) * kDegToRad;
+    const double angle_yf = static_cast<double>(angle_y_deg) * (mirror_active ? -1.0 : 1.0) * kDegToRad;
     const double sin_x = std::sin(angle_xf);
     const double cos_x = std::cos(angle_xf);
     const double sin_y = std::sin(angle_yf);

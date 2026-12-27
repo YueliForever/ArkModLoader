@@ -204,7 +204,7 @@
     "GraphicsMediaSignatures.SpriteGetTextureSlot": 165,
     "GraphicsMediaSignatures.SpriteSetBlendFuncSlot": 179,
     "GraphicsMediaSignatures.SpriteSetTextureRectSlot": 166,
-    "GraphicsMediaSignatures.SpriteSetTextureSlot": 163,
+    "GraphicsMediaSignatures.SpriteSetTextureSlot": 164,
     "PartnerAbilitySeams.AbilityGetDrainIntervalSlot": 31,
     "PartnerAbilitySeams.AbilityGetExtraLostDamageSlot": 18,
     "PartnerAbilitySeams.AbilityGetGaugeTypeSlot": 11,

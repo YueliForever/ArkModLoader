@@ -131,7 +131,7 @@ void test_p10_1_group_property_ownership_matrix_and_arccreate_synthesis() {
         null,1,
         false,2,2,2,2,2,2,1,1,1,
         false,2,2,2,2,2,2,2,
-        true,2,2,2,2,2,1,1,1, 3,2,2,1,1
+        true,2,2,2,2,2,1,1,1, 1,1,3,2,2
       ]}
     ])";
     ark_scenecontrol::ScGraph g;
@@ -165,6 +165,8 @@ void test_p10_1_group_property_ownership_matrix_and_arccreate_synthesis() {
     ARK_CHECK(g1 != nullptr && g2 != nullptr);
     ARK_CHECK(near_f(g1->offset[0], -200.0f));
     ARK_CHECK(near_f(g2->offset[0], -200.0f));
+    ARK_CHECK(near_f(g1->size[0], 1.0f) && near_f(g1->size[1], 1.0f));
+    ARK_CHECK(near_f(g2->size[0], 1.0f) && near_f(g2->size[1], 1.0f));
 }
 
 // -----------------------------------------------------------------------------

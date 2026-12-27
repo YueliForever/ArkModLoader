@@ -111,6 +111,34 @@ public:
         return (ptr && known_nodes.count(ptr)) ? static_cast<MockNode*>(ptr) : nullptr;
     }
 
+    void* create_visual(void* source) override {
+        if (!source) return alloc_node("canvas");
+        const auto* src = as_mock(source);
+        if (!src) return nullptr;
+        auto* copy = alloc_node(src->tag);
+        copy->texture = src->texture;
+        copy->texture_rect = src->texture_rect;
+        copy->atlas_frame = src->atlas_frame;
+        copy->pos = src->pos;
+        copy->pos_z = src->pos_z;
+        copy->scale = src->scale;
+        copy->scale_z = src->scale_z;
+        copy->rotation = src->rotation;
+        copy->rot_3d = src->rot_3d;
+        copy->anchor = src->anchor;
+        copy->size = src->size;
+        copy->color = src->color;
+        copy->opacity = src->opacity;
+        copy->visible = src->visible;
+        copy->cascade_color = src->cascade_color;
+        copy->cascade_opacity = src->cascade_opacity;
+        copy->blend_src = src->blend_src;
+        copy->blend_dst = src->blend_dst;
+        copy->global_z = src->global_z;
+        copy->camera_mask = src->camera_mask;
+        return copy;
+    }
+
     void* create_sprite(std::string_view tex) override {
         MockNode* n = alloc_node("sprite:" + std::string(tex));
         n->texture = std::string(tex);

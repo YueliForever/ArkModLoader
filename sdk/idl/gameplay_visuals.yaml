@@ -179,6 +179,9 @@ c_api:
       name: ARK_VISUAL_TARGET_STATE_GLOBAL_Z
       value: "0x8000u"
     - kind: macro
+      name: ARK_VISUAL_TARGET_STATE_ANCHORED_OFFSET
+      value: "0x10000u"
+    - kind: macro
       name: ARK_VISUAL_TARGET_FLAG_AUTHORS_PAUSE
       value: "0x0001u"
     - kind: macro
@@ -202,6 +205,9 @@ c_api:
     - kind: macro
       name: ARK_VISUAL_TARGET_HANDLE_FLAG_CLONED
       value: "0x0010u"
+    - kind: macro
+      name: ARK_VISUAL_TARGET_HANDLE_FLAG_PREMULTIPLIED
+      value: "0x0020u"
     - kind: enum
       name: ArkGameplayVisualsStatus
       values:

@@ -38,6 +38,9 @@ public:
     virtual ~INodeOps() = default;
     [[nodiscard]] virtual bool is_native_cocos_node_ops() const noexcept { return false; }
 
+    // Return an autoreleased, unattached visual without children, or null for unsupported types.
+    // A null template requests a non-drawing Node for a scene canvas.
+    virtual void* create_visual(void* /*source*/) { return nullptr; }
     virtual void* create_sprite(std::string_view texture_path) = 0;
     virtual void* load_csb(std::string_view csb_path) = 0;
     virtual void* create_label(std::string_view text) { (void)text; return nullptr; }
@@ -286,6 +289,9 @@ public:
 
     bool size_sprite(ArkNodeHandle h, float target_w, float target_h) override;
 
+    ArkNodeHandle create_visual_tree(std::string_view mod_id,
+                                     ArkNodeHandle parent,
+                                     ArkNodeHandle source) override;
     ArkNodeHandle create_sprite(std::string_view mod_id,
                                 ArkNodeHandle parent,
                                 std::string_view texture_path,

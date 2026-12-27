@@ -70,6 +70,7 @@ struct GraphicsPostHandleRecord {
     uint64_t uniform_replay_count = 0;
     uint64_t grab_capture_count = 0;
     uint64_t blend_eq_apply_count = 0;
+    uint64_t plain_label = kInvalidNodeHandle;
     bool has_text_revision = false;
     uint64_t last_text_revision = 0;
     float text_max_width = 0, text_max_height = 0;
@@ -187,6 +188,8 @@ public:
     ArkGraphicsPostStatus set_node_blend_equation(const ArkModContext* ctx,
                                                   uint64_t handle,
                                                   uint32_t equation);
+    ArkGraphicsPostStatus set_node_order(const ArkModContext* ctx, uint64_t handle,
+                                          int32_t local_z, float global_z, uint32_t camera_mask);
     ArkGraphicsPostStatus set_node_global_z(const ArkModContext* ctx,
                                             uint64_t handle,
                                             float global_z);
@@ -296,7 +299,7 @@ public:
     void on_managed_node_draw(void* raw_node,
                               void* renderer,
                               const float* transform,
-                              uint32_t flags) noexcept;
+                              uint32_t flags, uint16_t camera_mask) noexcept;
 
     void notify_renderer_recreated();
     void on_gameplay_exit();
@@ -353,7 +356,7 @@ private:
     void* upload_rgba_texture(const RichTextBitmap& bitmap, uint32_t wrap_mode) const;
     void apply_texture_wrap_mode(void* raw_sprite, uint32_t wrap_mode) const;
     void* load_texture_2d(std::string_view vfs_path) const;
-    void ensure_managed_draw_hook_locked(uint64_t handle);
+    bool ensure_managed_draw_hook_locked(uint64_t handle);
     void remove_managed_draw_hook_locked(uint64_t handle);
     void replay_handle_uniforms_native(uint64_t handle, GraphicsPostHandleRecord& rec) const;
     void install_native_renderer_listener();
@@ -399,6 +402,8 @@ private:
     uintptr_t ed_remove_listener_addr_ = 0;
     uintptr_t ref_retain_addr_ = 0;
     uintptr_t ref_release_addr_ = 0;
+    struct DrawTable { size_t count, prefix; };
+    std::unordered_map<uintptr_t, DrawTable> draw_tables_;
     uintptr_t sprite_vt_ = 0;
     uintptr_t deformable_sprite_vt_ = 0;
     void* native_renderer_listener_ = nullptr;
@@ -419,6 +424,7 @@ private:
     mutable bool write_latched_ = false;
     mutable uint64_t write_latched_run_id_ = 0;
     std::shared_ptr<IRichTextRasterizer> rasterizer_;
+    std::atomic<bool> platform_rasterizer_ready_{false};
     GlProcLoaderFn gl_proc_loader_;
     std::function<void(void*)> test_renderer_flush_hook_;
     std::function<bool(uint64_t, const RichTextBitmap&)> test_text_upload_hook_;

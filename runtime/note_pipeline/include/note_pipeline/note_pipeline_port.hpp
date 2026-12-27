@@ -238,6 +238,7 @@ public:
         (void)track_layer;
         (void)camera_mask;
     }
+    virtual void visit_displaced_notes(void*, void*, const float*, uint32_t, uint16_t) noexcept {}
     virtual void on_track_layer_visit_end(void* track_layer) noexcept { (void)track_layer; }
     [[nodiscard]] virtual std::optional<float> held_arc_x_snapshot() const noexcept {
         return std::nullopt;

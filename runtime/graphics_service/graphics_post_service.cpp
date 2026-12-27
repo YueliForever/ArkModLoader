@@ -77,6 +77,12 @@ constexpr uint32_t kGlScissorTest = 0x0C11u;
 constexpr uint32_t kGlDepthTest = 0x0B71u;
 constexpr uint32_t kGlCullFace = 0x0B44u;
 constexpr uint32_t kGlVertexAttribArrayEnabled = 0x8622u;
+constexpr uint32_t kGlAttribSize = 0x8623u;
+constexpr uint32_t kGlAttribStride = 0x8624u;
+constexpr uint32_t kGlAttribType = 0x8625u;
+constexpr uint32_t kGlAttribNormalized = 0x886Au;
+constexpr uint32_t kGlAttribBuffer = 0x889Fu;
+constexpr uint32_t kGlAttribPointer = 0x8645u;
 constexpr uint32_t kGlFuncAdd = 0x8006u;
 constexpr uint32_t kGlBlendEquationRgb = 0x8009u;
 constexpr uint32_t kGlVersion = 0x1F02u;
@@ -145,6 +151,7 @@ using GlSizeiptr = ptrdiff_t;
 struct Gles2Dispatch {
     void (*GetIntegerv)(GlEnum pname, GlInt* data) = nullptr;
     void (*GetBooleanv)(GlEnum pname, GlBoolean* data) = nullptr;
+    void (*GetVertexAttribPointerv)(GlUint, GlEnum, void**) = nullptr;
     void (*GetVertexAttribiv)(GlUint index, GlEnum pname, GlInt* params) = nullptr;
     GlBoolean (*IsEnabled)(GlEnum cap) = nullptr;
     void (*Enable)(GlEnum cap) = nullptr;
@@ -207,7 +214,8 @@ struct Gles2Dispatch {
         bool ok = true;
         ok = ok && req(GetIntegerv, "glGetIntegerv");
         ok = ok && req(GetBooleanv, "glGetBooleanv");
-        opt(GetVertexAttribiv, "glGetVertexAttribiv");
+        ok = ok && req(GetVertexAttribiv, "glGetVertexAttribiv");
+        ok = ok && req(GetVertexAttribPointerv, "glGetVertexAttribPointerv");
         ok = ok && req(IsEnabled, "glIsEnabled");
         ok = ok && req(Enable, "glEnable");
         ok = ok && req(Disable, "glDisable");
@@ -498,15 +506,15 @@ bool ensure_gl_rgba_texture(const Gles2Dispatch& gl,
 using NodeCreateFn = void* (*)();
 using RendererRenderFn = void (*)(void* renderer);
 
-void post_marker_draw_trampoline(void* node, void* renderer, const float* /*transform*/, uint32_t /*flags*/) {
+void post_marker_draw_trampoline(void* node, void* renderer, const float* /*transform*/, uint32_t /*flags*/, uint16_t /*camera_mask*/) {
     if (auto* svc = graphics_post_globals().c_abi_owner.load(std::memory_order_acquire)) {
         svc->on_post_marker_draw(node, renderer);
     }
 }
 
-void managed_node_draw_trampoline(void* node, void* renderer, const float* transform, uint32_t flags) {
+void managed_node_draw_trampoline(void* node, void* renderer, const float* transform, uint32_t flags, uint16_t camera_mask) {
     if (auto* svc = graphics_post_globals().c_abi_owner.load(std::memory_order_acquire)) {
-        svc->on_managed_node_draw(node, renderer, transform, flags);
+        svc->on_managed_node_draw(node, renderer, transform, flags, camera_mask);
     }
 }
 
@@ -937,7 +945,7 @@ struct GraphicsPostService::PostPassSlot {
 };
 
 struct GraphicsPostService::ManagedDrawHook {
-    using DrawFn = void (*)(void*, void*, const float*, uint32_t);
+    using DrawFn = void (*)(void*, void*, const float*, uint32_t, uint16_t);
     uint64_t handle = kInvalidNodeHandle;
     void* raw_node = nullptr;
     void** orig_vtable = nullptr;
@@ -973,7 +981,9 @@ void GraphicsPostService::log(ArkLogLevel level, std::string_view msg) const {
 
 void GraphicsPostService::set_platform_rasterizer(std::shared_ptr<IRichTextRasterizer> rasterizer) {
     std::lock_guard lock(mutex_);
+    const bool ready = static_cast<bool>(rasterizer);
     rasterizer_ = rasterizer ? std::move(rasterizer) : std::make_shared<SoftwareRichTextRasterizer>();
+    platform_rasterizer_ready_.store(ready, std::memory_order_release);
 }
 
 void GraphicsPostService::set_gl_proc_loader(GlProcLoaderFn loader) {
@@ -1221,6 +1231,11 @@ void GraphicsPostService::init_exported_api_table() {
         auto* svc = graphics_post_globals().c_abi_owner.load(std::memory_order_acquire);
         return svc ? svc->set_node_grab_pass_enabled(ctx, handle, enabled) : ARK_GRAPHICS_POST_UNAVAILABLE;
     };
+    const auto set_node_order_fn = [](const ArkModContext* ctx, uint64_t handle, int32_t local_z,
+                                      float global_z, uint32_t mask) -> ArkGraphicsPostStatus {
+        auto* svc = graphics_post_globals().c_abi_owner.load(std::memory_order_acquire);
+        return svc ? svc->set_node_order(ctx, handle, local_z, global_z, mask) : ARK_GRAPHICS_POST_UNAVAILABLE;
+    };
     const auto get_renderer_gen_fn = []() -> uint64_t {
         auto* svc = graphics_post_globals().c_abi_owner.load(std::memory_order_acquire);
         return svc ? svc->get_renderer_generation() : 0u;
@@ -1254,7 +1269,8 @@ void GraphicsPostService::init_exported_api_table() {
         post_release_fn,
         set_handle_color_fn,
         set_node_grab_pass_fn,
-        get_renderer_gen_fn);
+        get_renderer_gen_fn,
+        set_node_order_fn);
 }
 
 bool GraphicsPostService::bind_host(const core::IBinaryImage& image,
@@ -1293,7 +1309,13 @@ bool GraphicsPostService::bind_host(const core::IBinaryImage& image,
     ref_retain_addr_        = v(F::kRefRetain);
     ref_release_addr_       = v(F::kRefRelease);
 
+    draw_tables_.clear();
     if (rtti) {
+        for (const auto& [_, cls] : rtti->classes()) {
+            if (cls.vfunc_count() >= bindings_.get().cocos_node.expected_slot_count) {
+                draw_tables_.emplace(cls.vtable_vaddr, DrawTable{cls.vfunc_count(), cls.vtable_prefix_slots});
+            }
+        }
         if (const auto* sp = rtti->find_class("N7cocos2d6SpriteE")) sprite_vt_ = sp->vtable_vaddr;
         if (const auto* ds = rtti->find_class("DeformableSprite")) deformable_sprite_vt_ = ds->vtable_vaddr;
     }
@@ -1331,7 +1353,7 @@ void GraphicsPostService::unbind() {
         }
         release_grab_gpu_locked(/*context_lost=*/false);
         for (auto& [_, hk] : managed_draw_hooks_) {
-            if (hk && hk->raw_node && hk->orig_vtable) {
+            if (hk && hk->raw_node && hk->orig_vtable && ui_ && ui_->raw_node_of(hk->handle) == hk->raw_node) {
                 *reinterpret_cast<void***>(hk->raw_node) = hk->orig_vtable;
             }
         }
@@ -1363,13 +1385,17 @@ void GraphicsPostService::unbind() {
 }
 
 uint32_t GraphicsPostService::get_capabilities() const noexcept {
-    uint32_t caps = ARK_GRAPHICS_POST_CAP_TEXT_RASTER |
-                    ARK_GRAPHICS_POST_CAP_BLEND_FUNC |
+    uint32_t caps = ARK_GRAPHICS_POST_CAP_BLEND_FUNC |
                     ARK_GRAPHICS_POST_CAP_GLOBAL_Z |
                     ARK_GRAPHICS_POST_CAP_RENDERER_RECREATED |
                     ARK_GRAPHICS_POST_CAP_FULLSCREEN_POST |
                     ARK_GRAPHICS_POST_CAP_HANDLE_COLOR;
-    if (shader_create_addr_ != 0 || ui_ != nullptr) {
+    if (ui_ && (!ui_->has_native_cocos_nodes() || platform_rasterizer_ready_.load(std::memory_order_acquire))) {
+        caps |= ARK_GRAPHICS_POST_CAP_TEXT_RASTER;
+    }
+    if (ui_ && (!ui_->has_native_cocos_nodes() ||
+                (shader_create_addr_ && node_shader_state_addr_ && shader_set_vec4_addr_ &&
+                 ref_retain_addr_ && ref_release_addr_))) {
         caps |= ARK_GRAPHICS_POST_CAP_CUSTOM_SHADER;
     }
     if (blend_eq_supported_.load(std::memory_order_acquire)) {
@@ -1456,7 +1482,7 @@ void* GraphicsPostService::upload_rgba_texture(const RichTextBitmap& bitmap, uin
 void GraphicsPostService::apply_texture_wrap_mode(void* raw_sprite, uint32_t wrap_mode) const {
     if (!ui_ || !ui_->has_native_cocos_nodes() || !raw_sprite || !tex_set_params_addr_) return;
     const uintptr_t vt = reinterpret_cast<uintptr_t>(core::ShadowVTableManager::canonical_vtable(raw_sprite));
-    if (sprite_vt_ != 0 && vt != sprite_vt_ && (deformable_sprite_vt_ == 0 || vt != deformable_sprite_vt_)) {
+    if (!vt || (vt != sprite_vt_ && vt != deformable_sprite_vt_)) {
         return;
     }
     void* tex = bindings::CocosSpriteView(raw_sprite, bindings_.get()).get_texture_vcall();
@@ -1533,9 +1559,12 @@ ArkGraphicsPostStatus GraphicsPostService::create_textured_sprite(const ArkModCo
 
     const std::string_view tex_path =
         (asset_vfs_path && asset_vfs_path[0]) ? std::string_view(asset_vfs_path) : std::string_view("img/white.png");
-    const ArkNodeHandle h = ui_->create_sprite(mod_id, parent_handle, tex_path, d.local_z);
+    const bool container = (d.flags & ARK_SPRITE_CREATE_CONTAINER) != 0;
+    const ArkNodeHandle h = container ? ui_->create_visual_tree(mod_id, parent_handle, kInvalidNodeHandle)
+                                      : ui_->create_sprite(mod_id, parent_handle, tex_path, d.local_z);
     if (h == kInvalidNodeHandle) return ARK_GRAPHICS_POST_UNAVAILABLE;
 
+    if (container && d.local_z != 0) (void)ui_->set_local_z_order(h, d.local_z);
     (void)ui_->set_anchor(h, std::isfinite(d.pivot_x) ? d.pivot_x : 0.5f,
                           std::isfinite(d.pivot_y) ? d.pivot_y : 0.5f);
     if (d.width > 0.0f && d.height > 0.0f) {
@@ -1554,7 +1583,7 @@ ArkGraphicsPostStatus GraphicsPostService::create_textured_sprite(const ArkModCo
 
     const bool flip_x = (d.flags & ARK_SPRITE_CREATE_FLIP_X) != 0u;
     const bool flip_y = (d.flags & ARK_SPRITE_CREATE_FLIP_Y) != 0u;
-    if (flip_x || flip_y) {
+    if (!container && (flip_x || flip_y)) {
         (void)ui_->set_sprite_flipped(h, flip_x, flip_y);
     }
 
@@ -1562,7 +1591,7 @@ ArkGraphicsPostStatus GraphicsPostService::create_textured_sprite(const ArkModCo
     const bool has_custom_blend = explicit_blend || d.blend_src != 0u || d.blend_dst != 0u;
     const uint32_t bsrc = has_custom_blend ? d.blend_src : 0x0302u;
     const uint32_t bdst = has_custom_blend ? d.blend_dst : 0x0303u;
-    (void)ui_->set_sprite_blend_func(h, bsrc, bdst);
+    if (!container) (void)ui_->set_sprite_blend_func(h, bsrc, bdst);
 
     uint8_t init_r = 255u, init_g = 255u, init_b = 255u;
     if (d.flags & ARK_SPRITE_CREATE_SOLID_COLOR) {
@@ -1574,14 +1603,14 @@ ArkGraphicsPostStatus GraphicsPostService::create_textured_sprite(const ArkModCo
         (void)ui_->set_opacity(h, a);
     }
 
-    if (void* raw = ui_->raw_node_of(h)) {
-        apply_texture_wrap_mode(raw, d.wrap_mode);
+    if (!container) {
+        if (void* raw = ui_->raw_node_of(h)) apply_texture_wrap_mode(raw, d.wrap_mode);
     }
 
     GraphicsPostHandleRecord rec{};
     rec.handle = h;
     rec.owner_mod_id = std::string(mod_id);
-    rec.asset_vfs_path = std::string(tex_path);
+    if (!container) rec.asset_vfs_path = std::string(tex_path);
     rec.wrap_mode = d.wrap_mode;
     rec.blend_src = bsrc;
     rec.blend_dst = bdst;
@@ -1655,14 +1684,15 @@ ArkGraphicsPostStatus GraphicsPostService::set_node_blend_equation(const ArkModC
     }
     std::lock_guard lock(mutex_);
     if (auto it = handles_.find(handle); it != handles_.end()) {
-        it->second.blend_equation = equation;
         if (equation != ARK_BLEND_EQ_ADD) {
-            ensure_managed_draw_hook_locked(handle);
+            if (!ensure_managed_draw_hook_locked(handle)) return ARK_GRAPHICS_POST_UNAVAILABLE;
         } else if (!it->second.grab_pass_enabled) {
             remove_managed_draw_hook_locked(handle);
         }
+        it->second.blend_equation = equation;
+        return ARK_GRAPHICS_POST_OK;
     }
-    return ARK_GRAPHICS_POST_OK;
+    return ARK_GRAPHICS_POST_NOT_FOUND;
 }
 
 ArkGraphicsPostStatus GraphicsPostService::set_handle_color(const ArkModContext* ctx,
@@ -1701,13 +1731,43 @@ ArkGraphicsPostStatus GraphicsPostService::set_node_grab_pass_enabled(const ArkM
     }
     std::lock_guard lock(mutex_);
     if (auto it = handles_.find(handle); it != handles_.end()) {
-        it->second.grab_pass_enabled = enabled;
         if (enabled) {
-            ensure_managed_draw_hook_locked(handle);
+            if (!ensure_managed_draw_hook_locked(handle)) return ARK_GRAPHICS_POST_UNAVAILABLE;
         } else if (it->second.blend_equation == ARK_BLEND_EQ_ADD) {
             remove_managed_draw_hook_locked(handle);
         }
+        it->second.grab_pass_enabled = enabled;
+        return ARK_GRAPHICS_POST_OK;
     }
+    return ARK_GRAPHICS_POST_NOT_FOUND;
+}
+
+ArkGraphicsPostStatus GraphicsPostService::set_node_order(const ArkModContext* ctx,
+                                                          uint64_t handle,
+                                                          int32_t local_z,
+                                                          float global_z,
+                                                          uint32_t camera_mask) {
+    if (const auto st = check_write_gate(ctx, "set_node_order", nullptr, /*hot_path=*/true);
+        st != ARK_GRAPHICS_POST_OK) return st;
+    if (handle == kInvalidNodeHandle || !std::isfinite(global_z) || camera_mask == 0 || camera_mask > 0xffffu) {
+        return ARK_GRAPHICS_POST_INVALID_ARG;
+    }
+    if (!ui_ || !ui_->is_valid(handle)) return ARK_GRAPHICS_POST_NOT_FOUND;
+    // Children may have their own sorting layers and must retain their camera masks.
+    if (!ui_->set_camera_mask(handle, static_cast<uint16_t>(camera_mask), false) ||
+        !ui_->set_local_z_order(handle, local_z) || !ui_->set_global_z_order(handle, global_z)) {
+        return ARK_GRAPHICS_POST_UNAVAILABLE;
+    }
+    uint64_t label = kInvalidNodeHandle;
+    {
+        std::lock_guard lock(mutex_);
+        if (auto it = handles_.find(handle); it != handles_.end()) {
+            it->second.global_z = global_z;
+            label = it->second.plain_label;
+        }
+    }
+    if (label && (!ui_->set_camera_mask(label, static_cast<uint16_t>(camera_mask), true) ||
+                  !ui_->set_global_z_order(label, global_z))) return ARK_GRAPHICS_POST_UNAVAILABLE;
     return ARK_GRAPHICS_POST_OK;
 }
 
@@ -1785,36 +1845,38 @@ ArkGraphicsPostStatus GraphicsPostService::set_sprite_uv_transform(const ArkModC
     }
     if (!ui_ || !ui_->is_valid(handle)) return ARK_GRAPHICS_POST_NOT_FOUND;
 
-    bool needs_uv_program = false;
-    {
-        std::lock_guard lock(mutex_);
-        if (auto it = handles_.find(handle); it != handles_.end()) {
-            it->second.uv_transform = {off_x, off_y, scale_x, scale_y};
-            if (it->second.program_key.empty() &&
-                (off_x != 0.0f || off_y != 0.0f || scale_x != 1.0f || scale_y != 1.0f)) {
-                needs_uv_program = true;
+    const bool modified = off_x != 0.0f || off_y != 0.0f || scale_x != 1.0f || scale_y != 1.0f;
+    if (ui_->has_native_cocos_nodes()) {
+        if (!node_shader_state_addr_ || !shader_set_vec4_addr_) return ARK_GRAPHICS_POST_UNAVAILABLE;
+        void* raw = ui_->raw_node_of(handle);
+        if (!raw) return ARK_GRAPHICS_POST_NOT_FOUND;
+        bool needs_program = false;
+        {
+            std::lock_guard lock(mutex_);
+            auto it = handles_.find(handle);
+            if (it == handles_.end() || it->second.asset_vfs_path.empty()) return ARK_GRAPHICS_POST_NOT_FOUND;
+            needs_program = it->second.program_key.empty();
+        }
+        if (needs_program && modified) {
+            if (!has_compiled_program(kUvTransformProgramKey)) {
+                const auto st = compile_custom_program(ctx, kUvTransformProgramKey, kUvTransformVertSrc, kUvTransformFragSrc);
+                if (st != ARK_GRAPHICS_POST_OK) return st;
             }
+            const auto st = apply_program_to_handle(ctx, handle, kUvTransformProgramKey);
+            if (st != ARK_GRAPHICS_POST_OK) return st;
+        }
+        if (modified || !needs_program) {
+            void* state = reinterpret_cast<NodeShaderStateFn>(node_shader_state_addr_)(raw);
+            if (!state) return ARK_GRAPHICS_POST_UNAVAILABLE;
+            if (modified) apply_texture_wrap_mode(raw, ARK_TEX_WRAP_REPEAT);
+            StackGameString u("u_arkUvTransform");
+            const float v[4]{off_x, off_y, scale_x, scale_y};
+            reinterpret_cast<ShaderSetVec4Fn>(shader_set_vec4_addr_)(state, u.ptr(), v);
         }
     }
-    if (ui_->has_native_cocos_nodes()) {
-        if (void* raw = ui_->raw_node_of(handle)) {
-            if (off_x != 0.0f || off_y != 0.0f || scale_x != 1.0f || scale_y != 1.0f) {
-                apply_texture_wrap_mode(raw, ARK_TEX_WRAP_REPEAT);
-            }
-            if (needs_uv_program && shader_create_addr_) {
-                if (!has_compiled_program(kUvTransformProgramKey)) {
-                    (void)compile_custom_program(ctx, kUvTransformProgramKey, kUvTransformVertSrc, kUvTransformFragSrc);
-                }
-                (void)apply_program_to_handle(ctx, handle, kUvTransformProgramKey);
-            }
-            if (node_shader_state_addr_ && shader_set_vec4_addr_) {
-                if (void* state = reinterpret_cast<NodeShaderStateFn>(node_shader_state_addr_)(raw)) {
-                    StackGameString u("u_arkUvTransform");
-                    const float v[4]{off_x, off_y, scale_x, scale_y};
-                    reinterpret_cast<ShaderSetVec4Fn>(shader_set_vec4_addr_)(state, u.ptr(), v);
-                }
-            }
-        }
+    std::lock_guard lock(mutex_);
+    if (auto it = handles_.find(handle); it != handles_.end()) {
+        it->second.uv_transform = {off_x, off_y, scale_x, scale_y};
     }
     return ARK_GRAPHICS_POST_OK;
 }
@@ -1857,7 +1919,8 @@ ArkGraphicsPostStatus GraphicsPostService::compile_custom_program(const ArkModCo
         }
     }
     void* compiled = nullptr;
-    if (ui_ && ui_->has_native_cocos_nodes() && shader_create_addr_) {
+    if (ui_ && ui_->has_native_cocos_nodes()) {
+        if (!shader_create_addr_ || !ref_retain_addr_ || !ref_release_addr_) return ARK_GRAPHICS_POST_UNAVAILABLE;
         compiled = compile_native_program(v_sv, f_sv);
         if (!compiled) return ARK_GRAPHICS_POST_COMPILE_FAILED;
     }
@@ -1949,15 +2012,15 @@ ArkGraphicsPostStatus GraphicsPostService::apply_program_to_handle(const ArkModC
         if (pit == programs_.end()) return ARK_GRAPHICS_POST_NOT_FOUND;
         native_prog = pit->second.native_program;
     }
-    if (native_prog) {
-        if (void* raw = ui_->raw_node_of(handle)) {
-            if (!bindings::CocosNodeView(raw, bindings_.get()).try_set_gl_program(native_prog)) {
-                return ARK_GRAPHICS_POST_UNAVAILABLE;
-            }
-            if (shader_refresh_addr_) {
-                reinterpret_cast<ShaderRefreshFn>(shader_refresh_addr_)(native_prog);
-            }
+    if (ui_->has_native_cocos_nodes()) {
+        if (!native_prog || !node_shader_state_addr_) return ARK_GRAPHICS_POST_UNAVAILABLE;
+        void* raw = ui_->raw_node_of(handle);
+        if (!raw) return ARK_GRAPHICS_POST_NOT_FOUND;
+        if (!bindings::CocosNodeView(raw, bindings_.get()).try_set_gl_program(native_prog) ||
+            !reinterpret_cast<NodeShaderStateFn>(node_shader_state_addr_)(raw)) {
+            return ARK_GRAPHICS_POST_UNAVAILABLE;
         }
+        if (shader_refresh_addr_) reinterpret_cast<ShaderRefreshFn>(shader_refresh_addr_)(native_prog);
     }
     {
         std::lock_guard lock(mutex_);
@@ -1980,7 +2043,8 @@ ArkGraphicsPostStatus GraphicsPostService::set_handle_uniform_float(const ArkMod
         return ARK_GRAPHICS_POST_INVALID_ARG;
     }
     if (!ui_ || !ui_->is_valid(handle)) return ARK_GRAPHICS_POST_NOT_FOUND;
-    if (ui_->has_native_cocos_nodes() && node_shader_state_addr_ && shader_set_float_addr_) {
+    if (ui_->has_native_cocos_nodes()) {
+        if (!node_shader_state_addr_ || !shader_set_float_addr_) return ARK_GRAPHICS_POST_UNAVAILABLE;
         void* raw = ui_->raw_node_of(handle);
         void* state = raw ? reinterpret_cast<NodeShaderStateFn>(node_shader_state_addr_)(raw) : nullptr;
         if (!state) return ARK_GRAPHICS_POST_UNAVAILABLE;
@@ -2007,7 +2071,8 @@ ArkGraphicsPostStatus GraphicsPostService::set_handle_uniform_vec2(const ArkModC
         return ARK_GRAPHICS_POST_INVALID_ARG;
     }
     if (!ui_ || !ui_->is_valid(handle)) return ARK_GRAPHICS_POST_NOT_FOUND;
-    if (ui_->has_native_cocos_nodes() && node_shader_state_addr_ && shader_set_vec2_addr_) {
+    if (ui_->has_native_cocos_nodes()) {
+        if (!node_shader_state_addr_ || !shader_set_vec2_addr_) return ARK_GRAPHICS_POST_UNAVAILABLE;
         void* raw = ui_->raw_node_of(handle);
         void* state = raw ? reinterpret_cast<NodeShaderStateFn>(node_shader_state_addr_)(raw) : nullptr;
         if (!state) return ARK_GRAPHICS_POST_UNAVAILABLE;
@@ -2035,7 +2100,8 @@ ArkGraphicsPostStatus GraphicsPostService::set_handle_uniform_vec4(const ArkModC
         return ARK_GRAPHICS_POST_INVALID_ARG;
     }
     if (!ui_ || !ui_->is_valid(handle)) return ARK_GRAPHICS_POST_NOT_FOUND;
-    if (ui_->has_native_cocos_nodes() && node_shader_state_addr_ && shader_set_vec4_addr_) {
+    if (ui_->has_native_cocos_nodes()) {
+        if (!node_shader_state_addr_ || !shader_set_vec4_addr_) return ARK_GRAPHICS_POST_UNAVAILABLE;
         void* raw = ui_->raw_node_of(handle);
         void* state = raw ? reinterpret_cast<NodeShaderStateFn>(node_shader_state_addr_)(raw) : nullptr;
         if (!state) return ARK_GRAPHICS_POST_UNAVAILABLE;
@@ -2062,7 +2128,8 @@ ArkGraphicsPostStatus GraphicsPostService::set_handle_uniform_int(const ArkModCo
         return ARK_GRAPHICS_POST_INVALID_ARG;
     }
     if (!ui_ || !ui_->is_valid(handle)) return ARK_GRAPHICS_POST_NOT_FOUND;
-    if (ui_->has_native_cocos_nodes() && node_shader_state_addr_ && shader_set_int_addr_) {
+    if (ui_->has_native_cocos_nodes()) {
+        if (!node_shader_state_addr_ || !shader_set_int_addr_) return ARK_GRAPHICS_POST_UNAVAILABLE;
         void* raw = ui_->raw_node_of(handle);
         void* state = raw ? reinterpret_cast<NodeShaderStateFn>(node_shader_state_addr_)(raw) : nullptr;
         if (!state) return ARK_GRAPHICS_POST_UNAVAILABLE;
@@ -2085,7 +2152,8 @@ ArkGraphicsPostStatus GraphicsPostService::set_handle_uniform_texture(const ArkM
         return ARK_GRAPHICS_POST_INVALID_ARG;
     }
     if (!ui_ || !ui_->is_valid(handle)) return ARK_GRAPHICS_POST_NOT_FOUND;
-    if (ui_->has_native_cocos_nodes() && node_shader_state_addr_ && shader_set_tex_addr_) {
+    if (ui_->has_native_cocos_nodes()) {
+        if (!node_shader_state_addr_ || !shader_set_tex_addr_) return ARK_GRAPHICS_POST_UNAVAILABLE;
         void* tex = load_texture_2d(vfs_path);
         if (!tex) return ARK_GRAPHICS_POST_NOT_FOUND;
         void* raw = ui_->raw_node_of(handle);
@@ -2115,6 +2183,56 @@ ArkGraphicsPostStatus GraphicsPostService::rasterize_rich_text_to_sprite(const A
         return ARK_GRAPHICS_POST_INVALID_ARG;
     }
     if (!ui_ || !ui_->is_valid(handle)) return ARK_GRAPHICS_POST_NOT_FOUND;
+
+    // Never display the deterministic host-only hash glyphs on a real device.
+    // The extension supplies bounded plain UTF-8 in an empty, owned Node.
+    if (ui_->has_native_cocos_nodes() && !platform_rasterizer_ready_.load(std::memory_order_acquire)) {
+        if ((!desc->text_utf8 && desc->text_len) || !std::isfinite(desc->font_size) ||
+            !std::isfinite(desc->max_width) || !std::isfinite(desc->max_height)) {
+            return ARK_GRAPHICS_POST_INVALID_ARG;
+        }
+        if (desc->flags & ARK_RICH_TEXT_FLAG_PARSE_TMP) return ARK_GRAPHICS_POST_UNAVAILABLE;
+        uint64_t label = kInvalidNodeHandle;
+        float global_z = 0;
+        {
+            std::lock_guard lock(mutex_);
+            const auto it = handles_.find(handle);
+            if (it == handles_.end() || it->second.owner_mod_id != mod_id ||
+                !it->second.asset_vfs_path.empty()) return ARK_GRAPHICS_POST_UNAVAILABLE;
+            label = it->second.plain_label;
+            global_z = it->second.global_z;
+        }
+        const std::string_view text(desc->text_utf8 ? desc->text_utf8 : "", desc->text_len);
+        const bool create = !label || !ui_->is_valid(label);
+        if (create) label = ui_->create_label(mod_id, handle, text, 1.0f, 0);
+        if (!label) return ARK_GRAPHICS_POST_UNAVAILABLE;
+        const float scale = std::clamp(desc->font_size, 4.0f, 256.0f) / 24.0f;
+        const float w = std::clamp(desc->max_width, 1.0f, 16384.0f);
+        const float h = std::clamp(desc->max_height, 1.0f, 16384.0f);
+        const float ax = desc->h_align == ARK_RICH_TEXT_ALIGN_RIGHT ? 1.0f :
+                         desc->h_align == ARK_RICH_TEXT_ALIGN_CENTER ? 0.5f : 0.0f;
+        const float ay = desc->v_align == ARK_RICH_TEXT_VALIGN_TOP ? 1.0f :
+                         desc->v_align == ARK_RICH_TEXT_VALIGN_MIDDLE ? 0.5f : 0.0f;
+        const uint32_t color = desc->base_rgba;
+        bool ok = ui_->set_text(label, text) && ui_->set_content_size(handle, w, h) &&
+                  ui_->set_scale(label, scale, scale) && ui_->set_anchor(label, ax, ay) &&
+                  ui_->set_position(label, ax*w, ay*h) && ui_->set_global_z_order(label, global_z) &&
+                  ui_->set_color(label, {static_cast<uint8_t>(color >> 24), static_cast<uint8_t>(color >> 16),
+                                         static_cast<uint8_t>(color >> 8)});
+        if (ok) {
+            std::lock_guard lock(mutex_);
+            const auto it = handles_.find(handle);
+            ok = it != handles_.end() && it->second.owner_mod_id == mod_id;
+            if (ok) it->second.plain_label = label;
+        }
+        if (!ok) {
+            if (create) (void)ui_->remove_node(label);
+            return ARK_GRAPHICS_POST_UNAVAILABLE;
+        }
+        if (out_pixel_w) *out_pixel_w = static_cast<uint32_t>(w);
+        if (out_pixel_h) *out_pixel_h = static_cast<uint32_t>(h);
+        return ARK_GRAPHICS_POST_OK;
+    }
 
     const uint64_t cur_gen = renderer_generation_.load(std::memory_order_acquire);
     std::shared_ptr<IRichTextRasterizer> raster;
@@ -2151,13 +2269,20 @@ ArkGraphicsPostStatus GraphicsPostService::rasterize_rich_text_to_sprite(const A
             return false;
         }
         if (ui_->has_native_cocos_nodes()) {
+            void* raw = ui_->raw_node_of(handle);
+            if (!raw || !ref_release_addr_) return false;
+            auto vt = reinterpret_cast<uintptr_t>(core::ShadowVTableManager::canonical_vtable(raw));
+            if (!vt || (vt != sprite_vt_ && vt != deformable_sprite_vt_)) return false;
             out_new_tex = upload_rgba_texture(bmp, wrap_mode);
             if (!out_new_tex) return false;
-            if (void* raw = ui_->raw_node_of(handle)) {
-                const bindings::CocosSpriteView sv(raw, bindings_.get());
-                sv.set_texture_vcall(out_new_tex);
-                sv.set_texture_rect_vcall({0.0f, 0.0f, static_cast<float>(bmp.width), static_cast<float>(bmp.height)});
+            const bindings::CocosSpriteView sv(raw, bindings_.get());
+            sv.set_texture_vcall(out_new_tex);
+            if (sv.get_texture_vcall() != out_new_tex) {
+                release_native_ref(out_new_tex);
+                out_new_tex = nullptr;
+                return false;
             }
+            sv.set_texture_rect_vcall({0.0f, 0.0f, static_cast<float>(bmp.width), static_cast<float>(bmp.height)});
         }
         (void)ui_->set_content_size(handle, static_cast<float>(bmp.width), static_cast<float>(bmp.height));
         return true;
@@ -2321,7 +2446,7 @@ void GraphicsPostService::destroy_post_pass_slot_locked(PostPassSlot& slot,
                                                         bool context_lost,
                                                         std::vector<uint64_t>& out_nodes_to_remove) {
     release_gpu_resources_for_slot(slot.gpu, context_lost);
-    if (slot.marker_raw_node && slot.marker_orig_vtable) {
+    if (slot.marker_raw_node && slot.marker_orig_vtable && ui_ && ui_->raw_node_of(slot.marker_handle) == slot.marker_raw_node) {
         *reinterpret_cast<void***>(slot.marker_raw_node) = slot.marker_orig_vtable;
     }
     if (slot.marker_handle != kInvalidNodeHandle) {
@@ -2445,23 +2570,39 @@ bool GraphicsPostService::run_post_gpu_pass(PostPassSlot& slot) noexcept {
     gl.ActiveTexture(kGlTexture1);
     gl.GetIntegerv(kGlTextureBinding2D, &prev_tex1);
 
-    std::array<GlInt, 4> saved_attrib_indices{gpu.a_comp_pos, gpu.a_comp_uv, gpu.a_bloom_pos, gpu.a_bloom_uv};
-    std::array<GlInt, 4> saved_attrib_enabled{0, 0, 0, 0};
-    if (gl.GetVertexAttribiv) {
-        for (size_t i = 0; i < saved_attrib_indices.size(); ++i) {
-            if (saved_attrib_indices[i] >= 0) {
-                gl.GetVertexAttribiv(static_cast<GlUint>(saved_attrib_indices[i]),
-                                     kGlVertexAttribArrayEnabled, &saved_attrib_enabled[i]);
-            }
-        }
+    // glVertexAttribPointer captures the VBO *at definition time*. Restoring
+    // just ARRAY_BUFFER and the enable mask leaves Cocos reading our quad.
+    struct Attrib {
+        GlUint index;
+        GlInt enabled, buffer, size, type, normalized, stride;
+        void* pointer;
+    };
+    std::array<Attrib, 4> saved{};
+    size_t count = 0;
+    for (GlInt loc : {gpu.a_comp_pos, gpu.a_comp_uv, gpu.a_bloom_pos, gpu.a_bloom_uv}) {
+        if (loc < 0) continue;
+        const auto idx = static_cast<GlUint>(loc);
+        if (std::any_of(saved.begin(), saved.begin() + count,
+                        [idx](const Attrib& a) { return a.index == idx; })) continue;
+        Attrib& a = saved[count++];
+        a.index = idx;
+        gl.GetVertexAttribiv(idx, kGlVertexAttribArrayEnabled, &a.enabled);
+        gl.GetVertexAttribiv(idx, kGlAttribBuffer, &a.buffer);
+        gl.GetVertexAttribiv(idx, kGlAttribSize, &a.size);
+        gl.GetVertexAttribiv(idx, kGlAttribType, &a.type);
+        gl.GetVertexAttribiv(idx, kGlAttribNormalized, &a.normalized);
+        gl.GetVertexAttribiv(idx, kGlAttribStride, &a.stride);
+        gl.GetVertexAttribPointerv(idx, kGlAttribPointer, &a.pointer);
     }
 
     auto restore_gl_state = [&]() noexcept {
-        for (size_t i = 0; i < saved_attrib_indices.size(); ++i) {
-            if (saved_attrib_indices[i] < 0) continue;
-            const auto idx = static_cast<GlUint>(saved_attrib_indices[i]);
-            if (saved_attrib_enabled[i]) gl.EnableVertexAttribArray(idx);
-            else gl.DisableVertexAttribArray(idx);
+        for (size_t i = 0; i < count; ++i) {
+            const auto& a = saved[i];
+            gl.BindBuffer(kGlArrayBuffer, static_cast<GlUint>(a.buffer));
+            gl.VertexAttribPointer(a.index, a.size, static_cast<GlEnum>(a.type),
+                                   static_cast<GlBoolean>(a.normalized), a.stride, a.pointer);
+            if (a.enabled) gl.EnableVertexAttribArray(a.index);
+            else gl.DisableVertexAttribArray(a.index);
         }
         gl.BindBuffer(kGlArrayBuffer, static_cast<GlUint>(prev_vbo));
         gl.ActiveTexture(kGlTexture1);
@@ -2538,7 +2679,6 @@ bool GraphicsPostService::run_post_gpu_pass(PostPassSlot& slot) noexcept {
         }
 
         if (pyramid_ok) {
-            gpu.bloom_levels_last = levels;
             gl.UseProgram(gpu.bloom_prog);
             bind_quad_attribs(gpu.a_bloom_pos, gpu.a_bloom_uv);
             gl.Uniform4fv(gpu.u_bloom_thresh, 1, st.bloom_threshold);
@@ -2582,6 +2722,10 @@ bool GraphicsPostService::run_post_gpu_pass(PostPassSlot& slot) noexcept {
                     const auto idx = static_cast<size_t>(i);
                     gl.BindFramebuffer(kGlFramebuffer, gpu.fbo);
                     gl.FramebufferTexture2D(kGlFramebuffer, kGlColorAttachment0, kGlTexture2D, gpu.bloom_up[idx], 0);
+                    if (gl.CheckFramebufferStatus(kGlFramebuffer) != kGlFramebufferComplete) {
+                        pyramid_ok = false;
+                        break;
+                    }
                     gl.Viewport(0, 0, gpu.bloom_up_w[idx], gpu.bloom_up_h[idx]);
                     gl.Uniform1i(gpu.u_bloom_mode, 2);
                     gl.Uniform2f(gpu.u_bloom_src_size, static_cast<float>(up_w), static_cast<float>(up_h));
@@ -2594,9 +2738,15 @@ bool GraphicsPostService::run_post_gpu_pass(PostPassSlot& slot) noexcept {
                     up_w = gpu.bloom_up_w[idx];
                     up_h = gpu.bloom_up_h[idx];
                 }
-                bloom_final_tex = (levels > 1u) ? gpu.bloom_up[0] : gpu.bloom_down[0];
             }
         }
+        if (!pyramid_ok) {
+            // Never substitute scene color for a failed Bloom attachment.
+            restore_gl_state();
+            return false;
+        }
+        gpu.bloom_levels_last = levels;
+        bloom_final_tex = (levels > 1u) ? gpu.bloom_up[0] : gpu.bloom_down[0];
     }
 
     // 4. Final composite pass back to the original scene framebuffer (before HUD visits!)
@@ -2691,28 +2841,30 @@ ArkGraphicsPostStatus GraphicsPostService::post_attach(const ArkModContext* ctx,
     void** orig_vt = nullptr;
     std::vector<void*> shadow_vt;
 
-    if (ui_->has_native_cocos_nodes() && node_create_addr_) {
+    if (ui_->has_native_cocos_nodes()) {
+        if (!node_create_addr_ || !renderer_render_addr_ || !gl_proc_loader_) return ARK_GRAPHICS_POST_UNAVAILABLE;
         void* raw_scene = ui_->raw_node_of(scene_h);
         void* owner_scene = ui_->owner_scene_of(scene_h);
         if (!raw_scene) return ARK_GRAPHICS_POST_NO_ACTIVE_SCENE;
         void* raw_node = reinterpret_cast<NodeCreateFn>(node_create_addr_)();
         if (!raw_node) return ARK_GRAPHICS_POST_UNAVAILABLE;
         marker_h = ui_->wrap_mod_node(mod_id, raw_node, owner_scene ? owner_scene : raw_scene, scene_h);
-        if (marker_h == kInvalidNodeHandle) {
-            release_native_ref(raw_node);
-            return ARK_GRAPHICS_POST_UNAVAILABLE;
-        }
+        if (marker_h == kInvalidNodeHandle) return ARK_GRAPHICS_POST_UNAVAILABLE;
         const auto& b = bindings_.get();
         bindings::CocosNodeView(raw_scene, b).add_child(raw_node, effective_z);
         marker_raw = raw_node;
         const size_t slot_count = std::max<size_t>(b.cocos_node.expected_slot_count, 161u);
         const size_t draw_slot = b.cocos_node.draw_slot;
         orig_vt = *reinterpret_cast<void***>(raw_node);
-        if (orig_vt && draw_slot > 0u && draw_slot < slot_count) {
+        if (orig_vt && draw_slot > 0u && draw_slot < slot_count && orig_vt[draw_slot] &&
+            bindings::CocosNodeView(raw_node, b).get_parent() == raw_scene) {
             // Preserve the 2 Itanium ABI metadata words (offset-to-top, RTTI) at [-2], [-1].
             shadow_vt.resize(slot_count + 2u, nullptr);
             std::memcpy(shadow_vt.data(), orig_vt - 2, (slot_count + 2u) * sizeof(void*));
             shadow_vt[2u + draw_slot] = reinterpret_cast<void*>(&post_marker_draw_trampoline);
+        } else {
+            (void)ui_->remove_node(marker_h);
+            return ARK_GRAPHICS_POST_UNAVAILABLE;
         }
     } else {
         marker_h = ui_->create_draw_node(mod_id, scene_h, effective_z);
@@ -2847,6 +2999,8 @@ bool GraphicsPostService::execute_post_pass(uint64_t pass_id, void* renderer) no
             reinterpret_cast<RendererRenderFn>(renderer_render_addr_)(effective_renderer);
             ++slot.flush_count;
         }
+        if (ui_ && ui_->has_native_cocos_nodes() &&
+            (!effective_renderer || !renderer_render_addr_ || !gl_proc_loader_)) return false;
         if (gl_proc_loader_) {
             if (!run_post_gpu_pass(slot)) return false;
         } else {
@@ -2887,33 +3041,38 @@ void GraphicsPostService::release_grab_gpu_locked(bool context_lost) noexcept {
     grab_tex_h_ = 0;
 }
 
-void GraphicsPostService::ensure_managed_draw_hook_locked(uint64_t handle) {
-    if (!ui_ || !ui_->has_native_cocos_nodes()) return;
-    if (managed_draw_hooks_.contains(handle)) return;
+bool GraphicsPostService::ensure_managed_draw_hook_locked(uint64_t handle) {
+    if (!ui_) return false;
+    if (!ui_->has_native_cocos_nodes()) return true;
+    if (managed_draw_hooks_.contains(handle)) return true;
     void* raw = ui_->raw_node_of(handle);
-    if (!raw) return;
-    const auto& b = bindings_.get();
-    const size_t slot_count = std::max<size_t>(b.cocos_node.expected_slot_count, 161u);
-    const size_t draw_slot = b.cocos_node.draw_slot;
+    if (!raw) return false;
     void** orig_vt = *reinterpret_cast<void***>(raw);
-    if (!orig_vt || draw_slot == 0u || draw_slot >= slot_count) return;
-
+    // A Sprite has texture and blend methods beyond Node's last slot. Never
+    // install a truncated table, nor copy an unknown third-party shadow.
+    const auto it = draw_tables_.find(reinterpret_cast<uintptr_t>(orig_vt));
+    if (it == draw_tables_.end()) return false;
+    const auto [count, prefix] = it->second;
+    const size_t slot = bindings_.get().cocos_node.draw_slot;
+    if (prefix < 2 || slot == 0 || slot >= count || !orig_vt[slot]) return false;
     auto hk = std::make_unique<ManagedDrawHook>();
     hk->handle = handle;
     hk->raw_node = raw;
     hk->orig_vtable = orig_vt;
-    hk->orig_draw = reinterpret_cast<ManagedDrawHook::DrawFn>(orig_vt[draw_slot]);
-    hk->shadow_vtable_storage.resize(slot_count + 2u, nullptr);
-    std::memcpy(hk->shadow_vtable_storage.data(), orig_vt - 2, (slot_count + 2u) * sizeof(void*));
-    hk->shadow_vtable_storage[2u + draw_slot] = reinterpret_cast<void*>(&managed_node_draw_trampoline);
-    *reinterpret_cast<void***>(raw) = hk->shadow_vtable_storage.data() + 2;
+    hk->orig_draw = reinterpret_cast<ManagedDrawHook::DrawFn>(orig_vt[slot]);
+    hk->shadow_vtable_storage.assign(orig_vt - prefix, orig_vt + count);
+    auto** shadow = hk->shadow_vtable_storage.data() + prefix;
+    shadow[slot] = reinterpret_cast<void*>(&managed_node_draw_trampoline);
     managed_draw_hooks_.emplace(handle, std::move(hk));
+    *reinterpret_cast<void***>(raw) = shadow;
+    return true;
 }
 
 void GraphicsPostService::remove_managed_draw_hook_locked(uint64_t handle) {
     auto it = managed_draw_hooks_.find(handle);
     if (it == managed_draw_hooks_.end()) return;
-    if (it->second && it->second->raw_node && it->second->orig_vtable) {
+    if (it->second && it->second->raw_node && it->second->orig_vtable && ui_ &&
+        ui_->raw_node_of(handle) == it->second->raw_node) {
         *reinterpret_cast<void***>(it->second->raw_node) = it->second->orig_vtable;
     }
     managed_draw_hooks_.erase(it);
@@ -3034,7 +3193,7 @@ bool GraphicsPostService::execute_managed_node_draw(uint64_t handle,
 void GraphicsPostService::on_managed_node_draw(void* raw_node,
                                                void* renderer,
                                                const float* transform,
-                                               uint32_t flags) noexcept {
+                                               uint32_t flags, uint16_t camera_mask) noexcept {
     if (!raw_node) return;
     uint64_t matched_handle = kInvalidNodeHandle;
     ManagedDrawHook::DrawFn orig_draw = nullptr;
@@ -3050,10 +3209,10 @@ void GraphicsPostService::on_managed_node_draw(void* raw_node,
     }
     if (matched_handle != kInvalidNodeHandle) {
         (void)execute_managed_node_draw(matched_handle, renderer, [&]() {
-            if (orig_draw) orig_draw(raw_node, renderer, transform, flags);
+            if (orig_draw) orig_draw(raw_node, renderer, transform, flags, camera_mask);
         });
     } else if (orig_draw) {
-        orig_draw(raw_node, renderer, transform, flags);
+        orig_draw(raw_node, renderer, transform, flags, camera_mask);
     }
 }
 
@@ -3238,15 +3397,21 @@ void GraphicsPostService::notify_renderer_recreated() {
                 if (test_text_upload_hook_ && !test_text_upload_hook_(h, bit->second)) {
                     upload_ok = false;
                 } else if (ui_ && ui_->has_native_cocos_nodes()) {
-                    new_tex = upload_rgba_texture(bit->second, rec.wrap_mode);
-                    upload_ok = (new_tex != nullptr);
+                    void* raw = ui_->raw_node_of(h);
+                    const auto vt = raw ? reinterpret_cast<uintptr_t>(core::ShadowVTableManager::canonical_vtable(raw)) : 0;
+                    if (vt && (vt == sprite_vt_ || vt == deformable_sprite_vt_) && ref_release_addr_) {
+                        new_tex = upload_rgba_texture(bit->second, rec.wrap_mode);
+                    }
+                    upload_ok = new_tex != nullptr;
                     if (upload_ok) {
-                        if (void* raw = ui_->raw_node_of(h)) {
-                            const bindings::CocosSpriteView sv(raw, bindings_.get());
-                            sv.set_texture_vcall(new_tex);
-                            sv.set_texture_rect_vcall({0.0f, 0.0f,
-                                                       static_cast<float>(bit->second.width),
+                        const bindings::CocosSpriteView sv(raw, bindings_.get());
+                        sv.set_texture_vcall(new_tex);
+                        upload_ok = sv.get_texture_vcall() == new_tex;
+                        if (upload_ok) {
+                            sv.set_texture_rect_vcall({0.0f, 0.0f, static_cast<float>(bit->second.width),
                                                        static_cast<float>(bit->second.height)});
+                        } else {
+                            old_refs.push_back(new_tex);
                         }
                     }
                 }

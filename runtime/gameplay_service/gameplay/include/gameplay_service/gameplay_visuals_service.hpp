@@ -282,6 +282,7 @@ private:
         bool has_blend = false;
         uint32_t blend_src = 0x0302u;
         uint32_t blend_dst = 0x0303u;
+        std::optional<uint16_t> camera_mask;
         void* gl_program_state = nullptr;
         bool captured = false;
     };
@@ -307,7 +308,7 @@ private:
                                                bool& out_owned_fallback);
     void capture_node_baseline_locked(ArkNodeHandle handle);
     void restore_node_baseline_locked(const NativeBaselineState& base) noexcept;
-    void apply_state_to_hosted_locked(HostedNativeTarget& entry, const ArkNativeTargetState& state);
+    bool apply_state_to_hosted_locked(HostedNativeTarget& entry, const ArkNativeTargetState& state);
     void reproject_track_targets_locked() noexcept;
     void release_hosted_targets_locked(std::string_view owner_filter) noexcept;
     void release_active_video_bg_locked(std::string_view owner_filter) noexcept;
@@ -339,6 +340,8 @@ private:
     GameplayVisualsServiceConfig cfg_;
     bindings::BindingsHolder bindings_{};
     CreatePerspectiveFn native_create_perspective_ = nullptr;
+    void (*retain_ref_)(void*) = nullptr;
+    void (*release_ref_)(void*) = nullptr;
     core::ModBus* bus_ = nullptr;
     bool exported_ = false;
     ArkGameplayVisualsAPI api_{};

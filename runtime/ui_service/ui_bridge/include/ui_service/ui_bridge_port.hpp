@@ -191,6 +191,10 @@ public:
         (void)metrics; (void)safe_insets_design;
     }
 
+    // No template creates a non-drawing container. A supplied template must clone successfully.
+    virtual ArkNodeHandle create_visual_tree(std::string_view, ArkNodeHandle, ArkNodeHandle) {
+        return kInvalidNodeHandle;
+    }
     virtual ArkNodeHandle create_sprite(std::string_view mod_id,
                                         ArkNodeHandle parent,
                                         std::string_view texture_path,

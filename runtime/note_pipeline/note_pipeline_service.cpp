@@ -133,6 +133,9 @@ bool NotePipelineService::bind_vtables(const core::RttiResolver& resolver) {
 
     std::lock_guard lock(mutex_);
     vtables_ = vt;
+    core::SignatureResolver sig(resolver.image());
+    const auto floor = sig.verify_entry(bindings::GameplayHotRebuildSignatures::kLogicChartGetFloorPosition);
+    native_floor_position_ = floor ? reinterpret_cast<decltype(native_floor_position_)>(*floor) : nullptr;
     return vtables_.complete();
 }
 
@@ -403,7 +406,28 @@ void NotePipelineService::handle_native_render_update(StockNoteKind kind,
     if (kind == StockNoteKind::Arc && frame_snap_.pre_render_arc_hook) {
         frame_snap_.pre_render_arc_hook(render_note);
     }
-    if (orig) orig(render_note, time_ms);
+    // Point-note fade/size are evaluated inside the native update, before Node::visit.
+    // Give those calculations the visual depth, then put logic and local Z back. The visit
+    // hook displaces the centre exactly once, without scaling the sprite's geometry.
+    if (orig && group_render_ && group_render_->has_active_session() && group_render_->has_visit_hook(kind) &&
+        (kind == StockNoteKind::Tap || kind == StockNoteKind::ArcTap || kind == StockNoteKind::Flick)) {
+        const bindings::LogicNoteView note(rview.logic_note(), b);
+        const auto visual_z = note ? group_render_->point_depth_for_render(note.raw()) : std::nullopt;
+        if (visual_z) {
+            const int32_t saved_z = note.progress_z();
+            note.set_progress_z(*visual_z);
+            orig(render_note, time_ms);
+            note.set_progress_z(saved_z);
+            if (kind != StockNoteKind::ArcTap) {
+                const auto xy = rview.position_field();
+                rview.set_position_3d_or_field({xy.x, xy.y, static_cast<float>(saved_z)});
+            }
+        } else {
+            orig(render_note, time_ms);
+        }
+    } else if (orig) {
+        orig(render_note, time_ms);
+    }
 
     // 3. Fast path: lock-free check against frame snapshot
     void* logic_note = rview.logic_note();
@@ -1214,6 +1238,17 @@ void NotePipelineService::on_scene_exit_visuals(void* scene) noexcept {
 
 void NotePipelineService::on_track_layer_visit_begin(void* track_layer, uint32_t camera_mask) noexcept {
     if (group_render_) group_render_->on_track_layer_visit_begin(track_layer, camera_mask);
+}
+
+void NotePipelineService::visit_displaced_notes(void* track_layer, void* renderer, const float* parent_transform,
+                                                uint32_t parent_flags, uint16_t camera_mask) noexcept {
+    if (!group_render_ || !group_render_->visit_hooks_installed() || !native_floor_position_) return;
+    auto types = vtables_;
+    // Each supplemental visit needs both the native position update and our group transform.
+    if (!render_hook_handles_[0] || !group_render_->has_visit_hook(StockNoteKind::Tap)) types.logic_tap = 0;
+    if (!render_hook_handles_[1] || !group_render_->has_visit_hook(StockNoteKind::Hold)) types.logic_hold = 0;
+    group_render_->visit_displaced_notes(track_layer, renderer, parent_transform, parent_flags, camera_mask,
+                                         types, native_floor_position_);
 }
 
 void NotePipelineService::on_track_layer_visit_end(void* track_layer) noexcept {

@@ -72,7 +72,7 @@ struct AcEffectiveGroupProps {
     bool sloppy_judge = false;
     bool visible = true;
     float arc_resolution = 1.0f;
-    float effective_drop_rate = 5.0f;
+    float effective_drop_rate = kDefaultDropRate;
     float effective_angle_x_deg = 0.0f;
     float effective_angle_y_deg = 0.0f;
     AcVec3 judge_offset_unity{0.0f, 0.0f, 0.0f};
@@ -190,7 +190,7 @@ public:
                     const AcChartTimeline& timeline,
                     bool global_autoplay = false,
                     bool mirror = false,
-                    float global_drop_rate = 5.0f,
+                    float global_drop_rate = kDefaultDropRate,
                     std::span<const AcScDynamicGroupOverride> dyn_overrides = {});
 
     void set_paused(bool paused) noexcept { paused_ = paused; }

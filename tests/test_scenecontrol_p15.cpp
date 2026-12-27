@@ -1,4 +1,5 @@
 #include "support/test_assert.hpp"
+#include "support/test_ace_corpus.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -355,7 +356,7 @@ void test_p15_2_ace_test_all_28_charts_6_layer_differential_acceptance() {
     using namespace ark_scenecontrol_ext;
     namespace fs = std::filesystem;
 
-    const fs::path ace_root("D:/WorkingTable/arcaea/Ace-Test");
+    const auto ace_root = ace_corpus_root();
     std::error_code ec;
     if (!fs::is_directory(ace_root, ec) || ec) {
         ARK_SKIP("Ace-Test corpus not present on host");

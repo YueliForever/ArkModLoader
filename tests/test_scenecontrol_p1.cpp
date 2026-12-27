@@ -25,6 +25,7 @@
 #include "extensions/first_party_extensions.hpp"
 #include "host/runtime_host.hpp"
 #include "script_host/lua_script_host.hpp"
+#include "sandbox_service/online_sync_isolator.hpp"
 #include "../extensions/scenecontrol/core/sc_graph.hpp"
 #include "../extensions/scenecontrol/core/sc_json_reader.hpp"
 #include "../extensions/scenecontrol/compiler/sc_lua_compiler.hpp"
@@ -240,6 +241,17 @@ void test_arccreate_native_numeric_tokens() {
     ARK_CHECK(chart.scenecontrol_events[3].args[0].string_val == "custom");
     ARK_CHECK(chart.wide_arctaps.size() == 1 && chart.wide_arctaps[0].width == 1.75f);
     ARK_CHECK(ArcCreateAffCompiler::compile(native).native_aff == native);
+
+    const auto large = ArcCreateAffCompiler::compile(
+        "AudioOffset:0\n-\ntiming(0,120,4);\nscenecontrol(3,hidegroup,0,2147483648);\n"
+        "timinggroup(anglex=1e30){\ntiming(0,120,4);\n(250,1);\n};\n");
+    ARK_CHECK(large.ok && large.modified_for_native);
+    ARK_CHECK(large.scenecontrol_events.size() == 1u);
+    ARK_CHECK(large.native_aff.find("hidegroup") == std::string::npos);
+    ARK_CHECK(large.native_aff.find("(250,1);") != std::string::npos);
+    ARK_CHECK(large.timing_groups.size() == 2u);
+    const auto& props = large.timing_groups[1].props;
+    ARK_CHECK(props.has_angle_x && props.anglex_tenths >= 0 && props.anglex_tenths < 3600);
 }
 
 void test_p1_1_arccreate_aff_compiler() {
@@ -1807,7 +1819,12 @@ void test_p1_4_standalone_extension_cabi_and_lua() {
     ARK_CHECK(transformed.find("camera(100,200.00,0.00,0.00,0.00,0.00,0.00,l,100)") != std::string::npos);
     ARK_CHECK(api->get_status(&st) && !st.has_active_graph && std::string_view(st.active_source_id) == "pure");
     ARK_CHECK(!groups->map_authored_arc_color(2, safe_id));
-    ARK_CHECK(api->sample_active(150.0, 0.0, 0.0, 120.0, false));
+    // This DSO host has no native result hooks. The pure AFF contains a
+    // nohead group, so a render-state write must be refused in this host.
+    auto* isolation = host.service<OnlineSyncIsolator>();
+    ARK_CHECK(isolation && !isolation->result_isolation_ready(isolation->runtime_status()));
+    ARK_CHECK(!api->sample_active(150.0, 0.0, 0.0, 120.0, false));
+    ARK_CHECK(!groups->has_active_session());
     // Same-session supplemental JSON retains source identity; broken JSON retains previous good graph!
     const std::string minimal_json = R"([{"Type":"versioning","Properties":[7]}])";
     ARK_CHECK(api->load_sc_json("pure", minimal_json.data(), minimal_json.size(), 0u, err_buf, sizeof(err_buf)));
@@ -1845,7 +1862,11 @@ void test_p1_4_standalone_extension_cabi_and_lua() {
     ARK_CHECK(api->get_status(&st));
     ARK_CHECK(st.has_active_graph == 1u && st.controller_count >= 1u && st.runnable_controllers >= 1u);
     ARK_CHECK(std::string_view(st.active_source_id) == "capi_test_song");
-    ARK_CHECK(api->sample_active(500.0, 5000000.0, 50.0, 150.0, false));
+    // The imported AFF carries anglex. The real host refuses native group
+    // writes until an isolated run exists, while the exported camera graph
+    // below can still be sampled without an AFF.
+    ARK_CHECK(!api->sample_active(500.0, 5000000.0, 50.0, 150.0, false));
+    ARK_CHECK(!groups->has_active_session());
     api->reset_active(true);
     api->clear_active();
     ARK_CHECK(api->get_status(&st));
@@ -1901,6 +1922,49 @@ void test_p1_4_standalone_extension_cabi_and_lua() {
         ARK_SCENECONTROL_API_MOD_ID, ARK_SCENECONTROL_API_NAME, ARK_SCENECONTROL_API_VERSION, &after_exp));
 }
 
+void test_sc_graph_sentinel_times_and_repository_samples() {
+    using namespace ark_scenecontrol;
+    ScGraph graph;
+    std::string error;
+    ARK_CHECK(ScGraph::parse_sc_json(
+        R"([{"Type":"versioning","Properties":[7]},
+            {"Type":"channel.key","Properties":["-2000000000,0,l","2000000000,20,l"]}])",
+        &graph, &error));
+    ScContext ctx{};
+    ctx.timing = 0;
+    ARK_CHECK(graph.sample(ctx));
+    ARK_CHECK(std::fabs(graph.number_value_or(1) - 10.0f) < 1e-5f);
+    ctx.timing = 1e30;
+    ARK_CHECK(!graph.sample(ctx));
+    const auto read = [](const char* path) {
+        std::ifstream stream(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+    };
+    const auto aff = ark_scenecontrol_ext::ArcCreateAffCompiler::compile(read("tests/fuzz/corpus/aff/basic.aff"));
+    ARK_CHECK(aff.ok && aff.camera_events.size() == 1 && aff.scenecontrol_events.size() == 1);
+    for (const auto* path : {"tests/fuzz/corpus/sc_graph/basic_camera.sc.json",
+                             "tests/fuzz/corpus/sc_graph/triggers_and_text.sc.json"}) {
+        ScGraph sample;
+        ARK_CHECK(ScGraph::parse_sc_json(read(path), &sample, &error));
+        for (const int t : {-100, 0, 500, 1000, 2000, 250}) {
+            ctx.discontinuity = t == 250;
+            ctx.timing = t;
+            ARK_CHECK(sample.sample(ctx));
+            if (t == 1000) {
+                if (std::strstr(path, "camera")) {
+                    ARK_CHECK(std::fabs(sample.number_value_or(3) - 10.0f) < 1e-5f);
+                } else {
+                    // The corpus has a bloom controller but no consumer of its
+                    // trigger/text branch. Check pruning on the unmodified graph.
+                    ARK_CHECK(sample.number_value_or(5, -999.0f) == -999.0f);
+                    ARK_CHECK(sample.text_value(12).empty());
+                }
+            }
+        }
+    }
+}
+
+ARK_REGISTER_TEST(scenecontrol_p1, test_sc_graph_sentinel_times_and_repository_samples);
 ARK_REGISTER_TEST(scenecontrol_p1, test_lua_protected_oom_and_dependencies);
 ARK_REGISTER_TEST(scenecontrol_p1, test_observe_shared_and_seek);
 ARK_REGISTER_TEST(scenecontrol_p1, test_p1_1_kernel_aff_fixes);

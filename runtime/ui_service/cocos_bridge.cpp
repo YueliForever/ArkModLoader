@@ -382,6 +382,55 @@ std::vector<ArkNodeHandle> CocosBridge::get_children(ArkNodeHandle parent) {
     return out;
 }
 
+ArkNodeHandle CocosBridge::create_visual_tree(std::string_view mod_id,
+                                               ArkNodeHandle parent,
+                                               ArkNodeHandle source) {
+    if (!ops_ || !track_nodes(mod_id)) return kInvalidNodeHandle;
+    void* parent_ptr = nullptr;
+    void* scene_ptr = nullptr;
+    void* source_ptr = nullptr;
+    {
+        std::lock_guard lock(mutex_);
+        const auto* dest = resolve_slot_locked(parent);
+        if (!dest) return kInvalidNodeHandle;
+        parent_ptr = dest->native_ptr;
+        scene_ptr = dest->owner_scene;
+        if (source != kInvalidNodeHandle) {
+            const auto* src = resolve_slot_locked(source);
+            if (!src || src->owner_scene != scene_ptr || !src->native_ptr) return kInvalidNodeHandle;
+            source_ptr = src->native_ptr;
+        }
+    }
+
+    // Copy only visuals, never gameplay state or listeners. Build off-tree so that any
+    // unsupported child aborts atomically and Cocos autorelease cleans up the draft.
+    void* root = ops_->create_visual(source_ptr);
+    if (!root) return kInvalidNodeHandle;
+    if (source_ptr) {
+        std::vector<std::pair<void*, void*>> pending{{source_ptr, root}};
+        std::unordered_set<void*> visited{source_ptr};
+        for (size_t i = 0; i < pending.size(); ++i) {
+            const auto [src, dst] = pending[i];
+            for (void* child : ops_->get_children(src)) {
+                if (!child || pending.size() >= 4096 || !visited.insert(child).second) return kInvalidNodeHandle;
+                void* copy = ops_->create_visual(child);
+                if (!copy) return kInvalidNodeHandle;
+                ops_->add_child(dst, copy, ops_->get_local_z_order(child));
+                if (ops_->get_parent(copy) != dst) return kInvalidNodeHandle;
+                pending.emplace_back(child, copy);
+            }
+        }
+    } else {
+        ops_->set_cascade_color(root, true);
+        ops_->set_cascade_opacity(root, true);
+    }
+    ops_->add_child(parent_ptr, root, source_ptr ? ops_->get_local_z_order(source_ptr) : 0);
+    if (ops_->get_parent(root) != parent_ptr) return kInvalidNodeHandle;
+    const auto h = wrap_mod_node(mod_id, root, scene_ptr, parent);
+    if (h == kInvalidNodeHandle) ops_->remove_from_parent(root);
+    return h;
+}
+
 ArkNodeHandle CocosBridge::create_sprite(std::string_view mod_id,
                                          ArkNodeHandle parent,
                                          std::string_view texture_path,

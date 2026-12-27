@@ -8,6 +8,7 @@
 
 #include "ark_note_group_render_api.h"
 #include "../core/sc_graph.hpp"
+#include "../core/sc_chart_timeline.hpp"
 #include "../importer/arccreate_aff.hpp"
 
 namespace ark_scenecontrol_ext {
@@ -76,7 +77,9 @@ public:
 
     /* Zero-alloc 120Hz frame step: pushes ONLY dirty groups (plus initial static groups) */
     ArkNoteGroupRenderStatus sample_and_push(const ark_scenecontrol::ScGraph* graph,
-                                             bool discontinuity) noexcept;
+                                             bool discontinuity,
+                                             bool mirror = false,
+                                             float global_drop_rate = kDefaultDropRate) noexcept;
 
     /* Immediate fail-safe session teardown & cache cleanup (exit / retry / unload) */
     void end_session() noexcept;
@@ -122,7 +125,10 @@ private:
 
         uint64_t matrix_revision = 0;
         uint64_t parent_matrix_revision = 0;
-        float aff_drop_rate = 0.0f; // >0 overrides SC DropRateSC (GroupProperties.cs:145)
+        float aff_angle_x = 0.0f;
+        float aff_angle_y = 0.0f;
+        float aff_drop_rate = 0.0f;
+        bool has_aff_drop_rate = false;
         bool sampled = false;
         bool active = true;
 
@@ -138,6 +144,8 @@ private:
     bool has_any_work_ = false;
     bool palette_uploaded_ = false;
     bool forced_theme_ = false;
+    bool mirror_ = false;
+    float global_drop_rate_ = kDefaultDropRate;
     bool depth_clip_uploaded_ = false;
     bool has_depth_clip_ = false;
     uint32_t depth_clip_mask_ = 0;

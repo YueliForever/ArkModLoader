@@ -114,6 +114,8 @@ public:
         bind(bindings::CocosFactorySignatures::kCSLoaderCreateNode, csb_create_);
         bind(bindings::CocosFactorySignatures::kSpriteCreateFile, sprite_create_file_);
         bind(bindings::CocosFactorySignatures::kSpriteCreate, sprite_create_);
+        bind(bindings::CocosFactorySignatures::kSpriteCreateWithTexture, sprite_create_texture_);
+        bind(bindings::CocosFactorySignatures::kNodeCreate, node_create_);
         bind(bindings::CocosFactorySignatures::kSpriteSetTexture, sprite_set_texture_);
         bind(bindings::CocosFactorySignatures::kImageViewLoadTexture, image_view_load_texture_);
         bind(bindings::CocosFactorySignatures::kShaderSetFloat, shader_set_float_);
@@ -132,6 +134,7 @@ public:
         bind(bindings::CocosFactorySignatures::kLabelCreate, label_create_);
         if (transform_3d_supported_) bind(bindings::CocosFactorySignatures::kMat4Invert, mat4_invert_);
         if (rtti) {
+            if (const auto* node = rtti->find_class("N7cocos2d4NodeE")) node_vt_ = node->vtable_vaddr;
             if (const auto* sprite = rtti->find_class("N7cocos2d6SpriteE")) sprite_vt_ = sprite->vtable_vaddr;
             if (const auto* def_sprite = rtti->find_class("DeformableSprite")) deformable_sprite_vt_ = def_sprite->vtable_vaddr;
             if (const auto* clip = rtti->find_class("N7cocos2d12ClippingNodeE")) clipping_vt_ = clip->vtable_vaddr;
@@ -140,6 +143,55 @@ public:
             if (const auto* button = rtti->find_class("N7cocos2d2ui6ButtonE")) button_vt_ = button->vtable_vaddr;
             if (const auto* mm = rtti->find_class("MainMenuScene")) main_menu_scene_vt_ = mm->vtable_vaddr;
         }
+    }
+
+    void* create_visual(void* source) override {
+        if (!source) return node_create_ ? node_create_() : nullptr;
+        if (!transform_3d_supported_) return nullptr;
+        const auto vt = canonical_vptr(source);
+        const bool sprite = vt && (vt == sprite_vt_ || vt == deformable_sprite_vt_);
+        void* copy = nullptr;
+        if (sprite) {
+            if (!sprite_create_texture_ || !bindings_->gameplay.sprite_quad_offset) return nullptr;
+            void* texture = bindings::CocosSpriteView(source, *bindings_).get_texture_vcall();
+            if (!texture) return nullptr;
+            copy = sprite_create_texture_(texture);
+        } else if (vt && vt == node_vt_ && node_create_) {
+            copy = node_create_();
+        }
+        if (!copy) return nullptr;
+
+        const bindings::CocosNodeView src(source, *bindings_);
+        const auto size = get_content_size(source);
+        const auto anchor = get_anchor(source);
+        const auto pos = get_position(source);
+        const auto rot = src.rotation_3d();
+        set_content_size(copy, size.x, size.y);
+        set_anchor(copy, anchor.x, anchor.y);
+        set_transform_3d(copy, ARK_NODE_POSITION_3D, {pos.x, pos.y, src.position_z_field()});
+        set_transform_3d(copy, ARK_NODE_ROTATION_3D, {rot.x, rot.y, rot.z});
+        set_transform_3d(copy, ARK_NODE_SCALE_3D, {src.scale_x(), src.scale_y(), src.scale_z()});
+        set_visible(copy, is_visible(source));
+        set_cascade_opacity(copy, is_cascade_opacity(source));
+        set_cascade_color(copy, is_cascade_color(source));
+        set_color(copy, get_color(source));
+        set_opacity(copy, get_opacity(source));
+        set_global_z_order(copy, get_global_z_order(source));
+        set_camera_mask(copy, get_camera_mask(source), false);
+        if (sprite) {
+            const bindings::CocosSpriteView original(source, *bindings_);
+            const bindings::CocosSpriteView target(copy, *bindings_);
+            target.set_blend_func_vcall(original.get_blend_func_vcall());
+            // Four V3F_C4B_T2F vertices. Copy geometry and atlas UVs only, leaving the
+            // destination's own color/cascade state and texture ownership intact.
+            auto* dst = static_cast<unsigned char*>(target.quad_ptr());
+            const auto* from = static_cast<const unsigned char*>(original.quad_ptr());
+            for (size_t i = 0; i < 4; ++i) {
+                std::memcpy(dst + i*24, from + i*24, 12);
+                std::memcpy(dst + i*24 + 16, from + i*24 + 16, 8);
+            }
+        }
+        return copy;
     }
 
     void* create_sprite(std::string_view texture_path) override {
@@ -658,7 +710,7 @@ public:
     bool set_sprite_blend_func(void* sprite, uint32_t src, uint32_t dst) override {
         if (!sprite || !bindings_) return false;
         const uintptr_t vt = canonical_vptr(sprite);
-        if (sprite_vt_ != 0 && vt != sprite_vt_ && (deformable_sprite_vt_ == 0 || vt != deformable_sprite_vt_)) {
+        if (!vt || (vt != sprite_vt_ && vt != deformable_sprite_vt_)) {
             return false;
         }
         bindings::CocosSpriteView(sprite, *bindings_).set_blend_func_vcall({src, dst});
@@ -668,7 +720,7 @@ public:
     std::optional<std::array<uint32_t, 2>> get_sprite_blend_func(void* sprite) override {
         if (!sprite || !bindings_) return std::nullopt;
         const uintptr_t vt = canonical_vptr(sprite);
-        if (sprite_vt_ != 0 && vt != sprite_vt_ && (deformable_sprite_vt_ == 0 || vt != deformable_sprite_vt_)) {
+        if (!vt || (vt != sprite_vt_ && vt != deformable_sprite_vt_)) {
             return std::nullopt;
         }
         const auto bf = bindings::CocosSpriteView(sprite, *bindings_).get_blend_func_vcall();
@@ -678,7 +730,7 @@ public:
     bool set_sprite_flipped(void* sprite, bool flip_x, bool flip_y) override {
         if (!sprite || (!sprite_set_flipped_x_ && !sprite_set_flipped_y_)) return false;
         const uintptr_t vt = canonical_vptr(sprite);
-        if (sprite_vt_ != 0 && vt != sprite_vt_ && (deformable_sprite_vt_ == 0 || vt != deformable_sprite_vt_)) {
+        if (!vt || (vt != sprite_vt_ && vt != deformable_sprite_vt_)) {
             return false;
         }
         if (sprite_set_flipped_x_) sprite_set_flipped_x_(sprite, flip_x);
@@ -689,7 +741,7 @@ public:
     bool set_sprite_texture_rect(void* sprite, float x, float y, float w, float h) override {
         if (!sprite || !bindings_) return false;
         const uintptr_t vt = canonical_vptr(sprite);
-        if (sprite_vt_ != 0 && vt != sprite_vt_ && (deformable_sprite_vt_ == 0 || vt != deformable_sprite_vt_)) {
+        if (!vt || (vt != sprite_vt_ && vt != deformable_sprite_vt_)) {
             return false;
         }
         bindings::CocosSpriteView(sprite, *bindings_).set_texture_rect_vcall({x, y, w, h});
@@ -920,6 +972,9 @@ private:
     void* (*csb_create_)(const bindings::GameStdString*) = nullptr;
     void* (*sprite_create_file_)(const bindings::GameStdString*, int) = nullptr;
     void* (*sprite_create_)(const bindings::GameStdString*) = nullptr;
+    void* (*sprite_create_texture_)(void*) = nullptr;
+    void* (*node_create_)() = nullptr;
+    uintptr_t node_vt_ = 0;
     uintptr_t sprite_vt_ = 0;
     uintptr_t button_vt_ = 0;
     uintptr_t deformable_sprite_vt_ = 0;

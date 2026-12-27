@@ -904,6 +904,164 @@ void test_p2_notegroup_pipeline_static_flags_palette_and_depth_clip() {
     ARK_CHECK(!ngr.has_active_session());
 }
 
+// This exercises the host's native-shaped callbacks and final visit matrix, not a device frame.
+void test_sc_fix_displaced_ground_notes() {
+    using namespace ark::runtime;
+    auto layout = std::make_shared<bindings::ResolvedBindings>(bindings::ResolvedBindings::baseline());
+    layout->verified_layout = true;
+    layout->profile_id = "android-arm64-831159a0";
+    const auto& b = *layout;
+    const auto& gl = b.gameplay;
+    alignas(16) std::array<uint8_t, 0x800> scene{}, game{}, chart{}, timeline{};
+    int track = 0, timing = 0, position = 0, logic_vt = 0;
+    SyntheticLogicNoteBuf note;
+    SyntheticNodeBuf render;
+    render.init_default(b);
+    const bindings::LogicNoteView nv(note.ptr(), b);
+    const bindings::RenderNoteView rv(render.ptr(), b);
+    std::array<void*, 180> slots{};
+    NotePipelineVTables types{};
+    types.logic_tap = reinterpret_cast<uintptr_t>(&logic_vt);
+    types.render_tap = reinterpret_cast<uintptr_t>(slots.data());
+    nv.set_vtable_ptr(types.logic_tap);
+    rv.set_vtable_ptr(types.render_tap);
+    nv.set_render_note(render.ptr());
+    nv.set_timing_event(&timing);
+    nv.set_start_time_ms(1000);
+    nv.set_end_time_ms(1000);
+    nv.set_progress_z(-22000);
+    nv.set_end_progress_z(-23000);
+    void* all[] = {note.ptr()};
+    void* timings[] = {&timing};
+    using bindings::detail::write_mem;
+    write_mem<void*>(scene.data(), gl.game_scene_track_layer_offset, &track);
+    write_mem<void*>(scene.data(), gl.game_scene_game_model_offset, game.data());
+    write_mem<void*>(game.data(), gl.game_logic_chart_offset, chart.data());
+    write_mem<void*>(game.data(), gl.game_timeline_offset, timeline.data());
+    write_mem<void**>(chart.data(), gl.logic_chart_all_notes_begin_offset, all);
+    write_mem<void**>(chart.data(), gl.logic_chart_all_notes_end_offset, all + 1);
+    write_mem<void**>(chart.data(), gl.logic_chart_timing_vecs_begin_offset, timings);
+    write_mem<void**>(chart.data(), gl.logic_chart_timing_vecs_end_offset, timings + 1);
+    write_mem<void*>(note.ptr(), gl.logic_note_start_pos_offset, &position);
+    write_mem<std::array<int32_t, 2>>(note.ptr(), gl.logic_note_progress_z_offset + 8, {-14000, -14000});
+    write_mem<void*>(render.ptr(), gl.render_note_logic_note_offset, note.ptr());
+    bindings::GameTimelineView(timeline.data(), b).set_raw_audio_ms(100);
+    TestOnlineSyncIsolator isolator;
+    isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    isolator.begin_gameplay_session("recovery", scene.data());
+    isolator.bind_result_run(scene.data(), 1u, 2u, 2, 1u);
+    NoteGroupRenderServiceConfig cfg{};
+    cfg.isolator = &isolator;
+    NoteGroupRenderService svc(cfg);
+    svc.set_bindings(layout);
+    svc.set_active_run_context(scene.data(), 1u);
+    DummyModCtx dummy{};
+    const auto* ctx = reinterpret_cast<const ArkModContext*>(&dummy);
+    uint64_t session = 0;
+    ARK_CHECK(svc.begin_group_session(ctx, 1, &session) == ARK_NOTE_GROUP_OK);
+    ArkNoteGroupRenderState state{};
+    state.struct_size = sizeof(state);
+    state.flags = ARK_NOTE_GROUP_STATE_DROPRATE;
+    state.drop_rate = 0.5f;
+
+    struct Observation {
+        int visits = 0;
+        std::array<float, 16> matrix{};
+        StockNoteKind kind = StockNoteKind::Tap;
+    } result;
+    slots[gl.render_note_update_slot] = reinterpret_cast<void*>(+[](void* self, int32_t now) {
+        auto* service = NoteGroupRenderService::active_instance();
+        const bindings::RenderNoteView r(self, service->resolved_bindings());
+        ARK_CHECK(now == 100);
+        ARK_CHECK(service->point_depth_for_render(r.logic_note()) == -6000);
+    });
+    slots[gl.track_layer_visit_slot] = reinterpret_cast<void*>(+[](void* self, void* user, const float* m,
+                                                                  uint32_t flags, uint16_t mask) {
+        NoteGroupRenderService::active_instance()->handle_render_note_visit(
+            static_cast<Observation*>(user)->kind, self, user, m, flags, mask,
+            +[](void*, void* u, const float* matrix, uint32_t f, uint16_t cm) {
+                auto& obs = *static_cast<Observation*>(u);
+                ARK_CHECK((f & 1u) && cm == 0x10);
+                std::memcpy(obs.matrix.data(), matrix, 16 * sizeof(float));
+                ++obs.visits;
+            });
+    });
+    const auto floor = +[](const void*, int32_t now, int32_t gid) -> float {
+        return (now == 100 && gid == 0) ? -2000.0f : 0.0f;
+    };
+    float parent[16];
+    identity_mat16(parent);
+    auto draw = [&](bool already_visited = false) {
+        svc.on_track_layer_visit_begin(&track, 0x10u);
+        if (already_visited) {
+            svc.handle_render_note_visit(result.kind, render.ptr(), &result, parent, 0, 0x10,
+                                         +[](void*, void*, const float*, uint32_t, uint16_t) {});
+        }
+        svc.visit_displaced_notes(&track, &result, parent, 0u, 0x10u, types, floor);
+        svc.on_track_layer_visit_end(&track);
+    };
+    draw(); // No group transform.
+    ARK_CHECK(result.visits == 0);
+    ARK_CHECK(svc.set_group_render_state(ctx, session, 0u, &state) == ARK_NOTE_GROUP_OK);
+    draw();
+    ARK_CHECK(result.visits == 1 && near_f(result.matrix[14], 6000.0f));
+    ARK_CHECK(near_f(result.matrix[10], 1.0f)); // moved centre, preserved mesh
+    ARK_CHECK(nv.progress_z() == -22000 && nv.end_progress_z() == -23000);
+    draw(true);
+    nv.set_judged_flag(1);
+    draw();
+    nv.set_judged_flag(0);
+    nv.set_group_hidden(1);
+    draw();
+    nv.set_group_hidden(0);
+    nv.set_render_note(nullptr);
+    draw();
+    ARK_CHECK(result.visits == 1);
+
+    nv.set_render_note(render.ptr());
+    write_mem<void*>(render.ptr(), gl.render_note_logic_note_offset, &timing);
+    draw(); // A recycled renderer points at another note.
+    ARK_CHECK(result.visits == 1);
+    write_mem<void*>(render.ptr(), gl.render_note_logic_note_offset, note.ptr());
+
+    // A long note uses both ends and must retain its length scaling, unlike a point note.
+    result.kind = StockNoteKind::Hold;
+    types.logic_hold = types.logic_tap;
+    types.render_hold = types.render_tap;
+    types.logic_tap = types.render_tap = 0;
+    nv.set_end_time_ms(2000);
+    write_mem<std::array<int32_t, 2>>(note.ptr(), gl.logic_note_progress_z_offset + 8, {-14000, -26000});
+    slots[gl.render_note_update_slot] = reinterpret_cast<void*>(+[](void* self, int32_t now) {
+        const auto& resolved = NoteGroupRenderService::active_instance()->resolved_bindings();
+        const bindings::LogicNoteView n(bindings::RenderNoteView(self, resolved).logic_note(), resolved);
+        ARK_CHECK(now == 100 && n.progress_z() == -12000 && n.end_progress_z() == -24000);
+    });
+    draw();
+    ARK_CHECK(result.visits == 2 && near_f(result.matrix[10], 0.5f));
+    ARK_CHECK(near_f(result.matrix[14], 0.0f));
+    ARK_CHECK(nv.progress_z() == -22000 && nv.end_progress_z() == -23000);
+    draw(true);
+    ARK_CHECK(result.visits == 2);
+
+    result.kind = StockNoteKind::Tap;
+    nv.set_progress_z(-500);
+    state.flags = ARK_NOTE_GROUP_STATE_ANGLE | ARK_NOTE_GROUP_STATE_DROPRATE;
+    state.angle_y = 90.0f;
+    state.drop_rate = 1.0f;
+    ARK_CHECK(svc.set_group_render_state(ctx, session, 0u, &state) == ARK_NOTE_GROUP_OK);
+    svc.on_track_layer_visit_begin(&track, 0x10u);
+    const auto visit = reinterpret_cast<NoteGroupRenderService::VisitFn>(slots[gl.track_layer_visit_slot]);
+    visit(render.ptr(), &result, parent, 0, 0x10);
+    ARK_CHECK(near_f(result.matrix[12], 500.0f) && near_f(result.matrix[14], 500.0f));
+    state.drop_rate = 0.0f;
+    ARK_CHECK(svc.set_group_render_state(ctx, session, 0u, &state) == ARK_NOTE_GROUP_OK);
+    visit(render.ptr(), &result, parent, 0, 0x10);
+    ARK_CHECK(near_f(result.matrix[12], 0) && near_f(result.matrix[14], 500.0f));
+    ARK_CHECK(near_f(result.matrix[10], 1.0f));
+    svc.on_track_layer_visit_end(&track);
+    ARK_CHECK(svc.end_group_session(ctx, session) == ARK_NOTE_GROUP_OK);
+}
+
 // -----------------------------------------------------------------------------
 // P2-3d: End-to-end 120Hz zero-allocation hot-path verification (ScGraph + Camera + NoteGroup + Visit)
 // -----------------------------------------------------------------------------
@@ -1545,6 +1703,7 @@ ARK_REGISTER_TEST(scenecontrol_p2, test_p2_camera_motion_cursor_edge_cases);
 ARK_REGISTER_TEST(scenecontrol_p2, test_p2_online_sync_isolator_write_gates);
 ARK_REGISTER_TEST(scenecontrol_p2, test_p2_dual_camera_reassert_and_baseline_restore);
 ARK_REGISTER_TEST(scenecontrol_p2, test_p2_notegroup_pipeline_static_flags_palette_and_depth_clip);
+ARK_REGISTER_TEST(scenecontrol_p2, test_sc_fix_displaced_ground_notes);
 ARK_REGISTER_TEST(scenecontrol_p2, test_p2_hot_path_zero_alloc_120hz_and_dirty_skip);
 ARK_REGISTER_TEST(scenecontrol_p2, test_p2_notegroup_parent_visibility_propagation);
 ARK_REGISTER_TEST(scenecontrol_p2, test_p2_production_aff_session_and_arc_palette_e2e);

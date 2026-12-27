@@ -15,7 +15,7 @@ c_api:
     - ark_api.h
   mod_id: ark
   api_name: graphics_post
-  version: "1.1"
+  version: "1.2"
   doc: |-
     Import using `host->import_mod_api("ark", "graphics_post", ARK_GRAPHICS_POST_API_VERSION, &exp)`.
     Every write entry point requires an active `const ArkModContext* ctx` and enforces
@@ -30,7 +30,7 @@ c_api:
       value: "\"graphics_post\""
     - kind: macro
       name: ARK_GRAPHICS_POST_API_VERSION
-      value: "0x00010001u"
+      value: "0x00010002u"
     - kind: macro
       name: ARK_GRAPHICS_POST_CAP_TEXT_RASTER
       value: "0x0001u"
@@ -124,6 +124,9 @@ c_api:
     - kind: macro
       name: ARK_SPRITE_CREATE_EXPLICIT_BLEND
       value: "0x0020u"
+    - kind: macro
+      name: ARK_SPRITE_CREATE_CONTAINER
+      value: "0x0040u"
     - kind: macro
       name: ARK_RICH_TEXT_ALIGN_LEFT
       value: "0u"
@@ -402,5 +405,8 @@ c_api:
         - name: get_renderer_generation
           return_type: uint64_t
           params: void
+        - name: set_node_order
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t handle, int32_t local_z, float global_z, uint32_t camera_mask"
 lua:
   namespaces: []

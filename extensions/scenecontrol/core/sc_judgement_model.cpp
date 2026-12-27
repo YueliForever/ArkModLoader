@@ -97,7 +97,7 @@ AcEffectiveGroupProps AcEffectiveGroupProps::synthesize(
     } else if (dyn.has_sc_drop_rate && std::isfinite(dyn.sc_drop_rate)) {
         out.effective_drop_rate = dyn.sc_drop_rate;
     } else {
-        out.effective_drop_rate = std::isfinite(global_drop_rate) ? global_drop_rate : 5.0f;
+        out.effective_drop_rate = std::isfinite(global_drop_rate) ? global_drop_rate : kDefaultDropRate;
     }
 
     out.effective_angle_x_deg =

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -130,7 +131,8 @@ bool normalize_native_tokens(AcEvent& nev,
         // Native scenecontrol accepts either no parameters or (float, non-negative int).
         // Leave ArcCreate's variadic/string forms to the Scenecontrol compiler.
         if (nev.sc_args.size() != 2 || nev.sc_args[0].is_string || nev.sc_args[1].is_string ||
-            nev.sc_args[1].number_val < 0.0f ||
+            !std::isfinite(nev.sc_args[1].number_val) || nev.sc_args[1].number_val < 0.0f ||
+            static_cast<double>(nev.sc_args[1].number_val) > std::numeric_limits<int32_t>::max() ||
             std::trunc(nev.sc_args[1].number_val) != nev.sc_args[1].number_val) {
             lossy.push_back(AcNativeLossyItem{
                 AcLossyCategory::SceneControlUnsupportedSignatureStripped,

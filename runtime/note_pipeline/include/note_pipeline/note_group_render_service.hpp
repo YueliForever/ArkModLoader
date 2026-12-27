@@ -70,6 +70,10 @@ public:
         bool matrix_is_identity = true;
         bool individual_is_identity = true;
         bool color_is_white = true;
+        float depth_multiplier = 1.0f;
+        float depth_offset = 0.0f;
+        bool sampled_floor = false;
+        float frame_floor = 0.0f;
     };
 
     explicit NoteGroupRenderService(NoteGroupRenderServiceConfig config = {});
@@ -102,6 +106,15 @@ public:
     void on_scene_exit(void* scene) noexcept;
     void on_sandbox_mode_changed(ArkSandboxMode mode) noexcept;
     void on_track_layer_visit_begin(void* track_layer, uint32_t camera_mask) noexcept;
+    [[nodiscard]] bool has_visit_hook(StockNoteKind kind) const noexcept {
+        const auto index = static_cast<size_t>(kind);
+        return index < visit_hook_handles_.size() && visit_hook_handles_[index] != 0;
+    }
+    [[nodiscard]] std::optional<int32_t> point_depth_for_render(void* logic_note) const noexcept;
+    using FloorPositionFn = float (*)(const void*, int32_t, int32_t);
+    void visit_displaced_notes(void* track_layer, void* renderer, const float* parent_transform,
+                               uint32_t parent_flags, uint16_t camera_mask,
+                               const NotePipelineVTables& types, FloorPositionFn floor_position) noexcept;
     void on_track_layer_visit_end(void* track_layer) noexcept;
     [[nodiscard]] std::optional<float> held_arc_x_snapshot() const noexcept;
 
@@ -189,8 +202,9 @@ private:
         RenderHold = 1,
         RenderArc = 2,
         RenderArcTap = 3,
-        ArcSegment = 4,
-        Count = 5,
+        RenderFlick = 4,
+        ArcSegment = 5,
+        Count = 6,
     };
 
     void init_api_table();
@@ -246,6 +260,8 @@ private:
 
     /* TrackLayer visit pass state (GL thread) */
     bool in_track_layer_pass_ = false;
+    bool collect_visits_ = false;
+    std::vector<uintptr_t> visited_notes_;
     uint32_t current_camera_mask_ = 0;
     void* active_track_layer_ = nullptr;
     float held_arc_x_sum_ = 0.0f;

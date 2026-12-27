@@ -258,6 +258,11 @@ struct MockGlesState {
     bool cap_scissor = true;
     bool cap_depth = true;
     bool cap_cull = true;
+    struct Attrib {
+        int32_t buffer = 71, size = 3, type = 0x1406, normalized = 0, stride = 24;
+        const void* pointer = reinterpret_cast<const void*>(12);
+    };
+    std::array<Attrib, 8> attribs{};
     std::array<int32_t, 8> attrib_enabled{1, 0, 1, 0, 0, 0, 0, 0};
     uint32_t blend_equation = 0x8006u; // GL_FUNC_ADD
 
@@ -301,7 +306,20 @@ struct MockGlesState {
     static void gl_get_vertex_attribiv(uint32_t idx, uint32_t pname, int32_t* params) {
         auto* s = s_cur;
         if (!s || !params) return;
-        if (pname == 0x8622u && idx < s->attrib_enabled.size()) *params = s->attrib_enabled[idx];
+        if (idx >= s->attribs.size()) return;
+        const auto& a = s->attribs[idx];
+        switch (pname) {
+            case 0x8622u: *params = s->attrib_enabled[idx]; break;
+            case 0x889fu: *params = a.buffer; break;
+            case 0x8623u: *params = a.size; break;
+            case 0x8624u: *params = a.stride; break;
+            case 0x8625u: *params = a.type; break;
+            case 0x886au: *params = a.normalized; break;
+        }
+    }
+    static void gl_get_vertex_attrib_pointer(uint32_t idx, uint32_t pname, void** out) {
+        if (s_cur && out && idx < s_cur->attribs.size() && pname == 0x8645u)
+            *out = const_cast<void*>(s_cur->attribs[idx].pointer);
     }
     static uint8_t gl_is_enabled(uint32_t cap) {
         auto* s = s_cur;
@@ -387,7 +405,10 @@ struct MockGlesState {
     static void gl_buffer_data(uint32_t, ptrdiff_t, const void*, uint32_t) {}
     static void gl_enable_vaa(uint32_t idx) { if (s_cur && idx < s_cur->attrib_enabled.size()) s_cur->attrib_enabled[idx] = 1; }
     static void gl_disable_vaa(uint32_t idx) { if (s_cur && idx < s_cur->attrib_enabled.size()) s_cur->attrib_enabled[idx] = 0; }
-    static void gl_va_ptr(uint32_t, int32_t, uint32_t, uint8_t, int32_t, const void*) {}
+    static void gl_va_ptr(uint32_t idx, int32_t size, uint32_t type, uint8_t normalized, int32_t stride, const void* ptr) {
+        if (s_cur && idx < s_cur->attribs.size())
+            s_cur->attribs[idx] = {s_cur->bound_vbo, size, static_cast<int32_t>(type), normalized, stride, ptr};
+    }
     static void gl_gen_textures(int32_t n, uint32_t* t) {
         if (!s_cur || !t) return;
         for (int32_t i = 0; i < n; ++i) { t[i] = s_cur->next_id++; s_cur->live_textures.insert(t[i]); }
@@ -417,7 +438,11 @@ struct MockGlesState {
     }
     static void gl_bind_fb(uint32_t, uint32_t id) { if (s_cur) s_cur->bound_fbo = static_cast<int32_t>(id); }
     static void gl_fb_tex_2d(uint32_t, uint32_t, uint32_t, uint32_t, int32_t) {}
-    static uint32_t gl_check_fb(uint32_t) { return 0x8CD5u; }
+    uint32_t fail_fb_check = 0;
+    static uint32_t gl_check_fb(uint32_t) {
+        if (s_cur && s_cur->fail_fb_check && --s_cur->fail_fb_check == 0) return 0x8CD6u;
+        return 0x8CD5u;
+    }
     static void gl_draw_arrays(uint32_t, int32_t, int32_t) { if (s_cur) ++s_cur->draw_arrays_calls; }
     static const unsigned char* gl_get_string(uint32_t name) {
         if (!s_cur) return nullptr;
@@ -436,6 +461,7 @@ struct MockGlesState {
         const std::string_view sv(name);
         if (sv == "glGetIntegerv") return reinterpret_cast<void*>(&gl_get_integerv);
         if (sv == "glGetBooleanv") return reinterpret_cast<void*>(&gl_get_booleanv);
+        if (sv == "glGetVertexAttribPointerv") return reinterpret_cast<void*>(&gl_get_vertex_attrib_pointer);
         if (sv == "glGetVertexAttribiv") return reinterpret_cast<void*>(&gl_get_vertex_attribiv);
         if (sv == "glIsEnabled") return reinterpret_cast<void*>(&gl_is_enabled);
         if (sv == "glEnable") return reinterpret_cast<void*>(&gl_enable);
@@ -606,8 +632,9 @@ void test_p4_1_post_process_7_plus_2_gl_state_bypass_and_recreate() {
     P4DummyModCtx dummy_ctx{};
     const auto* ctx = reinterpret_cast<const ArkModContext*>(&dummy_ctx);
 
+    auto post_api = post.api_table();
     ScPostProcessAdapter adapter;
-    adapter.bind_host_apis(ctx, &visuals.api_table(), &post.api_table());
+    adapter.bind_host_apis(ctx, &visuals.api_table(), &post_api);
     ARK_CHECK(adapter.bind_graph(&g));
     ARK_CHECK(adapter.has_work());
     ARK_CHECK(adapter.attach_to_scene());
@@ -648,7 +675,13 @@ void test_p4_1_post_process_7_plus_2_gl_state_bypass_and_recreate() {
     // 2. Enable all 7 core effects (t = 600ms): flush + 6-level Bloom pyramid + composite + GL state invariance!
     sc_ctx.timing = 600.0;
     ARK_CHECK(g.sample(sc_ctx));
-    ARK_CHECK(adapter.update_frame(&g, true));
+    // A failed upload must retry even if all sampled channels remain constant.
+    post_api.post_update = +[](const ArkModContext*, uint64_t, const ArkPostProcessState*, bool) {
+        return ARK_GRAPHICS_POST_UNAVAILABLE;
+    };
+    ARK_CHECK(!adapter.update_frame(&g, true));
+    post_api.post_update = post.api_table().post_update;
+    ARK_CHECK(adapter.update_frame(&g, false));
     ARK_CHECK(post.execute_post_pass(pass_id, nullptr));
     ARK_CHECK(flush_calls == 1u);
     ARK_CHECK(gl_state.copy_tex_calls == 1u);
@@ -668,10 +701,27 @@ void test_p4_1_post_process_7_plus_2_gl_state_bypass_and_recreate() {
     ARK_CHECK(gl_state.active_tex == 0x84C0);
     ARK_CHECK(gl_state.bound_tex[0] == 11 && gl_state.bound_tex[1] == 22);
     ARK_CHECK(gl_state.bound_vbo == 33);
+    for (const auto& attr : gl_state.attribs) {
+        ARK_CHECK(attr.buffer == 71 && attr.size == 3 && attr.type == 0x1406 && attr.stride == 24);
+        ARK_CHECK(attr.pointer == reinterpret_cast<const void*>(12));
+    }
     ARK_CHECK(gl_state.color_mask[0] == 1 && gl_state.color_mask[1] == 1 &&
               gl_state.color_mask[2] == 1 && gl_state.color_mask[3] == 0);
     ARK_CHECK(gl_state.cap_blend && gl_state.cap_scissor && gl_state.cap_depth && gl_state.cap_cull);
     ARK_CHECK(gl_state.attrib_enabled[0] == 1 && gl_state.attrib_enabled[1] == 0);
+
+    // Incomplete attachments must preserve the native queue on both halves of Bloom.
+    ARK_CHECK(insp1->bloom_levels_last > 1u);
+    for (uint32_t fail_at : {1u, static_cast<uint32_t>(insp1->bloom_levels_last + 1u)}) {
+        gl_state.fail_fb_check = fail_at;
+        ARK_CHECK(!post.execute_post_pass(pass_id, nullptr));
+        ARK_CHECK(gl_state.fail_fb_check == 0u);
+        ARK_CHECK(gl_state.bound_fbo == 7 && gl_state.bound_vbo == 33 && gl_state.current_prog == 99);
+        ARK_CHECK(gl_state.attribs[0].buffer == 71 && gl_state.attribs[1].stride == 24);
+        const auto failed = post.inspect_post_pass(pass_id);
+        ARK_CHECK(failed->draw_count == 1u && failed->bloom_levels_last == 0u);
+        ARK_CHECK(failed->grain_frame_counter == insp1->grain_frame_counter);
+    }
 
     // Deterministic Grain seed reset on discontinuity
     const uint32_t seed_after_first = insp1->grain_frame_counter;
@@ -1748,6 +1798,44 @@ void test_p4_merged_fixes_render_clip_blend_color_and_recreate() {
     }
 }
 
+void test_video_player_commands_and_drift() {
+    struct Player {
+        uintptr_t vt = 42;
+        int plays = 0, pauses = 0, seeks = 0;
+        float time = 0;
+        alignas(void*) unsigned char pad[0x490 - 24]{};
+        void* av = nullptr;
+        float rate = 0;
+    } player;
+    static_assert(offsetof(Player, av) == 0x490);
+    player.av = &player;
+    bindings::VideoLayer api{};
+    api.vtable = player.vt;
+    api.play = [](void* p) { ++static_cast<Player*>(p)->plays; };
+    api.pause = [](void* p) { ++static_cast<Player*>(p)->pauses; };
+    api.seek = [](void* p, float t) { auto* v = static_cast<Player*>(p); ++v->seeks; v->time = t; };
+    api.duration = [](void*) { return 10.0f; };
+    api.current = [](void* p) { return static_cast<Player*>(p)->time; };
+    bool sought = false;
+    ARK_CHECK(api.sync(&player, 2500, 1.5f, false, false, true, false, false, true, sought));
+    ARK_CHECK(player.plays == 1 && sought && player.time == 2.5f);
+    ARK_CHECK(api.sync(&player, 2540, 1.5f, false, false, false, false, false, true, sought));
+    ARK_CHECK(!sought && player.plays == 1);
+    ARK_CHECK(api.sync(&player, 2900, 1.5f, false, false, false, false, false, true, sought));
+    ARK_CHECK(sought && player.seeks == 2);
+    api.set_rate = [](void* p, void*, float r) { static_cast<Player*>(p)->rate = r; };
+    ARK_CHECK(api.sync(&player, 500, 0.5f, true, true, false, false, true, true, sought));
+    ARK_CHECK(player.pauses == 1 && player.time == 0.5f && player.rate == 0);
+    ARK_CHECK(api.sync(&player, 500, 0.5f, false, false, false, true, false, false, sought));
+    ARK_CHECK(player.plays == 2 && player.rate == 0.5f);
+    ARK_CHECK(api.sync(&player, 12000, 1.0f, false, true, false, false, true, false, sought));
+    ARK_CHECK(player.time == 10 && player.rate == 1);
+    player.vt = 99;
+    ARK_CHECK(!api.sync(&player, 2000, 1, false, true, false, false, false, false, sought));
+    ARK_CHECK(!sought && player.time == 10);
+}
+
+ARK_REGISTER_TEST(scenecontrol_p4, test_video_player_commands_and_drift);
 ARK_REGISTER_TEST(scenecontrol_p4, test_p4_1_post_process_7_plus_2_gl_state_bypass_and_recreate);
 ARK_REGISTER_TEST(scenecontrol_p4, test_p4_2_fmod_fft_smoothing_on_demand_dsp_and_10x_switch_zero_leak);
 ARK_REGISTER_TEST(scenecontrol_p4, test_p4_3_video_background_sync_tint_cleanup_and_entrance_clip);

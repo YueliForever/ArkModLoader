@@ -219,12 +219,22 @@ void test_p7_2_frame_time_snapshot_domains_and_arrival_path_equivalence() {
 
     // When playing continuously with valid DSP within +-15ms, ALL gameplay subsystems share the SAME DSP-adjusted clock
     const AcFrameTimeSnapshot dsp_snap = AcFrameTimeSnapshot::build(AcFrameTimeInput{
-        2500.0, doc.audio_offset, 12, 1.0f, true, 2506.5, 15.0, false, false, false});
+        2500.0, doc.audio_offset, 12, 1.0f, true, 2488.5, 15.0, false, false, false});
     ARK_CHECK(dsp_snap.dsp_applied && near_d(dsp_snap.dsp_delta_ms, 6.5));
     ARK_CHECK(near_d(dsp_snap.scenecontrol_timing_ms(), 2506.5));
     ARK_CHECK(near_d(dsp_snap.camera_timing_ms(), 2506.5));
     ARK_CHECK(near_d(dsp_snap.judgement_timing_ms(), 2506.5));
     ARK_CHECK(near_d(dsp_snap.video_timing_ms(), 2476.5));
+
+    // A +3ms combined offset is not a drift. A negative device offset
+    // cancels part of the AFF offset. Video follows chart + AFF exactly once.
+    const auto offset = AcFrameTimeSnapshot::build(AcFrameTimeInput{
+        2500.0, 10, -7, 1.0f, true, 2503.0, 15.0, false, false, false});
+    ARK_CHECK(offset.dsp_applied && near_d(offset.dsp_delta_ms, 0.0));
+    ARK_CHECK(near_d(offset.video_timing_ms(), 2510.0));
+    const auto uncertain_origin = AcFrameTimeSnapshot::build(AcFrameTimeInput{
+        2500.0, 10, -7, 1.25f, true, 2504.0, 15.0, false, false, false});
+    ARK_CHECK(!uncertain_origin.dsp_applied && near_d(uncertain_origin.chart_timing_ms(), 2500.0));
 
     // DSP drift > 15ms is safely ignored
     const AcFrameTimeSnapshot dsp_rejected = AcFrameTimeSnapshot::build(AcFrameTimeInput{
@@ -329,7 +339,8 @@ void test_p7_3_unified_spatial_coordinates_curves_group_space_and_projection() {
     ARK_CHECK(near_f(f_mir.x, -0.612372f, 1e-3f) && near_f(f_mir.y, -0.5f, 1e-3f) && near_f(f_mir.z, 0.612372f, 1e-3f));
     sp.ignore_mirror = true;
     const AcVec3 f_ign = sp.fall_direction_unity();
-    ARK_CHECK(near_f(f_ign.x, 0.612372f, 1e-3f)); // ignoremirror preserves unmirrored fall direction
+    // IgnoreMirror preserves the lane, but GroupProperties.FallDirection reads the global setting.
+    ARK_CHECK(!sp.effective_mirror() && near_f(f_ign.x, f_mir.x, 1e-3f));
 
     // JudgeTransform is explicitly separate from render GroupMatrix
     sp.judge.offset_unity = AcVec3{1.5f, 0.5f, 0.25f};

@@ -1,4 +1,5 @@
 #include "support/test_assert.hpp"
+#include "support/test_ace_corpus.hpp"
 #include "support/test_files.hpp"
 #include "support/test_runtime_config.hpp"
 
@@ -355,13 +356,13 @@ void test_p9_2_dual_arc_same_ms_swapped_order_mirror_and_zero_cross_group_fallba
 // P9-3: Real Ace-Test 34+ Ambiguous Slots Verification (Reversed Native Order)
 //       + End-to-End RuntimeHost Standalone Plugin Post-Build Binding Test
 // -----------------------------------------------------------------------------
-void test_p9_3_ace_test_ambiguous_slots_and_e2e_plugin_wide_binding() {
+void test_p9_3_ace_corpus_ambiguous_slots() {
     using namespace ark::runtime;
     using namespace ark::bindings;
     using namespace ark_scenecontrol_ext;
 
     // Part A: Real Ace-Test corpus (grode, Doppelganger, hiasobi, InYourMind -> 34+ real slots)
-    const std::filesystem::path ace_root("D:/WorkingTable/arcaea/Ace-Test");
+    const auto ace_root = ace_corpus_root();
     if (std::filesystem::exists(ace_root)) {
         size_t charts_checked = 0;
         size_t total_ambiguous_slots_verified = 0;
@@ -463,7 +464,15 @@ void test_p9_3_ace_test_ambiguous_slots_and_e2e_plugin_wide_binding() {
         ARK_CHECK(charts_checked == 28u);
         ARK_CHECK(total_ambiguous_slots_verified >= 34u);
         ARK_CHECK(total_ambiguous_arctaps_exact_bound >= 60u);
+    } else {
+        ARK_SKIP("Ace-Test corpus not present");
     }
+}
+
+void test_p9_3_ace_test_ambiguous_slots_and_e2e_plugin_wide_binding() {
+    using namespace ark::runtime;
+    using namespace ark::bindings;
+    using namespace ark_scenecontrol_ext;
 
     // Part B: End-to-end RuntimeHost + real ark.scenecontrol DSO + swapped LogicChart post-build
     files::ScopedTempDir tmp("p9_e2e_wide");
@@ -584,6 +593,7 @@ void test_p9_3_ace_test_ambiguous_slots_and_e2e_plugin_wide_binding() {
 
 ARK_REGISTER_TEST(scenecontrol_p9, test_p9_1_arctap_metrics_hitbox_formula_and_kernel_per_note_probe);
 ARK_REGISTER_TEST(scenecontrol_p9, test_p9_2_dual_arc_same_ms_swapped_order_mirror_and_zero_cross_group_fallback);
+ARK_REGISTER_TEST(scenecontrol_p9, test_p9_3_ace_corpus_ambiguous_slots);
 ARK_REGISTER_TEST(scenecontrol_p9, test_p9_3_ace_test_ambiguous_slots_and_e2e_plugin_wide_binding);
 
 } // namespace ark::tests

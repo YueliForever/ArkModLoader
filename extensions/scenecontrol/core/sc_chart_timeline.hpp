@@ -14,6 +14,9 @@ namespace ark_scenecontrol_ext {
 // -----------------------------------------------------------------------------
 // ArcCreate Playfield Constants (Values.cs / ArcFormula.cs @ a00f94ca)
 // -----------------------------------------------------------------------------
+// Context.dropRate is expressed in ArcCreate units, unlike the game's speed setting.
+inline constexpr float kDropRateScalar = 30.0f;
+inline constexpr float kDefaultDropRate = 150.0f;
 inline constexpr float kAceUnityToCocosScale   = 100.0f;
 inline constexpr float kAceUnityLaneWidth      = 4.25f;
 inline constexpr float kAceCocosLaneWidth      = 425.0f;
@@ -136,7 +139,7 @@ struct AcFrameTimeInput {
     int32_t global_offset_ms = 0;         /* Device/player global audio offset */
     float playback_rate = 1.0f;           /* Active BGM playback rate (> 0) */
     bool has_dsp_ms = false;
-    double dsp_chart_ms = 0.0;            /* Optional BGM DSP chart-domain timestamp */
+    double dsp_stream_ms = 0.0;           /* Optional BGM DSP timestamp in source audio ms */
     double dsp_max_correction_ms = 15.0;  /* Max accepted DSP smoothing delta when playing continuously */
     bool paused = false;
     bool discontinuity = false;           /* Seek, pause-resume jump, retry, or scene switch */
@@ -230,7 +233,7 @@ struct AcGroupSpaceState {
     bool visible = true;
     bool mirror_active = false;
     bool ignore_mirror = false;
-    float effective_drop_rate = 5.0f;
+    float effective_drop_rate = kDefaultDropRate;
     float base_bpm = 100.0f;
     float angle_x_deg = 0.0f;       /* AFF AngleX + SC AngleX */
     float angle_y_deg = 0.0f;       /* AFF AngleY + SC AngleY */

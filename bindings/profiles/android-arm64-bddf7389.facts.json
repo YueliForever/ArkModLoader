@@ -6,7 +6,7 @@
   "arch": "arm64-v8a",
   "build_id": "bddf738970cd6fb180628876195edd550cf1f763",
   "baseline_elf_sha256": "ea78fd08ce5e84294e5f71253871d4e7680650523901f299998b7908848db51c",
-  "layout_digest_sha256": "7ee382a56ba593fdf4d0c4c5748fd2cc06c267fa3c3e18fd3eb27028cb514b08",
+  "layout_digest_sha256": "ed94ea723247ba01879892b22e21671a22598302bf663b7179e1dd0dfc6c9536",
   "counts": {
     "total_rtti_classes": 1082,
     "special_scene_count": 30,

@@ -23,7 +23,7 @@ extern "C" {
 
 #define ARK_GRAPHICS_POST_API_MOD_ID "ark"
 #define ARK_GRAPHICS_POST_API_NAME "graphics_post"
-#define ARK_GRAPHICS_POST_API_VERSION 0x00010001u
+#define ARK_GRAPHICS_POST_API_VERSION 0x00010002u
 #define ARK_GRAPHICS_POST_CAP_TEXT_RASTER 0x0001u
 #define ARK_GRAPHICS_POST_CAP_CUSTOM_SHADER 0x0002u
 #define ARK_GRAPHICS_POST_CAP_BLEND_FUNC 0x0004u
@@ -55,6 +55,7 @@ extern "C" {
 #define ARK_SPRITE_CREATE_CASCADE_OPACITY 0x0008u
 #define ARK_SPRITE_CREATE_SOLID_COLOR 0x0010u
 #define ARK_SPRITE_CREATE_EXPLICIT_BLEND 0x0020u
+#define ARK_SPRITE_CREATE_CONTAINER 0x0040u
 #define ARK_RICH_TEXT_ALIGN_LEFT 0u
 #define ARK_RICH_TEXT_ALIGN_CENTER 1u
 #define ARK_RICH_TEXT_ALIGN_RIGHT 2u
@@ -180,6 +181,7 @@ typedef struct ArkGraphicsPostAPI {
     ArkGraphicsPostStatus (*set_handle_color)(const ArkModContext* ctx, uint64_t handle, uint8_t r, uint8_t g, uint8_t b);
     ArkGraphicsPostStatus (*set_node_grab_pass_enabled)(const ArkModContext* ctx, uint64_t handle, bool enabled);
     uint64_t (*get_renderer_generation)(void);
+    ArkGraphicsPostStatus (*set_node_order)(const ArkModContext* ctx, uint64_t handle, int32_t local_z, float global_z, uint32_t camera_mask);
 } ArkGraphicsPostAPI;
 
 #ifdef __cplusplus

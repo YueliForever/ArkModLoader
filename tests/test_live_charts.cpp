@@ -477,7 +477,7 @@ void test_live_chart_mutation_hot_rebuild_and_scroll_speed_decoupling() {
     ark::core::NativeHookRegistry hook_reg(&dummy_img, &hooks);
     VfsHookService vfs_svc(dummy_img, resolver, hook_reg, vfs);
 
-    // Prepare mock GameScene + GameModel + LogicChart + two LogicTimingEvents
+    // Prepare mock GameScene + GameModel + LogicChart + three LogicTimingEvents
     alignas(16) std::array<uint8_t, G::kGameSceneSizeBytes> scene_buf{};
     alignas(16) std::array<uint8_t, 0x160> game_buf{};
     alignas(16) std::array<uint8_t, 0x120> chart_buf{};
@@ -505,7 +505,10 @@ void test_live_chart_mutation_hot_rebuild_and_scroll_speed_decoupling() {
     put_f32(te1_buf.data(), G::kLogicTimingEventRawBpmOffset, 90.0f);
     put_f32(te1_buf.data(), G::kLogicTimingEventSecPerBeatOff, 60.0f / 360.0f);
 
-    std::vector<void*> tg0_events = {te0_buf.data(), te1_buf.data()};
+    alignas(16) std::array<uint8_t, 0x30> stopped{};
+    put_i32(stopped.data(), G::kLogicTimingEventStartMsOffset, 99999);
+    put_i32(stopped.data(), G::kLogicTimingEventEndMsOffset, 105000);
+    std::vector<void*> tg0_events = {te0_buf.data(), te1_buf.data(), stopped.data()};
     struct RawVec { void** b; void** e; void** c; };
     RawVec tg0_raw{tg0_events.data(), tg0_events.data() + tg0_events.size(), tg0_events.data() + tg0_events.size()};
     std::vector<void*> all_tgs = {&tg0_raw};
@@ -566,6 +569,10 @@ void test_live_chart_mutation_hot_rebuild_and_scroll_speed_decoupling() {
     ARK_CHECK(std::fabs(get_f32(te1_buf.data(), G::kLogicTimingEventEffBpmOffset) - 540.0f) < 1e-3f);
     ARK_CHECK(std::fabs(get_f32(game_buf.data(), G::kGameCurrentEffectiveBpmOffset) - 1080.0f) < 1e-3f);
     ARK_CHECK(isolator.should_block_online_submit());
+
+    const float stopped_spb = get_f32(stopped.data(), G::kLogicTimingEventSecPerBeatOff);
+    ARK_CHECK(std::isinf(stopped_spb) && stopped_spb > 0.0f);
+    ARK_CHECK(100.0f / stopped_spb == 0.0f && 0.0f / stopped_spb == 0.0f);
 
     // Override bpm_base to 90 -> doubles scrollFactor to 12.0 WITHOUT mutating catalog bpm_base!
     auto br1 = gctx.set_bpm_base_override(90.0f, 2, scene_buf.data());
