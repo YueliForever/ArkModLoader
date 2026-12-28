@@ -264,6 +264,33 @@ void test_p12b_notegroup_droprate_priority_layer_color_alpha_and_blend_text() {
     ARK_CHECK(near_f(sink.last_state[1].angle_y, 15.0f));
     ng_adapter.reset_all();
 
+    // 1b) NaN DropRate channel (e.g., 0/0 or uninitialized math) MUST fall back to player global_drop_rate
+    //     (ratio 1.0x), matching ArcCreate ArcFormula.cs:64,75, instead of collapsing notes to 0.0x.
+    {
+        ScLuaCompileOptions nopts{};
+        nopts.document = compiled_aff.document;
+        nopts.init_lua_source = R"lua(
+            Scene.getNoteGroup(2).dropRate = Channel.constant(0) % Channel.constant(0)
+        )lua";
+        const auto nres = ScenecontrolLuaCompiler::compile(nopts);
+        ARK_CHECK(nres.ok);
+        ScGraph ng = nres.graph;
+        ScContext nctx{};
+        ARK_CHECK(ng.sample(nctx));
+
+        MockNgSink nan_sink{};
+        nan_sink.reject_once = false;
+        ScNoteGroupAdapter nan_adapter;
+        nan_adapter.bind_host_api(reinterpret_cast<const ArkModContext*>(&nan_sink), &ng_api);
+        nan_adapter.prepare(&compiled_aff, &ng, 3u, false);
+        ARK_CHECK(nan_adapter.sample_and_push(&ng, true, false, 150.0f) == ARK_NOTE_GROUP_OK);
+        ARK_CHECK(nan_sink.seen[2] && (nan_sink.last_state[2].flags & ARK_NOTE_GROUP_STATE_DROPRATE));
+        ARK_CHECK(near_f(nan_sink.last_state[2].drop_rate, 1.0f));
+        ARK_CHECK(nan_adapter.sample_and_push(&ng, true, false, 90.0f) == ARK_NOTE_GROUP_OK);
+        ARK_CHECK(near_f(nan_sink.last_state[2].drop_rate, 1.0f));
+        nan_adapter.reset_all();
+    }
+
     // 2) Native SpriteController target (Scene.track) with BOTH Color (colorA=128) AND Layer (sort=5, alpha=255):
     //    Layer module MUST NOT overwrite colorA with 255! (Fixed in SC-P12b)
     {

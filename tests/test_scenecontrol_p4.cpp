@@ -1824,6 +1824,10 @@ void test_video_player_commands_and_drift() {
     ARK_CHECK(api.sync(&player, 2900, 1.5f, false, false, false, false, false, true, sought));
     ARK_CHECK(sought && player.seeks == 2);
     api.set_rate = [](void* p, void*, float r) { static_cast<Player*>(p)->rate = r; };
+    // Missing profile-driven AVPlayer offset must fail closed before mutating playback state.
+    ARK_CHECK(!api.sync(&player, 500, 0.5f, true, true, false, false, true, true, sought));
+    ARK_CHECK(player.pauses == 0 && !sought);
+    api.avplayer_offset = 0x490;
     ARK_CHECK(api.sync(&player, 500, 0.5f, true, true, false, false, true, true, sought));
     ARK_CHECK(player.pauses == 1 && player.time == 0.5f && player.rate == 0);
     ARK_CHECK(api.sync(&player, 500, 0.5f, false, false, false, true, false, false, sought));

@@ -16,7 +16,8 @@
     "file_utils": "N7cocos2d14FileUtilsAppleE",
     "file_utils_base": "N7cocos2d9FileUtilsE",
     "game_scene": "GameScene",
-    "settings_layer": "SettingsLayerV2"
+    "settings_layer": "SettingsLayerV2",
+    "video_layer": "CCVideoLayerIOS"
   },
   "platform_symbols": {
     "audio_provider_get_bgm_position": "_ZN20AudioProviderFMODiOS14getBGMPositionEi",
@@ -205,6 +206,8 @@
     "GraphicsMediaSignatures.SpriteSetBlendFuncSlot": 179,
     "GraphicsMediaSignatures.SpriteSetTextureRectSlot": 166,
     "GraphicsMediaSignatures.SpriteSetTextureSlot": 164,
+    "GraphicsMediaSignatures.VideoLayerExpectedSlots": 200,
+    "GraphicsMediaSignatures.VideoLayerInitSlot": 192,
     "PartnerAbilitySeams.AbilityGetDrainIntervalSlot": 31,
     "PartnerAbilitySeams.AbilityGetExtraLostDamageSlot": 18,
     "PartnerAbilitySeams.AbilityGetGaugeTypeSlot": 11,
@@ -490,6 +493,7 @@
     "GameplaySeams.LogicNoteEndTimeMsOffset": 28,
     "GameplaySeams.LogicNoteGroupHiddenOffset": 85,
     "GameplaySeams.LogicNoteIdOffset": 96,
+    "GameplaySeams.LogicNoteInitialZOffset": 56,
     "GameplaySeams.LogicNoteJudgeResultOffset": 16,
     "GameplaySeams.LogicNoteJudgedFlagOffset": 13,
     "GameplaySeams.LogicNoteMissedFlagOffset": 12,
@@ -590,6 +594,8 @@
     "GraphicsMediaSignatures.SpriteTextureOffset": 720,
     "GraphicsMediaSignatures.StencilMgrAlphaThresholdOffset": 0,
     "GraphicsMediaSignatures.StencilMgrInvertedOffset": 4,
+    "GraphicsMediaSignatures.VideoLayerAllocSize": 1264,
+    "GraphicsMediaSignatures.VideoLayerAvPlayerOffset": 1168,
     "HttpClientOffsets.RequestTypeOffset": 12,
     "HttpClientOffsets.RequestUrlOffset": 16,
     "HttpClientOffsets.ResponseCodeOffset": 80,
@@ -1268,6 +1274,10 @@
     "Gfx::video_factory": {
       "rva": "0xcda1bc",
       "bytes": "f6 57 bd a9 f4 4f 01 a9 fd 7b 02 a9 fd 83 00 91"
+    },
+    "Gfx::video_layer_ctor": {
+      "rva": "0x875ae8",
+      "bytes": "f4 4f be a9 fd 7b 01 a9 fd 43 00 91 f4 03 01 aa"
     },
     "InputPipeline::arctap_hit_check": {
       "rva": "0x9401d0",
@@ -2005,6 +2015,7 @@
     "GameTimeline::updateClock": "inline",
     "InputPipeline::arctap_hit_check": "inline",
     "InputPipeline::continuous_update": "inline",
+    "InputPipeline::tap_settle": "inline",
     "InputPipeline::touch_move_active": "inline",
     "InputPipeline::touch_start": "inline",
     "LogicChart::create": "inline",

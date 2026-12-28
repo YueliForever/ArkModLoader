@@ -1686,11 +1686,15 @@ bool GameplayVisualsService::apply_state_to_hosted_locked(HostedNativeTarget& en
 
     if (mask & (ARK_VISUAL_TARGET_STATE_POS_X | ARK_VISUAL_TARGET_STATE_POS_Y | ARK_VISUAL_TARGET_STATE_POS_Z)) {
         const auto cur = cfg_.cocos_bridge->get_position(entry.handle).value_or(Vec2f{0.0f, 0.0f});
-        const bool anchored = (mask & ARK_VISUAL_TARGET_STATE_ANCHORED_OFFSET) && base && base->has_pos;
-        const float px = (mask & ARK_VISUAL_TARGET_STATE_POS_X) ? state.pos_x + (anchored ? base->pos_x : 0.0f) : cur.x;
-        const float py = (mask & ARK_VISUAL_TARGET_STATE_POS_Y) ? state.pos_y + (anchored ? base->pos_y : 0.0f) : cur.y;
-        const float pz = (mask & ARK_VISUAL_TARGET_STATE_POS_Z) ? state.pos_z + (anchored ? base->pos_z : 0.0f)
-                                                              : (base ? base->pos_z : 0.0f);
+        const bool has_anchor = (base && base->has_pos) || entry.has_anchor_pos;
+        const float anchor_x = (base && base->has_pos) ? base->pos_x : entry.anchor_pos[0];
+        const float anchor_y = (base && base->has_pos) ? base->pos_y : entry.anchor_pos[1];
+        const float anchor_z = (base && base->has_pos) ? base->pos_z : entry.anchor_pos[2];
+        const bool anchored = (mask & ARK_VISUAL_TARGET_STATE_ANCHORED_OFFSET) && has_anchor;
+        const float px = (mask & ARK_VISUAL_TARGET_STATE_POS_X) ? state.pos_x + (anchored ? anchor_x : 0.0f) : cur.x;
+        const float py = (mask & ARK_VISUAL_TARGET_STATE_POS_Y) ? state.pos_y + (anchored ? anchor_y : 0.0f) : cur.y;
+        const float pz = (mask & ARK_VISUAL_TARGET_STATE_POS_Z) ? state.pos_z + (anchored ? anchor_z : 0.0f)
+                                                              : (has_anchor ? anchor_z : 0.0f);
         ok &= cfg_.cocos_bridge->set_position(entry.handle, px, py);
         if (mask & ARK_VISUAL_TARGET_STATE_POS_Z) {
             ok &= cfg_.cocos_bridge->set_transform_3d(entry.handle, ARK_NODE_POSITION_3D, {px, py, pz});
@@ -1886,6 +1890,8 @@ ArkGameplayVisualsStatus GameplayVisualsService::attach_native_visual_target(
     bool owned_fallback = false;
     ArkNodeHandle handle = kInvalidNodeHandle;
     bool deferred_video = false;
+    bool has_clone_anchor = false;
+    float clone_anchor[3]{0.0f, 0.0f, 0.0f};
 
     if (is_clone) {
         if (!cfg_.cocos_bridge) return ARK_GAMEPLAY_VISUALS_UNAVAILABLE;
@@ -1896,6 +1902,23 @@ ArkGameplayVisualsStatus GameplayVisualsService::attach_native_visual_target(
         if (!parent || !cfg_.cocos_bridge->is_valid(parent)) return ARK_GAMEPLAY_VISUALS_NOT_FOUND;
         handle = cfg_.cocos_bridge->create_visual_tree(mod_id, parent, tmpl);
         if (!handle) return ARK_GAMEPLAY_VISUALS_UNAVAILABLE;
+        // Preserve the template's original native anchor so cloned HUD elements use
+        // ARK_VISUAL_TARGET_STATE_ANCHORED_OFFSET identically to the stock target.
+        if (auto bit = captured_baselines_.find(tmpl); bit != captured_baselines_.end() && bit->second.has_pos) {
+            has_clone_anchor = true;
+            clone_anchor[0] = bit->second.pos_x;
+            clone_anchor[1] = bit->second.pos_y;
+            clone_anchor[2] = bit->second.pos_z;
+        } else if (auto pos = cfg_.cocos_bridge->get_position(handle)) {
+            has_clone_anchor = true;
+            clone_anchor[0] = pos->x;
+            clone_anchor[1] = pos->y;
+            if (void* raw = cfg_.cocos_bridge->raw_node_of(handle);
+                raw && cfg_.cocos_bridge->has_native_cocos_nodes() && cfg_.gameplay &&
+                cfg_.gameplay->is_active() && mock_native_targets_.empty()) {
+                clone_anchor[2] = bindings::CocosNodeView(raw, bindings_.get()).position_z_field();
+            }
+        }
         owned_fallback = true;
     } else if ((resolved_id == ARK_VISUAL_TARGET_WORLD_CANVAS ||
                 resolved_id == ARK_VISUAL_TARGET_SCREEN_CANVAS ||
@@ -1955,6 +1978,10 @@ ArkGameplayVisualsStatus GameplayVisualsService::attach_native_visual_target(
     entry.is_clone = is_clone;
     entry.deferred_video = deferred_video;
     entry.is_track_target = is_track_visual_target(entry.target_id);
+    entry.has_anchor_pos = has_clone_anchor;
+    entry.anchor_pos[0] = clone_anchor[0];
+    entry.anchor_pos[1] = clone_anchor[1];
+    entry.anchor_pos[2] = clone_anchor[2];
     hosted_targets_.push_back(std::move(entry));
 
     if (resolved_id == ARK_VISUAL_TARGET_PAUSE_BUTTON ||

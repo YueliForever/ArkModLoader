@@ -192,6 +192,10 @@ struct ResolvedBindings {
         size_t clipping_stencil_state_mgr_offset = 0;
         size_t stencil_mgr_alpha_threshold_offset = 0;
         size_t stencil_mgr_inverted_offset = 0;
+        size_t video_layer_init_slot = 0;
+        size_t video_layer_expected_slots = 0;
+        size_t video_layer_alloc_size = 0;
+        size_t video_layer_avplayer_offset = 0;
     };
 
     struct DirectorLayout {
@@ -431,6 +435,7 @@ struct ResolvedBindings {
         size_t logic_note_end_pos_offset = 0;
         size_t logic_note_progress_z_offset = 0;
         size_t logic_note_end_progress_z_offset = 0;
+        size_t logic_note_initial_z_offset = 0;
         size_t logic_note_render_note_offset = 0;
         size_t logic_note_timing_event_offset = 0;
         size_t logic_note_timing_group_idx_offset = 0;

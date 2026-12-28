@@ -24,11 +24,11 @@
 
 | Profile ID | Game Version | Symbols | VTable Slots | Struct Offsets | Code Patches |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `android-arm64-74c3213a` | `6.15.0` | 233 | 187 | 411 | 4 |
-| `android-arm64-831159a0` | `7.3.1` | 254 | 187 | 420 | 5 |
-| `android-arm64-bddf7389` | `7.3.1c` | 255 | 187 | 420 | 6 |
-| `ios-arm64-c2e0da47` | `6.15.0` | 233 | 187 | 411 | 4 |
-| `ios-arm64-e0598f23` | `7.3.1` | 297 | 187 | 420 | 5 |
+| `android-arm64-74c3213a` | `6.15.0` | 234 | 189 | 414 | 4 |
+| `android-arm64-831159a0` | `7.3.1` | 255 | 189 | 423 | 5 |
+| `android-arm64-bddf7389` | `7.3.1c` | 256 | 189 | 423 | 6 |
+| `ios-arm64-c2e0da47` | `6.15.0` | 234 | 189 | 414 | 4 |
+| `ios-arm64-e0598f23` | `7.3.1` | 298 | 189 | 423 | 5 |
 
 ## Vendored Third-Party Libraries (`third_party/SBOM.json`)
 
@@ -41,7 +41,7 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **469** across **42** suites
+- **Per-test CTest registrations**: **477** across **42** suites
 - **Python tooling tests (`tools/test_tools_suite.py`)**: **40**
 - **libFuzzer untrusted-input targets**: **8** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest, fuzz_sc_graph, fuzz_wasm_module`)
 
@@ -66,21 +66,21 @@
 | `package_trust` | 9 |
 | `partners_v2` | 11 |
 | `runtime_contracts` | 45 |
-| `scenecontrol_p1` | 16 |
+| `scenecontrol_p1` | 17 |
 | `scenecontrol_p10` | 3 |
 | `scenecontrol_p11` | 3 |
 | `scenecontrol_p12` | 3 |
 | `scenecontrol_p13` | 3 |
 | `scenecontrol_p14` | 3 |
 | `scenecontrol_p15` | 2 |
-| `scenecontrol_p2` | 9 |
-| `scenecontrol_p3` | 7 |
-| `scenecontrol_p4` | 7 |
-| `scenecontrol_p5` | 6 |
+| `scenecontrol_p2` | 10 |
+| `scenecontrol_p3` | 10 |
+| `scenecontrol_p4` | 8 |
+| `scenecontrol_p5` | 7 |
 | `scenecontrol_p6` | 3 |
 | `scenecontrol_p7` | 3 |
 | `scenecontrol_p8` | 3 |
-| `scenecontrol_p9` | 3 |
+| `scenecontrol_p9` | 4 |
 | `sdk_audit` | 8 |
 | `sdk_contracts` | 15 |
 | `ui_ipc` | 24 |

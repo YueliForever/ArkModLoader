@@ -70,6 +70,7 @@
     "InputPipeline::touch_move_active",
     "InputPipeline::continuous_update",
     "InputPipeline::arctap_hit_check",
+    "InputPipeline::tap_settle",
     "cocos2d::network::HttpClient::processResponse",
     "cocos2d::network::HttpClient::send",
     "ScorePolicy::online_eligible",

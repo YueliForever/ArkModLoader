@@ -297,6 +297,8 @@ private:
         bool is_clone = false;
         bool deferred_video = false;
         bool is_track_target = false;
+        bool has_anchor_pos = false;
+        float anchor_pos[3]{0.0f, 0.0f, 0.0f};
         bool has_authored_state = false;
         ArkNativeTargetState last_state{};
         std::string last_text_owned;

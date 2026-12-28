@@ -1553,6 +1553,325 @@ void test_p3_delayed_target_track_uniforms_and_retry() {
     ARK_CHECK(sink.compiles == 1 && sink.sprites == 1 && near_f(sink.lanes[3], 240.0f/255));
 }
 
+void test_p3_canvas_separation_clone_anchor_track_skin_and_plain_label_z() {
+    using namespace ark::runtime;
+    using namespace ark_scenecontrol;
+    using namespace ark_scenecontrol_ext;
+
+    // 1. Authored Scene.worldCanvas separates its own container inheriting parent camera_mask,
+    //    default-parented world self-nodes attach under that separated container, and native
+    //    world anchor remains untouched. Also verifies cloned native target anchor preservation
+    //    and custom-resolution cloned track skin scale compensation.
+    {
+        auto ops = std::make_unique<MockNodeOps>();
+        MockNodeOps* ops_raw = ops.get();
+        ops_raw->on_set_sprite_texture = [](MockNode* n, std::string_view tex) {
+            if (tex.find("custom_hd_track.png") != std::string_view::npos) {
+                n->size = {1024.0f, 2048.0f};
+            }
+        };
+        MockNode* scene_n = ops_raw->alloc_node("GameScene");
+        MockNode* world_anchor = ops_raw->alloc_node("TrackLayer");
+        world_anchor->camera_mask = 4u;
+        world_anchor->pos = {10.0f, 20.0f};
+        MockNode* screen_anchor = ops_raw->alloc_node("UILayer");
+        screen_anchor->camera_mask = 1u;
+        MockNode* jacket_n = ops_raw->alloc_node("jacket");
+        jacket_n->pos = {320.0f, 480.0f};
+        jacket_n->pos_z = -50.0f;
+        jacket_n->size = {256.0f, 256.0f};
+        MockNode* score_n = ops_raw->alloc_node("score");
+        score_n->pos = {600.0f, 700.0f};
+        MockNode* track_n = ops_raw->alloc_node("track");
+        track_n->size = {512.0f, 1024.0f};
+        track_n->scale = {1.0f, 1.0f};
+        ops_raw->add_child(scene_n, world_anchor, 0);
+        ops_raw->add_child(scene_n, screen_anchor, 1);
+        ops_raw->add_child(screen_anchor, jacket_n, 2);
+        ops_raw->add_child(screen_anchor, score_n, 3);
+        ops_raw->add_child(world_anchor, track_n, 4);
+
+        CocosBridge bridge(std::move(ops));
+        int fake_scene = 0;
+        const ArkNodeHandle scene_h = bridge.wrap_borrowed_node(scene_n, &fake_scene);
+        const ArkNodeHandle world_h = bridge.wrap_borrowed_node(world_anchor, &fake_scene);
+        const ArkNodeHandle screen_h = bridge.wrap_borrowed_node(screen_anchor, &fake_scene);
+        const ArkNodeHandle jacket_h = bridge.wrap_borrowed_node(jacket_n, &fake_scene);
+        const ArkNodeHandle score_h = bridge.wrap_borrowed_node(score_n, &fake_scene);
+        const ArkNodeHandle track_h = bridge.wrap_borrowed_node(track_n, &fake_scene);
+
+        P3TestOnlineSyncIsolator isolator;
+        isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+        isolator.begin_gameplay_session("p3_fix_suite", &fake_scene);
+        isolator.bind_result_run(&fake_scene, 511u, 51u, 2, 1u);
+
+        GameplayVisualsServiceConfig vcfg{};
+        vcfg.isolator = &isolator;
+        vcfg.cocos_bridge = &bridge;
+        GameplayVisualsService visuals(vcfg);
+        GameplayVisualsService::MockCameraBinding mock_cam{};
+        mock_cam.scene = &fake_scene;
+        mock_cam.run_id = 511u;
+        visuals.set_mock_camera_binding_for_test(mock_cam);
+        visuals.set_mock_native_targets_for_test({
+            {ARK_VISUAL_TARGET_SCENE, scene_h},
+            {ARK_VISUAL_TARGET_WORLD_CANVAS, world_h},
+            {ARK_VISUAL_TARGET_SCREEN_CANVAS, screen_h},
+            {ARK_VISUAL_TARGET_JACKET, jacket_h},
+            {ARK_VISUAL_TARGET_SCORE_LABEL, score_h},
+            {ARK_VISUAL_TARGET_TRACK, track_h},
+        });
+
+        GraphicsPostService post(&bridge, nullptr, &isolator, nullptr, nullptr);
+        P3UiApiHarness ui_harness(&bridge);
+        ui_harness.table.raw_node_of = [](uint64_t h) -> void* {
+            return P3UiApiHarness::s_bridge ? P3UiApiHarness::s_bridge->raw_node_of(h) : nullptr;
+        };
+        ui_harness.table.set_handle_sprite_texture = [](uint64_t h, const char* path) -> bool {
+            return P3UiApiHarness::s_bridge && path && P3UiApiHarness::s_bridge->set_sprite_texture(h, path);
+        };
+        ui_harness.table.inspect_node = [](void* raw, ArkUiNodeInfo* out) -> bool {
+            if (!raw || !out) return false;
+            const auto* mn = static_cast<const MockNode*>(raw);
+            std::memset(out, 0, sizeof(*out));
+            out->node_ptr = raw;
+            out->width = mn->size.x;
+            out->height = mn->size.y;
+            out->scale_x = mn->scale.x;
+            out->scale_y = mn->scale.y;
+            return true;
+        };
+
+        P3DummyModCtx dummy{};
+        const auto* ctx = reinterpret_cast<const ArkModContext*>(&dummy);
+
+        // (a) Cloned native target anchor preservation:
+        // First attach & move native jacket away from its baseline {320, 480}.
+        ArkNativeVisualTargetHandle orig_jacket{};
+        ARK_CHECK(visuals.attach_native_visual_target(ctx, ARK_VISUAL_TARGET_JACKET, nullptr, 0u, &orig_jacket) ==
+                  ARK_GAMEPLAY_VISUALS_OK);
+        ArkNativeTargetState move_orig{};
+        move_orig.struct_size = sizeof(move_orig);
+        move_orig.state_mask = ARK_VISUAL_TARGET_STATE_POS_X | ARK_VISUAL_TARGET_STATE_POS_Y;
+        move_orig.pos_x = 100.0f;
+        move_orig.pos_y = 100.0f;
+        ARK_CHECK(visuals.apply_native_target_state(ctx, &orig_jacket, &move_orig) == ARK_GAMEPLAY_VISUALS_OK);
+        ARK_CHECK(near_f(jacket_n->pos.x, 100.0f) && near_f(jacket_n->pos.y, 100.0f));
+
+        // Clone jacket: must inherit original template baseline {320, 480} (NOT mutated {100, 100} or {0, 0})!
+        ArkNativeVisualTargetHandle cloned_jacket{};
+        ARK_CHECK(visuals.attach_native_visual_target(
+                      ctx, ARK_VISUAL_TARGET_JACKET, nullptr, ARK_VISUAL_TARGET_FLAG_CLONE, &cloned_jacket) ==
+                  ARK_GAMEPLAY_VISUALS_OK);
+        ArkNativeTargetState offset_st{};
+        offset_st.struct_size = sizeof(offset_st);
+        offset_st.state_mask = ARK_VISUAL_TARGET_STATE_POS_X | ARK_VISUAL_TARGET_STATE_POS_Y |
+                               ARK_VISUAL_TARGET_STATE_ANCHORED_OFFSET;
+        offset_st.pos_x = 50.0f;
+        offset_st.pos_y = -30.0f;
+        ARK_CHECK(visuals.apply_native_target_state(ctx, &cloned_jacket, &offset_st) == ARK_GAMEPLAY_VISUALS_OK);
+        auto* cloned_jacket_raw = static_cast<MockNode*>(bridge.raw_node_of(cloned_jacket.node_handle));
+        ARK_CHECK(cloned_jacket_raw != nullptr && cloned_jacket_raw != jacket_n);
+        ARK_CHECK(near_f(cloned_jacket_raw->pos.x, 370.0f) && near_f(cloned_jacket_raw->pos.y, 450.0f));
+
+        // Clone score (template never attached -> no baseline entry): captures score's initial pos {600, 700}.
+        ArkNativeVisualTargetHandle cloned_score{};
+        ARK_CHECK(visuals.attach_native_visual_target(
+                      ctx, ARK_VISUAL_TARGET_SCORE_LABEL, nullptr, ARK_VISUAL_TARGET_FLAG_CLONE, &cloned_score) ==
+                  ARK_GAMEPLAY_VISUALS_OK);
+        offset_st.pos_x = 10.0f;
+        offset_st.pos_y = 20.0f;
+        ARK_CHECK(visuals.apply_native_target_state(ctx, &cloned_score, &offset_st) == ARK_GAMEPLAY_VISUALS_OK);
+        auto* cloned_score_raw = static_cast<MockNode*>(bridge.raw_node_of(cloned_score.node_handle));
+        ARK_CHECK(cloned_score_raw != nullptr && cloned_score_raw != score_n);
+        ARK_CHECK(near_f(cloned_score_raw->pos.x, 610.0f) && near_f(cloned_score_raw->pos.y, 720.0f));
+        ARK_CHECK(visuals.release_native_visual_targets(ctx) == ARK_GAMEPLAY_VISUALS_OK);
+
+        // (b) Authored Scene.worldCanvas + default-parented world image + cloned track HD skin scale compensation
+        // Use a live GameplayContext (no mock_native_targets_ override on WORLD_CANVAS) so
+        // GameplayVisualsService exercises the real separated-container creation path.
+        {
+            auto live_ops = std::make_unique<MockNodeOps>();
+            MockNodeOps* live_ops_raw = live_ops.get();
+            live_ops_raw->on_set_sprite_texture = [](MockNode* n, std::string_view tex) {
+                if (tex.find("custom_hd_track.png") != std::string_view::npos) {
+                    n->size = {1024.0f, 2048.0f};
+                }
+            };
+            MockNode* live_scene_n = live_ops_raw->alloc_node("GameScene");
+            live_scene_n->camera_mask = 4u;
+            live_scene_n->pos = {10.0f, 20.0f};
+            MockNode* live_track_n = live_ops_raw->alloc_node("track");
+            live_track_n->size = {512.0f, 1024.0f};
+            live_track_n->scale = {1.0f, 1.0f};
+            live_ops_raw->add_child(live_scene_n, live_track_n, 0);
+
+            CocosBridge live_bridge(std::move(live_ops));
+            GameplayContext live_gameplay(&live_bridge);
+            live_gameplay.attach_game_scene(live_scene_n, "p3_world_canvas_sep", 2);
+            const ArkNodeHandle live_scene_h = live_gameplay.scene_handle();
+            const ArkNodeHandle live_track_h = live_bridge.wrap_borrowed_node(live_track_n, live_scene_n);
+
+            P3TestOnlineSyncIsolator live_iso;
+            live_iso.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+            live_iso.begin_gameplay_session("p3_world_canvas_sep", live_scene_n);
+            live_iso.bind_result_run(live_scene_n, 513u, 53u, 2, 1u);
+
+            GameplayVisualsServiceConfig live_vcfg{};
+            live_vcfg.gameplay = &live_gameplay;
+            live_vcfg.isolator = &live_iso;
+            live_vcfg.cocos_bridge = &live_bridge;
+            GameplayVisualsService live_visuals(live_vcfg);
+            // Mock ONLY Track so WORLD_CANVAS resolves through GameplayContext and takes the
+            // real separated-container creation path in attach_native_visual_target.
+            live_visuals.set_mock_native_targets_for_test({
+                {ARK_VISUAL_TARGET_TRACK, live_track_h},
+            });
+
+            GraphicsPostService live_post(&live_bridge, nullptr, &live_iso, nullptr, nullptr);
+            P3UiApiHarness live_ui(&live_bridge);
+            live_ui.table.raw_node_of = [](uint64_t h) -> void* {
+                return P3UiApiHarness::s_bridge ? P3UiApiHarness::s_bridge->raw_node_of(h) : nullptr;
+            };
+            live_ui.table.set_handle_sprite_texture = [](uint64_t h, const char* path) -> bool {
+                return P3UiApiHarness::s_bridge && path && P3UiApiHarness::s_bridge->set_sprite_texture(h, path);
+            };
+            live_ui.table.inspect_node = [](void* raw, ArkUiNodeInfo* out) -> bool {
+                if (!raw || !out) return false;
+                const auto* mn = static_cast<const MockNode*>(raw);
+                std::memset(out, 0, sizeof(*out));
+                out->node_ptr = raw;
+                out->width = mn->size.x;
+                out->height = mn->size.y;
+                out->scale_x = mn->scale.x;
+                out->scale_y = mn->scale.y;
+                return true;
+            };
+
+            ScLuaCompileOptions opts{};
+            opts.init_lua_source = R"lua(
+                Scene.worldCanvas.translationX = Channel.constant(1.5)
+                Scene.worldCanvas.alpha = Channel.constant(180)
+                local spr = Scene.createSprite("test.png", "default", "default")
+                local t2 = Scene.track:copy()
+                t2:setTrackSprite("custom_hd_track.png")
+                t2.scaleX = Channel.constant(2.0)
+                t2.scaleY = Channel.constant(1.5)
+            )lua";
+            auto compiled = ScenecontrolLuaCompiler::compile(opts);
+            ARK_CHECK(compiled.ok);
+
+            ScLayerRuntime rt;
+            rt.bind_host_apis(ctx, &live_visuals.api_table(), &live_post.api_table(), &live_ui.table);
+            ARK_CHECK(rt.bind_graph(&compiled.graph));
+            ARK_CHECK(rt.attach_to_scene());
+            ScContext sc_ctx{};
+            ARK_CHECK(compiled.graph.sample(sc_ctx));
+            ARK_CHECK(rt.update_frame(&compiled.graph, true));
+
+            uint64_t world_canvas_h = 0, img_h = 0, track_clone_h = 0;
+            for (size_t i = 0; i < rt.node_count(); ++i) {
+                ScLayerRuntime::NodeInspection ni{};
+                ARK_CHECK(rt.inspect_node(i, ni));
+                if (ni.native_target_id == ARK_VISUAL_TARGET_WORLD_CANVAS) world_canvas_h = ni.node_handle;
+                else if (ni.kind == ScLayerNodeKind::SelfImage || ni.kind == ScLayerNodeKind::SelfSprite) img_h = ni.node_handle;
+                else if (ni.native_target_id == ARK_VISUAL_TARGET_TRACK && ni.node_handle != live_track_h) {
+                    track_clone_h = ni.node_handle;
+                }
+            }
+            ARK_CHECK(world_canvas_h != 0 && world_canvas_h != live_scene_h);
+            ARK_CHECK(img_h != 0 && track_clone_h != 0 && track_clone_h != live_track_h);
+
+            auto* canvas_raw = static_cast<MockNode*>(live_bridge.raw_node_of(world_canvas_h));
+            auto* img_raw = static_cast<MockNode*>(live_bridge.raw_node_of(img_h));
+            auto* track_clone_raw = static_cast<MockNode*>(live_bridge.raw_node_of(track_clone_h));
+            ARK_CHECK(canvas_raw != nullptr && img_raw != nullptr && track_clone_raw != nullptr);
+
+            // Separated worldCanvas container inherits parent camera_mask (4) and becomes parent of default world self-nodes,
+            // while native live_scene_n anchor remains untouched!
+            ARK_CHECK(canvas_raw->parent == live_scene_n);
+            ARK_CHECK(canvas_raw->camera_mask == 4u);
+            ARK_CHECK(canvas_raw->opacity == 180u);
+            ARK_CHECK(img_raw->parent == canvas_raw);
+            ARK_CHECK(near_f(live_scene_n->pos.x, 10.0f) && near_f(live_scene_n->pos.y, 20.0f));
+            ARK_CHECK(live_scene_n->opacity == 255u);
+
+            // Cloned track with 2x-res HD skin (512x1024 -> 1024x2048) compensates scale: 2.0*0.5=1.0, 1.5*0.5=0.75!
+            ARK_CHECK(track_clone_raw->texture.find("custom_hd_track.png") != std::string::npos);
+            ARK_CHECK(near_f(track_clone_raw->scale.x, 1.0f) && near_f(track_clone_raw->scale.y, 0.75f));
+            // Second frame re-apply preserves compensation rather than clobbering back to 2.0 / 1.5.
+            ARK_CHECK(rt.update_frame(&compiled.graph, true));
+            ARK_CHECK(near_f(track_clone_raw->scale.x, 1.0f) && near_f(track_clone_raw->scale.y, 0.75f));
+
+            rt.teardown();
+        }
+    }
+
+    // 2. GraphicsPostService::set_node_global_z syncs plain_label, and both set_node_order &
+    //    set_node_global_z recover cleanly if plain_label was removed externally.
+    {
+        auto ops = std::make_unique<MockNodeOps>();
+        MockNodeOps* ops_raw = ops.get();
+        ops_raw->simulate_native_cocos_ops = true;
+        MockNode* scene_n = ops_raw->alloc_node("GameScene");
+        MockNode* root_n = ops_raw->alloc_node("UILayer");
+        ops_raw->add_child(scene_n, root_n, 0);
+
+        CocosBridge bridge(std::move(ops));
+        int fake_scene = 0;
+        const ArkNodeHandle root_h = bridge.wrap_borrowed_node(root_n, &fake_scene);
+
+        P3TestOnlineSyncIsolator isolator;
+        isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+        isolator.begin_gameplay_session("p3_plain_label_z", &fake_scene);
+        isolator.bind_result_run(&fake_scene, 512u, 52u, 2, 1u);
+
+        GraphicsPostService post(&bridge, nullptr, &isolator, nullptr, nullptr);
+        P3DummyModCtx dummy{};
+        const auto* ctx = reinterpret_cast<const ArkModContext*>(&dummy);
+
+        ArkSpriteCreateDesc sdesc{};
+        sdesc.struct_size = sizeof(sdesc);
+        sdesc.flags = ARK_SPRITE_CREATE_CONTAINER;
+        uint64_t text_h = 0;
+        ARK_CHECK(post.create_textured_sprite(ctx, root_h, nullptr, &sdesc, &text_h) == ARK_GRAPHICS_POST_OK);
+        ARK_CHECK(text_h != 0);
+
+        ArkRichTextDesc tdesc{};
+        tdesc.struct_size = sizeof(tdesc);
+        tdesc.text_utf8 = "Hello";
+        tdesc.text_len = 5u;
+        tdesc.font_size = 24.0f;
+        tdesc.max_width = 200.0f;
+        tdesc.max_height = 60.0f;
+        tdesc.base_rgba = 0xFFFFFFFFu;
+        uint32_t pw = 0, ph = 0;
+        ARK_CHECK(post.rasterize_rich_text_to_sprite(ctx, text_h, &tdesc, &pw, &ph) == ARK_GRAPHICS_POST_OK);
+
+        const auto rec1 = post.inspect_handle(text_h);
+        ARK_CHECK(rec1.has_value() && rec1->plain_label != kInvalidNodeHandle);
+        const uint64_t label_h = rec1->plain_label;
+        auto* text_raw = static_cast<MockNode*>(bridge.raw_node_of(text_h));
+        auto* label_raw = static_cast<MockNode*>(bridge.raw_node_of(label_h));
+        ARK_CHECK(text_raw != nullptr && label_raw != nullptr);
+
+        // set_node_global_z must synchronize BOTH container and plain_label!
+        ARK_CHECK(post.set_node_global_z(ctx, text_h, 42.5f) == ARK_GRAPHICS_POST_OK);
+        ARK_CHECK(near_f(text_raw->global_z, 42.5f) && near_f(label_raw->global_z, 42.5f));
+
+        // External removal of plain_label must NOT break subsequent set_node_order or set_node_global_z!
+        ARK_CHECK(bridge.remove_node(label_h));
+        ARK_CHECK(!bridge.is_valid(label_h));
+        ARK_CHECK(post.set_node_order(ctx, text_h, 7, 13.5f, 2u) == ARK_GRAPHICS_POST_OK);
+        ARK_CHECK(text_raw->z_order == 7 && near_f(text_raw->global_z, 13.5f) && text_raw->camera_mask == 2u);
+        const auto rec2 = post.inspect_handle(text_h);
+        ARK_CHECK(rec2.has_value() && rec2->plain_label == kInvalidNodeHandle);
+        ARK_CHECK(post.set_node_global_z(ctx, text_h, 9.0f) == ARK_GRAPHICS_POST_OK);
+        ARK_CHECK(near_f(text_raw->global_z, 9.0f));
+    }
+}
+
+ARK_REGISTER_TEST(scenecontrol_p3, test_p3_canvas_separation_clone_anchor_track_skin_and_plain_label_z);
 ARK_REGISTER_TEST(scenecontrol_p3, test_p3_delayed_target_track_uniforms_and_retry);
 ARK_REGISTER_TEST(scenecontrol_p3, test_p3_track_resolves_road_sprite_without_mock_target_map);
 ARK_REGISTER_TEST(scenecontrol_p3, test_p3_rect_transform_multi_resolution);

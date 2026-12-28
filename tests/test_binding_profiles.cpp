@@ -43,6 +43,7 @@
 #include "ark_story_vn_api.h"
 #include "ark_ui_tree_api.h"
 #include "audio_service/audio_port.hpp"
+#include "game/views/video_layer.hpp"
 #include "audio_service/fmod_audio_service.hpp"
 #include "chart_pipeline/chart_compilation_service.hpp"
 #include "chart_service/catalog_port.hpp"
@@ -178,9 +179,9 @@ void test_runtime_binding_profile_loader() {
         ARK_CHECK(ark::bindings::kAndroidArm64BaselineBuildId == kBuildId731);
         ARK_CHECK(full_res.profile->profile_id == "android-arm64-831159a0");
         ARK_CHECK(full_res.profile->source == "embedded");
-        ARK_CHECK(full_res.profile->symbols.size() == 254u);
-        ARK_CHECK(full_res.profile->vtable_slots.size() == 187u);
-        ARK_CHECK(full_res.profile->struct_offsets.size() == 420u);
+        ARK_CHECK(full_res.profile->symbols.size() == 255u);
+        ARK_CHECK(full_res.profile->vtable_slots.size() == 189u);
+        ARK_CHECK(full_res.profile->struct_offsets.size() == 423u);
         ARK_CHECK(full_res.profile->vtable_slot("CocosNodeSlots.Draw", 0) == 101);
         ARK_CHECK(full_res.profile->struct_offset("DirectorOffsets.Renderer", 0) == 0x198);
         ARK_CHECK(full_res.profile->find_symbol(ark::bindings::CocosFactorySignatures::kRendererRender.name) != nullptr);
@@ -601,8 +602,8 @@ void test_typed_native_views_and_profile_driven_layout() {
     //    and survives JSON serialization round-trip cleanly.
     const BindingProfile* baseline = BindingProfileLoader::baseline_profile();
     ARK_CHECK(baseline != nullptr);
-    ARK_CHECK(baseline->vtable_slots.size() == 187u);
-    ARK_CHECK(baseline->struct_offsets.size() == 420u);
+    ARK_CHECK(baseline->vtable_slots.size() == 189u);
+    ARK_CHECK(baseline->struct_offsets.size() == 423u);
     ARK_CHECK(baseline->struct_offset("CocosNodeOffsets.GlobalZOrder", 0) == 0x138u);
     ARK_CHECK(baseline->vtable_slot("CocosNodeSlots.GetGlobalZOrder", 0) == 9u);
     ARK_CHECK(baseline->vtable_slot("GraphicsMediaSignatures.SpriteSetBlendFuncSlot", 0) == 179u);
@@ -978,8 +979,8 @@ void test_multi_build_id_profiles_and_version_adaptation() {
 
     ARK_CHECK(res_615.exact_build_match && res_615.profile && res_615.profile->profile_id == "android-arm64-74c3213a");
     ARK_CHECK(res_615.profile->source == "embedded");
-    ARK_CHECK(res_615.profile->symbols.size() == 233u);
-    ARK_CHECK(res_615.profile->struct_offsets.size() == 411u);
+    ARK_CHECK(res_615.profile->symbols.size() == 234u);
+    ARK_CHECK(res_615.profile->struct_offsets.size() == 414u);
     ARK_CHECK(res_615.profile->code_patches.size() == 4u);
     ARK_CHECK(res_615.profile->network_environment.has_value());
     ARK_CHECK(res_615.profile->network_environment->official_api_origin == "https://arcapi-v3.lowiro.com");
@@ -1115,9 +1116,9 @@ void test_multi_build_id_profiles_and_version_adaptation() {
         size_t expected_symbols;
     };
     constexpr TargetBinaryCheck kTargets[] = {
-        {"OtherGameLibVersion/Android/7.3.1/arm64-v8a/libcocos2dcpp.so", kBuildId731, "android-arm64-831159a0", 254},
-        {"OtherGameLibVersion/Android/7.3.1c/arm64-v8a/libcocos2dcpp.so", kBuildId731c, "android-arm64-bddf7389", 255},
-        {"OtherGameLibVersion/Android/6.15.0/arm64-v8a/libcocos2dcpp.so", kBuildId615, "android-arm64-74c3213a", 233},
+        {"OtherGameLibVersion/Android/7.3.1/arm64-v8a/libcocos2dcpp.so", kBuildId731, "android-arm64-831159a0", 255},
+        {"OtherGameLibVersion/Android/7.3.1c/arm64-v8a/libcocos2dcpp.so", kBuildId731c, "android-arm64-bddf7389", 256},
+        {"OtherGameLibVersion/Android/6.15.0/arm64-v8a/libcocos2dcpp.so", kBuildId615, "android-arm64-74c3213a", 234},
     };
     const auto resolve_repo_file = [](const char* rel) -> fs::path {
         std::error_code ec;
@@ -1190,6 +1191,18 @@ void test_multi_build_id_profiles_and_version_adaptation() {
         check_trampoline(GameplaySeams::kCameraControllerUpdate);
         check_trampoline(ChartCompilationSignatures::kArcTapPosition);
         check_trampoline(LiveCatalogSignatures::kCellUpdate);
+        check_trampoline(AdvancedInputSignatures::kTapSettle);
+
+        // Verify profile-driven VideoLayer resolution on every live ELF (including 6.15.0).
+        const auto resolved_b = ResolvedBindings::from_image(img);
+        ARK_CHECK(resolved_b && resolved_b->verified_layout);
+        ARK_CHECK(resolved_b->gameplay.logic_note_initial_z_offset == 0x38u);
+        const auto autorelease_addr = sig.verify_entry(GameplayHotRebuildSignatures::kRefAutorelease);
+        ARK_CHECK(autorelease_addr.has_value());
+        const auto vl = VideoLayer::resolve(img, sig, &rtti, *resolved_b, autorelease_addr.value_or(0));
+        ARK_CHECK(vl.vtable != 0 && vl.ctor != 0 && vl.alloc != 0 && vl.alloc_size == 0x560u);
+        ARK_CHECK(vl.init != nullptr && vl.prepare != nullptr && vl.play != nullptr &&
+                  vl.pause != nullptr && vl.seek != nullptr && vl.duration != nullptr && vl.current != nullptr);
 
         // Check that all baseline relocation seeds resolve uniquely across versions.
         const auto* base_prof = BindingProfileLoader::baseline_profile();

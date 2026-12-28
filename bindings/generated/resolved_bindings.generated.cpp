@@ -200,6 +200,10 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.cocos_sprite.clipping_stencil_state_mgr_offset = off("GraphicsMediaSignatures.ClippingStencilStateMgrOffset", GraphicsMediaSignatures::kClippingStencilStateMgrOffset);
     b.cocos_sprite.stencil_mgr_alpha_threshold_offset = off("GraphicsMediaSignatures.StencilMgrAlphaThresholdOffset", GraphicsMediaSignatures::kStencilMgrAlphaThresholdOffset);
     b.cocos_sprite.stencil_mgr_inverted_offset = off("GraphicsMediaSignatures.StencilMgrInvertedOffset", GraphicsMediaSignatures::kStencilMgrInvertedOffset);
+    b.cocos_sprite.video_layer_init_slot = slot("GraphicsMediaSignatures.VideoLayerInitSlot", GraphicsMediaSignatures::kVideoLayerInitSlot);
+    b.cocos_sprite.video_layer_expected_slots = slot("GraphicsMediaSignatures.VideoLayerExpectedSlots", GraphicsMediaSignatures::kVideoLayerExpectedSlots);
+    b.cocos_sprite.video_layer_alloc_size = off("GraphicsMediaSignatures.VideoLayerAllocSize", GraphicsMediaSignatures::kVideoLayerAllocSize);
+    b.cocos_sprite.video_layer_avplayer_offset = off("GraphicsMediaSignatures.VideoLayerAvPlayerOffset", GraphicsMediaSignatures::kVideoLayerAvPlayerOffset);
 
     b.director.event_dispatcher_offset = off("DirectorOffsets.EventDispatcher", DirectorOffsets::kEventDispatcher);
     b.director.open_gl_view_offset = off("DirectorOffsets.OpenGLView", DirectorOffsets::kOpenGLView);
@@ -427,6 +431,7 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.gameplay.logic_note_end_pos_offset = off("GameplaySeams.LogicNoteEndPosOffset", GameplaySeams::kLogicNoteEndPosOffset);
     b.gameplay.logic_note_progress_z_offset = off("ChartCompilationSignatures.LogicNoteProgressZOffset", ChartCompilationSignatures::kLogicNoteProgressZOffset);
     b.gameplay.logic_note_end_progress_z_offset = off("GameplaySeams.LogicNoteEndProgressZOffset", GameplaySeams::kLogicNoteEndProgressZOffset);
+    b.gameplay.logic_note_initial_z_offset = off("GameplaySeams.LogicNoteInitialZOffset", GameplaySeams::kLogicNoteInitialZOffset);
     b.gameplay.logic_note_render_note_offset = off("GameplaySeams.LogicNoteRenderNoteOffset", GameplaySeams::kLogicNoteRenderNoteOffset);
     b.gameplay.logic_note_timing_event_offset = off("GameplaySeams.LogicNoteTimingEventOffset", GameplaySeams::kLogicNoteTimingEventOffset);
     b.gameplay.logic_note_timing_group_idx_offset = off("GameplaySeams.LogicNoteTimingGroupIdxOffset", GameplaySeams::kLogicNoteTimingGroupIdxOffset);

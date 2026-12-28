@@ -923,9 +923,7 @@ void NoteGroupRenderService::visit_displaced_notes(void* track_layer, void* rend
         !cfg_.isolator || cfg_.isolator->sandbox_mode() != ARK_SANDBOX_OFFLINE) return;
     collect_visits_ = false;
     const auto& b = bindings_.get();
-    // The paired absolute Z values after progress_z were checked in these builds only.
-    if (!b.verified_layout || (b.profile_id != "android-arm64-831159a0" &&
-        b.profile_id != "android-arm64-bddf7389" && b.profile_id != "ios-arm64-e0598f23")) return;
+    if (!b.verified_layout || b.gameplay.logic_note_initial_z_offset == 0) return;
     const bindings::GameSceneView scene(active_scene_, b);
     if (scene.track_layer().raw() != track_layer) return;
     const auto game = scene.game_model();
@@ -958,10 +956,11 @@ void NoteGroupRenderService::visit_displaced_notes(void* track_layer, void* rend
             group.frame_floor = floor_position(chart.raw(), now, static_cast<int32_t>(gid));
             group.sampled_floor = true;
         }
-        // LogicTap/Hold::update reads int32[2] at +0x38, adds -floor and truncates to +0x30.
+        // LogicTap/Hold::update reads int32[2] at logic_note_initial_z_offset (+0x38),
+        // adds -floor and truncates to progress_z (+0x30).
         // Calling the logic update itself would also reset Hold's hit flags.
         const auto initial = bindings::detail::read_mem<std::array<int32_t, 2>>(
-            *it, b.gameplay.logic_note_progress_z_offset + 2 * sizeof(int32_t));
+            *it, b.gameplay.logic_note_initial_z_offset);
         const float z0 = static_cast<float>(initial[0]) - group.frame_floor;
         const float z1 = static_cast<float>(initial[1]) - group.frame_floor;
         if (!(std::fabs(z0) < 1.0e9f && std::fabs(z1) < 1.0e9f)) continue;

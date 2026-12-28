@@ -154,6 +154,7 @@ layout GameplayLayout gameplay {
     size_t logic_note_end_pos_offset offset GameplaySeams.LogicNoteEndPosOffset;
     size_t logic_note_progress_z_offset offset ChartCompilationSignatures.LogicNoteProgressZOffset;
     size_t logic_note_end_progress_z_offset offset GameplaySeams.LogicNoteEndProgressZOffset;
+    size_t logic_note_initial_z_offset offset GameplaySeams.LogicNoteInitialZOffset;
     size_t logic_note_render_note_offset offset GameplaySeams.LogicNoteRenderNoteOffset;
     size_t logic_note_timing_event_offset offset GameplaySeams.LogicNoteTimingEventOffset;
     size_t logic_note_timing_group_idx_offset offset GameplaySeams.LogicNoteTimingGroupIdxOffset;
@@ -509,6 +510,7 @@ constants targets GameplaySeams {
     size_t kLogicNoteStartPosOffset = 0x20;
     size_t kLogicNoteEndPosOffset = 0x28;
     size_t kLogicNoteEndProgressZOffset = 0x34;
+    size_t kLogicNoteInitialZOffset = 0x38;
     size_t kLogicNoteRenderNoteOffset = 0x40;
     size_t kLogicNoteTimingEventOffset = 0x48;
     size_t kLogicNoteTimingGroupIdxOffset = 0x50;

@@ -426,6 +426,12 @@ ArkNodeHandle CocosBridge::create_visual_tree(std::string_view mod_id,
     }
     ops_->add_child(parent_ptr, root, source_ptr ? ops_->get_local_z_order(source_ptr) : 0);
     if (ops_->get_parent(root) != parent_ptr) return kInvalidNodeHandle;
+    if (!source_ptr) {
+        const uint16_t pmask = ops_->get_camera_mask(parent_ptr);
+        if (pmask != 0 && pmask != 1) {
+            ops_->set_camera_mask(root, pmask, true);
+        }
+    }
     const auto h = wrap_mod_node(mod_id, root, scene_ptr, parent);
     if (h == kInvalidNodeHandle) ops_->remove_from_parent(root);
     return h;

@@ -159,6 +159,7 @@ struct GameplaySeams {
     static constexpr size_t kLogicNoteStartPosOffset = 0x20;
     static constexpr size_t kLogicNoteEndPosOffset = 0x28;
     static constexpr size_t kLogicNoteEndProgressZOffset = 0x34;
+    static constexpr size_t kLogicNoteInitialZOffset = 0x38;
     static constexpr size_t kLogicNoteRenderNoteOffset = 0x40;
     static constexpr size_t kLogicNoteTimingEventOffset = 0x48;
     static constexpr size_t kLogicNoteTimingGroupIdxOffset = 0x50;
@@ -489,6 +490,7 @@ struct GraphicsMediaSignatures {
     static constexpr core::VerifiedEntry kTextureCacheLoad{"Gfx::texture_cache_load"};
     static constexpr core::VerifiedEntry kScreenFxHostCreate{"Gfx::screen_fx_host_create"};
     static constexpr core::VerifiedEntry kVideoFactory{"Gfx::video_factory"};
+    static constexpr core::VerifiedEntry kVideoLayerCtor{"Gfx::video_layer_ctor"};
     static constexpr core::VerifiedEntry kTrackDisplayHide{"Gfx::track_display_hide"};
     static constexpr core::VerifiedEntry kTrackDisplayShow{"Gfx::track_display_show"};
     static constexpr core::VerifiedEntry kTrackInfoMask{"Gfx::track_info_mask"};
@@ -512,6 +514,10 @@ struct GraphicsMediaSignatures {
     static constexpr size_t kStencilMgrAlphaThresholdOffset = 0x00;
     static constexpr size_t kStencilMgrInvertedOffset = 0x04;
     static constexpr size_t kGameSceneScreenFxHostOffset = 0x3D8;
+    static constexpr size_t kVideoLayerInitSlot = 192;
+    static constexpr size_t kVideoLayerExpectedSlots = 200;
+    static constexpr size_t kVideoLayerAllocSize = 0x560;
+    static constexpr size_t kVideoLayerAvPlayerOffset = 0;
 #endif
 };
 

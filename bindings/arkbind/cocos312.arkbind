@@ -217,6 +217,10 @@ layout CocosSpriteLayout cocos_sprite {
     size_t clipping_stencil_state_mgr_offset offset GraphicsMediaSignatures.ClippingStencilStateMgrOffset;
     size_t stencil_mgr_alpha_threshold_offset offset GraphicsMediaSignatures.StencilMgrAlphaThresholdOffset;
     size_t stencil_mgr_inverted_offset offset GraphicsMediaSignatures.StencilMgrInvertedOffset;
+    size_t video_layer_init_slot slot GraphicsMediaSignatures.VideoLayerInitSlot;
+    size_t video_layer_expected_slots slot GraphicsMediaSignatures.VideoLayerExpectedSlots;
+    size_t video_layer_alloc_size offset GraphicsMediaSignatures.VideoLayerAllocSize;
+    size_t video_layer_avplayer_offset offset GraphicsMediaSignatures.VideoLayerAvPlayerOffset;
 }
 
 class cocos2d::Ref [rtti("N7cocos2d3RefE"), reflect(ro)] {

@@ -6,16 +6,16 @@
   "arch": "arm64-v8a",
   "build_id": "bddf738970cd6fb180628876195edd550cf1f763",
   "baseline_elf_sha256": "ea78fd08ce5e84294e5f71253871d4e7680650523901f299998b7908848db51c",
-  "layout_digest_sha256": "ed94ea723247ba01879892b22e21671a22598302bf663b7179e1dd0dfc6c9536",
+  "layout_digest_sha256": "13b30eed9f3c62a02d25d50dbca8830f0cf25c9d39791ca7069dc7563ca85d4c",
   "counts": {
     "total_rtti_classes": 1082,
     "special_scene_count": 30,
     "core_target_names": 77,
     "vn_script_classes": 17,
-    "profile_symbols": 255,
+    "profile_symbols": 256,
     "code_patches": 6,
-    "vtable_slots": 187,
-    "struct_offsets": 420,
+    "vtable_slots": 189,
+    "struct_offsets": 423,
     "data_rvas": 23,
     "inline_hooked_entries": 13,
     "relocation_seeds": 3
@@ -1026,6 +1026,11 @@
     "Gfx::video_factory": {
       "rva": "0x113521c",
       "prologue_sha256": "041505b15bf9b5814480d13d3f0d3d424b0ae1ff43e1242fc3ca890e3c436508",
+      "inline_safe": true
+    },
+    "Gfx::video_layer_ctor": {
+      "rva": "0xaf8bdc",
+      "prologue_sha256": "a55e2b40981fd6cc21864ae23d5452082554c8b8e839fdedf2604d950fd4e456",
       "inline_safe": true
     },
     "InputPipeline::arctap_hit_check": {

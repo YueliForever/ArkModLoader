@@ -142,6 +142,7 @@ aot_inline "InputPipeline::touch_start";
 aot_inline "InputPipeline::touch_move_active";
 aot_inline "InputPipeline::continuous_update";
 aot_inline "InputPipeline::arctap_hit_check";
+aot_inline "InputPipeline::tap_settle";
 aot_inline "cocos2d::network::HttpClient::processResponse";
 aot_inline "cocos2d::network::HttpClient::send";
 aot_inline "ScorePolicy::online_eligible";

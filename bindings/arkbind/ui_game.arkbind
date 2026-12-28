@@ -102,6 +102,7 @@ constants targets GraphicsMediaSignatures {
     symbol kTextureCacheLoad "Gfx::texture_cache_load";
     symbol kScreenFxHostCreate "Gfx::screen_fx_host_create";
     symbol kVideoFactory "Gfx::video_factory";
+    symbol kVideoLayerCtor "Gfx::video_layer_ctor";
     symbol kTrackDisplayHide "Gfx::track_display_hide";
     symbol kTrackDisplayShow "Gfx::track_display_show";
     symbol kTrackInfoMask "Gfx::track_info_mask";
@@ -125,6 +126,10 @@ constants targets GraphicsMediaSignatures {
     size_t kStencilMgrAlphaThresholdOffset = 0x00;
     size_t kStencilMgrInvertedOffset = 0x04;
     size_t kGameSceneScreenFxHostOffset = 0x3D8;
+    size_t kVideoLayerInitSlot = 192;
+    size_t kVideoLayerExpectedSlots = 200;
+    size_t kVideoLayerAllocSize = 0x560;
+    size_t kVideoLayerAvPlayerOffset = 0;
     endguard
 }
 

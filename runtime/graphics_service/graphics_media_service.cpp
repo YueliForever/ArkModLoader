@@ -106,8 +106,10 @@ GraphicsMediaSignatureStatus GraphicsMediaService::verify_host_signatures(
     // A matching SpecialSceneVideoChallenge prologue says nothing about CCVideoLayer.
     core::RttiResolver rtti(image);
     if (rtti.build_index()) {
+        const auto resolved = bindings::ResolvedBindings::from_image(image);
         st.video_factory_ok = bindings::VideoLayer::resolve(
-            image, &rtti, sig.verify_entry(bindings::GameplayHotRebuildSignatures::kRefAutorelease).value_or(0)).ctor != 0;
+            image, sig, &rtti, *resolved,
+            sig.verify_entry(bindings::GameplayHotRebuildSignatures::kRefAutorelease).value_or(0)).ctor != 0;
     }
     st.presentation_controls_ok = sig.verify_entry(S::kTrackDisplayHide).has_value() &&
                                   sig.verify_entry(S::kTrackDisplayShow).has_value() &&
@@ -285,7 +287,9 @@ bool GraphicsMediaService::bind_host(const core::IBinaryImage& image,
     screen_fx_host_create_addr_= v(S::kScreenFxHostCreate);
     ref_retain_addr_           = v(H::kRefRetain);
     ref_release_addr_          = v(H::kRefRelease);
-    video_layer_ = bindings::VideoLayer::resolve(image, rtti, v(H::kRefAutorelease));
+    video_layer_ = image.supports_native_game_abi()
+                       ? bindings::VideoLayer::resolve(image, sig, rtti, bindings_.get(), v(H::kRefAutorelease))
+                       : bindings::VideoLayer{};
     file_utils_addr_ = v(bindings::CocosFactorySignatures::kFileUtilsGetInstance);
     track_display_hide_addr_   = v(S::kTrackDisplayHide);
     track_display_show_addr_   = v(S::kTrackDisplayShow);
@@ -753,7 +757,7 @@ ArkNodeHandle GraphicsMediaService::attach_video_background(std::string_view mod
         (void)ui_->remove_node(vh);
         return kInvalidNodeHandle;
     }
-    const float scale = viewport.x / size->x;
+    const float scale = std::max(viewport.x / size->x, viewport.y / size->y);
     if (!ui_->set_anchor(vh, 0.5f, 0.5f) || !ui_->set_scale(vh, scale, scale) ||
         !ui_->set_position(vh, viewport.x * 0.5f, viewport.y * 0.5f)) {
         (void)ui_->remove_node(vh);
@@ -835,8 +839,9 @@ bool GraphicsMediaService::sync_video_background(ArkNodeHandle video_handle,
     if (!previous.active || h == kInvalidNodeHandle ||
         (video_handle != kInvalidNodeHandle && video_handle != h) || !ui_->is_valid(h)) return false;
     const bool first = previous.sync_count == 0;
-    const bool jumped = force_seek || (!first && (target_ms < previous.last_target_ms ||
-                         target_ms - previous.last_target_ms > 120.0));
+    // Small negative jitter from BGM DSP smoothing must not force hard decoder seeks;
+    // explicit discontinuities set force_seek and sustained drift is corrected periodically.
+    const bool jumped = force_seek || (!first && std::fabs(target_ms - previous.last_target_ms) > 120.0);
     bool sought = false;
     if (!video_layer_.sync(ui_->raw_node_of(h), target_ms, clamped_rate, paused, jumped,
                            first, previous.paused, clamped_rate != previous.playback_rate,

@@ -253,6 +253,10 @@ private:
         uint32_t track_refs[6]{};
         std::string track_skin;
         std::string track_program;
+        float track_skin_scale_x = 1.0f;
+        float track_skin_scale_y = 1.0f;
+        float track_skin_base_scale_x = 1.0f;
+        float track_skin_base_scale_y = 1.0f;
         bool track_material_bound = false;
         bool track_skin_applied = false;
         bool track_warning = false;
@@ -300,6 +304,7 @@ private:
     void on_renderer_recreated(uint64_t generation) noexcept;
     bool rebuild_topo_order();
     bool update_layer_order(LayerNode& node, const ark_scenecontrol::ScGraph& graph, bool force);
+    void apply_track_skin_if_needed(LayerNode& node);
     bool update_track_material(LayerNode& node, const ark_scenecontrol::ScGraph& graph);
     bool ensure_blend_program_compiled(const ScBlendPlan& plan);
     void apply_blend_material_with_fallback(LayerNode& ln);
@@ -342,6 +347,9 @@ private:
     uint64_t world_canvas_handle_ = 0;
     uint64_t screen_canvas_handle_ = 0;
     uint64_t camera_canvas_handle_ = 0;
+    int32_t world_canvas_entry_idx_ = -1;
+    int32_t screen_canvas_entry_idx_ = -1;
+    int32_t camera_canvas_entry_idx_ = -1;
     uint64_t renderer_cb_token_ = 0;
 
     bool attached_ = false;

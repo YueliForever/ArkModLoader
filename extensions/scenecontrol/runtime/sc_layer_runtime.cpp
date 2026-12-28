@@ -412,6 +412,9 @@ bool ScLayerRuntime::bind_graph(const ark_scenecontrol::ScGraph* graph,
     nodes_.clear();
     topo_order_.clear();
     diagnostics_.clear();
+    world_canvas_entry_idx_ = -1;
+    screen_canvas_entry_idx_ = -1;
+    camera_canvas_entry_idx_ = -1;
     compiled_programs_.fill(false);
     set_viewport(viewport);
     native_count_ = 0;
@@ -534,6 +537,15 @@ bool ScLayerRuntime::bind_graph(const ark_scenecontrol::ScGraph* graph,
         }
 
         const int32_t entry_idx = static_cast<int32_t>(nodes_.size());
+        if (ln.desc.kind == ScLayerNodeKind::NativeTarget && !ln.desc.is_clone) {
+            if (ln.desc.native_target_id == ARK_VISUAL_TARGET_WORLD_CANVAS) {
+                world_canvas_entry_idx_ = entry_idx;
+            } else if (ln.desc.native_target_id == ARK_VISUAL_TARGET_SCREEN_CANVAS) {
+                screen_canvas_entry_idx_ = entry_idx;
+            } else if (ln.desc.native_target_id == ARK_VISUAL_TARGET_CAMERA_CANVAS) {
+                camera_canvas_entry_idx_ = entry_idx;
+            }
+        }
         if (nid < graph_to_entry.size()) graph_to_entry[nid] = entry_idx;
         nodes_.push_back(std::move(ln));
     }
@@ -839,12 +851,23 @@ uint64_t ScLayerRuntime::resolve_parent_handle_for_node(const LayerNode& node) c
         }
         return p.self_handle; // A missing explicit parent must wait, never jump to a root.
     }
-    if (node.desc.render_space == ScRenderSpace::World && world_canvas_handle_ != 0) {
-        return world_canvas_handle_;
+    // When a canvas controller is authored, default self-nodes must parent to its
+    // separated container (and wait if not attached yet) rather than the read-only anchor.
+    auto authored_canvas = [&](int32_t entry_idx) noexcept -> uint64_t {
+        if (entry_idx < 0 || static_cast<size_t>(entry_idx) >= nodes_.size()) return 0u;
+        return nodes_[static_cast<size_t>(entry_idx)].native_handle.node_handle;
+    };
+    if (node.desc.render_space == ScRenderSpace::World) {
+        if (world_canvas_entry_idx_ >= 0) return authored_canvas(world_canvas_entry_idx_);
+        if (world_canvas_handle_ != 0) return world_canvas_handle_;
+        return scene_root_handle_;
     }
-    if (node.desc.render_space == ScRenderSpace::Camera && camera_canvas_handle_ != 0) {
-        return camera_canvas_handle_;
+    if (node.desc.render_space == ScRenderSpace::Camera) {
+        if (camera_canvas_entry_idx_ >= 0) return authored_canvas(camera_canvas_entry_idx_);
+        if (camera_canvas_handle_ != 0) return camera_canvas_handle_;
+        return scene_root_handle_;
     }
+    if (screen_canvas_entry_idx_ >= 0) return authored_canvas(screen_canvas_entry_idx_);
     if (screen_canvas_handle_ != 0) return screen_canvas_handle_;
     return scene_root_handle_;
 }
@@ -887,6 +910,44 @@ bool ScLayerRuntime::attach_to_scene() {
     }
 
     bool any_attached = false;
+    auto attach_native = [&](LayerNode& ln) {
+        if (ln.native_handle.target_id != ARK_VISUAL_TARGET_NONE) {
+            any_attached = true;
+            return;
+        }
+        if (!visuals_api_ || !ARK_API_HAS_FIELD(visuals_api_, ArkGameplayVisualsAPI, attach_native_visual_target) ||
+            !visuals_api_->attach_native_visual_target) {
+            return;
+        }
+        uint32_t aflags = 0u;
+        if (ln.desc.is_clone) {
+            aflags |= ARK_VISUAL_TARGET_FLAG_CLONE;
+        }
+        if (ln.desc.native_target_id == ARK_VISUAL_TARGET_PAUSE_BUTTON) {
+            aflags |= ARK_VISUAL_TARGET_FLAG_AUTHORS_PAUSE;
+        } else if (ln.desc.native_target_id == ARK_VISUAL_TARGET_DARKEN) {
+            aflags |= ARK_VISUAL_TARGET_FLAG_CREATE_FALLBACK;
+        } else if (ln.desc.native_target_id == ARK_VISUAL_TARGET_VIDEO_BG) {
+            aflags |= ARK_VISUAL_TARGET_FLAG_LAZY_BIND;
+        }
+        ArkNativeVisualTargetHandle h{};
+        h.struct_size = static_cast<uint32_t>(sizeof(h));
+        const auto st = visuals_api_->attach_native_visual_target(
+            ctx_, ln.desc.native_target_id, ln.desc.native_target_name.c_str(), aflags, &h);
+        if (st == ARK_GAMEPLAY_VISUALS_OK && h.target_id == static_cast<uint32_t>(ln.desc.native_target_id) &&
+            (h.node_handle || (h.flags & ARK_VISUAL_TARGET_HANDLE_FLAG_DEFERRED_VIDEO))) {
+            ln.native_handle = h;
+            any_attached = true;
+        }
+    };
+
+    // Attach authored canvas containers first so default-parented self nodes attach beneath them.
+    for (int32_t canvas_idx : {world_canvas_entry_idx_, screen_canvas_entry_idx_, camera_canvas_entry_idx_}) {
+        if (canvas_idx >= 0 && static_cast<size_t>(canvas_idx) < nodes_.size()) {
+            attach_native(nodes_[static_cast<size_t>(canvas_idx)]);
+        }
+    }
+
     for (size_t idx : topo_order_) {
         LayerNode& ln = nodes_[idx];
         if (ln.self_handle || ln.native_handle.target_id != ARK_VISUAL_TARGET_NONE) {
@@ -894,30 +955,7 @@ bool ScLayerRuntime::attach_to_scene() {
             continue;
         }
         if (ln.desc.kind == ScLayerNodeKind::NativeTarget) {
-            if (!visuals_api_ || !ARK_API_HAS_FIELD(visuals_api_, ArkGameplayVisualsAPI, attach_native_visual_target) ||
-                !visuals_api_->attach_native_visual_target) {
-                continue;
-            }
-            uint32_t aflags = 0u;
-            if (ln.desc.is_clone) {
-                aflags |= ARK_VISUAL_TARGET_FLAG_CLONE;
-            }
-            if (ln.desc.native_target_id == ARK_VISUAL_TARGET_PAUSE_BUTTON) {
-                aflags |= ARK_VISUAL_TARGET_FLAG_AUTHORS_PAUSE;
-            } else if (ln.desc.native_target_id == ARK_VISUAL_TARGET_DARKEN) {
-                aflags |= ARK_VISUAL_TARGET_FLAG_CREATE_FALLBACK;
-            } else if (ln.desc.native_target_id == ARK_VISUAL_TARGET_VIDEO_BG) {
-                aflags |= ARK_VISUAL_TARGET_FLAG_LAZY_BIND;
-            }
-            ArkNativeVisualTargetHandle h{};
-            h.struct_size = static_cast<uint32_t>(sizeof(h));
-            const auto st = visuals_api_->attach_native_visual_target(
-                ctx_, ln.desc.native_target_id, ln.desc.native_target_name.c_str(), aflags, &h);
-            if (st == ARK_GAMEPLAY_VISUALS_OK && h.target_id == static_cast<uint32_t>(ln.desc.native_target_id) &&
-                (h.node_handle || (h.flags & ARK_VISUAL_TARGET_HANDLE_FLAG_DEFERRED_VIDEO))) {
-                ln.native_handle = h;
-                any_attached = true;
-            }
+            attach_native(ln);
             continue;
         }
 
@@ -1100,6 +1138,33 @@ bool ScLayerRuntime::update_layer_order(LayerNode& node, const ark_scenecontrol:
     return true;
 }
 
+void ScLayerRuntime::apply_track_skin_if_needed(LayerNode& node) {
+    const auto h = node.native_handle.node_handle;
+    if (node.track_skin.empty() || node.track_skin_applied || !h) return;
+    ArkUiNodeInfo before{};
+    bool have_before = false;
+    void* raw = (ui_api_ && ui_api_->raw_node_of) ? ui_api_->raw_node_of(h) : nullptr;
+    if (raw && ui_api_->inspect_node && ui_api_->inspect_node(raw, &before) &&
+        before.width > 0.0f && before.height > 0.0f) {
+        have_before = true;
+    }
+    if (!ui_api_ || !ui_api_->set_handle_sprite_texture ||
+        !ui_api_->set_handle_sprite_texture(h, node.track_skin.c_str())) {
+        diagnostics_.push_back({node.graph_node_id, node.track_skin, ScBlendDiagnosticCode::None,
+                                "Track skin unavailable; preserving cloned texture"});
+    } else if (have_before) {
+        ArkUiNodeInfo after{};
+        if (ui_api_->inspect_node(raw, &after) && after.width > 0.0f && after.height > 0.0f) {
+            node.track_skin_scale_x = before.width / after.width;
+            node.track_skin_scale_y = before.height / after.height;
+            node.track_skin_base_scale_x = (before.scale_x != 0.0f) ? before.scale_x : 1.0f;
+            node.track_skin_base_scale_y = (before.scale_y != 0.0f) ? before.scale_y : 1.0f;
+        }
+    }
+    // An unknown skin uses the original texture, never a white fallback.
+    node.track_skin_applied = true;
+}
+
 bool ScLayerRuntime::update_track_material(LayerNode& node, const ark_scenecontrol::ScGraph& graph) {
     // ArcCreate Track.mat uses 3.5% margins and four equally wide lanes.
     static constexpr const char* fragment = R"glsl(
@@ -1125,15 +1190,7 @@ void main() {
 }
 )glsl";
     const auto h = node.native_handle.node_handle;
-    if (!node.track_skin.empty() && !node.track_skin_applied) {
-        if (!ui_api_ || !ui_api_->set_handle_sprite_texture ||
-            !ui_api_->set_handle_sprite_texture(h, node.track_skin.c_str())) {
-            diagnostics_.push_back({node.graph_node_id, node.track_skin, ScBlendDiagnosticCode::None,
-                                    "Track skin unavailable; preserving cloned texture"});
-        }
-        // An unknown skin uses the original texture, never a white fallback.
-        node.track_skin_applied = true;
-    }
+    apply_track_skin_if_needed(node);
     const auto* api = graphics_post_api_;
     if (!h || !api || !api->compile_custom_program || !api->apply_program_to_handle ||
         !api->set_handle_uniform_vec4) return false;
@@ -1186,6 +1243,13 @@ void ScLayerRuntime::apply_native_node_frame(LayerNode& node,
                          txt_rev != node.last_text_rev;
     if (!changed) return;
 
+    // Swap any custom cloned track skin before building ArkNativeTargetState so
+    // resolution-compensation scale is stored in GameplayVisualsService and survives
+    // subsequent reproject_track_targets() passes.
+    if (node.has_track) {
+        apply_track_skin_if_needed(node);
+    }
+
     ArkNativeTargetState st{};
     st.struct_size = static_cast<uint32_t>(sizeof(st));
 
@@ -1202,8 +1266,8 @@ void ScLayerRuntime::apply_native_node_frame(LayerNode& node,
         st.rot_x = graph.number_value_or(node.pos_refs[3], 0.0f);
         st.rot_y = graph.number_value_or(node.pos_refs[4], 0.0f);
         st.rot_z = graph.number_value_or(node.pos_refs[5], 0.0f);
-        st.scale_x = graph.number_value_or(node.pos_refs[6], 1.0f);
-        st.scale_y = graph.number_value_or(node.pos_refs[7], 1.0f);
+        st.scale_x = graph.number_value_or(node.pos_refs[6], 1.0f) * node.track_skin_scale_x;
+        st.scale_y = graph.number_value_or(node.pos_refs[7], 1.0f) * node.track_skin_scale_y;
         st.scale_z = graph.number_value_or(node.pos_refs[8], 1.0f);
         if (node.desc.render_space == ScRenderSpace::World) {
             ScWorldTransformResult world{};
@@ -1233,6 +1297,11 @@ void ScLayerRuntime::apply_native_node_frame(LayerNode& node,
                              ARK_VISUAL_TARGET_STATE_SCALE_X | ARK_VISUAL_TARGET_STATE_SCALE_Y |
                              ARK_VISUAL_TARGET_STATE_SCALE_Z;
         }
+    } else if (std::fabs(node.track_skin_scale_x - 1.0f) > 1e-4f ||
+               std::fabs(node.track_skin_scale_y - 1.0f) > 1e-4f) {
+        st.scale_x = node.track_skin_base_scale_x * node.track_skin_scale_x;
+        st.scale_y = node.track_skin_base_scale_y * node.track_skin_scale_y;
+        st.state_mask |= ARK_VISUAL_TARGET_STATE_SCALE_X | ARK_VISUAL_TARGET_STATE_SCALE_Y;
     }
 
     st.color_rgba = 0xFFFFFFFFu;
@@ -1292,6 +1361,10 @@ void ScLayerRuntime::apply_native_node_frame(LayerNode& node,
             node.text_initialized = false;
             node.track_material_bound = false;
             node.track_skin_applied = false;
+            node.track_skin_scale_x = 1.0f;
+            node.track_skin_scale_y = 1.0f;
+            node.track_skin_base_scale_x = 1.0f;
+            node.track_skin_base_scale_y = 1.0f;
             pending_attachments_ = true;
         }
         return;
@@ -1705,6 +1778,10 @@ void ScLayerRuntime::teardown() noexcept {
         ln.has_uv_applied = false;
         ln.track_material_bound = false;
         ln.track_skin_applied = false;
+        ln.track_skin_scale_x = 1.0f;
+        ln.track_skin_scale_y = 1.0f;
+        ln.track_skin_base_scale_x = 1.0f;
+        ln.track_skin_base_scale_y = 1.0f;
     }
 
     for (auto& cache : jackets_) cache = {};
@@ -1725,6 +1802,9 @@ void ScLayerRuntime::reset_all() noexcept {
     nodes_.clear();
     topo_order_.clear();
     diagnostics_.clear();
+    world_canvas_entry_idx_ = -1;
+    screen_canvas_entry_idx_ = -1;
+    camera_canvas_entry_idx_ = -1;
     native_count_ = 0;
     self_created_count_ = 0;
     tier2_draws_disjoint_ = true;

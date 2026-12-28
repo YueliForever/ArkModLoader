@@ -68,9 +68,12 @@ public:
     std::vector<std::string> preloaded_plists;
     std::unordered_map<void*, void*> dialog_v2_content_map;
     bool draw_node_supported = true;
+    bool simulate_native_cocos_ops = false;
     std::function<bool(void*)> button_release_dispatcher;
+    std::function<void(MockNode*, std::string_view)> on_set_sprite_texture;
 
     bool supports_draw_node() const noexcept override { return draw_node_supported; }
+    bool is_native_cocos_node_ops() const noexcept override { return simulate_native_cocos_ops; }
 
     bool preload_sprite_frames(std::string_view plist_path) override {
         if (plist_path.empty()) return false;
@@ -102,6 +105,7 @@ public:
     bool set_sprite_texture(void* sprite, std::string_view tex) override {
         if (auto* n = as_mock(sprite)) {
             n->texture = std::string(tex);
+            if (on_set_sprite_texture) on_set_sprite_texture(n, tex);
             return true;
         }
         return false;

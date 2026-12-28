@@ -1764,6 +1764,10 @@ ArkGraphicsPostStatus GraphicsPostService::set_node_order(const ArkModContext* c
         if (auto it = handles_.find(handle); it != handles_.end()) {
             it->second.global_z = global_z;
             label = it->second.plain_label;
+            if (label && !ui_->is_valid(label)) {
+                it->second.plain_label = kInvalidNodeHandle;
+                label = kInvalidNodeHandle;
+            }
         }
     }
     if (label && (!ui_->set_camera_mask(label, static_cast<uint16_t>(camera_mask), true) ||
@@ -1778,10 +1782,19 @@ ArkGraphicsPostStatus GraphicsPostService::set_node_global_z(const ArkModContext
     if (handle == kInvalidNodeHandle || !std::isfinite(global_z)) return ARK_GRAPHICS_POST_INVALID_ARG;
     if (!ui_ || !ui_->is_valid(handle)) return ARK_GRAPHICS_POST_NOT_FOUND;
     (void)ui_->set_global_z_order(handle, global_z);
-    std::lock_guard lock(mutex_);
-    if (auto it = handles_.find(handle); it != handles_.end()) {
-        it->second.global_z = global_z;
+    uint64_t label = kInvalidNodeHandle;
+    {
+        std::lock_guard lock(mutex_);
+        if (auto it = handles_.find(handle); it != handles_.end()) {
+            it->second.global_z = global_z;
+            label = it->second.plain_label;
+            if (label && !ui_->is_valid(label)) {
+                it->second.plain_label = kInvalidNodeHandle;
+                label = kInvalidNodeHandle;
+            }
+        }
     }
+    if (label) (void)ui_->set_global_z_order(label, global_z);
     return ARK_GRAPHICS_POST_OK;
 }
 

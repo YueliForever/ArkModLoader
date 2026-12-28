@@ -252,6 +252,7 @@ def build_baseline_profile() -> dict:
         "file_utils_base": "N7cocos2d9FileUtilsE",
         "game_scene": "GameScene",
         "settings_layer": "SettingsLayerV2",
+        "video_layer": "CCVideoLayerAndroid",
     }
 
     platform_symbols = {
