@@ -668,7 +668,8 @@ ARK_STATIC_ASSERT(offsetof(ArkNoteGroupRenderAPI, stage_chart_build_palette) == 
 
 ARK_STATIC_ASSERT(sizeof(ArkRichTextDesc) == 72, "ArkRichTextDesc 64-bit size lock");
 ARK_STATIC_ASSERT(offsetof(ArkRichTextDesc, text_revision) == 32, "ArkRichTextDesc::text_revision offset lock");
-ARK_STATIC_ASSERT(sizeof(ArkGraphicsPostAPI) == 240, "ArkGraphicsPostAPI v1.2 size lock");
+ARK_STATIC_ASSERT(offsetof(ArkGraphicsPostAPI, post_attach_with_filters) == 240, "ArkGraphicsPostAPI v1.2 prefix lock");
+ARK_STATIC_ASSERT(sizeof(ArkGraphicsPostAPI) == 248, "ArkGraphicsPostAPI v1.3 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkGraphicsPostAPI, unregister_mod) == 176, "ArkGraphicsPostAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkGraphicsPostAPI, post_attach) == 184, "ArkGraphicsPostAPI v1.1 post_attach offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkGraphicsPostAPI, post_release) == 200, "ArkGraphicsPostAPI v1.1 post_release offset lock");

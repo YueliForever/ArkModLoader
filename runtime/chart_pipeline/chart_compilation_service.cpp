@@ -159,18 +159,16 @@ void ChartCompilationService::apply_ignore_mirror_to_logic_chart(
 
     auto unmirror_pos = [](const bindings::NotePositionView& pv) noexcept {
         if (!pv) return;
-        const int32_t tl = pv.touch_lane();
-        if (tl >= 1 && tl <= 6) {
-            pv.set_touch_lane(7 - tl);
-            pv.set_lane(static_cast<float>(7 - tl));
-        }
-        const int32_t mode = pv.lane_mode();
-        if (mode != 1) {
-            pv.set_x(-pv.x());
-        }
-        const float sky_t = pv.sky_touch();
-        if (sky_t >= -0.5f && sky_t <= 1.5f) {
-            pv.set_sky_touch(1.0f - sky_t);
+        // The first field is the lane mode tag. Both float ground
+        // coordinates and sky X use the same normalized scalar slot.
+        if (pv.lane_mode() == 1) {
+            const int32_t tl = pv.touch_lane();
+            if (tl >= 1 && tl <= 6) {
+                pv.set_touch_lane(7 - tl);
+                pv.set_lane((5.0f - static_cast<float>(tl)) * 0.5f);
+            }
+        } else if (std::isfinite(pv.lane())) {
+            pv.set_lane(1.0f - pv.lane());
         }
     };
 
@@ -610,12 +608,14 @@ uint64_t ChartCompilationService::register_native_logic_pre_build(std::string_vi
 uint64_t ChartCompilationService::register_native_logic_post_build(std::string_view mod_id,
                                                                    int32_t priority,
                                                                    ArkLogicPostBuildFn fn,
-                                                                   void* user_data) {
+                                                                   void* user_data,
+                                                                   bool (*should_run)(void*)) {
     if (!track_owner(mod_id)) return 0;
     if (mod_id.empty() || !fn) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
-    logic_post_hooks_.push_back({h, std::string(mod_id), priority, fn, user_data, {}});
+    logic_post_hooks_.push_back({h, std::string(mod_id), priority, fn, user_data, {},
+                                 core::current_owner(), should_run});
     std::stable_sort(logic_post_hooks_.begin(), logic_post_hooks_.end(),
                      [](const LogicPostEntry& a, const LogicPostEntry& b) { return a.priority > b.priority; });
     return h;
@@ -674,7 +674,7 @@ uint64_t ChartCompilationService::register_native_aff_preprocessor(std::string_v
                                                                    void* user_data,
                                                                    ArkAffSourcePreprocessFn source_fn) {
     if (mod_id.empty() || (!fn && !source_fn)) return 0;
-    AffPreprocessFn wrapper = [fn, user_data, source_fn](
+    AffPreprocessFn wrapper = [this, fn, user_data, source_fn](
         std::string_view input, const AffPreprocessContext& pass) -> std::optional<std::string> {
         std::string out;
         bool wrote = false;
@@ -695,6 +695,9 @@ uint64_t ChartCompilationService::register_native_aff_preprocessor(std::string_v
             const ArkAffSourceInfo info{sizeof(ArkAffSourceInfo), pass.difficulty, pass.scene_generation,
                                         pass.revision, origin.c_str(), song.c_str(), path.c_str()};
             accepted = source_fn(&info, input.data(), input.size(), writer, &ctx, user_data);
+            // A presenter may accept a source without rewriting its AFF bytes.
+            if (accepted && isolator_ && origin == "native_parse")
+                isolator_->bind_presented_chart(song, pass.difficulty);
         } else {
             accepted = fn(input.data(), input.size(), writer, &ctx, user_data);
         }
@@ -873,6 +876,8 @@ bool ChartCompilationService::run_aff_preprocessors(std::string_view input,
         if (res && !res->empty() && *res != view) {
             current = std::move(*res);
             modified = true;
+            // Account for each writer while its activation is still in scope.
+            if (!protect_chart_build("chart_pipeline_aff_preprocess")) return false;
         }
     }
     if (run_parser_ext) {
@@ -890,10 +895,10 @@ bool ChartCompilationService::run_aff_preprocessors(std::string_view input,
         if (pres.ok && pres.modified && !pres.text.empty() && pres.text != view) {
             current = std::move(pres.text);
             modified = true;
+            if (!protect_chart_build("chart_pipeline_aff_preprocess")) return false;
         }
     }
     if (modified) {
-        if (!protect_chart_build("chart_pipeline_aff_preprocess")) return false;
         out_transformed = std::move(current);
     }
     return modified;

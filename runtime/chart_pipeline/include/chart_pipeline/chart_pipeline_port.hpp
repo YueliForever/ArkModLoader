@@ -39,7 +39,8 @@ public:
     virtual uint64_t register_native_logic_post_build(std::string_view mod_id,
                                                       int32_t priority,
                                                       ArkLogicPostBuildFn fn,
-                                                      void* user_data) = 0;
+                                                      void* user_data,
+                                                      bool (*should_run)(void*) = nullptr) = 0;
     virtual bool unregister_callback(std::string_view mod_id, uint64_t handle) = 0;
     virtual void apply_render_note_effects(void* render_note, void* logic_note, uint8_t note_kind) = 0;
 

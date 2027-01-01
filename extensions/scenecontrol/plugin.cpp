@@ -12,6 +12,7 @@
  */
 
 #include "scenecontrol_engine.hpp"
+#include "sc_fonts.hpp"
 #include "ark_live_catalog_api.h"
 #include "core/sc_json_reader.hpp"
 
@@ -254,6 +255,25 @@ bool StandaloneScenecontrolExtension::init(const ArkModContext* ctx, const ArkHo
         const fs::path cdir = path_from_utf8(dir) / "sc_cache";
         fs::create_directories(cdir, ec);
         cache_dir_ = std::string(dir) + "/sc_cache";
+        // Cocos' TTF loader expects a path. Keep the packaged faces and
+        // their license together in this extension's private cache.
+        const auto install = [&](const char* name, const auto& bytes) -> std::string {
+            const auto path = cdir / name;
+            std::ofstream out(path, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(bytes), sizeof(bytes));
+            out.close();
+            return out ? utf8_path(path) : std::string{};
+        };
+        if (!ec && !install("Saira-OFL.txt", kFontSairaOFL).empty() &&
+            !install("Noto-SourceCodePro-OFL.txt", kFontNotoSourceCodeProOFL).empty() &&
+            !install("LiberationSans-OFL.txt", kFontLiberationSansOFL).empty()) {
+            layer_runtime_.set_default_fonts(install("Saira-Regular.ttf", kFontSairaRegular),
+                                             install("Saira-Medium.ttf", kFontSairaMedium),
+                                             install("NotoSans-Regular.ttf", kFontNotoSansRegular),
+                                             install("NotoSans-Bold.ttf", kFontNotoSansBold),
+                                             install("SourceCodePro-Regular.otf", kFontSourceCodeProRegular),
+                                             install("LiberationSans.ttf", kFontLiberationSans));
+        }
     }
 
     platform_ = sdk_.platform();
@@ -393,7 +413,7 @@ void StandaloneScenecontrolExtension::ensure_visual_apis_imported() noexcept {
         if (input_judge_api_) input_judge_adapter_.bind_host_api(sdk_.ctx(), input_judge_api_);
     }
     if (visuals_api_ || graphics_post_api_ || ui_api_) {
-        layer_runtime_.bind_host_apis(sdk_.ctx(), visuals_api_, graphics_post_api_, ui_api_);
+        layer_runtime_.bind_host_apis(sdk_.ctx(), visuals_api_, graphics_post_api_, ui_api_, media_api_);
         post_adapter_.bind_host_apis(sdk_.ctx(), visuals_api_, graphics_post_api_);
         video_bg_controller_.bind_host_apis(sdk_.ctx(), visuals_api_, notegroup_api_, &notegroup_adapter_);
         legacy_specialscene_.bind_host_apis(sdk_.ctx(), visuals_api_, media_api_, graphics_post_api_);
@@ -778,6 +798,7 @@ bool StandaloneScenecontrolExtension::prepare_chart_impl(const ArkAffSourceInfo&
         std::lock_guard lock(mutex_);
         layer_runtime_.set_song_dir(root);
     }
+    const bool has_presentation = staged.graph.has_value();
     activate(staged.song_id, std::move(staged.graph), std::move(staged.aff), ark_scenecontrol::SC_CTX_ALL,
              staged.difficulty, staged.scene_generation, staged.palette, /*from_chart_build=*/true);
     {
@@ -792,7 +813,7 @@ bool StandaloneScenecontrolExtension::prepare_chart_impl(const ArkAffSourceInfo&
             pending_video_resources_.push_back(utf8_path(dir / vid_name));
         }
     }
-    return staged.lower_needed;
+    return staged.lower_needed || has_presentation;
 }
 
 void StandaloneScenecontrolExtension::on_logic_chart_destroyed(void* logic_chart) noexcept {
@@ -1198,6 +1219,8 @@ void StandaloneScenecontrolExtension::on_gameplay_frame_tick_impl() {
         ScViewportMetrics vp = ScViewportMetrics::make_16_by_9(
             snap.design_width > 1.0f ? snap.design_width : (snap.screen_width > 1.0f ? snap.screen_width : 1280.0f),
             snap.design_height > 1.0f ? snap.design_height : (snap.screen_height > 1.0f ? snap.screen_height : 720.0f));
+        vp.surface_width = snap.screen_width;
+        vp.surface_height = snap.screen_height;
         layer_runtime_.set_viewport(vp);
         layer_runtime_.set_pause_menu_suspended(paused);
         (void)layer_runtime_.update_frame(&active_graph_, discontinuity);

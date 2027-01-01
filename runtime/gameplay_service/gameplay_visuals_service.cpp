@@ -1,5 +1,6 @@
 #include "gameplay_service/gameplay_visuals_service.hpp"
 
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -526,22 +527,29 @@ uint64_t GameplayVisualsService::current_run_id() const noexcept {
 }
 
 ArkGameplayVisualsStatus GameplayVisualsService::enforce_offline_write(std::string_view reason,
-                                                                       bool hot_path) noexcept {
+                                                                       bool hot_path,
+                                                                       const core::OwnerToken& owner) noexcept {
     if (!cfg_.isolator) return ARK_GAMEPLAY_VISUALS_OFFLINE_REQUIRED;
     if (cfg_.isolator->sandbox_mode() != ARK_SANDBOX_OFFLINE) {
         write_latched_ = false;
+        write_latched_owner_.reset();
         return ARK_GAMEPLAY_VISUALS_OFFLINE_REQUIRED;
     }
     const uint64_t run_id = current_run_id();
-    if (hot_path && write_latched_ && write_latched_run_id_ == run_id) {
+    const core::OwnerToken& eff_owner = owner ? owner : core::current_owner();
+    if (hot_path && write_latched_ && write_latched_run_id_ == run_id &&
+        write_latched_owner_ == eff_owner) {
         return ARK_GAMEPLAY_VISUALS_OK;
     }
+    core::OwnerScope owner_scope(eff_owner);
     if (!cfg_.isolator->protect_write(current_scene_ptr(), run_id, reason)) {
         write_latched_ = false;
+        write_latched_owner_.reset();
         return ARK_GAMEPLAY_VISUALS_OFFLINE_REQUIRED;
     }
     write_latched_ = true;
     write_latched_run_id_ = run_id;
+    write_latched_owner_ = eff_owner;
     return ARK_GAMEPLAY_VISUALS_OK;
 }
 
@@ -624,6 +632,7 @@ void GameplayVisualsService::capture_dual_baseline_locked() noexcept {
     void* ground = nullptr;
     void* sky = nullptr;
     resolve_live_cameras(ctrl, ground, sky);
+    baseline_.scene = current_scene_ptr();
     baseline_.controller = ctrl;
     if (ctrl) {
         baseline_.auto_aim = bindings::CameraControllerView(ctrl, bindings_.get()).automatic_aim();
@@ -633,17 +642,33 @@ void GameplayVisualsService::capture_dual_baseline_locked() noexcept {
     baseline_.captured = baseline_.ground.valid || baseline_.sky.valid;
 }
 
-void GameplayVisualsService::restore_dual_baseline_locked() noexcept {
+void GameplayVisualsService::restore_dual_baseline_locked(bool scene_alive) noexcept {
     if (!baseline_.captured) return;
-    if (baseline_.controller) {
-        bindings::CameraControllerView(baseline_.controller, bindings_.get())
-            .set_automatic_aim(baseline_.auto_aim);
+    // Never dereference raw CameraController*/Camera* pointers if the owning GameScene has
+    // already exited or been replaced (e.g. Retry Transition / GameScene::init of next run).
+    if (scene_alive) {
+        void* live_ctrl = nullptr;
+        void* live_ground = nullptr;
+        void* live_sky = nullptr;
+        resolve_live_cameras(live_ctrl, live_ground, live_sky);
+        const bool same_scene = mock_binding_.has_value() ||
+                                (baseline_.scene != nullptr && current_scene_ptr() == baseline_.scene);
+        if (same_scene) {
+            if (baseline_.controller && live_ctrl == baseline_.controller) {
+                bindings::CameraControllerView(baseline_.controller, bindings_.get())
+                    .set_automatic_aim(baseline_.auto_aim);
+            }
+            if (baseline_.ground.valid && live_ground == baseline_.ground.camera) {
+                restore_single_camera(baseline_.ground);
+            }
+            if (baseline_.sky.valid && live_sky == baseline_.sky.camera) {
+                restore_single_camera(baseline_.sky);
+            }
+            if (cfg_.gameplay) cfg_.gameplay->bump_timing_group_transform_version();
+        }
     }
-    restore_single_camera(baseline_.ground);
-    restore_single_camera(baseline_.sky);
     baseline_ = DualCameraBaseline{};
     pose_active_.store(false, std::memory_order_release);
-    if (cfg_.gameplay) cfg_.gameplay->bump_timing_group_transform_version();
 }
 
 void GameplayVisualsService::apply_pose_to_single_camera(void* camera,
@@ -777,19 +802,26 @@ void GameplayVisualsService::mark_discontinuity() noexcept {
     discontinuity_pending_.store(true, std::memory_order_release);
 }
 
-void GameplayVisualsService::on_scene_exit(void* scene) noexcept {
+void GameplayVisualsService::on_scene_exit(void* scene, bool destroyed) noexcept {
     std::lock_guard lock(control_mutex_);
     void* active = current_scene_ptr();
-    if (scene && active && scene != active) return;
-    release_active_video_bg_locked({});
-    release_hosted_targets_locked({});
-    restore_dual_baseline_locked();
-    lease_active_.store(false, std::memory_order_release);
-    active_lease_id_ = 0;
-    lease_owner_mod_.clear();
-    lease_owner_token_.reset();
+    const bool owns_baseline = scene && baseline_.captured && baseline_.scene == scene;
+    if (scene && active && scene != active && !owns_baseline) return;
+    const bool scene_alive = !destroyed && (!scene || scene == active);
+    if (!scene || scene == active) {
+        release_active_video_bg_locked({});
+        release_hosted_targets_locked({});
+    }
+    restore_dual_baseline_locked(scene_alive);
+    if (!scene || scene == active || owns_baseline) {
+        lease_active_.store(false, std::memory_order_release);
+        active_lease_id_ = 0;
+        lease_owner_mod_.clear();
+        lease_owner_token_.reset();
+    }
     write_latched_ = false;
     write_latched_run_id_ = 0;
+    write_latched_owner_.reset();
     has_last_source_ms_ = false;
     discontinuity_pending_.store(true, std::memory_order_release);
 }
@@ -798,6 +830,7 @@ void GameplayVisualsService::on_sandbox_mode_changed(ArkSandboxMode mode) noexce
     if (mode != ARK_SANDBOX_OFFLINE) {
         std::lock_guard lock(control_mutex_);
         write_latched_ = false;
+        write_latched_owner_.reset();
         release_active_video_bg_locked({});
         release_hosted_targets_locked({});
         restore_dual_baseline_locked();
@@ -1047,7 +1080,7 @@ ArkGameplayVisualsStatus GameplayVisualsService::set_chart_end_time_ms(const Ark
     if (const auto st = authenticate(ctx, mod_id, owner); st != ARK_GAMEPLAY_VISUALS_OK) return st;
 
     std::lock_guard lock(control_mutex_);
-    if (const auto st = enforce_offline_write("gameplay_visuals.chart_end", /*hot_path=*/false);
+    if (const auto st = enforce_offline_write("gameplay_visuals.chart_end", /*hot_path=*/false, owner);
         st != ARK_GAMEPLAY_VISUALS_OK) {
         return st;
     }
@@ -1058,6 +1091,7 @@ ArkGameplayVisualsStatus GameplayVisualsService::set_chart_end_time_ms(const Ark
     }
     if (!cfg_.gameplay || !cfg_.gameplay->is_active()) return ARK_GAMEPLAY_VISUALS_NO_ACTIVE_SCENE;
     const auto target_ms = static_cast<int32_t>(std::llround(end_ms));
+    core::OwnerScope owner_scope(owner);
     return cfg_.gameplay->set_chart_tail_extension_ms(target_ms)
                ? ARK_GAMEPLAY_VISUALS_OK
                : ARK_GAMEPLAY_VISUALS_UNAVAILABLE;
@@ -1073,7 +1107,7 @@ ArkGameplayVisualsStatus GameplayVisualsService::acquire_camera_control(const Ar
     if (const auto st = authenticate(ctx, mod_id, owner); st != ARK_GAMEPLAY_VISUALS_OK) return st;
 
     std::lock_guard lock(control_mutex_);
-    if (const auto st = enforce_offline_write("gameplay_visuals.acquire_camera", /*hot_path=*/false);
+    if (const auto st = enforce_offline_write("gameplay_visuals.acquire_camera", /*hot_path=*/false, owner);
         st != ARK_GAMEPLAY_VISUALS_OK) {
         return st;
     }
@@ -1138,7 +1172,7 @@ ArkGameplayVisualsStatus GameplayVisualsService::set_camera_pose(const ArkModCon
     core::OwnerToken owner;
     if (const auto st = authenticate(ctx, mod_id, owner); st != ARK_GAMEPLAY_VISUALS_OK) return st;
 
-    if (const auto st = enforce_offline_write("gameplay_visuals.pose", /*hot_path=*/true);
+    if (const auto st = enforce_offline_write("gameplay_visuals.pose", /*hot_path=*/true, owner);
         st != ARK_GAMEPLAY_VISUALS_OK) {
         return st;
     }
@@ -1404,7 +1438,9 @@ ArkNodeHandle GameplayVisualsService::resolve_target_handle_locked(
             if (handle == kInvalidNodeHandle) handle = find_in_info_or_hud("score");
             break;
         case ARK_VISUAL_TARGET_SCORE_TITLE:
-            handle = find_in_info_or_hud("scoreTitle", "uiright_1");
+            // IngameUIRight bakes SCORE into the backdrop. Moving that sprite
+            // independently moves the whole panel a second time.
+            handle = find_in_info_or_hud("scoreTitle");
             break;
         case ARK_VISUAL_TARGET_PREDICTED_GRADE:
             handle = find_in_info_or_hud("predictedGrade");
@@ -1416,7 +1452,7 @@ ArkNodeHandle GameplayVisualsService::resolve_target_handle_locked(
             handle = find_in_info_or_hud("jacketImage", "jacket");
             break;
         case ARK_VISUAL_TARGET_JACKET_BG:
-            handle = find_in_info_or_hud("jacketBg");
+            handle = find_in_info_or_hud("jacketBg", "uiright_1");
             break;
         case ARK_VISUAL_TARGET_SONG_TITLE:
             handle = find_in_info_or_hud("titleLabel-fullnolocalize", "title");
@@ -1673,6 +1709,27 @@ bool GameplayVisualsService::apply_state_to_hosted_locked(HostedNativeTarget& en
 
     bool ok = true;
     uint32_t mask = state.state_mask;
+    if (entry.baked_jacket_background) {
+        // Both SCORE and PACE textures include the white jacket underlay.
+        // Fade their artwork only. Preserve the native positions, child HUD
+        // visibility and the game's choice between the two panels.
+        const bool hidden = (mask & ARK_VISUAL_TARGET_STATE_VISIBLE) && !state.visible;
+        if (hidden || (mask & ARK_VISUAL_TARGET_STATE_OPACITY)) {
+            const uint8_t alpha = hidden ? 0 : static_cast<uint8_t>(state.color_rgba);
+            for (auto h : {entry.handle, entry.companion}) {
+                if (!h || !cfg_.cocos_bridge->is_valid(h)) continue;
+                (void)cfg_.cocos_bridge->set_cascade_opacity(h, false);
+                ok &= cfg_.cocos_bridge->set_opacity(h, alpha);
+            }
+        }
+        return ok;
+    }
+    if (entry.target_id == ARK_VISUAL_TARGET_JACKET && entry.companion &&
+        ((mask & ARK_VISUAL_TARGET_STATE_OPACITY) || ((mask & ARK_VISUAL_TARGET_STATE_VISIBLE) && !state.visible))) {
+        // The unused ImageView has Default/ImageFile.png as its placeholder.
+        // It must not show through an authored fade or replacement.
+        (void)cfg_.cocos_bridge->set_visible(entry.companion, false);
+    }
     // Strict beatlines invariant: object-pooled beatline renderer manages its own positions;
     // only SCALE_X is exposed to scenecontrol.
     if (entry.target_id == ARK_VISUAL_TARGET_BEATLINES) {
@@ -1684,26 +1741,43 @@ bool GameplayVisualsService::apply_state_to_hosted_locked(HostedNativeTarget& en
         base = &bit->second;
     }
 
+    const bool pose_delta = (mask & ARK_VISUAL_TARGET_STATE_POSE_DELTA) != 0u;
     if (mask & (ARK_VISUAL_TARGET_STATE_POS_X | ARK_VISUAL_TARGET_STATE_POS_Y | ARK_VISUAL_TARGET_STATE_POS_Z)) {
         const auto cur = cfg_.cocos_bridge->get_position(entry.handle).value_or(Vec2f{0.0f, 0.0f});
         const bool has_anchor = (base && base->has_pos) || entry.has_anchor_pos;
         const float anchor_x = (base && base->has_pos) ? base->pos_x : entry.anchor_pos[0];
         const float anchor_y = (base && base->has_pos) ? base->pos_y : entry.anchor_pos[1];
         const float anchor_z = (base && base->has_pos) ? base->pos_z : entry.anchor_pos[2];
-        const bool anchored = (mask & ARK_VISUAL_TARGET_STATE_ANCHORED_OFFSET) && has_anchor;
-        const float px = (mask & ARK_VISUAL_TARGET_STATE_POS_X) ? state.pos_x + (anchored ? anchor_x : 0.0f) : cur.x;
-        const float py = (mask & ARK_VISUAL_TARGET_STATE_POS_Y) ? state.pos_y + (anchored ? anchor_y : 0.0f) : cur.y;
-        const float pz = (mask & ARK_VISUAL_TARGET_STATE_POS_Z) ? state.pos_z + (anchored ? anchor_z : 0.0f)
-                                                              : (has_anchor ? anchor_z : 0.0f);
+        float px = cur.x, py = cur.y, pz = anchor_z;
+        if (pose_delta) {
+            const float bx = (base && base->has_pos) ? base->pos_x : cur.x;
+            const float by = (base && base->has_pos) ? base->pos_y : cur.y;
+            const float bz = (base && base->has_pos) ? base->pos_z : anchor_z;
+            px = bx + ((mask & ARK_VISUAL_TARGET_STATE_POS_X) ? state.pos_x : 0.0f);
+            py = by + ((mask & ARK_VISUAL_TARGET_STATE_POS_Y) ? state.pos_y : 0.0f);
+            pz = bz + ((mask & ARK_VISUAL_TARGET_STATE_POS_Z) ? state.pos_z : 0.0f);
+        } else {
+            const bool anchored = (mask & ARK_VISUAL_TARGET_STATE_ANCHORED_OFFSET) && has_anchor;
+            px = (mask & ARK_VISUAL_TARGET_STATE_POS_X) ? state.pos_x + (anchored ? anchor_x : 0.0f) : cur.x;
+            py = (mask & ARK_VISUAL_TARGET_STATE_POS_Y) ? state.pos_y + (anchored ? anchor_y : 0.0f) : cur.y;
+            pz = (mask & ARK_VISUAL_TARGET_STATE_POS_Z) ? state.pos_z + (anchored ? anchor_z : 0.0f)
+                                                        : (has_anchor ? anchor_z : 0.0f);
+        }
         ok &= cfg_.cocos_bridge->set_position(entry.handle, px, py);
         if (mask & ARK_VISUAL_TARGET_STATE_POS_Z) {
             ok &= cfg_.cocos_bridge->set_transform_3d(entry.handle, ARK_NODE_POSITION_3D, {px, py, pz});
         }
     }
     if (mask & (ARK_VISUAL_TARGET_STATE_ROT_X | ARK_VISUAL_TARGET_STATE_ROT_Y | ARK_VISUAL_TARGET_STATE_ROT_Z)) {
-        const float rx = (mask & ARK_VISUAL_TARGET_STATE_ROT_X) ? state.rot_x : (base ? base->rot_x : 0.0f);
-        const float ry = (mask & ARK_VISUAL_TARGET_STATE_ROT_Y) ? state.rot_y : (base ? base->rot_y : 0.0f);
-        const float rz = (mask & ARK_VISUAL_TARGET_STATE_ROT_Z) ? state.rot_z : (base ? base->rot_z : 0.0f);
+        const float brx = base ? base->rot_x : 0.0f;
+        const float bry = base ? base->rot_y : 0.0f;
+        const float brz = base ? base->rot_z : 0.0f;
+        const float rx = pose_delta ? brx + ((mask & ARK_VISUAL_TARGET_STATE_ROT_X) ? state.rot_x : 0.0f)
+                                    : ((mask & ARK_VISUAL_TARGET_STATE_ROT_X) ? state.rot_x : brx);
+        const float ry = pose_delta ? bry + ((mask & ARK_VISUAL_TARGET_STATE_ROT_Y) ? state.rot_y : 0.0f)
+                                    : ((mask & ARK_VISUAL_TARGET_STATE_ROT_Y) ? state.rot_y : bry);
+        const float rz = pose_delta ? brz + ((mask & ARK_VISUAL_TARGET_STATE_ROT_Z) ? state.rot_z : 0.0f)
+                                    : ((mask & ARK_VISUAL_TARGET_STATE_ROT_Z) ? state.rot_z : brz);
         ok &= cfg_.cocos_bridge->set_rotation(entry.handle, rz);
         if (mask & (ARK_VISUAL_TARGET_STATE_ROT_X | ARK_VISUAL_TARGET_STATE_ROT_Y)) {
             ok &= cfg_.cocos_bridge->set_transform_3d(entry.handle, ARK_NODE_ROTATION_3D, {rx, ry, rz});
@@ -1711,9 +1785,14 @@ bool GameplayVisualsService::apply_state_to_hosted_locked(HostedNativeTarget& en
     }
     if (mask & (ARK_VISUAL_TARGET_STATE_SCALE_X | ARK_VISUAL_TARGET_STATE_SCALE_Y | ARK_VISUAL_TARGET_STATE_SCALE_Z)) {
         const auto cur = cfg_.cocos_bridge->get_scale(entry.handle).value_or(Vec2f{1.0f, 1.0f});
-        const float sx = (mask & ARK_VISUAL_TARGET_STATE_SCALE_X) ? state.scale_x : cur.x;
-        const float sy = (mask & ARK_VISUAL_TARGET_STATE_SCALE_Y) ? state.scale_y : cur.y;
-        const float sz = (mask & ARK_VISUAL_TARGET_STATE_SCALE_Z) ? state.scale_z : (base ? base->scale_z : 1.0f);
+        const bool relative = pose_delta || (entry.target_id == ARK_VISUAL_TARGET_VIDEO_BG && base != nullptr);
+        const float sx = (mask & ARK_VISUAL_TARGET_STATE_SCALE_X)
+                             ? (relative && base ? base->scale_x * state.scale_x : state.scale_x) : cur.x;
+        const float sy = (mask & ARK_VISUAL_TARGET_STATE_SCALE_Y)
+                             ? (relative && base ? base->scale_y * state.scale_y : state.scale_y) : cur.y;
+        const float sz = (mask & ARK_VISUAL_TARGET_STATE_SCALE_Z)
+                             ? (pose_delta && base ? base->scale_z * state.scale_z : state.scale_z)
+                             : (base ? base->scale_z : 1.0f);
         ok &= cfg_.cocos_bridge->set_scale(entry.handle, sx, sy);
         if (mask & ARK_VISUAL_TARGET_STATE_SCALE_Z) {
             ok &= cfg_.cocos_bridge->set_transform_3d(entry.handle, ARK_NODE_SCALE_3D, {sx, sy, sz});
@@ -1726,6 +1805,9 @@ bool GameplayVisualsService::apply_state_to_hosted_locked(HostedNativeTarget& en
         ok &= cfg_.cocos_bridge->set_color(entry.handle, {r, g, bl});
     }
     if (mask & ARK_VISUAL_TARGET_STATE_OPACITY) {
+        if (entry.target_id == ARK_VISUAL_TARGET_COMBO_LABEL) {
+            ok &= cfg_.cocos_bridge->set_cascade_opacity(entry.handle, true);
+        }
         ok &= cfg_.cocos_bridge->set_opacity(entry.handle, static_cast<uint8_t>(state.color_rgba & 0xFFu));
     }
     if (mask & ARK_VISUAL_TARGET_STATE_VISIBLE) {
@@ -1770,7 +1852,9 @@ void GameplayVisualsService::release_hosted_targets_locked(std::string_view owne
     for (auto it = baseline_capture_order_.rbegin(); it != baseline_capture_order_.rend();) {
         const uint64_t h = *it;
         const bool still_referenced = std::any_of(hosted_targets_.begin(), hosted_targets_.end(),
-                                                  [h](const HostedNativeTarget& e) { return e.handle == h; });
+                                                  [h](const HostedNativeTarget& e) {
+                                                      return e.handle == h || e.companion == h;
+                                                  });
         if (!still_referenced) {
             if (auto bit = captured_baselines_.find(h); bit != captured_baselines_.end()) {
                 restore_node_baseline_locked(bit->second);
@@ -1849,7 +1933,7 @@ ArkGameplayVisualsStatus GameplayVisualsService::attach_native_visual_target(
     if (resolved_id == ARK_VISUAL_TARGET_NONE) return ARK_GAMEPLAY_VISUALS_NOT_FOUND;
 
     std::lock_guard lock(control_mutex_);
-    if (const auto st = enforce_offline_write("gameplay_visuals.attach_target", /*hot_path=*/false);
+    if (const auto st = enforce_offline_write("gameplay_visuals.attach_target", /*hot_path=*/false, owner);
         st != ARK_GAMEPLAY_VISUALS_OK) {
         return st;
     }
@@ -1978,6 +2062,20 @@ ArkGameplayVisualsStatus GameplayVisualsService::attach_native_visual_target(
     entry.is_clone = is_clone;
     entry.deferred_video = deferred_video;
     entry.is_track_target = is_track_visual_target(entry.target_id);
+    if (!is_clone && cfg_.cocos_bridge && handle &&
+        (resolved_id == ARK_VISUAL_TARGET_JACKET || resolved_id == ARK_VISUAL_TARGET_JACKET_BG)) {
+        auto sibling = [&](const char* name) {
+            const auto parent = cfg_.cocos_bridge->get_parent(handle);
+            return parent ? cfg_.cocos_bridge->find_child_recursive(parent, name) : kInvalidNodeHandle;
+        };
+        if (resolved_id == ARK_VISUAL_TARGET_JACKET) {
+            entry.companion = sibling("jacketImageHidden");
+        } else if (sibling("uiright_1") == handle) {
+            entry.baked_jacket_background = true;
+            entry.companion = sibling("uiright_2");
+        }
+        if (entry.companion) capture_node_baseline_locked(entry.companion);
+    }
     entry.has_anchor_pos = has_clone_anchor;
     entry.anchor_pos[0] = clone_anchor[0];
     entry.anchor_pos[1] = clone_anchor[1];
@@ -2012,7 +2110,7 @@ ArkGameplayVisualsStatus GameplayVisualsService::apply_native_target_state(
     if (const auto st = authenticate(ctx, mod_id, owner); st != ARK_GAMEPLAY_VISUALS_OK) return st;
 
     std::lock_guard lock(control_mutex_);
-    if (const auto st = enforce_offline_write("gameplay_visuals.apply_target", /*hot_path=*/true);
+    if (const auto st = enforce_offline_write("gameplay_visuals.apply_target", /*hot_path=*/true, owner);
         st != ARK_GAMEPLAY_VISUALS_OK) {
         return st;
     }
@@ -2083,7 +2181,7 @@ ArkGameplayVisualsStatus GameplayVisualsService::set_pause_menu_suspended(const 
     if (const auto st = authenticate(ctx, mod_id, owner); st != ARK_GAMEPLAY_VISUALS_OK) return st;
 
     std::lock_guard lock(control_mutex_);
-    if (const auto st = enforce_offline_write("gameplay_visuals.pause_suspend", /*hot_path=*/false);
+    if (const auto st = enforce_offline_write("gameplay_visuals.pause_suspend", /*hot_path=*/false, owner);
         st != ARK_GAMEPLAY_VISUALS_OK) {
         return st;
     }
@@ -2115,7 +2213,7 @@ ArkGameplayVisualsStatus GameplayVisualsService::reproject_track_targets(const A
     if (const auto st = authenticate(ctx, mod_id, owner); st != ARK_GAMEPLAY_VISUALS_OK) return st;
 
     std::lock_guard lock(control_mutex_);
-    if (const auto st = enforce_offline_write("gameplay_visuals.reproject_track", /*hot_path=*/true);
+    if (const auto st = enforce_offline_write("gameplay_visuals.reproject_track", /*hot_path=*/true, owner);
         st != ARK_GAMEPLAY_VISUALS_OK) {
         return st;
     }
@@ -2129,7 +2227,7 @@ ArkGameplayVisualsStatus GameplayVisualsService::release_native_visual_targets(c
     if (const auto st = authenticate(ctx, mod_id, owner); st != ARK_GAMEPLAY_VISUALS_OK) return st;
 
     std::lock_guard lock(control_mutex_);
-    if (const auto st = enforce_offline_write("gameplay_visuals.release_targets", /*hot_path=*/false);
+    if (const auto st = enforce_offline_write("gameplay_visuals.release_targets", /*hot_path=*/false, owner);
         st != ARK_GAMEPLAY_VISUALS_OK) {
         return st;
     }
@@ -2203,7 +2301,7 @@ ArkGameplayVisualsStatus GameplayVisualsService::attach_video_background(
     IGameplayPort::VideoBackgroundBackend backend;
     {
         std::lock_guard lock(control_mutex_);
-        if (const auto st = enforce_offline_write("gameplay_visuals.attach_video_bg", /*hot_path=*/false);
+        if (const auto st = enforce_offline_write("gameplay_visuals.attach_video_bg", /*hot_path=*/false, owner);
             st != ARK_GAMEPLAY_VISUALS_OK) {
             return st;
         }
@@ -2260,7 +2358,7 @@ ArkGameplayVisualsStatus GameplayVisualsService::sync_video_background(
     ArkNodeHandle vh = kInvalidNodeHandle;
     {
         std::lock_guard lock(control_mutex_);
-        if (const auto st = enforce_offline_write("gameplay_visuals.sync_video_bg", /*hot_path=*/true);
+        if (const auto st = enforce_offline_write("gameplay_visuals.sync_video_bg", /*hot_path=*/true, owner);
             st != ARK_GAMEPLAY_VISUALS_OK) {
             return st;
         }
@@ -2283,7 +2381,7 @@ ArkGameplayVisualsStatus GameplayVisualsService::release_video_background(
     if (const auto st = authenticate(ctx, mod_id, owner); st != ARK_GAMEPLAY_VISUALS_OK) return st;
 
     std::lock_guard lock(control_mutex_);
-    if (const auto st = enforce_offline_write("gameplay_visuals.release_video_bg", /*hot_path=*/false);
+    if (const auto st = enforce_offline_write("gameplay_visuals.release_video_bg", /*hot_path=*/false, owner);
         st != ARK_GAMEPLAY_VISUALS_OK) {
         return st;
     }
@@ -2310,7 +2408,7 @@ ArkGameplayVisualsStatus GameplayVisualsService::set_anomaly_policy(
     IGameplayPort::AnomalyControlBackend backend;
     {
         std::lock_guard lock(control_mutex_);
-        if (const auto st = enforce_offline_write("gameplay_visuals.set_anomaly_policy", /*hot_path=*/false);
+        if (const auto st = enforce_offline_write("gameplay_visuals.set_anomaly_policy", /*hot_path=*/false, owner);
             st != ARK_GAMEPLAY_VISUALS_OK) {
             return st;
         }

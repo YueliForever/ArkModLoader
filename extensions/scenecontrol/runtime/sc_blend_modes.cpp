@@ -305,7 +305,9 @@ std::string build_blend_fragment_shader(ScBlendMode mode,
            "float bLinearLight(float b, float s) { return (s < 0.5) ? max(b + 2.0 * s - 1.0, 0.0) : min(b + 2.0 * (s - 0.5), 1.0); }\n"
            "float bVividLight(float b, float s) { return (s < 0.5) ? bColorBurn(b, 2.0 * s) : bColorDodge(b, 2.0 * (s - 0.5)); }\n"
            "void main() {\n"
-           "    vec2 uv = (v_texCoord + u_arkUvTransform.xy) * u_arkUvTransform.zw;\n"
+           "    vec2 uv = vec2(v_texCoord.x, 1.0 - v_texCoord.y);\n"
+           "    uv = (uv + u_arkUvTransform.xy) * u_arkUvTransform.zw;\n"
+           "    uv.y = 1.0 - uv.y;\n"
            "    vec4 texCol = texture2D(CC_Texture0, uv) * v_fragmentColor;\n"
            "    vec3 src = clamp(texCol.rgb, 0.0, 1.0);\n"
            "    float op = clamp(texCol.a, 0.0, 1.0);\n";

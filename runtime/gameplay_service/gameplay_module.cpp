@@ -789,12 +789,15 @@ private:
     }
 
     void handle_game_scene_exit(const RuntimeSceneEvent& ev) {
-        if (!gameplay_ctx_ || !ev.active_game || !ev.scene || gameplay_ctx_->active_scene() != ev.scene) return;
+        if (!ev.active_game || !ev.scene) return;
+        // Always release camera baseline/lease owned by an exiting GameScene, even if Retry
+        // has already switched gameplay_ctx_->active_scene() to the incoming GameScene.
+        if (visuals_service_) visuals_service_->on_scene_exit(ev.scene, ev.destroyed);
+        if (!gameplay_ctx_ || gameplay_ctx_->active_scene() != ev.scene) return;
         const auto run = gameplay_ctx_->run_snapshot();
         if ((ev.generation && run.scene_generation != ev.generation) ||
             (ev.root && run.root && ev.root != run.root)) return;
         awaiting_chart_ = false;
-        if (visuals_service_) visuals_service_->on_scene_exit(ev.scene);
         if (note_pipeline_) note_pipeline_->on_scene_exit_visuals(ev.scene);
         if (ev.destroyed) {
             if (auto* timing = deps().gameplay_timing) timing->detach_scene(ev.scene);

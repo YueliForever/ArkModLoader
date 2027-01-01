@@ -110,6 +110,58 @@ private:
     std::vector<core::CodeWordChange> patched_;
 };
 
+// The native integer position constructor only initializes lanes 0..5.
+// Borrow native float tokens for other authored lanes during logic creation.
+// This also handles cached imports without changing the stored AFF or AST.
+struct ExtendedGroundLanes {
+    ChartCompilationService& service;
+    void* generated = nullptr;
+    struct Change { void* note; void* token; size_t index; };
+    std::vector<Change> changes;
+
+    explicit ExtendedGroundLanes(ChartCompilationService& svc) : service(svc) {}
+    ~ExtendedGroundLanes() {
+        if (!generated) return;
+        for (const auto& change : changes) write(change.note, kAstLane, change.token);
+        service.destroy_synthetic_ast(generated);
+    }
+
+    void prepare(void* ast, uint32_t mode) {
+        if (!ast || service.sandbox_mode() != ARK_SANDBOX_OFFLINE) return;
+        const auto offset = service.resolved_bindings().gameplay.ast_notes_vec_offset;
+        std::unordered_map<int32_t, size_t> keys;
+        std::string text("AudioOffset:0\n-\n");
+        for (void* note : pointer_span(read<PointerVector>(ast, offset))) {
+            const auto name = type(note);
+            if (name != "10SimpleNote" && name != "8HoldNote") continue;
+            void* token = read<void*>(note, kAstLane);
+            if (type(token) != "8IntValue") continue;
+            const int32_t lane = read<int32_t>(token, kNumberValue);
+            if (lane >= 0 && lane <= 5) continue;
+            const auto [it, inserted] = keys.try_emplace(lane, keys.size());
+            if (inserted) {
+                // Native ground coordinates cover four lanes per unit, centered at 0.5.
+                const float u = bindings::NotePositionView::ground_u(static_cast<float>(lane));
+                text += "(" + std::to_string(it->second) + "," + std::to_string(u) + ");\n";
+            }
+            changes.push_back({note, token, it->second});
+        }
+        if (changes.empty()) return;
+        generated = service.parse_synthetic_aff(text.c_str(), mode);
+        if (!generated) return;
+        const auto tokens = pointer_span(read<PointerVector>(generated, offset));
+        if (tokens.size() != keys.size()) return;
+        for (size_t i = 0; i < tokens.size(); ++i) {
+            if (type(tokens[i]) != "10SimpleNote" || read<int32_t>(tokens[i], kAstStartMs) != static_cast<int32_t>(i) ||
+                type(read<void*>(tokens[i], kAstLane)) != "10FloatValue") return;
+        }
+        service.latch_chart_feature("chart_pipeline_extended_ground_lanes");
+        for (const auto& change : changes) {
+            write(change.note, kAstLane, read<void*>(tokens[change.index], kAstLane));
+        }
+    }
+};
+
 struct AstEdits {
     struct HeightChange {
         void* arc;
@@ -177,6 +229,8 @@ void apply_tap_geometry(ChartCompilationService& service, void* logic,
 
 void* build_with_authored_arctap_spans(ChartCompilationService& service, void* logic, void* ast, uint32_t mode,
                                       void* (*factory)(void*, void*, uint32_t)) {
+    ExtendedGroundLanes lanes(service);
+    lanes.prepare(ast, mode);
     auto* registry = service.code_patching_registry();
     if (!ast || !registry) return build_with_sky_ranges(service, logic, ast, mode, factory);
     const auto& b = service.resolved_bindings();
@@ -232,8 +286,8 @@ void* build_with_authored_arctap_spans(ChartCompilationService& service, void* l
                 }
                 result = build_with_sky_ranges(service, logic, ast, mode, factory);
             }
-            if (has_scenecontrol && opened > 0) service.latch_not_saved("chart_pipeline_all_scenecontrol");
-            if (has_camera && opened > 0)       service.latch_not_saved("chart_pipeline_all_camera");
+            if (has_scenecontrol && opened > 0) service.latch_chart_feature("chart_pipeline_all_scenecontrol");
+            if (has_camera && opened > 0)       service.latch_chart_feature("chart_pipeline_all_camera");
 
             if (!authored.empty()) {
                 const size_t total = authored.size();
@@ -273,7 +327,7 @@ void* build_with_authored_arctap_spans(ChartCompilationService& service, void* l
                     min_width = std::min(min_width, width);
                     max_width = std::max(max_width, width);
                 }
-                if (max_width > 0.0f) service.latch_not_saved("chart_pipeline_authored_arctap_spans");
+                if (max_width > 0.0f) service.latch_chart_feature("chart_pipeline_authored_arctap_spans");
                 service.log(ARK_LOG_INFO, "Authored ArcTap spans matched=" + std::to_string(total - authored.size()) +
                             "/" + std::to_string(total) + " model_width_px=" + std::to_string(max_width == 0 ? 0 : min_width) +
                             ".." + std::to_string(max_width));

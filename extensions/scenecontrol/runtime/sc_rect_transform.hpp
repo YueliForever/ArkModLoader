@@ -8,7 +8,7 @@ namespace ark_scenecontrol_ext {
 
 /**
  * Multi-resolution viewport & CanvasScaler descriptor mapping ArcCreate's Unity
- * ScreenCanvas (1920x1080 reference by default) onto Cocos2d-x `DesignResolution`
+ * ScreenCanvas (2048x1536, width match) onto Cocos2d-x `DesignResolution`
  * across 16:9 phones, 4:3 tablets, and 21:9 notched/ultrawide displays.
  */
 struct ScViewportMetrics {
@@ -19,9 +19,14 @@ struct ScViewportMetrics {
     float safe_right = 0.0f;
     float safe_top = 0.0f;
     float safe_bottom = 0.0f;
-    float reference_width = 1920.0f;
-    float reference_height = 1080.0f;
-    float match_width_or_height = 1.0f; // Unity CanvasScaler match (1.0 = height match)
+    float reference_width = 2048.0f;
+    float reference_height = 1536.0f;
+    float match_width_or_height = 0.0f; // ScreenCanvas and BackgroundCanvas
+
+    // The background camera spans the render surface. The default UI
+    // camera uses design pixels, which may have a different resolution.
+    float surface_width = 0.0f;
+    float surface_height = 0.0f;
 
     [[nodiscard]] static ScViewportMetrics make_16_by_9(float w = 1280.0f, float h = 720.0f) noexcept {
         ScViewportMetrics m{};
@@ -103,6 +108,9 @@ struct ScWorldTransformResult {
  * Computes the Unity `CanvasScaler.ScaleWithScreenSize` factor converting Unity
  * reference pixels to Cocos `DesignResolution` points.
  */
+[[nodiscard]] float background_perspective_scale(const ScViewportMetrics& vp, float depth, float fov_offset = 0.0f) noexcept;
+
+float compute_hud_scale(const ScViewportMetrics& vp) noexcept;
 [[nodiscard]] float compute_canvas_scale(const ScViewportMetrics& vp) noexcept;
 
 /**
@@ -152,10 +160,11 @@ void resolve_camera_canvas_rect(const ArkCameraPlane& plane,
 /**
  * Maps Unity WorldSpace coordinates (meters, left-handed +X right) into Arcaea
  * Cocos3D world coordinates (100 units/meter, right-handed X-reflected).
+ * Scene.worldCanvas has a separate WorldCanvasRealign parent in Gameplay.unity.
  */
 void resolve_world_space_transform(float tx, float ty, float tz,
                                    float rx, float ry, float rz,
                                    float sx, float sy, float sz,
-                                   ScWorldTransformResult& out) noexcept;
+                                   ScWorldTransformResult& out, bool world_canvas_axes = false) noexcept;
 
 } // namespace ark_scenecontrol_ext

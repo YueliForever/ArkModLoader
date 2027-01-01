@@ -324,6 +324,14 @@ void ScInputJudgeAdapter::prepare(const AcAffCompileResult* aff,
     if (aff) {
         // A width-only AFF still needs the current touch for the projected hitbox.
         if (!aff->wide_arctaps.empty()) has_work_ = true;
+        // Extra lanes are still projectable even without explicit judge channels.
+        if (!has_work_ && aff->document) {
+            has_work_ = std::any_of(aff->document->events.begin(), aff->document->events.end(),
+                [](const AcEvent& event) {
+                    return (event.kind == AcEventKind::Tap || event.kind == AcEventKind::Hold) &&
+                           (event.lane < 0.0f || event.lane > 5.0f);
+                });
+        }
         for (const auto& tg : aff->timing_groups) {
             if (tg.id < 0 || static_cast<uint32_t>(tg.id) >= groups_.size()) continue;
             auto& dst = groups_[static_cast<size_t>(tg.id)];

@@ -45,7 +45,7 @@ public:
     virtual void* load_csb(std::string_view csb_path) = 0;
     virtual void* create_label(std::string_view text) { (void)text; return nullptr; }
     virtual bool set_text(void* node, std::string_view text) { (void)node; (void)text; return false; }
-    virtual bool set_font(void* node, std::string_view font_path) { (void)node; (void)font_path; return false; }
+    virtual bool set_font(void* node, std::string_view font_path, float raster_size = 0.0f) { (void)node; (void)raster_size; (void)font_path; return false; }
     virtual std::optional<std::string> get_text(void* node) { (void)node; return std::nullopt; }
     virtual bool set_sprite_texture(void* sprite, std::string_view texture_path) {
         (void)sprite;
@@ -321,7 +321,7 @@ public:
                                int z_order = 10) override;
 
     bool set_text(ArkNodeHandle h, std::string_view text) override;
-    bool set_font(ArkNodeHandle h, std::string_view font_path) override;
+    bool set_font(ArkNodeHandle h, std::string_view font_path, float raster_size = 0.0f) override;
     [[nodiscard]] std::optional<std::string> get_text(ArkNodeHandle h) const override;
 
     bool set_sprite_texture(ArkNodeHandle h, std::string_view texture_path) override;
@@ -646,7 +646,7 @@ private:
                                            uint64_t estimated_bytes, bool is_atlas, bool add_ref,
                                            bool& out_need_purge, bool* out_rejected = nullptr);
     void release_texture_ref_locked(const std::string& texture_key);
-    uint32_t enforce_texture_budget_locked(uint64_t extra_bytes = 0);
+    uint32_t enforce_texture_budget_locked(uint64_t extra_bytes = 0, std::string_view protected_key = {});
     uint32_t reclaim_unused_textures_locked(bool include_atlases);
 };
 

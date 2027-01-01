@@ -1,24 +1,28 @@
-# C-ABI v2.2：运行时服务接口表 (16 表)
+# C-ABI v2.2：运行时服务接口表 (20 表)
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **16 张接口表 / 419 个 C 方法**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **20 张接口表 / 498 个 C 方法**。
 
-ArkModLoader 模块化运行时宿主通过 ModBus 导出的 16 张领域服务接口表，涵盖音频、时钟、玩法遥测、场景生命周期、选曲、3D 几何、谱面管线、曲库、输入管线、UI 树、图形媒体、平台桥接、离线 WebView UI（`ArkWebViewAPI`）、本地化/主题、综合运行时服务与沙箱网络。
+ArkModLoader 模块化运行时宿主通过 ModBus 导出的 20 张领域服务接口表，涵盖音频、时钟、玩法遥测、场景生命周期、选曲、3D 几何、谱面管线、曲库、输入管线、UI 树、图形媒体、后处理、玩法视觉、音符组渲染、判定扩展、平台桥接、离线 WebView UI（`ArkWebViewAPI`）、本地化/主题、综合运行时服务与沙箱网络。
 
 ## 接口表索引
 
 | 接口表 | 头文件 (`sdk/c_api/`) | ModBus ID | 版本 | 方法数 |
 | :--- | :--- | :--- | :---: | :---: |
-| [`ArkAudioAPI`](#arkaudioapi) | `ark_audio_api.h` | `ark:audio` | `1.0` | 16 |
+| [`ArkAudioAPI`](#arkaudioapi) | `ark_audio_api.h` | `ark:audio` | `1.1` | 20 |
 | [`ArkTimingAPI`](#arktimingapi) | `ark_timing_api.h` | `ark:timing` | `1.0` | 12 |
 | [`ArkGameplayAPI`](#arkgameplayapi) | `ark_gameplay_api.h` | `ark:gameplay` | `1.6` | 32 |
 | [`ArkSceneAPI`](#arksceneapi) | `ark_scene_api.h` | `ark:scene` | `1.0` | 12 |
 | [`ArkSongSelectAPI`](#arksongselectapi) | `ark_song_select_api.h` | `ark:song_select` | `1.0` | 18 |
 | [`ArkGeometryAPI`](#arkgeometryapi) | `ark_geometry_api.h` | `ark:geometry` | `1.1` | 21 |
-| [`ArkChartPipelineAPI`](#arkchartpipelineapi) | `ark_chart_pipeline_api.h` | `ark:chart_pipeline` | `1.1` | 24 |
+| [`ArkChartPipelineAPI`](#arkchartpipelineapi) | `ark_chart_pipeline_api.h` | `ark:chart_pipeline` | `1.4` | 29 |
 | [`ArkLiveCatalogAPI`](#arklivecatalogapi) | `ark_live_catalog_api.h` | `ark:live_catalog` | `1.3` | 28 |
 | [`ArkInputPipelineAPI`](#arkinputpipelineapi) | `ark_input_pipeline_api.h` | `ark:input_pipeline` | `1.3` | 20 |
 | [`ArkUiTreeAPI`](#arkuitreeapi) | `ark_ui_tree_api.h` | `ark:ui_tree` | `1.8` | 80 |
 | [`ArkGraphicsMediaAPI`](#arkgraphicsmediaapi) | `ark_graphics_media_api.h` | `ark:graphics_media` | `1.1` | 25 |
+| [`ArkGraphicsPostAPI`](#arkgraphicspostapi) | `ark_graphics_post_api.h` | `ark:graphics_post` | `1.3` | 30 |
+| [`ArkGameplayVisualsAPI`](#arkgameplayvisualsapi) | `ark_gameplay_visuals_api.h` | `ark:gameplay_visuals` | `1.2` | 21 |
+| [`ArkNoteGroupRenderAPI`](#arknotegrouprenderapi) | `ark_note_group_render_api.h` | `ark:note_group_render` | `1.1` | 9 |
+| [`ArkInputJudgeExtAPI`](#arkinputjudgeextapi) | `ark_input_judge_ext_api.h` | `ark:input_judge_ext` | `1.0` | 10 |
 | [`ArkPlatformBridgeAPI`](#arkplatformbridgeapi) | `ark_platform_bridge_api.h` | `ark:platform_bridge` | `1.7` | 28 |
 | [`ArkWebViewAPI`](#arkwebviewapi) | `ark_webview_api.h` | `ark:webview` | `1.1` | 12 |
 | [`ArkI18nThemeAPI`](#arki18nthemeapi) | `ark_i18n_theme_api.h` | `ark:i18n_theme` | `1.0` | 11 |
@@ -30,11 +34,11 @@ ArkModLoader 模块化运行时宿主通过 ModBus 导出的 16 张领域服务�
 ## `ArkAudioAPI`
 
 - **头文件**：`sdk/c_api/ark_audio_api.h`
-- **版本**：`v1.0`
+- **版本**：`v1.1`
 - **说明**：Unified Audio Source Ownership, Rate/Pitch Control, Waveform Decoding & State Subscriptions (ark:audio)
 - **ModBus 发现**：`host->import_mod_api("ark", "audio", min_ver, &exp)`
 
-### 方法列表（16 项）
+### 方法列表（20 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -54,6 +58,10 @@ ArkModLoader 模块化运行时宿主通过 ModBus 导出的 16 张领域服务�
 | `get_waveform_status` | `int32_t` | `const ArkModContext* ctx, uint64_t request_id, ArkAudioWaveformStatus* out_status` | `ark.audio.get_waveform_status` |
 | `subscribe_audio_state` | `int32_t` | `const ArkModContext* ctx, ArkAudioStateCallback cb, void* user_data, uint64_t* out_handle` | `ark.audio.on_state_changed` |
 | `unsubscribe_audio_state` | `int32_t` | `const ArkModContext* ctx, uint64_t handle` | `ark.audio.off_state_changed` |
+| `acquire_bgm_fft` | `int32_t` | `const ArkModContext* ctx, uint64_t* out_lease_id` | - |
+| `release_bgm_fft` | `int32_t` | `const ArkModContext* ctx, uint64_t lease_id` | - |
+| `sample_bgm_fft_band` | `int32_t` | `const ArkModContext* ctx, int32_t band_min, int32_t band_max, float* out_amp` | - |
+| `get_bgm_dsp_time_ms` | `int32_t` | `const ArkModContext* ctx, double* out_time_ms` | - |
 
 ### `ark_audio_api.h` 枚举定义（6 项）
 
@@ -365,7 +373,7 @@ typedef struct ArkAudioStateEvent {
 | :--- | :--- |
 | `ARK_AUDIO_API_MOD_ID` | `"ark"` |
 | `ARK_AUDIO_API_NAME` | `"audio"` |
-| `ARK_AUDIO_API_VERSION` | `0x00010000u` |
+| `ARK_AUDIO_API_VERSION` | `0x00010001u` |
 
 ---
 
@@ -1808,11 +1816,11 @@ typedef struct ArkFrameGeometry {
 ## `ArkChartPipelineAPI`
 
 - **头文件**：`sdk/c_api/ark_chart_pipeline_api.h`
-- **版本**：`v1.1`
+- **版本**：`v1.4`
 - **说明**：4-Stage Native Chart Compilation Pipeline, AFF AST & Unlocks
 - **ModBus 发现**：`host->import_mod_api("ark", "chart_pipeline", min_ver, &exp)`
 
-### 方法列表（24 项）
+### 方法列表（29 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -1840,8 +1848,13 @@ typedef struct ArkFrameGeometry {
 | `destroy_synthetic_ast` | `void` | `void* ast_chart` | - |
 | `register_aff_preprocessor` | `uint64_t` | `const char* mod_id, int32_t priority, ArkAffPreprocessFn fn, void* user_data` | `ark.chart_pipeline.on_aff_preprocess` |
 | `register_sky_ranges` | `uint64_t` | `const char* mod_id, ArkSkyRangesFn fn, void* user_data` | `ark.chart_pipeline.sky_ranges` |
+| `register_aff_source_preprocessor` | `uint64_t` | `const char* mod_id, int32_t priority, ArkAffSourcePreprocessFn fn, void* user_data` | - |
+| `get_logic_arctaps` | `size_t` | `void* logic_chart, ArkLogicArcTapInfo* out_items, size_t max_count` | - |
+| `get_build_caps` | `bool` | `ArkChartBuildCaps* out_caps` | - |
+| `get_logic_notes` | `size_t` | `void* logic_chart, ArkLogicNoteInfo* out_items, size_t max_count` | - |
+| `get_logic_arctap_details` | `size_t` | `void* logic_chart, ArkLogicArcTapDetail* out_items, size_t max_count` | - |
 
-### `ark_chart_pipeline_api.h` 结构体定义（4 项）
+### `ark_chart_pipeline_api.h` 结构体定义（9 项）
 
 #### `struct ArkTokenStreamOps`
 
@@ -1894,6 +1907,90 @@ typedef struct ArkChartTimeRange {
 } ArkChartTimeRange;
 ```
 
+#### `struct ArkAffSourceInfo`
+
+```c
+typedef struct ArkAffSourceInfo {
+    uint32_t struct_size;
+    int32_t difficulty;
+    uint64_t scene_generation;
+    uint64_t revision;
+    const char* origin;
+    const char* song_id;
+    const char* aff_path;
+} ArkAffSourceInfo;
+```
+
+#### `struct ArkLogicArcTapInfo`
+
+```c
+typedef struct ArkLogicArcTapInfo {
+    void* logic_arctap;
+    int32_t time_ms;
+    int32_t timing_group;
+    float world_x;
+} ArkLogicArcTapInfo;
+```
+
+#### `struct ArkChartBuildCaps`
+
+```c
+typedef struct ArkChartBuildCaps {
+    uint32_t struct_size;
+    uint32_t capability_flags;
+    uint32_t stage_flags;
+    uint32_t reserved;
+} ArkChartBuildCaps;
+```
+
+#### `struct ArkLogicNoteInfo`
+
+```c
+typedef struct ArkLogicNoteInfo {
+    uint32_t struct_size;
+    uint8_t note_kind;
+    uint8_t is_skyline;
+    uint8_t chart_is_mirror;
+    uint8_t reserved;
+    void* logic_note;
+    void* parent_logic_arc;
+    int32_t timing_group;
+    int32_t start_time_ms;
+    int32_t end_time_ms;
+    uint32_t child_index;
+    int32_t arc_color;
+    float start_x;
+    float end_x;
+    float start_y;
+    float end_y;
+} ArkLogicNoteInfo;
+```
+
+#### `struct ArkLogicArcTapDetail`
+
+```c
+typedef struct ArkLogicArcTapDetail {
+    uint32_t struct_size;
+    uint32_t child_index;
+    void* logic_arctap;
+    void* parent_logic_arc;
+    int32_t time_ms;
+    int32_t timing_group;
+    int32_t parent_start_ms;
+    int32_t parent_end_ms;
+    int32_t parent_color;
+    uint8_t parent_is_skyline;
+    uint8_t chart_is_mirror;
+    uint8_t reserved[2];
+    float world_x;
+    float world_y;
+    float parent_start_x;
+    float parent_end_x;
+    float parent_start_y;
+    float parent_end_y;
+} ArkLogicArcTapDetail;
+```
+
 ### `ark_chart_pipeline_api.h` 回调与类型定义
 
 ```c
@@ -1905,7 +2002,7 @@ typedef struct ArkChartTimeRange {
 | :--- | :--- |
 | `ARK_CHART_PIPELINE_API_MOD_ID` | `"ark"` |
 | `ARK_CHART_PIPELINE_API_NAME` | `"chart_pipeline"` |
-| `ARK_CHART_PIPELINE_API_VERSION` | `((1u << 16) \| 1u)` |
+| `ARK_CHART_PIPELINE_API_VERSION` | `((1u << 16) \| 4u)` |
 
 ---
 
@@ -2685,6 +2782,636 @@ typedef struct ArkQuadVertex3D {
 | `ARK_GRAPHICS_MEDIA_API_MOD_ID` | `"ark"` |
 | `ARK_GRAPHICS_MEDIA_API_NAME` | `"graphics_media"` |
 | `ARK_GRAPHICS_MEDIA_API_VERSION` | `((1u << 16) \| 1u)` |
+
+---
+
+## `ArkGraphicsPostAPI`
+
+- **头文件**：`sdk/c_api/ark_graphics_post_api.h`
+- **版本**：`v1.3`
+- **说明**：Managed Scene Nodes, Custom Shaders, Blend State, Rich-Text Rasterization & Renderer Recreation C-ABI
+- **ModBus 发现**：`host->import_mod_api("ark", "graphics_post", min_ver, &exp)`
+
+### 方法列表（30 项）
+
+| 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
+| :--- | :--- | :--- | :--- |
+| `get_capabilities` | `uint32_t` | `void` | - |
+| `create_textured_sprite` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t parent_handle, const char* asset_vfs_path, const ArkSpriteCreateDesc* desc, uint64_t* out_handle` | - |
+| `destroy_node` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t handle` | - |
+| `set_node_blend_func` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t handle, uint32_t src, uint32_t dst` | - |
+| `set_node_blend_equation` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t handle, uint32_t equation` | - |
+| `set_node_global_z` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t handle, float global_z` | - |
+| `set_node_cascade_color` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t handle, bool enabled` | - |
+| `set_sprite_flipped` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t handle, bool flip_x, bool flip_y` | - |
+| `set_sprite_texture_rect` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t handle, float x, float y, float w, float h` | - |
+| `set_sprite_uv_transform` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t handle, float off_x, float off_y, float scale_x, float scale_y` | - |
+| `set_clipping_params` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t handle, bool inverted, float alpha_threshold` | - |
+| `compile_custom_program` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, const char* key, const char* vert_src, const char* frag_src` | - |
+| `apply_program_to_handle` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t handle, const char* key` | - |
+| `set_handle_uniform_float` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t handle, const char* uniform_name, float value` | - |
+| `set_handle_uniform_vec2` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t handle, const char* uniform_name, float x, float y` | - |
+| `set_handle_uniform_vec4` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t handle, const char* uniform_name, float x, float y, float z, float w` | - |
+| `set_handle_uniform_int` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t handle, const char* uniform_name, int32_t value` | - |
+| `set_handle_uniform_texture` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t handle, const char* uniform_name, const char* vfs_path` | - |
+| `rasterize_rich_text_to_sprite` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t handle, const ArkRichTextDesc* desc, uint32_t* out_pixel_w, uint32_t* out_pixel_h` | - |
+| `register_renderer_recreated_callback` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, ArkRendererRecreatedFn cb, void* user_data, uint64_t* out_token` | - |
+| `unregister_renderer_recreated_callback` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t token` | - |
+| `unregister_mod` | `void` | `const char* mod_id` | - |
+| `post_attach` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t scene_h, int32_t z_order, uint32_t requested_mask, uint32_t* out_supported_mask, uint64_t* out_pass_id` | - |
+| `post_update` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t pass_id, const ArkPostProcessState* state, bool discontinuity` | - |
+| `post_release` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t pass_id` | - |
+| `set_handle_color` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t handle, uint8_t r, uint8_t g, uint8_t b` | - |
+| `set_node_grab_pass_enabled` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t handle, bool enabled` | - |
+| `get_renderer_generation` | `uint64_t` | `void` | - |
+| `set_node_order` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t handle, int32_t local_z, float global_z, uint32_t camera_mask` | - |
+| `post_attach_with_filters` | `ArkGraphicsPostStatus` | `const ArkModContext* ctx, uint64_t scene_h, int32_t z_order, uint32_t requested_mask, const char* depth_fragment, const char* flow_fragment, const char* temporal_fragment, uint32_t* out_supported_mask, uint64_t* out_pass_id` | - |
+
+### `ark_graphics_post_api.h` 枚举定义（2 项）
+
+#### `enum ArkGraphicsPostStatus`
+
+```c
+typedef enum ArkGraphicsPostStatus {
+    ARK_GRAPHICS_POST_OK = 0,
+    ARK_GRAPHICS_POST_INVALID_ARG = 1,
+    ARK_GRAPHICS_POST_UNAVAILABLE = 2,
+    ARK_GRAPHICS_POST_OFFLINE_REQUIRED = 3,
+    ARK_GRAPHICS_POST_NO_ACTIVE_SCENE = 4,
+    ARK_GRAPHICS_POST_NOT_FOUND = 5,
+    ARK_GRAPHICS_POST_UNSUPPORTED = 6,
+    ARK_GRAPHICS_POST_COMPILE_FAILED = 7,
+    ARK_GRAPHICS_POST_LIMIT_EXCEEDED = 8,
+} ArkGraphicsPostStatus;
+```
+
+#### `enum ArkPostEffectMask`
+
+```c
+typedef enum ArkPostEffectMask {
+    ARK_POST_EFFECT_NONE = 0x0000u,
+    ARK_POST_EFFECT_AUTO_EXPOSURE = 0x0001u,
+    ARK_POST_EFFECT_BLOOM = 0x0002u,
+    ARK_POST_EFFECT_CHROMATIC_ABERRATION = 0x0004u,
+    ARK_POST_EFFECT_COLOR_GRADING = 0x0008u,
+    ARK_POST_EFFECT_DEPTH_OF_FIELD = 0x0010u,
+    ARK_POST_EFFECT_GRAIN = 0x0020u,
+    ARK_POST_EFFECT_LENS_DISTORTION = 0x0040u,
+    ARK_POST_EFFECT_MOTION_BLUR = 0x0080u,
+    ARK_POST_EFFECT_VIGNETTE = 0x0100u,
+    ARK_POST_EFFECT_CORE_7 = 0x016Fu,
+} ArkPostEffectMask;
+```
+
+### `ark_graphics_post_api.h` 结构体定义（3 项）
+
+#### `struct ArkSpriteCreateDesc`
+
+```c
+typedef struct ArkSpriteCreateDesc {
+    uint32_t struct_size;
+    uint32_t flags;
+    float pivot_x;
+    float pivot_y;
+    uint32_t wrap_mode;
+    uint32_t camera_mask;
+    int32_t local_z;
+    float global_z;
+    uint32_t blend_src;
+    uint32_t blend_dst;
+    uint32_t blend_equation;
+    uint32_t solid_rgba;
+    float width;
+    float height;
+    uint32_t reserved0;
+    uint32_t reserved1;
+} ArkSpriteCreateDesc;
+```
+
+#### `struct ArkRichTextDesc`
+
+```c
+typedef struct ArkRichTextDesc {
+    uint32_t struct_size;
+    uint32_t flags;
+    const char* text_utf8;
+    size_t text_len;
+    const char* font_vfs_path;
+    uint64_t text_revision;
+    float font_size;
+    float line_spacing;
+    float max_width;
+    float max_height;
+    uint32_t h_align;
+    uint32_t v_align;
+    uint32_t base_rgba;
+    uint32_t max_chars;
+} ArkRichTextDesc;
+```
+
+#### `struct ArkPostProcessState`
+
+```c
+typedef struct ArkPostProcessState {
+    uint32_t struct_size;
+    uint32_t active_mask;
+    uint32_t flags;
+    uint32_t grain_frame_seed;
+    float lens[8];
+    float vignette[12];
+    float chroma[4];
+    float grain[4];
+    float bloom_color[4];
+    float bloom_threshold[4];
+    float bloom_params[4];
+    float grade[36];
+    float exposure[4];
+    float dof[4];
+    float motion_blur[4];
+} ArkPostProcessState;
+```
+
+### `ark_graphics_post_api.h` 回调与类型定义
+
+```c
+```
+
+### `ark_graphics_post_api.h` 关键常量宏
+
+| 宏名 | 值 |
+| :--- | :--- |
+| `ARK_GRAPHICS_POST_API_MOD_ID` | `"ark"` |
+| `ARK_GRAPHICS_POST_API_NAME` | `"graphics_post"` |
+| `ARK_GRAPHICS_POST_API_VERSION` | `0x00010003u` |
+
+---
+
+## `ArkGameplayVisualsAPI`
+
+- **头文件**：`sdk/c_api/ark_gameplay_visuals_api.h`
+- **版本**：`v1.2`
+- **说明**：Dual Perspective Camera Composition, Source-Time Snapshot & Native Visual Targets
+- **ModBus 发现**：`host->import_mod_api("ark", "gameplay_visuals", min_ver, &exp)`
+
+### 方法列表（21 项）
+
+| 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
+| :--- | :--- | :--- | :--- |
+| `get_capabilities` | `uint32_t` | `void` | - |
+| `get_source_time_snapshot` | `ArkGameplayVisualsStatus` | `const ArkModContext* ctx, ArkSourceTimeSnapshot* out_snapshot` | - |
+| `query_timing` | `ArkGameplayVisualsStatus` | `const ArkModContext* ctx, uint32_t timing_group_id, double time_ms, ArkTimingQueryResult* out_result` | - |
+| `set_chart_end_time_ms` | `ArkGameplayVisualsStatus` | `const ArkModContext* ctx, double end_ms` | - |
+| `acquire_camera_control` | `ArkGameplayVisualsStatus` | `const ArkModContext* ctx, uint64_t* out_lease_id` | - |
+| `release_camera_control` | `ArkGameplayVisualsStatus` | `const ArkModContext* ctx, uint64_t lease_id` | - |
+| `set_camera_pose` | `ArkGameplayVisualsStatus` | `const ArkModContext* ctx, uint64_t lease_id, const ArkCameraPose* pose` | - |
+| `get_camera_plane` | `ArkGameplayVisualsStatus` | `const ArkModContext* ctx, float half_w, float half_h, ArkCameraPlane* out_plane` | - |
+| `resolve_native_visual_target` | `ArkGameplayVisualsStatus` | `const ArkModContext* ctx, ArkNativeVisualTargetId target_id, const char* target_name, ArkNativeVisualTargetHandle* out_handle` | - |
+| `unregister_mod` | `void` | `const char* mod_id` | - |
+| `attach_native_visual_target` | `ArkGameplayVisualsStatus` | `const ArkModContext* ctx, ArkNativeVisualTargetId target_id, const char* target_name, uint32_t attach_flags, ArkNativeVisualTargetHandle* out_handle` | - |
+| `apply_native_target_state` | `ArkGameplayVisualsStatus` | `const ArkModContext* ctx, const ArkNativeVisualTargetHandle* handle, const ArkNativeTargetState* state` | - |
+| `get_native_target_screen_rect` | `ArkGameplayVisualsStatus` | `const ArkModContext* ctx, const ArkNativeVisualTargetHandle* handle, ArkScreenRect2D* out_rect` | - |
+| `set_pause_menu_suspended` | `ArkGameplayVisualsStatus` | `const ArkModContext* ctx, bool paused` | - |
+| `reproject_track_targets` | `ArkGameplayVisualsStatus` | `const ArkModContext* ctx` | - |
+| `release_native_visual_targets` | `ArkGameplayVisualsStatus` | `const ArkModContext* ctx` | - |
+| `attach_video_background` | `ArkGameplayVisualsStatus` | `const ArkModContext* ctx, const char* resource_id, int32_t offset_ms, ArkNativeVisualTargetHandle* out_handle` | - |
+| `sync_video_background` | `ArkGameplayVisualsStatus` | `const ArkModContext* ctx, const ArkNativeVisualTargetHandle* handle, const ArkVideoBgState* state` | - |
+| `release_video_background` | `ArkGameplayVisualsStatus` | `const ArkModContext* ctx, const ArkNativeVisualTargetHandle* handle` | - |
+| `set_anomaly_policy` | `ArkGameplayVisualsStatus` | `const ArkModContext* ctx, const char* class_pattern, ArkAnomalyControlPolicy policy` | - |
+| `inspect_active_anomaly` | `ArkGameplayVisualsStatus` | `const ArkModContext* ctx, char* out_name, size_t out_cap, size_t* out_len` | - |
+
+### `ark_gameplay_visuals_api.h` 枚举定义（3 项）
+
+#### `enum ArkGameplayVisualsStatus`
+
+```c
+typedef enum ArkGameplayVisualsStatus {
+    ARK_GAMEPLAY_VISUALS_OK = 0,
+    ARK_GAMEPLAY_VISUALS_INVALID_ARG = 1,
+    ARK_GAMEPLAY_VISUALS_UNAVAILABLE = 2,
+    ARK_GAMEPLAY_VISUALS_OFFLINE_REQUIRED = 3,
+    ARK_GAMEPLAY_VISUALS_NO_ACTIVE_SCENE = 4,
+    ARK_GAMEPLAY_VISUALS_LEASE_CONFLICT = 5,
+    ARK_GAMEPLAY_VISUALS_INVALID_LEASE = 6,
+    ARK_GAMEPLAY_VISUALS_NOT_FOUND = 7,
+} ArkGameplayVisualsStatus;
+```
+
+#### `enum ArkNativeVisualTargetId`
+
+```c
+typedef enum ArkNativeVisualTargetId {
+    ARK_VISUAL_TARGET_NONE = 0,
+    ARK_VISUAL_TARGET_SCENE = 1,
+    ARK_VISUAL_TARGET_TRACK = 2,
+    ARK_VISUAL_TARGET_BACKGROUND = 3,
+    ARK_VISUAL_TARGET_HUD = 4,
+    ARK_VISUAL_TARGET_HP_BAR = 5,
+    ARK_VISUAL_TARGET_PAUSE_BUTTON = 6,
+    ARK_VISUAL_TARGET_SINGLE_LINE_L = 7,
+    ARK_VISUAL_TARGET_SINGLE_LINE_R = 8,
+    ARK_VISUAL_TARGET_SKY_INPUT_LINE = 9,
+    ARK_VISUAL_TARGET_SKY_INPUT_LABEL = 10,
+    ARK_VISUAL_TARGET_SCORE_LABEL = 11,
+    ARK_VISUAL_TARGET_COMBO_LABEL = 12,
+    ARK_VISUAL_TARGET_JACKET = 13,
+    ARK_VISUAL_TARGET_SONG_TITLE = 14,
+    ARK_VISUAL_TARGET_SONG_COMPOSER = 15,
+    ARK_VISUAL_TARGET_DIFFICULTY = 16,
+    ARK_VISUAL_TARGET_TOP_BAR = 17,
+    ARK_VISUAL_TARGET_INFO_PANEL = 18,
+    ARK_VISUAL_TARGET_VIDEO_BG = 19,
+    ARK_VISUAL_TARGET_DARKEN = 20,
+    ARK_VISUAL_TARGET_SCORE_TITLE = 21,
+    ARK_VISUAL_TARGET_PREDICTED_GRADE = 22,
+    ARK_VISUAL_TARGET_PREDICTED_GRADE_BG = 23,
+    ARK_VISUAL_TARGET_JACKET_BG = 24,
+    ARK_VISUAL_TARGET_DIFF_BG = 25,
+    ARK_VISUAL_TARGET_DIVLINE_01 = 26,
+    ARK_VISUAL_TARGET_DIVLINE_12 = 27,
+    ARK_VISUAL_TARGET_DIVLINE_23 = 28,
+    ARK_VISUAL_TARGET_DIVLINE_34 = 29,
+    ARK_VISUAL_TARGET_DIVLINE_45 = 30,
+    ARK_VISUAL_TARGET_CRITLINE_0 = 31,
+    ARK_VISUAL_TARGET_CRITLINE_1 = 32,
+    ARK_VISUAL_TARGET_CRITLINE_2 = 33,
+    ARK_VISUAL_TARGET_CRITLINE_3 = 34,
+    ARK_VISUAL_TARGET_CRITLINE_4 = 35,
+    ARK_VISUAL_TARGET_CRITLINE_5 = 36,
+    ARK_VISUAL_TARGET_EXTRA_L = 37,
+    ARK_VISUAL_TARGET_EXTRA_R = 38,
+    ARK_VISUAL_TARGET_EDGE_EXTRA_L = 39,
+    ARK_VISUAL_TARGET_EDGE_EXTRA_R = 40,
+    ARK_VISUAL_TARGET_BEATLINES = 41,
+    ARK_VISUAL_TARGET_WORLD_CANVAS = 42,
+    ARK_VISUAL_TARGET_SCREEN_CANVAS = 43,
+    ARK_VISUAL_TARGET_CAMERA_CANVAS = 44,
+    ARK_VISUAL_TARGET_RESERVED_MAX = 64,
+} ArkNativeVisualTargetId;
+```
+
+#### `enum ArkAnomalyControlPolicy`
+
+```c
+typedef enum ArkAnomalyControlPolicy {
+    ARK_ANOMALY_POLICY_PASSTHROUGH = 0,
+    ARK_ANOMALY_POLICY_SUPPRESS = 1,
+    ARK_ANOMALY_POLICY_CUSTOM_HOOK = 2,
+} ArkAnomalyControlPolicy;
+```
+
+### `ark_gameplay_visuals_api.h` 结构体定义（8 项）
+
+#### `struct ArkVideoBgState`
+
+```c
+typedef struct ArkVideoBgState {
+    uint32_t struct_size;
+    uint32_t flags;
+    double source_ms;
+    float rate;
+    int32_t offset_ms;
+    uint32_t color_rgba;
+    uint32_t reserved0;
+} ArkVideoBgState;
+```
+
+#### `struct ArkSourceTimeSnapshot`
+
+```c
+typedef struct ArkSourceTimeSnapshot {
+    uint32_t struct_size;
+    uint32_t flags;
+    uint64_t scene_generation;
+    double source_ms;
+    double raw_chart_ms;
+    double chart_end_ms;
+    float drop_rate;
+    int32_t global_offset_ms;
+    float screen_width;
+    float screen_height;
+    float design_width;
+    float design_height;
+    int32_t score;
+    int32_t combo;
+    int32_t max_combo;
+    uint32_t timing_group_count;
+    float held_arc_x;
+    uint8_t has_held_arc;
+    uint8_t reserved0[3];
+    float current_bpm;
+    float current_divisor;
+} ArkSourceTimeSnapshot;
+```
+
+#### `struct ArkTimingQueryResult`
+
+```c
+typedef struct ArkTimingQueryResult {
+    uint32_t struct_size;
+    uint32_t timing_group_id;
+    double floor_position;
+    float bpm;
+    float divisor;
+} ArkTimingQueryResult;
+```
+
+#### `struct ArkCameraPose`
+
+```c
+typedef struct ArkCameraPose {
+    uint32_t struct_size;
+    uint32_t flags;
+    float pos_x;
+    float pos_y;
+    float pos_z;
+    float quat_x;
+    float quat_y;
+    float quat_z;
+    float quat_w;
+    float fov_deg;
+    float far_plane;
+    float near_plane;
+} ArkCameraPose;
+```
+
+#### `struct ArkCameraPlane`
+
+```c
+typedef struct ArkCameraPlane {
+    uint32_t struct_size;
+    uint32_t flags;
+    float world_matrix[16];
+    float units_per_point;
+    float depth;
+    float half_width;
+    float half_height;
+} ArkCameraPlane;
+```
+
+#### `struct ArkNativeVisualTargetHandle`
+
+```c
+typedef struct ArkNativeVisualTargetHandle {
+    uint32_t struct_size;
+    uint32_t target_id;
+    uint64_t node_handle;
+    uint64_t scene_generation;
+    uint32_t flags;
+    uint32_t reserved0;
+} ArkNativeVisualTargetHandle;
+```
+
+#### `struct ArkScreenRect2D`
+
+```c
+typedef struct ArkScreenRect2D {
+    float x;
+    float y;
+    float width;
+    float height;
+} ArkScreenRect2D;
+```
+
+#### `struct ArkNativeTargetState`
+
+```c
+typedef struct ArkNativeTargetState {
+    uint32_t struct_size;
+    uint32_t state_mask;
+    float pos_x;
+    float pos_y;
+    float pos_z;
+    float rot_x;
+    float rot_y;
+    float rot_z;
+    float scale_x;
+    float scale_y;
+    float scale_z;
+    uint32_t color_rgba;
+    uint32_t blend_src;
+    uint32_t blend_dst;
+    int32_t local_z;
+    float global_z;
+    const char* text_utf8;
+    uint8_t visible;
+    uint8_t cascade_color;
+    uint8_t cascade_opacity;
+    uint8_t reserved0;
+    uint32_t reserved1;
+} ArkNativeTargetState;
+```
+
+### `ark_gameplay_visuals_api.h` 关键常量宏
+
+| 宏名 | 值 |
+| :--- | :--- |
+| `ARK_GAMEPLAY_VISUALS_API_MOD_ID` | `"ark"` |
+| `ARK_GAMEPLAY_VISUALS_API_NAME` | `"gameplay_visuals"` |
+| `ARK_GAMEPLAY_VISUALS_API_VERSION` | `0x00010002u` |
+
+---
+
+## `ArkNoteGroupRenderAPI`
+
+- **头文件**：`sdk/c_api/ark_note_group_render_api.h`
+- **版本**：`v1.1`
+- **说明**：Lock-Free 120Hz TimingGroup Note Rendering, ArcPalette & Depth Clip C-ABI
+- **ModBus 发现**：`host->import_mod_api("ark", "note_group_render", min_ver, &exp)`
+
+### 方法列表（9 项）
+
+| 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
+| :--- | :--- | :--- | :--- |
+| `get_capabilities` | `uint32_t` | `void` | - |
+| `begin_group_session` | `ArkNoteGroupRenderStatus` | `const ArkModContext* ctx, uint32_t group_count, uint64_t* out_session_id` | - |
+| `end_group_session` | `ArkNoteGroupRenderStatus` | `const ArkModContext* ctx, uint64_t session_id` | - |
+| `set_group_render_state` | `ArkNoteGroupRenderStatus` | `const ArkModContext* ctx, uint64_t session_id, uint32_t group_id, const ArkNoteGroupRenderState* state` | - |
+| `set_arc_palette` | `ArkNoteGroupRenderStatus` | `const ArkModContext* ctx, uint64_t session_id, const ArkArcColorEntry* entries, size_t count` | - |
+| `set_note_depth_clip` | `ArkNoteGroupRenderStatus` | `const ArkModContext* ctx, uint64_t session_id, uint32_t clip_mask, const float entrance_plane[4]` | - |
+| `reproject_groups` | `ArkNoteGroupRenderStatus` | `const ArkModContext* ctx, uint64_t session_id` | - |
+| `unregister_mod` | `void` | `const char* mod_id` | - |
+| `stage_chart_build_palette` | `ArkNoteGroupRenderStatus` | `const ArkModContext* ctx, const ArkChartBuildPaletteDesc* desc, const ArkArcColorEntry* entries, size_t count` | - |
+
+### `ark_note_group_render_api.h` 枚举定义（1 项）
+
+#### `enum ArkNoteGroupRenderStatus`
+
+```c
+typedef enum ArkNoteGroupRenderStatus {
+    ARK_NOTE_GROUP_OK = 0,
+    ARK_NOTE_GROUP_INVALID_ARG = 1,
+    ARK_NOTE_GROUP_UNAVAILABLE = 2,
+    ARK_NOTE_GROUP_OFFLINE_REQUIRED = 3,
+    ARK_NOTE_GROUP_NO_ACTIVE_SCENE = 4,
+    ARK_NOTE_GROUP_SESSION_CONFLICT = 5,
+    ARK_NOTE_GROUP_INVALID_SESSION = 6,
+    ARK_NOTE_GROUP_OUT_OF_RANGE = 7,
+} ArkNoteGroupRenderStatus;
+```
+
+### `ark_note_group_render_api.h` 结构体定义（3 项）
+
+#### `struct ArkNoteGroupRenderState`
+
+```c
+typedef struct ArkNoteGroupRenderState {
+    uint32_t struct_size;
+    uint32_t flags;
+    float matrix[16];
+    float individual[16];
+    float color[4];
+    float angle_x;
+    float angle_y;
+    float drop_rate;
+    float arc_gain;
+    uint32_t static_flags;
+    uint8_t visible;
+    uint8_t reserved0[3];
+} ArkNoteGroupRenderState;
+```
+
+#### `struct ArkArcColorEntry`
+
+```c
+typedef struct ArkArcColorEntry {
+    int32_t color_id;
+    uint32_t high_rgba;
+    uint32_t low_rgba;
+    uint32_t flags;
+} ArkArcColorEntry;
+```
+
+#### `struct ArkChartBuildPaletteDesc`
+
+```c
+typedef struct ArkChartBuildPaletteDesc {
+    uint32_t struct_size;
+    int32_t difficulty;
+    uint64_t scene_generation;
+    const char* song_id;
+} ArkChartBuildPaletteDesc;
+```
+
+### `ark_note_group_render_api.h` 关键常量宏
+
+| 宏名 | 值 |
+| :--- | :--- |
+| `ARK_NOTE_GROUP_RENDER_API_MOD_ID` | `"ark"` |
+| `ARK_NOTE_GROUP_RENDER_API_NAME` | `"note_group_render"` |
+| `ARK_NOTE_GROUP_RENDER_API_VERSION` | `0x00010001u` |
+
+---
+
+## `ArkInputJudgeExtAPI`
+
+- **头文件**：`sdk/c_api/ark_input_judge_ext_api.h`
+- **版本**：`v1.0`
+- **说明**：Judgment & Input Extensions, Per-Group Transforms & Post-Judgement Event Stream C-ABI
+- **ModBus 发现**：`host->import_mod_api("ark", "input_judge_ext", min_ver, &exp)`
+
+### 方法列表（10 项）
+
+| 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
+| :--- | :--- | :--- | :--- |
+| `get_capabilities` | `uint32_t` | `void` | - |
+| `begin_judge_session` | `ArkInputJudgeExtStatus` | `const ArkModContext* ctx, uint32_t group_count, uint64_t* out_session_id` | - |
+| `end_judge_session` | `ArkInputJudgeExtStatus` | `const ArkModContext* ctx, uint64_t session_id` | - |
+| `set_input_lane_range` | `ArkInputJudgeExtStatus` | `const ArkModContext* ctx, uint64_t session_id, float lane_from, float lane_to` | - |
+| `clear_input_lane_range` | `ArkInputJudgeExtStatus` | `const ArkModContext* ctx, uint64_t session_id` | - |
+| `set_group_judge_transform` | `ArkInputJudgeExtStatus` | `const ArkModContext* ctx, uint64_t session_id, uint32_t group_id, const ArkGroupJudgeTransform* transform` | - |
+| `stage_chart_ignore_mirror` | `ArkInputJudgeExtStatus` | `const ArkModContext* ctx, const ArkChartIgnoreMirrorDesc* desc, const uint32_t* group_ids, size_t count` | - |
+| `subscribe_post_judgement_stream` | `ArkInputJudgeExtStatus` | `const ArkModContext* ctx, ArkPostJudgementStreamFn cb, void* user_data, uint64_t* out_sub_id` | - |
+| `unsubscribe_post_judgement_stream` | `ArkInputJudgeExtStatus` | `const ArkModContext* ctx, uint64_t sub_id` | - |
+| `unregister_mod` | `void` | `const char* mod_id` | - |
+
+### `ark_input_judge_ext_api.h` 枚举定义（2 项）
+
+#### `enum ArkInputJudgeExtStatus`
+
+```c
+typedef enum ArkInputJudgeExtStatus {
+    ARK_INPUT_JUDGE_OK = 0,
+    ARK_INPUT_JUDGE_INVALID_ARG = 1,
+    ARK_INPUT_JUDGE_UNAVAILABLE = 2,
+    ARK_INPUT_JUDGE_OFFLINE_REQUIRED = 3,
+    ARK_INPUT_JUDGE_NO_ACTIVE_SCENE = 4,
+    ARK_INPUT_JUDGE_SESSION_CONFLICT = 5,
+    ARK_INPUT_JUDGE_INVALID_SESSION = 6,
+    ARK_INPUT_JUDGE_OUT_OF_RANGE = 7,
+    ARK_INPUT_JUDGE_NOT_FOUND = 8,
+} ArkInputJudgeExtStatus;
+```
+
+#### `enum ArkJudgementKind`
+
+```c
+typedef enum ArkJudgementKind {
+    ARK_JUDGEMENT_MAX = 0,
+    ARK_JUDGEMENT_PERFECT_EARLY = 1,
+    ARK_JUDGEMENT_PERFECT_LATE = 2,
+    ARK_JUDGEMENT_GOOD_EARLY = 3,
+    ARK_JUDGEMENT_GOOD_LATE = 4,
+    ARK_JUDGEMENT_MISS_EARLY = 5,
+    ARK_JUDGEMENT_MISS_LATE = 6,
+    ARK_JUDGEMENT_PERFECT_MAPPED = 7,
+    ARK_JUDGEMENT_GOOD_MAPPED = 8,
+    ARK_JUDGEMENT_MISS_MAPPED = 9,
+} ArkJudgementKind;
+```
+
+### `ark_input_judge_ext_api.h` 结构体定义（3 项）
+
+#### `struct ArkGroupJudgeTransform`
+
+```c
+typedef struct ArkGroupJudgeTransform {
+    uint32_t struct_size;
+    uint32_t flags;
+    float offset[3];
+    float size[2];
+    uint8_t result_map[7];
+    uint8_t reserved0;
+} ArkGroupJudgeTransform;
+```
+
+#### `struct ArkJudgementStreamEvent`
+
+```c
+typedef struct ArkJudgementStreamEvent {
+    uint32_t struct_size;
+    int32_t source_timing_ms;
+    ArkJudgementKind judgement_kind;
+    int32_t timing_group;
+    int32_t post_score;
+    int32_t post_combo;
+    int32_t raw_timing_ms;
+    uint32_t flags;
+} ArkJudgementStreamEvent;
+```
+
+#### `struct ArkChartIgnoreMirrorDesc`
+
+```c
+typedef struct ArkChartIgnoreMirrorDesc {
+    uint32_t struct_size;
+    int32_t difficulty;
+    uint64_t scene_generation;
+    const char* song_id;
+} ArkChartIgnoreMirrorDesc;
+```
+
+### `ark_input_judge_ext_api.h` 回调与类型定义
+
+```c
+```
+
+### `ark_input_judge_ext_api.h` 关键常量宏
+
+| 宏名 | 值 |
+| :--- | :--- |
+| `ARK_INPUT_JUDGE_EXT_API_MOD_ID` | `"ark"` |
+| `ARK_INPUT_JUDGE_EXT_API_NAME` | `"input_judge_ext"` |
+| `ARK_INPUT_JUDGE_EXT_API_VERSION` | `0x00010000u` |
 
 ---
 

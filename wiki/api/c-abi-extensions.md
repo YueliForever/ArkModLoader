@@ -1,13 +1,14 @@
-# C-ABI v2.2：第一方扩展接口表 (7 表)
+# C-ABI v2.2：第一方扩展接口表 (8 表)
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **7 张接口表 / 122 个 C 方法**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **8 张接口表 / 133 个 C 方法**。
 
-8 个独立第一方扩展中对外通过 ModBus 导出 C-ABI 服务的 7 张接口表（动态立绘、搭档技能、剧情/VN、段位修饰符、回放与 Ghost，以及可选运维网络组的诊断上报与社区自更新），第三方原生 Mod 可直接导入复用。
+9 个独立第一方扩展中对外通过 ModBus 导出 C-ABI 服务的 8 张接口表（场控、动态立绘、搭档技能、剧情/VN、段位修饰符、回放与 Ghost，以及可选运维网络组的诊断上报与社区自更新），第三方原生 Mod 可直接导入复用。
 
 ## 接口表索引
 
 | 接口表 | 头文件 (`sdk/c_api/`) | ModBus ID | 版本 | 方法数 |
 | :--- | :--- | :--- | :---: | :---: |
+| [`ArkScenecontrolAPI`](#arkscenecontrolapi) | `ark_scenecontrol_api.h` | `ark:scenecontrol` | `1.0` | 11 |
 | [`ArkLiveArtAPI`](#arkliveartapi) | `ark_live_art_api.h` | `ark:live_art` | `1.3` | 22 |
 | [`ArkPartnerSkillAPI`](#arkpartnerskillapi) | `ark_partner_api.h` | `ark:partners` | `1.2` | 38 |
 | [`ArkStoryVnAPI`](#arkstoryvnapi) | `ark_story_vn_api.h` | `ark:story_vn` | `1.1` | 12 |
@@ -15,6 +16,77 @@
 | [`ArkReplayAPI`](#arkreplayapi) | `ark_replay_api.h` | `ark:replay` | `1.0` | 18 |
 | [`ArkDiagnosticsAPI`](#arkdiagnosticsapi) | `ark_diagnostics_api.h` | `ark:diagnostics` | `1.1` | 9 |
 | [`ArkUpdaterAPI`](#arkupdaterapi) | `ark_updater_api.h` | `ark:updater` | `1.0` | 7 |
+
+---
+
+## `ArkScenecontrolAPI`
+
+- **头文件**：`sdk/c_api/ark_scenecontrol_api.h`
+- **版本**：`v1.0`
+- **说明**：Standalone ArcCreate .arcpkg Importer, AFF Dialect Lowerer, Zero-Alloc ScGraph IR & Load-Time Lua Compiler
+- **ModBus 发现**：`host->import_mod_api("ark", "scenecontrol", min_ver, &exp)`
+
+### 方法列表（11 项）
+
+| 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
+| :--- | :--- | :--- | :--- |
+| `is_ready` | `bool` | `void` | `ark.scenecontrol.is_ready` |
+| `get_status` | `bool` | `ArkScenecontrolStatus* out_status` | `ark.scenecontrol.get_status` |
+| `is_arcpkg_file` | `bool` | `const char* archive_path` | `ark.scenecontrol.is_arcpkg` |
+| `import_arcpkg` | `bool` | `const char* archive_path, const char* output_root, ArkArcpkgImportSummary* out_summary, char* out_err, size_t out_err_cap` | `ark.scenecontrol.import_arcpkg` |
+| `lower_arccreate_aff` | `bool` | `const char* aff_text, size_t aff_len, const char* song_dir, char* out_native_aff, size_t out_cap, size_t* out_len, char* out_err, size_t out_err_cap` | `ark.scenecontrol.lower_arccreate_aff` |
+| `load_sc_json` | `bool` | `const char* source_id, const char* json_utf8, size_t json_len, uint32_t available_context, char* out_err, size_t out_err_cap` | `ark.scenecontrol.load_sc_json` |
+| `compile_lua_dir` | `bool` | `const char* source_id, const char* scenecontrol_dir, const char* chart_stem, const char* aff_text, size_t aff_len, uint32_t available_context, bool export_sc_json, char* out_json, size_t out_json_cap, size_t* out_json_len, char* out_err, size_t out_err_cap` | `ark.scenecontrol.compile_lua_dir` |
+| `sample_active` | `bool` | `double timing_ms, double score, double combo, double bpm, bool is_mirror_on` | `ark.scenecontrol.sample` |
+| `reset_active` | `void` | `bool reset_random` | `ark.scenecontrol.reset` |
+| `clear_active` | `void` | `void` | `ark.scenecontrol.clear` |
+| `unregister_mod` | `void` | `const char* mod_id` | - |
+
+### `ark_scenecontrol_api.h` 结构体定义（2 项）
+
+#### `struct ArkScenecontrolStatus`
+
+```c
+typedef struct ArkScenecontrolStatus {
+    uint32_t struct_size;
+    uint8_t ready;
+    uint8_t has_active_graph;
+    uint8_t lua_compiler_available;
+    uint8_t reserved0;
+    uint32_t feature_flags;
+    uint32_t required_context;
+    uint32_t node_count;
+    uint32_t controller_count;
+    uint32_t runnable_controllers;
+    uint32_t degraded_controllers;
+    char active_source_id[128];
+} ArkScenecontrolStatus;
+```
+
+#### `struct ArkArcpkgImportSummary`
+
+```c
+typedef struct ArkArcpkgImportSummary {
+    uint32_t struct_size;
+    uint32_t level_count;
+    uint32_t pack_count;
+    uint32_t difficulty_count;
+    uint8_t has_lua_scenecontrol;
+    uint8_t has_compiled_scenecontrol;
+    uint8_t reserved0;
+    uint8_t reserved1;
+    char first_song_id[128];
+    char first_output_dir[512];
+} ArkArcpkgImportSummary;
+```
+
+### `ark_scenecontrol_api.h` 关键常量宏
+
+| 宏名 | 值 |
+| :--- | :--- |
+| `ARK_SCENECONTROL_API_MOD_ID` | `"ark"` |
+| `ARK_SCENECONTROL_API_NAME` | `"scenecontrol"` |
+| `ARK_SCENECONTROL_API_VERSION` | `0x00010000u` |
 
 ---
 

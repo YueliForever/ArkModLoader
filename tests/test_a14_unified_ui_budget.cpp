@@ -892,6 +892,28 @@ void test_a14_tiered_resource_budgets_backpressure_and_isolation() {
             ARK_CHECK(owner_ui->budget().snapshot("mod.ui_cap", 1).buckets[static_cast<size_t>(BudgetBucket::UiOverlays)].current == 0);
         }
 
+        // Sequential frames can fit into one texture slot indefinitely.
+        // LRU replacement must not accumulate strikes or block the next song.
+        {
+            auto owner = make_test_owner("mod.sequence", ARK_CAP_HUD_OVERLAY);
+            core::OwnerScope scope(owner);
+            auto& budget = owner->budget();
+            for (int i = 0; i < 32; ++i) {
+                const auto h = cocos.create_sprite("mod.sequence", root, "frame_" + std::to_string(i) + ".jpg", 0);
+                ARK_CHECK(h != kInvalidNodeHandle);
+                if (i == 0) {
+                    const auto bytes = budget.current(BudgetBucket::TextureBytes);
+                    ARK_CHECK(bytes > 0);
+                    budget.set_limit(BudgetBucket::TextureBytes, bytes);
+                }
+                ARK_CHECK(cocos.remove_node(h));
+            }
+            ARK_CHECK(budget.strikes() == 0);
+            const auto video = cocos.create_visual_tree("mod.sequence", root, kInvalidNodeHandle);
+            ARK_CHECK(video != kInvalidNodeHandle && cocos.remove_node(video));
+            cocos.remove_nodes_for_mod("mod.sequence");
+        }
+
         // Tier 3 Texture hard cap: pinned sprites exceeding tight budget reject new textures & record stats
         auto owner_tex = make_test_owner("mod.tex_cap", ARK_CAP_HUD_OVERLAY);
         ARK_CHECK(cocos.set_texture_memory_budget_bytes(256 * 1024)); // 256 KiB tight cap
@@ -977,6 +999,59 @@ void test_a14_tiered_resource_budgets_backpressure_and_isolation() {
     }
 }
 
+void test_a14_unbounded_scenecontrol_budget_exemption() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+    GlobalBudgetResetGuard budget_guard;
+
+    auto ops = std::make_unique<MockNodeOps>();
+    auto* ops_raw = ops.get();
+    CocosBridge cocos(std::move(ops));
+    MockNode* scene = ops_raw->alloc_node("GameScene");
+    const ArkNodeHandle root = cocos.register_scene_root(scene, "GameScene");
+    ARK_CHECK(cocos.set_texture_memory_budget_bytes(256 * 1024)); // Tight 256 KiB cap
+
+    auto sc_owner = make_test_owner("ark.scenecontrol", ARK_CAP_HUD_OVERLAY, Authority::FirstParty, true);
+    sc_owner->budget().set_unbounded(true);
+    ARK_CHECK(sc_owner->budget().is_unbounded());
+
+    auto third_party = make_test_owner("mod.third_party", ARK_CAP_HUD_OVERLAY);
+    third_party->budget().set_limit(BudgetBucket::UiNodes, 2);
+
+    // 1. ark.scenecontrol bypasses per-instance caps, global ceilings, strike/pause escalation,
+    //    and CocosBridge texture budget caps cleanly.
+    {
+        core::OwnerScope scope(sc_owner);
+        ARK_CHECK(sc_owner->budget().try_reserve(BudgetBucket::UiNodes, 5000) == BudgetRejectCode::Ok);
+        ARK_CHECK(sc_owner->budget().try_reserve(BudgetBucket::TextureBytes, 256ULL * 1024 * 1024) ==
+                  BudgetRejectCode::Ok);
+        ARK_CHECK(sc_owner->budget().record_violation(BudgetRejectCode::TextureLimit, 10) ==
+                  ExecutionPosture::Active);
+        ARK_CHECK(sc_owner->budget().strikes() == 0);
+        ARK_CHECK(sc_owner->execution_posture() == ExecutionPosture::Active);
+
+        // dialogbase.png (~2.2 MiB) exceeds the 256 KiB cap, yet succeeds for unbounded ark.scenecontrol!
+        const ArkNodeHandle h = cocos.create_sprite("ark.scenecontrol", root, "dialogbase.png", 1);
+        ARK_CHECK(h != kInvalidNodeHandle);
+        cocos.remove_nodes_for_mod("ark.scenecontrol");
+        sc_owner->budget().release(BudgetBucket::UiNodes, 5000);
+        sc_owner->budget().release(BudgetBucket::TextureBytes, 256ULL * 1024 * 1024);
+    }
+
+    // 2. Third-party mods still strictly enforce UI node limits and CocosBridge texture caps!
+    {
+        core::OwnerScope scope(third_party);
+        const ArkNodeHandle huge = cocos.create_sprite("mod.third_party", root, "dialogbase.png", 1);
+        ARK_CHECK(huge == kInvalidNodeHandle);
+        const ArkNodeHandle a = cocos.create_sprite("mod.third_party", root, "a.png", 1);
+        const ArkNodeHandle b = cocos.create_sprite("mod.third_party", root, "b.png", 2);
+        const ArkNodeHandle c = cocos.create_sprite("mod.third_party", root, "c.png", 3);
+        ARK_CHECK(a != kInvalidNodeHandle && b != kInvalidNodeHandle && c == kInvalidNodeHandle);
+        cocos.remove_nodes_for_mod("mod.third_party");
+    }
+}
+
+ARK_REGISTER_TEST(ui_ipc, test_a14_unbounded_scenecontrol_budget_exemption);
 ARK_REGISTER_TEST(ui_ipc, test_a14_frame_geometry_snapshot_batch_projection_and_aspect_ratios);
 ARK_REGISTER_TEST(ui_ipc, test_a14_rotation_scene_replace_touch_cancel_and_modal_recovery);
 ARK_REGISTER_TEST(ui_ipc, test_a14_platform_bridge_split_capabilities_and_webview_convergence);

@@ -329,9 +329,7 @@ void* hooked_aff_parse(const bindings::GameStdString* text, uint32_t mode) {
                 }
                 if (owned_gs) bindings::GameStdStringBridge::destroy(&lowered_gs);
                 if (ast) {
-                    if (preprocessed) {
-                        svc->latch_not_saved("chart_pipeline_aff_preprocess");
-                    }
+                    // Each preprocessor was already accounted for in its own activation scope.
                     if (!pending.empty()) {
                         const size_t count = pending.size();
                         svc->record_ast_pending_carriers(ast, std::move(pending));
@@ -505,7 +503,7 @@ void* hooked_logic_factory(void* logic_chart, void* ast_chart, uint32_t mode) {
     if (svc->sandbox_mode() == ARK_SANDBOX_OFFLINE) {
         svc->collect_ignore_mirror_groups_for_build(ast_group_count, all_ignore_mirror, ignore_mirror_groups);
         if (!ignore_mirror_groups.empty()) {
-            svc->latch_not_saved("chart_pipeline_ignore_mirror");
+            svc->latch_chart_feature("chart_pipeline_ignore_mirror");
         }
     }
     (void)all_ignore_mirror;
@@ -549,7 +547,7 @@ void* hooked_get_or_create_arc_group(void* logic_chart, int32_t color, uint8_t m
     if (svc && logic_chart && notes && svc->sandbox_mode() == ARK_SANDBOX_OFFLINE) {
         int32_t safe_id = color;
         if (notes->map_authored_arc_color(color, safe_id)) {
-            if (color >= 2) svc->latch_not_saved("note_group_arc_palette");
+            if (color >= 2) svc->latch_chart_feature("note_group_arc_palette");
             void* color_state = next(logic_chart, safe_id, mirror);
             if (color_state) {
                 notes->record_arc_color_state(color_state, color);
@@ -566,7 +564,7 @@ void* hooked_get_or_create_arc_group(void* logic_chart, int32_t color, uint8_t m
         const uint8_t ext_rules = chart_view.sky_input_flip();
         if (orig_preserve == 0 && (has_mirror_map == 0 || ext_rules == 0)) {
             if (color >= 2) {
-                svc->latch_not_saved("chart_pipeline_extended_arc_colors");
+                svc->latch_chart_feature("chart_pipeline_extended_arc_colors");
             }
             struct PreserveGuard {
                 bindings::LogicChartView chart;
@@ -616,8 +614,8 @@ uintptr_t hooked_arc_mesh_init(void* mesh, void* first, void* last, void* arc, v
     bool apply = false;
     bool apply_pal = false;
     if (svc && arc) {
+        const int32_t void_type = bindings::LogicArcNoteView(arc, svc->resolved_bindings()).void_type();
         if (auto props = svc->note_props_for(arc); props && props->has_trace_color) {
-            const int32_t void_type = bindings::LogicArcNoteView(arc, svc->resolved_bindings()).void_type();
             if (void_type == 1 || props->override_solid_arc_color) {
                 t_active_trace_color_storage = *props;
                 t_active_trace_color = &t_active_trace_color_storage;
@@ -625,16 +623,20 @@ uintptr_t hooked_arc_mesh_init(void* mesh, void* first, void* last, void* arc, v
                 apply = true;
             }
         }
-        if (auto* notes = svc->note_pipeline()) {
-            uint32_t hi = 0, lo = 0;
-            bool has_hi = false, has_lo = false;
-            if (notes->resolve_arc_palette_rgb(arc, hi, lo, has_hi, has_lo)) {
-                t_arc_palette_high_rgb = hi;
-                t_arc_palette_low_rgb = lo;
-                t_arc_palette_has_high = has_hi;
-                t_arc_palette_has_low = has_lo;
-                t_has_active_arc_palette = true;
-                apply_pal = true;
+        // Solid arcs (void_type == 0) use ark_arc_palette; plain gray void traces stay neutral
+        // unless explicitly colored by `tracecol`.
+        if (void_type == 0) {
+            if (auto* notes = svc->note_pipeline()) {
+                uint32_t hi = 0, lo = 0;
+                bool has_hi = false, has_lo = false;
+                if (notes->resolve_arc_palette_rgb(arc, hi, lo, has_hi, has_lo)) {
+                    t_arc_palette_high_rgb = hi;
+                    t_arc_palette_low_rgb = lo;
+                    t_arc_palette_has_high = has_hi;
+                    t_arc_palette_has_low = has_lo;
+                    t_has_active_arc_palette = true;
+                    apply_pal = true;
+                }
             }
         }
     }
@@ -686,15 +688,25 @@ void hooked_arctap_position(void* render, const float* pos, uintptr_t a2, uintpt
     const bindings::RenderNoteView rview(render, b);
     void* logic_note = rview.logic_note();
     if (!logic_note) return;
+
+    // When NoteGroupRenderService owns fall-direction angles for this timing group
+    // (e.g. ArcCreate Scenecontrol / static AFF anglex/angley), skip the legacy
+    // update-stage offset to avoid double-applying angle transforms on ArcTaps.
+    const bindings::LogicNoteView lview(logic_note, b);
+    if (auto* notes = svc->note_pipeline(); notes && notes->owns_group_angle(lview.timing_group_idx())) {
+        return;
+    }
+
     auto props = svc->note_props_for(logic_note);
     if (!props || (props->anglex_tenths == 0 && props->angley_tenths == 0)) return;
 
-    const float z = static_cast<float>(bindings::LogicNoteView(logic_note, b).progress_z());
+    const float z = static_cast<float>(lview.progress_z());
     constexpr double kDegTenthsToRad = 3.14159265358979323846 / 1800.0;
     const float rx = static_cast<float>(static_cast<double>(props->anglex_tenths) * kDegTenthsToRad);
     const float ry = static_cast<float>(static_cast<double>(props->angley_tenths) * kDegTenthsToRad);
     const float sx = std::sin(rx), cx = std::cos(rx), sy = std::sin(ry), cy = std::cos(ry);
-    const float dx = sy * cx * z;
+    // Cocos3D reflects X relative to Unity/ArcCreate FallDirection (-sy * cx * z).
+    const float dx = -sy * cx * z;
     const float dy = -sx * z;
     const float dz = (cy * cx - 1.0f) * z;
 

@@ -277,7 +277,7 @@ public:
         return true;
     }
 
-    bool set_font(void* node, std::string_view font_path) override {
+    bool set_font(void* node, std::string_view font_path, float raster_size) override {
         if (!node || !text_set_font_name_ || font_path.empty()) return false;
         if (text_vt_ && canonical_vptr(node) != text_vt_) return false;
         // Confine to clean relative VFS/game asset paths (reject absolute paths & traversal).
@@ -291,6 +291,13 @@ public:
             if (const auto hit = vfs_->resolve(font_path); hit && !hit->host_path.empty()) {
                 resolved = hit->host_path;
             }
+        }
+        // ui::Text::setFontName copies the widget's size into the renderer's
+        // TTFConfig and refreshes its layout. Set the size before that copy.
+        if (raster_size > 0.0f) {
+            if (!bindings_ || !bindings_->cocos_widget.text_font_size_offset ||
+                !std::isfinite(raster_size) || raster_size > 256.0f) return false;
+            bindings::CocosWidgetView(node, *bindings_).set_text_font_size_field(raster_size);
         }
         auto gs = make_borrowed_game_string(resolved);
         text_set_font_name_(node, &gs);
@@ -537,7 +544,15 @@ public:
 
     void remove_from_parent(void* node) override {
         if (!node) return;
-        bindings::CocosNodeView(node, *bindings_).remove_from_parent();
+        const bindings::CocosNodeView nv(node, *bindings_);
+        // Arcaea's Node::removeChild does not decrement parent->_negativeZOrderCount (+0x198),
+        // causing Node::visit to read past _children.end() after a negative-Z child is detached.
+        // Reordering to localZ = 0 synchronously runs parent->sortAllChildren() and updates the
+        // cached negative-Z count before removal.
+        if (nv.get_parent() && nv.get_local_z_order() < 0) {
+            nv.set_local_z_order(0);
+        }
+        nv.remove_from_parent();
     }
 
     void set_position(void* node, float x, float y) override {

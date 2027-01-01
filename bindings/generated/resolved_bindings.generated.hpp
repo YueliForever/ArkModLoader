@@ -185,6 +185,8 @@ struct ResolvedBindings {
         size_t set_texture_rect_slot = 0;
         size_t set_blend_func_slot = 0;
         size_t get_blend_func_slot = 0;
+        size_t triangles_offset = 0;
+        size_t sprite3d_meshes_offset = 0;
         size_t opacity_modify_rgb_offset = 0;
         size_t flipped_x_offset = 0;
         size_t flipped_y_offset = 0;
@@ -501,6 +503,8 @@ struct ResolvedBindings {
         size_t render_arc_body_node_offset = 0;
         size_t render_arc_mesh_child_offset = 0;
         size_t render_arc_head_node_offset = 0;
+        size_t render_arctap_variant_offset = 0;
+        size_t render_arctap_sfx_offset = 0;
         size_t render_arctap_model_offset = 0;
         size_t render_arc_cap_sprite_offset = 0;
         size_t render_arctap_ground_shadow_offset = 0;

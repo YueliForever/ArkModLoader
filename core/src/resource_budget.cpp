@@ -102,12 +102,31 @@ ResourceBudgetLedger::ResourceBudgetLedger(bool is_manager) noexcept {
 }
 
 ResourceBudgetLedger::~ResourceBudgetLedger() noexcept {
+    const bool unbounded = unbounded_.load(std::memory_order_acquire);
     auto& global = GlobalResourceBudget::instance();
     for (size_t i = 0; i < kBudgetBucketCount; ++i) {
         const uint64_t remaining = buckets_[i].current.exchange(0, std::memory_order_acq_rel);
-        if (remaining > 0) {
+        if (remaining > 0 && !unbounded) {
             global.counter(static_cast<BudgetBucket>(i)).release(remaining);
         }
+    }
+}
+
+void ResourceBudgetLedger::set_unbounded(bool unbounded) noexcept {
+    const bool prev = unbounded_.exchange(unbounded, std::memory_order_acq_rel);
+    if (unbounded) {
+        if (!prev) {
+            // Release any prior global reservations so global ceilings aren't permanently held.
+            auto& global = GlobalResourceBudget::instance();
+            for (size_t i = 0; i < kBudgetBucketCount; ++i) {
+                const uint64_t cur = buckets_[i].current.load(std::memory_order_acquire);
+                if (cur > 0) global.counter(static_cast<BudgetBucket>(i)).release(cur);
+            }
+        }
+        for (size_t i = 0; i < kBudgetBucketCount; ++i) {
+            buckets_[i].limit.store(0, std::memory_order_relaxed);
+        }
+        reset_posture();
     }
 }
 
@@ -135,6 +154,13 @@ BudgetRejectCode ResourceBudgetLedger::try_reserve(BudgetBucket bucket, uint64_t
                                                    bool allow_when_paused) noexcept {
     const size_t idx = static_cast<size_t>(bucket);
     if (idx >= kBudgetBucketCount) return BudgetRejectCode::HostResourceLimit;
+    if (unbounded_.load(std::memory_order_acquire)) {
+        if (amount > 0) {
+            const uint64_t next = buckets_[idx].current.fetch_add(amount, std::memory_order_acq_rel) + amount;
+            buckets_[idx].update_peak(next);
+        }
+        return BudgetRejectCode::Ok;
+    }
     if (!allow_when_paused && posture() == ExecutionPosture::Paused) {
         buckets_[idx].rejections.fetch_add(1, std::memory_order_relaxed);
         last_reject_.store(static_cast<int32_t>(BudgetRejectCode::InstancePaused), std::memory_order_relaxed);
@@ -159,7 +185,9 @@ void ResourceBudgetLedger::release(BudgetBucket bucket, uint64_t amount) noexcep
     const size_t idx = static_cast<size_t>(bucket);
     if (idx >= kBudgetBucketCount) return;
     buckets_[idx].release(amount);
-    GlobalResourceBudget::instance().counter(bucket).release(amount);
+    if (!unbounded_.load(std::memory_order_acquire)) {
+        GlobalResourceBudget::instance().counter(bucket).release(amount);
+    }
 }
 
 void ResourceBudgetLedger::sync_external_usage(BudgetBucket bucket, uint64_t current_bytes,
@@ -182,6 +210,9 @@ void ResourceBudgetLedger::sync_external_usage(BudgetBucket bucket, uint64_t cur
 }
 
 ExecutionPosture ResourceBudgetLedger::record_violation(BudgetRejectCode code, uint32_t weight) noexcept {
+    if (unbounded_.load(std::memory_order_acquire)) {
+        return ExecutionPosture::Active;
+    }
     last_reject_.store(static_cast<int32_t>(code), std::memory_order_relaxed);
     const uint32_t delta = std::max<uint32_t>(1u, weight);
     const uint32_t count = strikes_.fetch_add(delta, std::memory_order_acq_rel) + delta;
@@ -211,6 +242,7 @@ ExecutionPosture ResourceBudgetLedger::record_violation(BudgetRejectCode code, u
 }
 
 bool ResourceBudgetLedger::should_run_frame_callback() noexcept {
+    if (unbounded_.load(std::memory_order_acquire)) return true;
     const auto p = posture();
     if (p == ExecutionPosture::Active) return true;
     if (p == ExecutionPosture::Paused) return false;

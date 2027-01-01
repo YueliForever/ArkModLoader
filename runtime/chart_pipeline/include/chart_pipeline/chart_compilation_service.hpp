@@ -191,6 +191,10 @@ public:
         if (isolator_) isolator_->latch_chart_not_saved(reason);
     }
 
+    void latch_chart_feature(std::string_view reason) const {
+        if (isolator_) isolator_->latch_chart_feature(reason);
+    }
+
     /* Shared configuration */
     bool set_extended_ast_mode(std::string_view mod_id, bool enabled);
     [[nodiscard]] bool is_extended_ast_mode_active() const;
@@ -238,7 +242,8 @@ public:
     uint64_t register_native_logic_post_build(std::string_view mod_id,
                                               int32_t priority,
                                               ArkLogicPostBuildFn fn,
-                                              void* user_data) override;
+                                              void* user_data,
+                                              bool (*should_run)(void*) = nullptr) override;
     uint64_t register_native_ast_destroy(std::string_view mod_id,
                                          ArkChartLifetimeFn fn,
                                          void* user_data);
@@ -389,6 +394,7 @@ private:
         void* user_data = nullptr;
         LuaChartBuildFn lua_fn;
         core::OwnerToken activation = core::current_owner();
+        bool (*should_run)(void*) = nullptr;
     };
     struct SkyRangesEntry {
         uint64_t handle = 0;

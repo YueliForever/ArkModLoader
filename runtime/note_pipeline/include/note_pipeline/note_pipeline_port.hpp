@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -170,6 +171,8 @@ struct NoteComponents {
 struct NoteDepthClipBackend {
     std::function<void*(uint32_t clip_mask, const float entrance_plane[4])> ensure_program_state;
     std::function<bool()> is_ready;
+    std::function<std::shared_ptr<void>(std::string_view)> retain_note_texture;
+    std::function<std::shared_ptr<void>(std::string_view)> retain_note_model;
 };
 
 /**
@@ -263,6 +266,10 @@ public:
         (void)out_low_rgb;
         (void)out_has_high;
         (void)out_has_low;
+        return false;
+    }
+    [[nodiscard]] virtual bool owns_group_angle(int32_t timing_group_idx) const noexcept {
+        (void)timing_group_idx;
         return false;
     }
     virtual void bind_depth_clip_backend(NoteDepthClipBackend backend) { (void)backend; }

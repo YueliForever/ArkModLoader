@@ -37,6 +37,10 @@ provided_capabilities:
 capability_binding_keys:
   note_group_render:
     - vtable_slot:GameplaySeams.TrackLayerVisitSlot
+    - struct_offset:GraphicsMediaSignatures.SpriteTrianglesOffset
+    - struct_offset:GraphicsMediaSignatures.Sprite3DMeshesOffset
+    - struct_offset:GameplaySeams.RenderArcTapSfxOffset
+    - struct_offset:GameplaySeams.RenderArcTapVariantOffset
     - struct_offset:GameplaySeams.ArcSegmentLeftFaceOffset
     - struct_offset:GameplaySeams.ArcSegmentRightFaceOffset
     - struct_offset:GameplaySeams.ArcSegmentShadowOffset

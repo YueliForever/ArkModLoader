@@ -210,6 +210,8 @@ layout CocosSpriteLayout cocos_sprite {
     size_t set_texture_rect_slot slot GraphicsMediaSignatures.SpriteSetTextureRectSlot;
     size_t set_blend_func_slot slot GraphicsMediaSignatures.SpriteSetBlendFuncSlot;
     size_t get_blend_func_slot slot GraphicsMediaSignatures.SpriteGetBlendFuncSlot;
+    size_t triangles_offset offset GraphicsMediaSignatures.SpriteTrianglesOffset;
+    size_t sprite3d_meshes_offset offset GraphicsMediaSignatures.Sprite3DMeshesOffset;
     size_t opacity_modify_rgb_offset offset GraphicsMediaSignatures.SpriteOpacityModifyRgbOffset;
     size_t flipped_x_offset offset GraphicsMediaSignatures.SpriteFlippedXOffset;
     size_t flipped_y_offset offset GraphicsMediaSignatures.SpriteFlippedYOffset;

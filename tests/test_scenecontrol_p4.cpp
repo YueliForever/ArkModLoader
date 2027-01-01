@@ -27,6 +27,7 @@
 #include "ark_ui_tree_api.h"
 #include "audio_service/audio_c_abi.hpp"
 #include "audio_service/fmod_audio_service.hpp"
+#include "gameplay_service/gameplay_context.hpp"
 #include "gameplay_service/gameplay_visuals_service.hpp"
 #include "graphics_service/graphics_media_service.hpp"
 #include "graphics_service/graphics_post_service.hpp"
@@ -249,6 +250,9 @@ struct MockGlesState {
 
     int32_t viewport[4]{16, 8, 1280, 720};
     int32_t bound_fbo = 7;
+    int32_t read_fbo = 17;
+    int32_t depth_bits = 24;
+    unsigned depth_blits = 0;
     int32_t current_prog = 99;
     int32_t active_tex = 0x84C0; // GL_TEXTURE0
     int32_t bound_tex[4]{11, 22, 0, 0};
@@ -286,6 +290,9 @@ struct MockGlesState {
         switch (pname) {
             case 0x0BA2u: std::memcpy(data, s->viewport, sizeof(s->viewport)); break;
             case 0x8CA6u: *data = s->bound_fbo; break;
+            case 0x8CAAu: *data = s->read_fbo; break;
+            case 0x0D56u: *data = s->depth_bits; break;
+            case 0x0D57u: *data = 8; break;
             case 0x8B8Du: *data = s->current_prog; break;
             case 0x84E0u: *data = s->active_tex; break;
             case 0x8069u: {
@@ -436,7 +443,16 @@ struct MockGlesState {
         if (!s_cur || !f) return;
         for (int32_t i = 0; i < n; ++i) s_cur->live_fbos.erase(f[i]);
     }
-    static void gl_bind_fb(uint32_t, uint32_t id) { if (s_cur) s_cur->bound_fbo = static_cast<int32_t>(id); }
+    static void gl_bind_fb(uint32_t target, uint32_t id) {
+        if (!s_cur) return;
+        if (target != 0x8CA8u) s_cur->bound_fbo = static_cast<int32_t>(id);
+        if (target != 0x8CA9u) s_cur->read_fbo = static_cast<int32_t>(id);
+    }
+    static void gl_blit_fb(int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t,
+                           uint32_t mask, uint32_t filter) {
+        if (s_cur && s_cur->read_fbo == 7 && s_cur->bound_fbo != 7 && mask == 0x0100u && filter == 0x2600u)
+            ++s_cur->depth_blits;
+    }
     static void gl_fb_tex_2d(uint32_t, uint32_t, uint32_t, uint32_t, int32_t) {}
     uint32_t fail_fb_check = 0;
     static uint32_t gl_check_fb(uint32_t) {
@@ -501,6 +517,7 @@ struct MockGlesState {
         if (sv == "glCopyTexSubImage2D") return reinterpret_cast<void*>(&gl_copy_tex_sub);
         if (sv == "glGenFramebuffers") return reinterpret_cast<void*>(&gl_gen_fbs);
         if (sv == "glDeleteFramebuffers") return reinterpret_cast<void*>(&gl_delete_fbs);
+        if (sv == "glBlitFramebuffer") return reinterpret_cast<void*>(&gl_blit_fb);
         if (sv == "glBindFramebuffer") return reinterpret_cast<void*>(&gl_bind_fb);
         if (sv == "glFramebufferTexture2D") return reinterpret_cast<void*>(&gl_fb_tex_2d);
         if (sv == "glCheckFramebufferStatus") return reinterpret_cast<void*>(&gl_check_fb);
@@ -540,6 +557,52 @@ void identity_mat16(float out[16]) noexcept {
 //       hudZ-1 flush, 6-level Bloom pyramid, GLES 2.0 state save/restore,
 //       EVENT_RENDERER_RECREATED self-healing & 0-leak release
 // -----------------------------------------------------------------------------
+void test_p4_post_lua_controllers() {
+    using namespace ark_scenecontrol;
+    using namespace ark_scenecontrol_ext;
+    files::ScopedTempDir dir("sc_post_lua");
+    files::write_text_file(dir / "init.lua", R"(
+        local p = PostProcessing
+        local blur = p.motionBlur
+        blur.enableEffect({"shutterAngle", "sampleCount"})
+        p.motionBlur.shutterAngle = Channel.constant(135)
+        blur.sampleCount = Channel.constant(12.75)
+        local dof = p.depthOfField
+        dof:enableEffect({"focusDistance", "focalLength"})
+        dof.focusDistance = Channel.constant(6)
+        dof.focalLength = Channel.constant(80)
+        p.bloom.enableEffect({"intensity"})
+        p.bloom.intensity = Channel.constant(2)
+        p.vignette.enableEffect({"intensity"})
+        p.vignette.intensity = Channel.constant(0.5)
+        p.lensDistortion.enableEffect({"intensity"})
+        p.lensDistortion.intensity = Channel.constant(10)
+        p.grain.enableEffect({"intensity"})
+        p.grain.intensity = Channel.constant(0.25)
+        p.autoExposure.enableEffect({"keyValue"})
+        p.chromaticAberration.enableEffect({"intensity"})
+        p.chromaticAberration.intensity = Channel.constant(0.25)
+        p.chromaticAberration.setFastMode(true)
+        p.colorGrading.enableEffect({"contrast"})
+        p.colorGrading.contrast = Channel.constant(24)
+    )");
+    ScLuaCompileOptions opts{};
+    opts.scenecontrol_dir = dir.path().string();
+    auto result = ScenecontrolLuaCompiler::compile(opts);
+    ARK_CHECK(result.ok);
+    ScContext frame{};
+    ARK_CHECK(result.graph.sample(frame));
+    ScPostProcessAdapter adapter;
+    ARK_CHECK(adapter.bind_graph(&result.graph));
+    ARK_CHECK(adapter.diagnostics().empty() && adapter.requested_mask() == 0x1ffu);
+    ARK_CHECK(adapter.evaluate_only(&result.graph, true, 0x1ffu));
+    const auto& st = adapter.cached_state();
+    ARK_CHECK(st.active_mask == 0x1ffu);
+    ARK_CHECK(st.motion_blur[0] == 135 && st.motion_blur[1] == 12);
+    ARK_CHECK(st.dof[0] == 6 && st.dof[1] == 5.6f && st.dof[2] == 80);
+    ARK_CHECK(st.flags & ARK_POST_STATE_FLAG_CHROMA_FAST);
+}
+
 void test_p4_1_post_process_7_plus_2_gl_state_bypass_and_recreate() {
     using namespace ark::runtime;
     using namespace ark_scenecontrol;
@@ -633,6 +696,8 @@ void test_p4_1_post_process_7_plus_2_gl_state_bypass_and_recreate() {
     const auto* ctx = reinterpret_cast<const ArkModContext*>(&dummy_ctx);
 
     auto post_api = post.api_table();
+    // Simulate an older host which only provides the seven built-in filters.
+    post_api.post_attach_with_filters = nullptr;
     ScPostProcessAdapter adapter;
     adapter.bind_host_apis(ctx, &visuals.api_table(), &post_api);
     ARK_CHECK(adapter.bind_graph(&g));
@@ -696,7 +761,7 @@ void test_p4_1_post_process_7_plus_2_gl_state_bypass_and_recreate() {
     // Verify 100% GLES 2.0 state restoration after post-process pass returns!
     ARK_CHECK(gl_state.viewport[0] == 16 && gl_state.viewport[1] == 8 &&
               gl_state.viewport[2] == 1280 && gl_state.viewport[3] == 720);
-    ARK_CHECK(gl_state.bound_fbo == 7);
+    ARK_CHECK(gl_state.bound_fbo == 7 && gl_state.read_fbo == 17);
     ARK_CHECK(gl_state.current_prog == 99);
     ARK_CHECK(gl_state.active_tex == 0x84C0);
     ARK_CHECK(gl_state.bound_tex[0] == 11 && gl_state.bound_tex[1] == 22);
@@ -756,6 +821,44 @@ void test_p4_1_post_process_7_plus_2_gl_state_bypass_and_recreate() {
     ARK_CHECK(gl_state.live_vbos.empty());
     ARK_CHECK(gl_state.live_fbos.empty());
     ARK_CHECK(gl_state.live_textures.empty());
+
+    // The extended API adds the client filters, including a history frame.
+    post_api = post.api_table();
+    ScPostProcessAdapter full;
+    full.bind_host_apis(ctx, &visuals.api_table(), &post_api);
+    ARK_CHECK(full.bind_graph(&g) && full.attach_to_scene());
+    ARK_CHECK(full.supported_mask() == 0x1ffu && full.diagnostics().empty());
+    ARK_CHECK(full.update_frame(&g, true));
+    ARK_CHECK(full.cached_state().active_mask == 0x1ffu);
+    const auto draw = [&]() {
+        const auto before = gl_state.draw_arrays_calls;
+        if (!post.execute_post_pass(full.pass_id(), nullptr) ||
+            gl_state.bound_fbo != 7 || gl_state.read_fbo != 17 || gl_state.current_prog != 99 ||
+            gl_state.bound_tex[0] != 11 || gl_state.bound_tex[1] != 22) return uint64_t{0};
+        return static_cast<uint64_t>(gl_state.draw_arrays_calls - before);
+    };
+    const auto first = draw();
+    ARK_CHECK(first > 0 && gl_state.depth_blits == 1);
+    gl_state.depth_bits = 0;
+    ARK_CHECK(draw() == first + 2u && gl_state.depth_blits == 1);
+    gl_state.depth_bits = 16;
+    ARK_CHECK(gl_state.live_programs.size() == 5u);
+    ARK_CHECK(draw() == first + 2u);
+    ARK_CHECK(full.update_frame(&g, true));
+    ARK_CHECK(draw() == first);
+    ARK_CHECK(draw() == first + 2u);
+    gl_state.viewport[2] = 1232;
+    ARK_CHECK(draw() == first);
+    gl_state.live_programs.clear();
+    gl_state.live_vbos.clear();
+    gl_state.live_fbos.clear();
+    gl_state.live_textures.clear();
+    post.notify_renderer_recreated();
+    ARK_CHECK(draw() == first);
+    ARK_CHECK(gl_state.live_programs.size() == 5u);
+    full.teardown();
+    ARK_CHECK(gl_state.live_programs.empty() && gl_state.live_vbos.empty());
+    ARK_CHECK(gl_state.live_fbos.empty() && gl_state.live_textures.empty());
 
     MockGlesState::s_cur = nullptr;
 }
@@ -1061,7 +1164,7 @@ void test_p4_3_video_background_sync_tint_cleanup_and_entrance_clip() {
     ARK_CHECK(ng_adapter.sample_and_push(&g, true) == ARK_NOTE_GROUP_OK);
     ARK_CHECK((ngr.depth_clip_mask() & ARK_NOTE_DEPTH_CLIP_ENTRANCE_PLANE) != 0u);
     ARK_CHECK(post.inspect_depth_clip_state().compile_count == 1u);
-    ARK_CHECK(near_f(post.inspect_depth_clip_state().last_plane[3], -1500.0f));
+    ARK_CHECK(near_f(post.inspect_depth_clip_state().last_plane[3], 10000.0f));
 
     // Verify ArcSegment visit receives real depth-clip shader & restores original on exit!
     P4SyntheticLogicNoteBuf logic_arc;
@@ -1821,6 +1924,10 @@ void test_video_player_commands_and_drift() {
     ARK_CHECK(player.plays == 1 && sought && player.time == 2.5f);
     ARK_CHECK(api.sync(&player, 2540, 1.5f, false, false, false, false, false, true, sought));
     ARK_CHECK(!sought && player.plays == 1);
+    for (double t : {2000.0, 2200.0, 2350.0}) {
+        ARK_CHECK(api.sync(&player, t, 1.0f, false, false, false, false, false, true, sought));
+        ARK_CHECK(!sought && player.seeks == 1);
+    }
     ARK_CHECK(api.sync(&player, 2900, 1.5f, false, false, false, false, false, true, sought));
     ARK_CHECK(sought && player.seeks == 2);
     api.set_rate = [](void* p, void*, float r) { static_cast<Player*>(p)->rate = r; };
@@ -1839,7 +1946,145 @@ void test_video_player_commands_and_drift() {
     ARK_CHECK(!sought && player.time == 10);
 }
 
+void test_p4_depth_clip_vert_no_double_mv_and_post_gl_load_diag() {
+    using namespace ark::runtime;
+
+    // 1. Arc body detachment regression: Cocos2d-x Sprite TrianglesCommand already transforms
+    //    a_position into world space on CPU; kNoteDepthClipVertSrc MUST NOT double-multiply CC_MVMatrix!
+    const std::string_view vsh = GraphicsPostService::note_depth_clip_vertex_source();
+    ARK_CHECK(vsh.find("v_worldPos = a_position;") != std::string_view::npos);
+    ARK_CHECK(vsh.find("gl_Position = CC_PMatrix * a_position;") != std::string_view::npos);
+    ARK_CHECK(vsh.find("CC_MVMatrix") == std::string_view::npos);
+
+    // 2. Post-FX Android GLES2 loader failure MUST log the exact missing symbol rather than failing silently.
+    struct CapturingLogger final : core::ILogger {
+        std::vector<std::string> errors;
+        void log(ArkLogLevel level, std::string_view, std::string_view msg) override {
+            if (level == ARK_LOG_ERROR) errors.emplace_back(msg);
+        }
+    } cap_log;
+
+    auto ops_owned = std::make_unique<MockNodeOps>();
+    auto* ops = ops_owned.get();
+    CocosBridge bridge(std::move(ops_owned));
+    P4TestOnlineSyncIsolator isolator;
+    isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    int fake_scene = 91;
+    isolator.begin_gameplay_session("test_p4_gl_diag", &fake_scene);
+    isolator.bind_result_run(&fake_scene, 910u, 91u, 2, 1u);
+    const ArkNodeHandle scene_h = bridge.wrap_borrowed_node(ops->alloc_node("GameScene"), &fake_scene);
+
+    GraphicsPostService post(&bridge, nullptr, &isolator, nullptr, &cap_log);
+    post.set_gl_proc_loader([](const char* name) -> void* {
+        if (name && std::strcmp(name, "glCreateShader") == 0) return nullptr;
+        return MockGlesState::proc_loader(name);
+    });
+    P4DummyModCtx dummy{};
+    const auto* ctx = reinterpret_cast<const ArkModContext*>(&dummy);
+    uint32_t sup = 0;
+    uint64_t pid = 0;
+    ARK_CHECK(post.post_attach(ctx, scene_h, 0, ARK_POST_EFFECT_BLOOM, &sup, &pid) == ARK_GRAPHICS_POST_OK);
+    ArkPostProcessState st{};
+    st.struct_size = static_cast<uint32_t>(sizeof(st));
+    st.active_mask = ARK_POST_EFFECT_BLOOM;
+    ARK_CHECK(post.post_update(ctx, pid, &st, true) == ARK_GRAPHICS_POST_OK);
+    ARK_CHECK(!post.execute_post_pass(pid, nullptr));
+    ARK_CHECK(!cap_log.errors.empty());
+    ARK_CHECK(cap_log.errors.front().find("glCreateShader") != std::string::npos);
+    ARK_CHECK(post.post_release(ctx, pid) == ARK_GRAPHICS_POST_OK);
+}
+
+void test_p4_video_fit_bfs_dirty_vp_and_camera_mask() {
+    using namespace ark::runtime;
+
+    const auto bindings_ptr = std::make_shared<bindings::ResolvedBindings>(bindings::ResolvedBindings::baseline());
+    const auto& b = *bindings_ptr;
+
+    struct RawNode {
+        alignas(16) std::array<uint8_t, 0x600> bytes{};
+        void* ptr() noexcept { return bytes.data(); }
+    };
+
+    // Fake Itanium RTTI vtable for N7cocos2d6CameraE (vt[-1] -> {0, type_name})
+    static const char kCameraTypeName[] = "N7cocos2d6CameraE";
+    static const uintptr_t kCameraTypeInfo[2] = {0u, reinterpret_cast<uintptr_t>(kCameraTypeName)};
+    static void* kCameraVtableStorage[4] = {
+        const_cast<uintptr_t*>(kCameraTypeInfo), nullptr, nullptr, nullptr
+    };
+    static void** const kCameraVtable = kCameraVtableStorage + 1;
+
+    // Fake vtable for BackgroundLayer returning identity from get_node_to_world_transform_slot
+    static std::array<void*, 160> bg_vtable_storage{};
+    void** bg_vtable = bg_vtable_storage.data() + 1;
+    bg_vtable[-1] = nullptr;
+    bg_vtable[b.cocos_node.get_node_to_world_transform_slot] = reinterpret_cast<void*>(
+        +[](void*) -> bindings::RawMat4 {
+            bindings::RawMat4 id{};
+            id.values = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+            return id;
+        });
+
+    auto ops_owned = std::make_unique<MockNodeOps>();
+    auto* ops = ops_owned.get();
+
+    RawNode scene_buf, track_buf, bg_buf, cam_buf;
+    std::vector<RawNode> dummy_notes(2500); // Depth-2 under TrackLayer before Camera: LIFO DFS would starve!
+    MockNode* video_node = ops->alloc_node("video");
+    video_node->size = {1920.0f, 1080.0f};
+    video_node->camera_mask = 0x0008u;
+
+    ops->add_child(scene_buf.ptr(), track_buf.ptr(), 0);
+    for (auto& dn : dummy_notes) ops->add_child(track_buf.ptr(), dn.ptr(), 0);
+    ops->add_child(scene_buf.ptr(), bg_buf.ptr(), 1);
+    ops->add_child(scene_buf.ptr(), cam_buf.ptr(), 2);
+    ops->add_child(bg_buf.ptr(), video_node, 0);
+
+    bindings::CocosNodeView(bg_buf.ptr(), b).set_vtable_ptr(reinterpret_cast<uintptr_t>(bg_vtable));
+
+    // Configure Camera: camera_flag=0x0008, view_projection_dirty=1 (cached VP all zeros!), valid P & V
+    const bindings::CocosCameraView cv(cam_buf.ptr(), b);
+    cv.set_vtable_ptr(reinterpret_cast<uintptr_t>(kCameraVtable));
+    bindings::detail::write_mem<uint16_t>(cam_buf.ptr(), b.camera.camera_flag_offset, 0x0008u);
+    cv.set_view_projection_dirty(1u);
+    bindings::RawMat4 proj{};
+    proj.values = {
+        2.0f / 1280.0f, 0.0f,          0.0f, 0.0f,
+        0.0f,           2.0f / 720.0f, 0.0f, 0.0f,
+        0.0f,           0.0f,         -1.0f, 0.0f,
+        0.0f,           0.0f,          0.0f, 1.0f,
+    };
+    bindings::RawMat4 view{};
+    view.values = {
+        1.0f,    0.0f,    0.0f, 0.0f,
+        0.0f,    1.0f,    0.0f, 0.0f,
+        0.0f,    0.0f,    1.0f, 0.0f,
+        -640.0f, -360.0f, 0.0f, 1.0f,
+    };
+    bindings::RawMat4 zero_vp{};
+    cv.set_projection_mat4(proj);
+    bindings::detail::write_mem<bindings::RawMat4>(cam_buf.ptr(), b.camera.view_mat4_offset, view);
+    bindings::detail::write_mem<bindings::RawMat4>(cam_buf.ptr(), b.camera.view_projection_mat4_offset, zero_vp);
+
+    CocosBridge bridge(std::move(ops_owned));
+    GameplayContext gctx(&bridge);
+    gctx.attach_game_scene(scene_buf.ptr(), "test_vbg_bfs", 2);
+    const ArkNodeHandle bg_h = bridge.wrap_borrowed_node(bg_buf.ptr(), scene_buf.ptr());
+    const ArkNodeHandle vh = bridge.wrap_borrowed_node(video_node, scene_buf.ptr());
+
+    GraphicsMediaService media(&bridge, &gctx, nullptr);
+    media.set_bindings(bindings_ptr);
+
+    float fx = 0.0f, fy = 0.0f, fs = 0.0f;
+    ARK_CHECK(media.compute_video_fit_for_test(vh, bg_h, fx, fy, fs));
+    ARK_CHECK(near_f(fx, 640.0f, 1e-1f));
+    ARK_CHECK(near_f(fy, 360.0f, 1e-1f));
+    ARK_CHECK(near_f(fs, 1280.0f / 1920.0f, 1e-3f));
+}
+
+ARK_REGISTER_TEST(scenecontrol_p4, test_p4_video_fit_bfs_dirty_vp_and_camera_mask);
+ARK_REGISTER_TEST(scenecontrol_p4, test_p4_depth_clip_vert_no_double_mv_and_post_gl_load_diag);
 ARK_REGISTER_TEST(scenecontrol_p4, test_video_player_commands_and_drift);
+ARK_REGISTER_TEST(scenecontrol_p4, test_p4_post_lua_controllers);
 ARK_REGISTER_TEST(scenecontrol_p4, test_p4_1_post_process_7_plus_2_gl_state_bypass_and_recreate);
 ARK_REGISTER_TEST(scenecontrol_p4, test_p4_2_fmod_fft_smoothing_on_demand_dsp_and_10x_switch_zero_leak);
 ARK_REGISTER_TEST(scenecontrol_p4, test_p4_3_video_background_sync_tint_cleanup_and_entrance_clip);

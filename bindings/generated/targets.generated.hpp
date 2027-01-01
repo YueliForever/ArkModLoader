@@ -217,6 +217,8 @@ struct GameplaySeams {
     static constexpr size_t kRenderHoldBodySpriteOffset = 0x2b8;
     static constexpr size_t kRenderArcBodyNodeOffset = 0x2b8;
     static constexpr size_t kRenderArcHeadNodeOffset = 0x2c0;
+    static constexpr size_t kRenderArcTapVariantOffset = 0x2b0;
+    static constexpr size_t kRenderArcTapSfxOffset = 0x2da;
     static constexpr size_t kRenderArcTapModelOffset = 0x2c8;
     static constexpr size_t kRenderArcCapSpriteOffset = 0x2d0;
     static constexpr size_t kRenderArcTapGroundShadowOffset = 0x2d0;
@@ -476,6 +478,7 @@ struct StorySeams {
 
 struct GraphicsMediaSignatures {
     static constexpr core::VerifiedEntry kGLProgramCreate{"Gfx::shader_create"};
+    static constexpr core::VerifiedEntry kGLProgramStateCreate{"Gfx::shader_state_create"};
     static constexpr core::VerifiedEntry kShaderRegister{"Gfx::shader_register"};
     static constexpr core::VerifiedEntry kShaderCacheInstance{"Gfx::shader_cache_instance"};
     static constexpr core::VerifiedEntry kShaderCacheFind{"Gfx::shader_cache_find"};
@@ -505,6 +508,8 @@ struct GraphicsMediaSignatures {
     static constexpr size_t kSpriteGetBlendFuncSlot = 180;
     static constexpr size_t kSpriteBlendFuncOffset = 0x304;
     static constexpr size_t kSpriteTextureOffset = 0x310;
+    static constexpr size_t kSprite3DMeshesOffset = 0x2F8;
+    static constexpr size_t kSpriteTrianglesOffset = 0x468;
     static constexpr size_t kSpriteQuadOffset = 0x3DC;
     static constexpr size_t kSpriteOpacityModifyRgbOffset = 0x488;
     static constexpr size_t kSpriteFlippedXOffset = 0x489;

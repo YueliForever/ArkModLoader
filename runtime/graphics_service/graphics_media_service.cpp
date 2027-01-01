@@ -283,6 +283,7 @@ bool GraphicsMediaService::bind_host(const core::IBinaryImage& image,
     shader_refresh_addr_       = v(S::kShaderRefresh);
     director_inst_addr_        = v(R::kDirectorGetInstance);
     tex_cache_get_addr_        = v(S::kTextureCacheGet);
+    sprite3d_create_file_addr_ = v(bindings::CocosFactorySignatures::kSprite3DCreateFile);
     tex_cache_load_addr_       = v(S::kTextureCacheLoad);
     screen_fx_host_create_addr_= v(S::kScreenFxHostCreate);
     ref_retain_addr_           = v(H::kRefRetain);
@@ -429,6 +430,24 @@ void* GraphicsMediaService::resolve_shader_program(std::string_view key) {
         }
     }
     return nullptr;
+}
+
+std::shared_ptr<void> GraphicsMediaService::retain_note_model(std::string_view path) {
+    if (path.empty() || !sprite3d_create_file_addr_ || !ref_retain_addr_ || !ref_release_addr_) return {};
+    using CreateFn = void* (*)(const bindings::GameStdString*);
+    StackGameString file(path);
+    void* model = reinterpret_cast<CreateFn>(sprite3d_create_file_addr_)(file.ptr());
+    if (!model) return {};
+    reinterpret_cast<RefRetainFn>(ref_retain_addr_)(model);
+    return {model, reinterpret_cast<RefReleaseFn>(ref_release_addr_)};
+}
+
+std::shared_ptr<void> GraphicsMediaService::retain_note_texture(std::string_view path) {
+    if (!ref_retain_addr_ || !ref_release_addr_) return {};
+    void* texture = load_texture_2d(path);
+    if (!texture) return {};
+    reinterpret_cast<RefRetainFn>(ref_retain_addr_)(texture);
+    return {texture, reinterpret_cast<RefReleaseFn>(ref_release_addr_)};
 }
 
 void* GraphicsMediaService::load_texture_2d(std::string_view vfs_path) {
@@ -732,6 +751,106 @@ bool GraphicsMediaService::is_video_background_ready() const noexcept {
     return ui_ && ui_->has_native_cocos_nodes() && video_layer_.ctor != 0;
 }
 
+bool GraphicsMediaService::compute_video_fit(ArkNodeHandle vh, ArkNodeHandle parent,
+                                              float& out_x, float& out_y, float& out_scale) {
+    if (!ui_ || !gameplay_ || parent == kInvalidNodeHandle || vh == kInvalidNodeHandle) return false;
+    void* parent_raw = ui_->raw_node_of(parent);
+    void* scene = gameplay_->active_scene();
+    if (!parent_raw || !scene) return false;
+    const auto& b = bindings_.get();
+    const uint16_t mask = ui_->get_camera_mask(vh).value_or(0x0008u);
+    if (mask == 0) return false;
+
+    // Find the Cocos camera whose camera_flag matches the node's mask using BFS so direct
+    // children of GameScene (where Cocos cameras live) are inspected first instead of burning
+    // traversal budget inside TrackLayer's note subtree.
+    void* cam_raw = nullptr;
+    std::vector<ArkNodeHandle> queue;
+    queue.reserve(64);
+    const auto root_h = ui_->wrap_borrowed_node(scene, scene);
+    if (root_h != kInvalidNodeHandle) queue.push_back(root_h);
+    size_t head = 0;
+    int budget = 2048;
+    while (head < queue.size() && budget-- > 0 && !cam_raw) {
+        const auto h = queue[head++];
+        void* raw = ui_->raw_node_of(h);
+        if (!raw) continue;
+        void** vt = *reinterpret_cast<void***>(raw);
+        if (vt) {
+            auto ti = reinterpret_cast<const uintptr_t*>(vt[-1]);
+            if (reinterpret_cast<uintptr_t>(ti) > 0x10000) {
+                auto np = reinterpret_cast<const uintptr_t*>(ti[1]);
+                if (reinterpret_cast<uintptr_t>(np) > 0x10000) {
+                    const char* tn = reinterpret_cast<const char*>(np);
+                    if (std::strcmp(tn, "N7cocos2d6CameraE") == 0 &&
+                        bindings::CocosCameraView(raw, b).camera_flag() == mask) {
+                        cam_raw = raw;
+                        break;
+                    }
+                }
+            }
+        }
+        for (auto ch : ui_->get_children(h)) queue.push_back(ch);
+    }
+    if (!cam_raw) return false;
+
+    const auto size = ui_->get_content_size(vh);
+    if (!size || !(size->x > 0.0f && size->y > 0.0f)) return false;
+    const bindings::CocosCameraView cv(cam_raw, b);
+    std::array<float, 16> vp{};
+    if (cv.view_projection_dirty() == 0) {
+        vp = cv.view_projection_mat4().values;
+    } else {
+        const auto p = cv.projection_mat4().values;
+        const auto v = cv.view_mat4().values;
+        for (int col = 0; col < 4; ++col) {
+            for (int row = 0; row < 4; ++row) {
+                vp[static_cast<size_t>(col * 4 + row)] =
+                    p[0 * 4 + row] * v[static_cast<size_t>(col * 4 + 0)] +
+                    p[1 * 4 + row] * v[static_cast<size_t>(col * 4 + 1)] +
+                    p[2 * 4 + row] * v[static_cast<size_t>(col * 4 + 2)] +
+                    p[3 * 4 + row] * v[static_cast<size_t>(col * 4 + 3)];
+            }
+        }
+    }
+    const auto m = bindings::CocosNodeView(parent_raw, b).get_node_to_world_transform().values;
+    // Column-major C = VP * M on the local z = 0 plane.
+    float c[16]{};
+    for (int col = 0; col < 4; ++col) {
+        for (int row = 0; row < 4; ++row) {
+            float sum = 0.0f;
+            for (int k = 0; k < 4; ++k) sum += vp[row + k * 4] * m[k + col * 4];
+            c[row + col * 4] = sum;
+        }
+    }
+    auto ndc = [&](float x, float y, float& ox, float& oy) {
+        const float cx = c[0] * x + c[4] * y + c[12];
+        const float cy = c[1] * x + c[5] * y + c[13];
+        const float cw = c[3] * x + c[7] * y + c[15];
+        if (!std::isfinite(cw) || std::fabs(cw) < 1e-6f) return false;
+        ox = cx / cw;
+        oy = cy / cw;
+        return std::isfinite(ox) && std::isfinite(oy);
+    };
+    float x0 = 0, y0 = 0, xx = 0, xy = 0, yx = 0, yy = 0;
+    if (!ndc(0, 0, x0, y0) || !ndc(1, 0, xx, xy) || !ndc(0, 1, yx, yy)) return false;
+    const float a11 = xx - x0, a21 = xy - y0;
+    const float a12 = yx - x0, a22 = yy - y0;
+    const float det = a11 * a22 - a12 * a21;
+    if (std::fabs(det) < 1e-12f) return false;
+    const float px = (-x0 * a22 + y0 * a12) / det;
+    const float py = (-a11 * y0 + a21 * x0) / det;
+    const float sx_unit = std::hypot(a11, a21);
+    const float sy_unit = std::hypot(a12, a22);
+    if (!(sx_unit > 1e-9f && sy_unit > 1e-9f)) return false;
+    const float s = std::max(2.0f / (size->x * sx_unit), 2.0f / (size->y * sy_unit));
+    if (!std::isfinite(s) || !(s > 0.0f)) return false;
+    out_x = px;
+    out_y = py;
+    out_scale = s;
+    return true;
+}
+
 ArkNodeHandle GraphicsMediaService::attach_video_background(std::string_view mod_id,
                                                             std::string_view resource_id,
                                                             int32_t offset_ms,
@@ -750,32 +869,54 @@ ArkNodeHandle GraphicsMediaService::attach_video_background(std::string_view mod
     // The first sync applies the source time including the offset exactly once.
     const ArkNodeHandle vh = mount_video_node(mod_id, parent, resource_id, 0, 0);
     if (vh == kInvalidNodeHandle) return vh;
+    // Default to the background camera pass and sit just above the stock background
+    // sprite (globalZ == 0). SceneControl Layer writes may adjust mask and global Z.
+    (void)ui_->set_camera_mask(vh, 0x0008u, false);
+    (void)ui_->set_global_z_order(vh, 1.0f);
+    float fit_x = 0.0f, fit_y = 0.0f, fit_scale = 1.0f;
     const auto size = ui_->get_content_size(vh);
-    auto viewport = ui_->get_content_size(parent).value_or(ui_->get_win_size());
-    if (viewport.x <= 0 || viewport.y <= 0) viewport = ui_->get_win_size();
-    if (!size || !(size->x > 0 && size->y > 0 && viewport.x > 0 && viewport.y > 0)) {
+    if (!size || !(size->x > 0.0f && size->y > 0.0f)) {
         (void)ui_->remove_node(vh);
         return kInvalidNodeHandle;
     }
-    const float scale = std::max(viewport.x / size->x, viewport.y / size->y);
-    if (!ui_->set_anchor(vh, 0.5f, 0.5f) || !ui_->set_scale(vh, scale, scale) ||
-        !ui_->set_position(vh, viewport.x * 0.5f, viewport.y * 0.5f)) {
+    const bool fitted = compute_video_fit(vh, parent, fit_x, fit_y, fit_scale);
+    if (!fitted) {
+        // Camera VP may still be uninitialized on frame 0; fall back to viewport cover sizing
+        // and let sync_video_background refine via compute_video_fit once ready.
+        Vec2f vp = ui_->get_content_size(parent).value_or(Vec2f{});
+        if (!(vp.x > 0.0f && vp.y > 0.0f)) vp = gameplay_->win_size();
+        if (!(vp.x > 0.0f && vp.y > 0.0f)) vp = Vec2f{1280.0f, 720.0f};
+        fit_x = vp.x * 0.5f;
+        fit_y = vp.y * 0.5f;
+        fit_scale = std::max(vp.x / size->x, vp.y / size->y);
+        if (!std::isfinite(fit_scale) || !(fit_scale > 0.0f)) fit_scale = 1.0f;
+    }
+    if (!ui_->set_anchor(vh, 0.5f, 0.5f) || !ui_->set_scale(vh, fit_scale, fit_scale) ||
+        !ui_->set_position(vh, fit_x, fit_y)) {
         (void)ui_->remove_node(vh);
         return kInvalidNodeHandle;
     }
+    video_fit_cs_w_ = size->x;
+    video_fit_cs_h_ = size->y;
+    video_fit_pos_x_ = fit_x;
+    video_fit_pos_y_ = fit_y;
+    video_fit_scale_ = fit_scale;
+    video_fit_mask_ = fitted ? ui_->get_camera_mask(vh).value_or(0x0008u) : 0u;
 
     ArkNodeHandle hidden_bg = kInvalidNodeHandle;
     bool hidden_bg_orig_vis = true;
     bool hid_static = false;
-    if (hide_static_bg && bg_layer != kInvalidNodeHandle && bg_layer != vh && ui_->is_valid(bg_layer)) {
-        const ArkNodeHandle static_img = ui_->find_child_recursive(bg_layer, "bg");
-        const ArkNodeHandle candidate =
-            (static_img != kInvalidNodeHandle && static_img != vh) ? static_img : kInvalidNodeHandle;
-        if (candidate != kInvalidNodeHandle) {
-            hidden_bg_orig_vis = ui_->is_visible(candidate).value_or(true);
-            if (ui_->set_visible(candidate, false)) {
-                hidden_bg = candidate;
-                hid_static = true;
+    if (hide_static_bg && gameplay_ && gameplay_->active_scene()) {
+        void* bimg_sp = bindings::GameSceneView(gameplay_->active_scene(), bindings_.get())
+                            .background_layer().background_image().primary_sprite().raw();
+        if (bimg_sp) {
+            const ArkNodeHandle candidate = ui_->wrap_borrowed_node(bimg_sp, gameplay_->active_scene());
+            if (candidate != kInvalidNodeHandle && candidate != vh && ui_->is_valid(candidate)) {
+                hidden_bg_orig_vis = ui_->is_visible(candidate).value_or(true);
+                if (ui_->set_visible(candidate, false)) {
+                    hidden_bg = candidate;
+                    hid_static = true;
+                }
             }
         }
     }
@@ -832,6 +973,7 @@ bool GraphicsMediaService::sync_video_background(ArkNodeHandle video_handle,
         previous.video_handle = video_bg_.video_handle;
         previous.sync_count = video_bg_.sync_count;
         previous.last_target_ms = video_bg_.last_target_ms;
+        previous.next_drift_check_ms = video_bg_.next_drift_check_ms;
         previous.paused = video_bg_.paused;
         previous.playback_rate = video_bg_.playback_rate;
     }
@@ -841,15 +983,55 @@ bool GraphicsMediaService::sync_video_background(ArkNodeHandle video_handle,
     const bool first = previous.sync_count == 0;
     // Small negative jitter from BGM DSP smoothing must not force hard decoder seeks;
     // explicit discontinuities set force_seek and sustained drift is corrected periodically.
-    const bool jumped = force_seek || (!first && std::fabs(target_ms - previous.last_target_ms) > 120.0);
+    // A clamped preroll is one paused frame. Rewinding into it still seeks once.
+    paused = paused || target_ms == 0.0;
+    const bool jumped = target_ms == 0.0 ? !first && previous.last_target_ms > 0.0
+                                        : force_seek || (!first && std::fabs(target_ms - previous.last_target_ms) > 120.0);
+    const bool check_drift = !paused && !first && !previous.paused &&
+                             target_ms >= previous.next_drift_check_ms;
     bool sought = false;
     if (!video_layer_.sync(ui_->raw_node_of(h), target_ms, clamped_rate, paused, jumped,
                            first, previous.paused, clamped_rate != previous.playback_rate,
-                           previous.sync_count % 8 == 0, sought)) return false;
+                           check_drift, sought)) return false;
+    if (auto parent = ui_->get_parent(h); parent != kInvalidNodeHandle) {
+        const auto sz = ui_->get_content_size(h).value_or(Vec2f{});
+        const uint16_t mask = ui_->get_camera_mask(h).value_or(video_fit_mask_);
+        const bool pending_initial_fit = (video_fit_mask_ == 0u);
+        const bool geom_changed = std::fabs(sz.x - video_fit_cs_w_) > 0.5f ||
+                                  std::fabs(sz.y - video_fit_cs_h_) > 0.5f;
+        if (sz.x > 0.0f && sz.y > 0.0f && (geom_changed || mask != video_fit_mask_)) {
+            float fx = 0, fy = 0, fs = 0;
+            if (compute_video_fit(h, parent, fx, fy, fs)) {
+                const auto cur_sc = ui_->get_scale(h).value_or(Vec2f{1.0f, 1.0f});
+                const auto cur_ps = ui_->get_position(h).value_or(Vec2f{video_fit_pos_x_, video_fit_pos_y_});
+                const float base_fit = video_fit_scale_ > 1e-6f ? video_fit_scale_ : 1.0f;
+                const float mul_x = cur_sc.x / base_fit;
+                const float mul_y = cur_sc.y / base_fit;
+                const float ok_mx = std::isfinite(mul_x) && mul_x > 0.0f ? mul_x : 1.0f;
+                const float ok_my = std::isfinite(mul_y) && mul_y > 0.0f ? mul_y : 1.0f;
+                const bool rescale = geom_changed || pending_initial_fit;
+                const float new_sx = rescale ? fs * ok_mx : (cur_sc.x > 0 ? cur_sc.x : fs);
+                const float new_sy = rescale ? fs * ok_my : (cur_sc.y > 0 ? cur_sc.y : fs);
+                const float new_x = pending_initial_fit ? fx : (fx + (cur_ps.x - video_fit_pos_x_) * (fs / base_fit));
+                const float new_y = pending_initial_fit ? fy : (fy + (cur_ps.y - video_fit_pos_y_) * (fs / base_fit));
+                (void)ui_->set_scale(h, new_sx, new_sy);
+                (void)ui_->set_position(h, new_x, new_y);
+                video_fit_cs_w_ = sz.x;
+                video_fit_cs_h_ = sz.y;
+                video_fit_pos_x_ = new_x;
+                video_fit_pos_y_ = new_y;
+                video_fit_scale_ = new_sx;
+                video_fit_mask_ = mask;
+            }
+        }
+    }
     const auto r = static_cast<uint8_t>(color_rgba >> 24);
     const auto g = static_cast<uint8_t>(color_rgba >> 16);
     const auto b = static_cast<uint8_t>(color_rgba >> 8);
     const auto a = static_cast<uint8_t>(color_rgba);
+    // CCVideoLayerAndroid draws its surface independently of Node opacity.
+    // Keep the decoder clock running while the surface is transparent.
+    visible = visible && a != 0;
     if (!ui_->set_visible(h, visible) || !ui_->set_color(h, {r, g, b}) || !ui_->set_opacity(h, a)) return false;
 
     VideoBackgroundSessionState snap{};
@@ -858,6 +1040,10 @@ bool GraphicsMediaService::sync_video_background(ArkNodeHandle video_handle,
         std::lock_guard lock(mutex_);
         if (!video_bg_.active || video_bg_.video_handle != h) return false;
         if (sought) ++video_bg_.seek_count;
+        if (first || sought || check_drift || previous.paused) {
+            const double interval = video_layer_.set_rate ? 100.0 : (sought ? 1500.0 : 500.0);
+            video_bg_.next_drift_check_ms = target_ms + interval;
+        }
         video_bg_.offset_ms = offset_ms;
         video_bg_.last_target_ms = target_ms;
         video_bg_.playback_rate = clamped_rate;

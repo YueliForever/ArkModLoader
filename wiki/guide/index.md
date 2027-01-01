@@ -4,7 +4,7 @@
 
 ::: warning 内部测试与 AI 协作声明
 - 声明：本项目完全由 Gemini 4 Neon、GPT-6.2 Sol、GPT-6.3 Astra 合作完成；可能存在表述不准确、代码 BUG、乱七八糟的无用代码或 AI 幻觉等问题，欢迎合作改善。
-- 当前对应版本：**ArkModLoader `4.0.0-alpha-2`（新增原生自定义搭档生态与 Spine 动态立绘、搭档工坊工作台、全结算场景返回路由重定向、叠加层/模态焦点栈触控隔离，并延续离线 WebView 预热截帧、并发流式下载与加密凭据库及 Android/iOS 双端加固）**，代码、绑定档案与接口仍在持续完善中，请勿用于重要官方账号环境。
+- 当前版本为 **ArkModLoader `4.0.0-alpha-3`**。参阅[ArcCreate 场控](/guide/scenecontrol)了解富文本、旧版后处理、变换判定和本地计分。请勿使用重要官方账号进行测试。
 :::
 
 1. 本项目仅用于技术研究、离线自定义游玩实验与社区生态学习，与 **lowiro** 无任何官方关联。
@@ -19,14 +19,14 @@
 **ArkModLoader** 是面向 **Arcaea**（引擎：Cocos2d-x 3.12 + Cocos Studio `.csb` + FMOD + moFileLib `.mo`）的进程内 Mod 加载器与双端 SDK 实验框架。
 
 - **Android `arm64-v8a`**：当前主要开发与真机测试目标（免 Root，通过重打包注入，支持与 iOS 共享的 **AOT 静态桥接 ABI v2** 注入 16KB 对齐 RX/RW ELF 段、打包期 `--auto-adapt`，以及默认关闭的 Ed25519 签名 **`0400` 只读私有 DCL**）。
-- **iOS `arm64`**：**Beta（初步可用）**，采用免越狱 W^X 安全 VTable Hook + **7.3.1 AOT 静态桥接 ABI v2（`__ARK_TEXT` RX + `__ARK_DATA` RW，`inline=84 / gates=6 / imm=3 / vtable=632`）** + **静态 FMOD C++ / `AudioProviderFMODiOS` 音频控制** + **`CS_DEBUGGED` 自适应运行态探测**架构，默认启用单二进制聚合（`ARK_MONOLITHIC_BUNDLE=ON`），提供原生 macOS 编译与 Windows/Linux 交叉编译支持，并可通过 `ark_patcher.py patch-ipa` 直接注入未加密 `.ipa` 生成待签名安装包；全部 8 扩展、练习模式倍速/A–B 循环、自制曲导入、校准沙盒与主题皮肤已在 vPhone iOS 27.0.1 联调通过。
+- **iOS `arm64`**：**Beta（初步可用）**，采用免越狱 W^X 安全 VTable Hook + **7.3.1 AOT 静态桥接 ABI v2（`__ARK_TEXT` RX + `__ARK_DATA` RW）** + **静态 FMOD C++ / `AudioProviderFMODiOS` 音频控制** + **`CS_DEBUGGED` 自适应运行态探测**架构，默认启用单二进制聚合（`ARK_MONOLITHIC_BUNDLE=ON`），提供原生 macOS 编译与 Windows/Linux 交叉编译支持，并可通过 `ark_patcher.py patch-ipa` 直接注入未加密 `.ipa` 生成待签名安装包；此前的 8 个扩展、练习模式倍速/A–B 循环、自制曲导入、校准沙盒与主题皮肤已在 vPhone iOS 27.0.1 联调通过。本版场控扩展已交叉构建，尚待 iOS 实机验证。
 
 ### 设计方向
 
 相比直接修改 `libcocos2dcpp.so` 字节或手工改 Smali，本项目希望把二进制适配、Hook 管理、脚本沙箱与具体 Mod 逻辑拆分开：
 
 - **游戏内管理**：内置 `ark.mod_manager`（**v1.3.0**）模块化面板（随加载器内嵌源码启动、字体与脚本独立编译、独立 16 MiB Lua VM、**自动跟随游戏语言切换简体中文 / 繁体中文 / 英文**、默认隐藏无配置项扩展、内置 `L2-Semibold.ttf` 仅限定在 `ark.mod_manager/*` 私有作用域不覆写原版游戏字体），支持经典 CocosUI 与离线 WebView 现代界面一键切换，提供 Mod 与第一方扩展列表、启停、热重载（含操作忙碌 `busy` 提示）、权限查看、各扩展与声明式设置页、120Hz 性能浮窗、节点树 Inspector、事务型一键备份/恢复（默认 v1 / 可选 v2 SHA-256）以及启动崩溃时的安全模式与逃生门提示。
-- **双端与 Wasm / WebView 开发接口**：支持 **Lua 5.4.7 脚本 Mod**（每 Mod 独立 Lua VM，**49 个命名空间 / 949 个函数**，含 `ark.partners` 原生自定义搭档、`ark.live_art` Spine 动态立绘、`ark.scenes` 可组合自定义场景/转场/返回路由、`ark.webview` 离线原生前端 UI 预热截帧、`ark.net` 并发下载与硬件加密凭据、`ark.reflect` 受控反射、`ark.wasm` 混合调用、`ark.parser`/`ark.object` 解析器扩展、曲库原子事务与内置只读 `ark_stdlib` **11 模块**）、**纯解释态 WebAssembly（WAMR 2.4.6）Mod**（双端免重签热重载）与 **C11 / C++20 原生 Mod**（C-ABI v2.2 / **32 份头文件 / 35 张接口表 / 656 个 C 函数**），并生成 LuaLS 类型补全文件。
+- **双端与 Wasm / WebView 开发接口**：支持 **Lua 5.4.7 脚本 Mod**（每 Mod 独立 Lua VM，**50 个命名空间 / 960 个函数**，含 `ark.partners` 原生自定义搭档、`ark.live_art` Spine 动态立绘、`ark.scenes` 可组合自定义场景/转场/返回路由、`ark.webview` 离线原生前端 UI 预热截帧、`ark.net` 并发下载与硬件加密凭据、`ark.reflect` 受控反射、`ark.wasm` 混合调用、`ark.parser`/`ark.object` 解析器扩展、曲库原子事务与内置只读 `ark_stdlib` **11 模块**）、**纯解释态 WebAssembly（WAMR 2.4.6）Mod**（双端免重签热重载）与 **C11 / C++20 原生 Mod**（C-ABI v2.2 / **37 份头文件 / 40 张接口表 / 746 个 C 函数**），并生成 LuaLS 类型补全文件。
 - **多版本绑定管理**：使用 `bindings/arkbind/*.arkbind` 单源生成布局与视图字段，并通过 **Schema v3.1** GNU Build-ID / `LC_UUID` 绑定档案（`BindingProfile`，含网络环境元数据，兼容外部 Schema v2/v3）集中管理符号、偏移与 AOT 位点需求，降低随游戏更新时的迁移工作量。
 
 ---
@@ -41,7 +41,7 @@
 | **谱面与时间轴** | `AffDocument` AST 读写、4 阶段谱面编译钩子、自定义音符管线、A–B 循环练习、Seek、倍速与流速补偿 |
 | **UI、WebView、场景与图形** | 可组合自定义场景、原版闸门转场与返回路由重定向（`ark.scenes`）、内核离线原生 WebView 子系统（`ark.webview` 离屏预热/非破坏显隐/双端截帧冻结与 `/_ark/vfs/` 媒体路由）、托管式 Cocos2d-x 节点操作、`.csb` 补丁、`DrawNode` 矢量绘制、GLSL 着色器、主题与 `.mo` 本地化覆写 |
 | **曲库、网络、音频与资源** | 优先级 VFS 覆写与作用域缓存失效（`describe_asset` / `invalidate_scope`）、授权目录监听（`watch_store`）、主题贴图缓存与 4K/6K 恢复（`ark.theme.restore`）、曲库原子事务（`ark.catalog` / `ark_stdlib.data`）、解析器接管（`ark.parser` / `ark.object`）、FMOD 多槽位 BGM 单一控制与 SFX 驱逐自动重载、并发流式下载与双端硬件加密凭据库（`ark.net` / `ark_stdlib.{downloads,net_session}`） |
-| **独立扩展模块** | **8 个独立编译的 C-ABI 第一方扩展**：展示组（`live_art`、`world`、`partners`、`story`）、游玩组（`modes`、`replay`）与可选网络运维组（`diagnostics`、`updater`），可在 ArkPatcher 便携图形打包器中按需勾选 |
+| **独立扩展模块** | **9 个独立编译的 C-ABI 第一方扩展**：展示组（`live_art`、`world`、`partners`、`story`、`scenecontrol`）、游玩组（`modes`、`replay`）与可选网络运维组（`diagnostics`、`updater`），可在 ArkPatcher 便携图形打包器中按需勾选 |
 | **安全与故障保护** | 6 类 Mod 分类（`VIS`/`HELP`/`FIX`/`FUN`/`HACK`/`EDIT`）、官方服域名检测、启动崩溃记录与安全模式、事务化更新回滚、Ed25519 签名 `.amod` 包工具 |
 
 ---
@@ -50,13 +50,13 @@
 
 启动时加载器会读取 Android `libcocos2dcpp.so` 的 GNU Build-ID 或 iOS `Arc-mobile` 的 Mach-O `LC_UUID`，并匹配 `bindings/profiles/*.profile.json`（内置 5 份档案均已升级至 Schema v3.1，含网络环境元数据，运行时继续兼容外部 Schema v2/v3）：
 
-| Profile ID | 对应版本 | 目标架构 | 已启用 / 总符号项 | 虚表槽 | 结构体偏移 | 代码补丁 |
+| Profile ID | 对应版本 | 目标架构 | 档案符号项 | 虚表槽 | 结构体偏移 | 代码补丁 |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: |
-| `android-arm64-74c3213a` | `6.15.0` 兼容版本 | Android `arm64-v8a` | 211 / 211 | 169 | 358 | 4 / 4 |
-| `android-arm64-831159a0` | **`7.3.1` 国际服基线** | Android `arm64-v8a` | 227 / 227 | 169 | 367 | 5 / 5 |
-| `android-arm64-bddf7389` | `7.3.1c` 国服 | Android `arm64-v8a` | 228 / 228 | 169 | 367 | 6 / 6 |
-| `ios-arm64-c2e0da47` | `6.15.0` 兼容版本 | iOS `arm64` (Mach-O) | 211 符号（VTable 模式） | 169 | 358 | 0 / 4（VTable 模式） |
-| `ios-arm64-e0598f23` | **`7.3.1` 基线** | iOS `arm64` (Mach-O) | **268 符号（含 41 个 FMOD/AudioProvider 与场景构造符号，AOT 静态桥接）** | 169 | 367 | **5 / 5（AOT 门控）** |
+| `android-arm64-74c3213a` | `6.15.0` 兼容版本 | Android `arm64-v8a` | 235 | 189 | 418 | 4 / 4 |
+| `android-arm64-831159a0` | **`7.3.1` 国际服基线** | Android `arm64-v8a` | 256 | 189 | 427 | 5 / 5 |
+| `android-arm64-bddf7389` | `7.3.1c` 国服 | Android `arm64-v8a` | 257 | 189 | 427 | 6 / 6 |
+| `ios-arm64-c2e0da47` | `6.15.0` 兼容版本 | iOS `arm64` (Mach-O) | 235 | 189 | 418 | 0 / 4（VTable 模式） |
+| `ios-arm64-e0598f23` | **`7.3.1` 基线** | iOS `arm64` (Mach-O) | 299 | 189 | 427 | **5 / 5（AOT 门控）** |
 
 ::: info 本地档案覆盖
 若需测试其他游戏版本，可将经人工核对后的 `*.profile.json` 放入加载器数据目录 `<base_files_dir>/profiles/` 下重启测试。可在 Lua 中调用 `ark.registry.host_profile()` 查看当前生效的 Profile 与能力状态。

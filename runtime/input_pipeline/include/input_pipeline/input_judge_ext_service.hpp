@@ -214,7 +214,8 @@ public:
                                                              float lane_to) noexcept;
     [[nodiscard]] static bool compute_ground_radius(float width,
                                                     float height,
-                                                    float out_radius[2]) noexcept;
+                                                    float out_radius[2],
+                                                    float fov_deg = 50.0f) noexcept;
     [[nodiscard]] static bool evaluate_ground_note_hit(float note_native_lane,
                                                        int32_t touch_lane,
                                                        float touch_x,
@@ -285,8 +286,10 @@ public:
 
     /* Hook entry points called by static detours */
     using TouchStartFn = void (*)(void* game_model, void* touch, int32_t lane_override);
+    using TouchMoveActiveFn = void* (*)(void* game_model);
     [[nodiscard]] bool can_stage_tap_lanes() const noexcept { return tap_settle_installed_; }
     void on_touch_start(void* game_model, void* touch, int32_t lane_override, TouchStartFn next);
+    void* on_touch_move_active(void* game_model, TouchMoveActiveFn next);
     [[nodiscard]] std::optional<bool> on_arctap_hit(void* game_model, const void* tap,
                                                    const void* parent_arc, const float point[3],
                                                    const float center[2], float width, float half_width) const;
@@ -341,7 +344,9 @@ private:
     ArkInputJudgeExtStatus authenticate(const ArkModContext* ctx,
                                         std::string_view& out_mod_id,
                                         core::OwnerToken& out_owner) const noexcept;
-    ArkInputJudgeExtStatus enforce_offline_write(std::string_view reason, bool hot_path) noexcept;
+    ArkInputJudgeExtStatus enforce_offline_write(std::string_view reason,
+                                                 bool hot_path,
+                                                 const core::OwnerToken& owner = {}) noexcept;
     void clear_session_locked() noexcept;
     void clear_staged_ignore_mirror_locked() noexcept;
     void log(ArkLogLevel level, std::string_view msg) const;
@@ -372,6 +377,7 @@ private:
     core::OwnerToken session_owner_token_;
     bool write_latched_ = false;
     uint64_t write_latched_run_id_ = 0;
+    core::OwnerToken write_latched_owner_;
 
     /* Preallocated contiguous per-group transform array (120Hz lock-free reads, 0 heap allocs) */
     std::vector<GroupJudgeState> groups_;

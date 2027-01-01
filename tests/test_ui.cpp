@@ -1994,6 +1994,70 @@ void test_touch_router_modal_over_overlay_layer_focus_stack() {
     ARK_CHECK(menu_modal_back == 1);
 }
 
+void test_native_remove_from_parent_resets_negative_local_z() {
+    using namespace ark::bindings;
+    using namespace ark::core;
+    using namespace ark::runtime;
+
+    struct DummyImage final : IBinaryImage {
+        std::string image_name() const override { return "libcocos2dcpp.so"; }
+        std::string build_id() const override { return "bddf738970cd6fb180628876195edd550cf1f763"; }
+        uintptr_t base_address() const override { return 0; }
+        std::optional<SectionView> text_section() const override { return std::nullopt; }
+        std::optional<SectionView> rodata_section() const override { return std::nullopt; }
+        std::optional<SectionView> relro_section() const override { return std::nullopt; }
+        void* find_exported_symbol(std::string_view) const override { return nullptr; }
+        std::optional<uintptr_t> read_relro_pointer(uintptr_t) const override { return std::nullopt; }
+    } img;
+
+    auto ops = create_native_cocos_node_ops(img);
+    ARK_CHECK(ops != nullptr);
+    const auto b = ResolvedBindings::baseline();
+
+    struct FakeNode {
+        void** vtable = nullptr;
+        void* parent = nullptr;
+        int local_z = 0;
+        std::vector<std::string> events;
+    };
+
+    std::array<void*, 161> vt{};
+    vt[b.cocos_node.get_parent_slot] = reinterpret_cast<void*>(
+        +[](void* self) -> void* { return static_cast<FakeNode*>(self)->parent; });
+    vt[b.cocos_node.get_local_z_order_slot] = reinterpret_cast<void*>(
+        +[](void* self) -> int { return static_cast<FakeNode*>(self)->local_z; });
+    vt[b.cocos_node.set_local_z_order_slot] = reinterpret_cast<void*>(
+        +[](void* self, int z) {
+            auto* n = static_cast<FakeNode*>(self);
+            n->local_z = z;
+            n->events.push_back("set_z:" + std::to_string(z));
+        });
+    vt[b.cocos_node.remove_from_parent_slot] = reinterpret_cast<void*>(
+        +[](void* self) {
+            auto* n = static_cast<FakeNode*>(self);
+            n->events.push_back("remove_z:" + std::to_string(n->local_z));
+            n->parent = nullptr;
+        });
+
+    int fake_parent = 1;
+    // Negative-Z attached child MUST be reordered to localZ=0 BEFORE removeFromParent!
+    FakeNode neg_child{vt.data(), &fake_parent, -1, {}};
+    ops->remove_from_parent(&neg_child);
+    ARK_CHECK(neg_child.parent == nullptr);
+    ARK_CHECK(neg_child.local_z == 0);
+    ARK_CHECK(neg_child.events.size() == 2u);
+    ARK_CHECK(neg_child.events[0] == "set_z:0");
+    ARK_CHECK(neg_child.events[1] == "remove_z:0");
+
+    // Non-negative child skips redundant setLocalZOrder and calls removeFromParent directly.
+    FakeNode pos_child{vt.data(), &fake_parent, 5, {}};
+    ops->remove_from_parent(&pos_child);
+    ARK_CHECK(pos_child.parent == nullptr);
+    ARK_CHECK(pos_child.events.size() == 1u);
+    ARK_CHECK(pos_child.events[0] == "remove_z:5");
+}
+
+ARK_REGISTER_TEST(ui_ipc, test_native_remove_from_parent_resets_negative_local_z);
 ARK_REGISTER_TEST(ui_ipc, test_activation_ui_input_and_scene_ownership);
 ARK_REGISTER_TEST(ui_ipc, test_cocos_bridge_handles_bar_and_scene_cleanup);
 ARK_REGISTER_TEST(ui_ipc, test_tween_engine_easings_effects_and_scene_cancel);

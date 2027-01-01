@@ -58,6 +58,31 @@ class ToolsSelfTestSuite(unittest.TestCase):
     def test_gen_module_topology_self_test(self) -> None:
         self._assert_tool_ok("tools/gen_module_topology.py", "--self-test")
 
+    def test_scenecontrol_extension_boundary(self) -> None:
+        """The loader knows its manifest and the native AFF format, not the optional compiler."""
+        forbidden = (
+            b'extensions/scenecontrol/', b'ark_scenecontrol::', b'ark_scenecontrol_ext::',
+            b'"ark.scenecontrol"', b'ArcCreateAffCompiler', b'ScenecontrolLuaCompiler',
+            b'".sc.json"', b'".arcpkg"', b'Saira-Regular.ttf', b'Saira-Medium.ttf',
+            b'ScTextLayout', b'sc_lens_filters', b'scLensRadius', b'scShutter', b'scPatchError',
+            b'NotoSans-Regular.ttf', b'NotoSans-Bold.ttf', b'SourceCodePro-Regular.otf', b'LiberationSans.ttf',
+        )
+        found = []
+        for folder in ("runtime", "core", "platforms", "bindings/game"):
+            for path in (REPO_ROOT / folder).rglob("*"):
+                if path.suffix not in {".cpp", ".mm", ".h", ".hpp", ".cc"}:
+                    continue
+                body = path.read_bytes()
+                for marker in forbidden:
+                    if marker in body:
+                        found.append((str(path.relative_to(REPO_ROOT)), marker))
+        self.assertEqual(found, [])
+        for face in ("Saira-Regular.ttf", "Saira-Medium.ttf", "Saira-OFL.txt",
+                     "NotoSans-Regular.ttf", "NotoSans-Bold.ttf", "SourceCodePro-Regular.otf",
+                     "Noto-SourceCodePro-OFL.txt", "LiberationSans.ttf", "LiberationSans-OFL.txt"):
+            self.assertTrue((REPO_ROOT / "extensions/scenecontrol/assets/Fonts" / face).is_file())
+            self.assertFalse((REPO_ROOT / "mods_builtin/ark.mod_manager/assets/Fonts" / face).exists())
+
     def test_sdk_idl_self_test(self) -> None:
         self._assert_tool_ok("tools/sdk_idl.py", "--self-test")
 

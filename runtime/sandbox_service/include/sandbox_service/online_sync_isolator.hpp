@@ -162,6 +162,9 @@ public:
     bool protect_build(std::string_view reason) override;
     void mark_session_modified(std::string_view reason) override;
     void latch_chart_not_saved(std::string_view reason) override;
+    void bind_presented_chart(std::string_view song, int32_t difficulty) override;
+    void latch_chart_feature(std::string_view reason) override;
+    bool protect_chart_feature(std::string_view reason) override;
     void set_force_not_saved(bool force) override;
     [[nodiscard]] bool is_session_modified() const override;
     [[nodiscard]] bool is_force_not_saved() const;
@@ -335,17 +338,31 @@ private:
     std::string active_song_id_;
     std::string last_result_song_id_;
     std::set<std::string> session_reasons_;
+    std::set<std::string> chart_native_reasons_;
     // A second scene can prepare during the outgoing run. Only entered runs
     // receive an ID. Completed snapshots contain no game pointers or Mod leases.
     void reset_session_locked(void* scene);
-    void latch_build_locked(std::string_view reason);
-    void protect_locked(std::string_view reason, bool modified);
+    struct PresentedChart {
+        std::string song;
+        int32_t difficulty = -1;
+        uint64_t owner = 0;
+    };
+    PresentedChart presented_, preparing_presentation_;
+    // Cloud requests only identify songs. Keep the exclusion across scene changes.
+    std::set<std::string, std::less<>> local_chart_songs_;
+    void latch_build_locked(std::string_view reason, bool authored);
+    bool protect_build_impl(std::string_view reason, bool authored);
+    void protect_locked(std::string_view reason, bool modified, bool authored = false);
+    void remember_local_chart_locked();
+    [[nodiscard]] bool local_chart_locked(std::string_view song) const noexcept;
+    [[nodiscard]] bool can_save_presented_chart_locked() const noexcept;
     bool custom_locked(std::string_view song) const;
     static constexpr size_t kReceiptLimit = 100;
     ResultReceipt current_;
     std::deque<ResultReceipt> previous_;
     void* preparing_scene_ = nullptr;
     std::set<std::string> preparing_reasons_;
+    std::set<std::string> preparing_chart_native_reasons_;
     int64_t preparing_since_ = 0;
     bool reflect_isolation_latched_ = false;
     std::string purge_queue_path_;

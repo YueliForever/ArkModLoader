@@ -377,9 +377,9 @@ public:
     [[nodiscard]] virtual std::optional<uint16_t> get_camera_mask(ArkNodeHandle h) const = 0;
     virtual bool set_shader_float(ArkNodeHandle h, std::string_view uniform_name, float value) = 0;
     virtual bool set_text(ArkNodeHandle h, std::string_view text) = 0;
-    virtual bool set_font(ArkNodeHandle h, std::string_view font_path) {
+    virtual bool set_font(ArkNodeHandle h, std::string_view font_path, float raster_size = 0.0f) {
         (void)h;
-        (void)font_path;
+        (void)raster_size; (void)font_path;
         return false;
     }
     [[nodiscard]] virtual std::optional<std::string> get_text(ArkNodeHandle h) const = 0;

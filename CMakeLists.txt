@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 project(ArkModLoader VERSION 4.0.0 LANGUAGES C CXX)
-set(ARK_LOADER_VERSION_STRING "${PROJECT_VERSION}-alpha-2")
+set(ARK_LOADER_VERSION_STRING "${PROJECT_VERSION}-alpha-3")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -365,6 +365,8 @@ if (ANDROID)
         ark_mod_net
         ark_mod_platform_bridge
         ark_mod_webview
+        GLESv2
+        EGL
         log
         dl
     )
@@ -469,6 +471,24 @@ if (((ANDROID OR IOS OR ARK_MONOLITHIC_BUNDLE) AND ARK_EXT_PRESENTATION) OR ARK_
         extensions/story/story_native_extensions.cpp
         extensions/story/story_lua_bridge.cpp
     )
+    # Fonts travel with the optional presentation extension, including in standalone builds.
+    set(sc_font_dir "${CMAKE_CURRENT_SOURCE_DIR}/extensions/scenecontrol/assets/Fonts")
+    set(sc_fonts "")
+    foreach(font IN ITEMS Saira-Regular.ttf Saira-Medium.ttf Saira-OFL.txt
+                          NotoSans-Regular.ttf NotoSans-Bold.ttf SourceCodePro-Regular.otf
+                          Noto-SourceCodePro-OFL.txt LiberationSans.ttf LiberationSans-OFL.txt)
+        set(font_file "${sc_font_dir}/${font}")
+        get_filename_component(face "${font}" NAME_WE)
+        string(REPLACE "-" "" face "${face}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${font_file}")
+        file(READ "${font_file}" font_hex HEX)
+        string(REGEX REPLACE "(..)" "0x\\1," font_bytes "${font_hex}")
+        string(APPEND sc_fonts "static constexpr unsigned char kFont${face}[] = {${font_bytes}};\n")
+    endforeach()
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/sc_fonts.hpp" CONTENT "${sc_fonts}")
+    unset(sc_fonts)
+    unset(font_hex)
+    unset(font_bytes)
     ark_add_standalone_extension(ark_ext_scenecontrol_plugin ark_scenecontrol_ext scenecontrol ${ARK_EXT_PRESENTATION}
         extensions/scenecontrol/plugin.cpp
         extensions/scenecontrol/scenecontrol_lua_bridge.cpp
@@ -487,6 +507,7 @@ if (((ANDROID OR IOS OR ARK_MONOLITHIC_BUNDLE) AND ARK_EXT_PRESENTATION) OR ARK_
         extensions/scenecontrol/runtime/sc_input_judge_adapter.cpp
         extensions/scenecontrol/runtime/sc_notegroup_adapter.cpp
         extensions/scenecontrol/runtime/sc_rich_text.cpp
+        extensions/scenecontrol/runtime/sc_text_layout.cpp
         extensions/scenecontrol/runtime/sc_blend_modes.cpp
         extensions/scenecontrol/runtime/sc_rect_transform.cpp
         extensions/scenecontrol/runtime/sc_layer_runtime.cpp
@@ -495,9 +516,11 @@ if (((ANDROID OR IOS OR ARK_MONOLITHIC_BUNDLE) AND ARK_EXT_PRESENTATION) OR ARK_
         extensions/scenecontrol/runtime/sc_fft_adapter.cpp
     )
     if (TARGET ark_ext_scenecontrol_plugin)
+        target_include_directories(ark_ext_scenecontrol_plugin PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
         target_link_libraries(ark_ext_scenecontrol_plugin PRIVATE lua54)
     endif()
     if (TARGET ark_ext_scenecontrol_plugin_bundled)
+        target_include_directories(ark_ext_scenecontrol_plugin_bundled PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
         target_link_libraries(ark_ext_scenecontrol_plugin_bundled PRIVATE lua54)
     endif()
 endif()
@@ -822,6 +845,7 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
         extensions/scenecontrol/runtime/sc_input_judge_adapter.cpp
         extensions/scenecontrol/runtime/sc_notegroup_adapter.cpp
         extensions/scenecontrol/runtime/sc_rich_text.cpp
+        extensions/scenecontrol/runtime/sc_text_layout.cpp
         extensions/scenecontrol/runtime/sc_blend_modes.cpp
         extensions/scenecontrol/runtime/sc_rect_transform.cpp
         extensions/scenecontrol/runtime/sc_layer_runtime.cpp

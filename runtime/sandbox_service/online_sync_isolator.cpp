@@ -26,20 +26,26 @@ namespace ark::runtime {
 
 namespace {
 
-std::set<std::string> read_song_ids(const std::string& path, std::string_view doc_ns) {
+using LocalOnlyIds = std::set<std::string, std::less<>>;
+
+std::set<std::string> read_song_ids(const std::string& path, std::string_view doc_ns,
+                                    LocalOnlyIds* local_only = nullptr) {
     std::set<std::string> ids;
     if (path.empty()) return ids;
     const auto doc = data::load_versioned_document(
         core::path_from_utf8(path), doc_ns, /*current_schema_version=*/1);
     if (doc.ok() && doc.payload.is_obj()) {
-        if (const auto* arr = doc.payload.find("song_ids"); arr && arr->is_arr()) {
+        auto read_ids = [&](const char* field, auto& dst) {
+            const auto* arr = doc.payload.find(field);
+            if (!arr || !arr->is_arr()) return;
             for (const auto& item : *arr->as_arr()) {
-                if (item.is_str()) {
-                    const std::string s = item.as_str();
-                    if (OnlineSyncIsolator::is_valid_song_id(s)) ids.insert(s);
-                }
+                if (!item.is_str()) continue;
+                const auto id = item.as_str();
+                if (OnlineSyncIsolator::is_valid_song_id(id)) dst.insert(id);
             }
-        }
+        };
+        read_ids("song_ids", ids);
+        if (local_only) read_ids("local_only_song_ids", *local_only);
         return ids;
     }
     if (doc.status != data::DocumentLoadStatus::LegacyFormat) return ids;
@@ -52,13 +58,18 @@ std::set<std::string> read_song_ids(const std::string& path, std::string_view do
     return ids;
 }
 
-bool write_song_ids(const std::string& path, std::string_view doc_ns, const std::set<std::string>& ids) {
+bool write_song_ids(const std::string& path, std::string_view doc_ns, const std::set<std::string>& ids,
+                    const LocalOnlyIds* local_only = nullptr) {
     if (path.empty()) return true;
-    core::json::JsonArray arr;
-    arr.reserve(ids.size());
-    for (const auto& id : ids) arr.emplace_back(core::json::JsonVal{id});
     core::json::JsonObject root;
-    root.emplace_back("song_ids", core::json::JsonVal{std::move(arr)});
+    auto add_ids = [&](const char* field, const auto& values) {
+        core::json::JsonArray arr;
+        arr.reserve(values.size());
+        for (const auto& id : values) arr.emplace_back(core::json::JsonVal{id});
+        root.emplace_back(field, core::json::JsonVal{std::move(arr)});
+    };
+    add_ids("song_ids", ids);
+    if (local_only && !local_only->empty()) add_ids("local_only_song_ids", *local_only);
     return data::save_versioned_document(
         core::path_from_utf8(path), doc_ns, /*schema_version=*/1,
         core::json::JsonVal{std::move(root)});
@@ -922,7 +933,10 @@ void OnlineSyncIsolator::set_official_song_ids(std::set<std::string> official_id
         protected_songs_.erase(id);
         return true;
     });
-    if (removed > 0) (void)write_song_ids(local_score_ids_path_, "local_score_song_ids", local_score_songs_);
+    const auto reclassified = std::erase_if(local_chart_songs_, [&](const auto& id) {
+        return official_songs_.contains(id);
+    });
+    if (removed || reclassified) (void)write_song_ids(local_score_ids_path_, "local_score_song_ids", local_score_songs_, &local_chart_songs_);
 }
 
 bool OnlineSyncIsolator::is_official_song(std::string_view song_id) const {
@@ -937,7 +951,7 @@ bool OnlineSyncIsolator::register_protected_song(std::string_view song_id, bool 
     const std::string id(song_id);
     if (official_songs_.contains(id)) return false;
     if (keep_local_scores && local_score_songs_.emplace(id).second &&
-        !write_song_ids(local_score_ids_path_, "local_score_song_ids", local_score_songs_)) {
+        !write_song_ids(local_score_ids_path_, "local_score_song_ids", local_score_songs_, &local_chart_songs_)) {
         local_score_songs_.erase(id);
         return false;
     }
@@ -966,7 +980,7 @@ std::vector<bool> OnlineSyncIsolator::register_protected_songs_batch(
         }
     }
     if (!newly_added_local.empty()) {
-        if (!write_song_ids(local_score_ids_path_, "local_score_song_ids", local_score_songs_)) {
+        if (!write_song_ids(local_score_ids_path_, "local_score_song_ids", local_score_songs_, &local_chart_songs_)) {
             for (const auto& id : newly_added_local) {
                 local_score_songs_.erase(id);
             }
@@ -983,7 +997,11 @@ std::vector<bool> OnlineSyncIsolator::register_protected_songs_batch(
 void OnlineSyncIsolator::set_local_score_ids_path(std::string file_path) {
     std::lock_guard lock(mutex_);
     local_score_ids_path_ = std::move(file_path);
-    const auto persisted = read_song_ids(local_score_ids_path_, "local_score_song_ids");
+    LocalOnlyIds local_only;
+    const auto persisted = read_song_ids(local_score_ids_path_, "local_score_song_ids", &local_only);
+    for (const auto& id : local_only) {
+        if (!official_songs_.contains(id)) local_chart_songs_.insert(id);
+    }
     for (const auto& id : persisted) {
         if (official_songs_.contains(id)) continue;
         protected_songs_.insert(id);
@@ -1009,7 +1027,7 @@ bool OnlineSyncIsolator::unregister_protected_song(std::string_view song_id) {
     if (song_id.empty()) return false;
     std::lock_guard lock(mutex_);
     if (local_score_songs_.erase(std::string(song_id)) > 0) {
-        (void)write_song_ids(local_score_ids_path_, "local_score_song_ids", local_score_songs_);
+        (void)write_song_ids(local_score_ids_path_, "local_score_song_ids", local_score_songs_, &local_chart_songs_);
     }
     return protected_songs_.erase(std::string(song_id)) > 0;
 }
@@ -1025,12 +1043,76 @@ size_t OnlineSyncIsolator::protected_song_count() const {
     return protected_songs_.size();
 }
 
-void OnlineSyncIsolator::protect_locked(std::string_view reason, bool modified) {
+namespace {
+bool is_chart_presenter() noexcept {
+    const auto& owner = core::current_owner();
+    return owner && owner->presents_charts();
+}
+} // namespace
+
+void OnlineSyncIsolator::bind_presented_chart(std::string_view song, int32_t difficulty) {
+    const auto& owner = core::current_owner();
+    if (!is_chart_presenter() || song.empty() || difficulty < 0 || difficulty > 4) return;
+    std::lock_guard lock(mutex_);
+    if (sandbox_mode_ != ARK_SANDBOX_OFFLINE || (!preparing_scene_ &&
+        (!session_scene_ || current_.generated || current_.ended))) return;
+    auto& slot = preparing_scene_ ? preparing_presentation_ : presented_;
+    if (slot.owner && slot.owner != owner->instance_id) {
+        latch_build_locked("conflicting_chart_presenter", false);
+        return;
+    }
+    slot = {std::string(song), difficulty, owner->instance_id};
+    if (!preparing_scene_) remember_local_chart_locked();
+    latch_build_locked("chart_presentation", true);
+}
+
+// Community servers may normally accept custom scores. Persist the stricter
+// exclusion with the score registry before allowing a presented result, so
+// even a cold-start export before the next chart load excludes these songs.
+void OnlineSyncIsolator::remember_local_chart_locked() {
+    if (!current_.custom || active_song_id_.empty() || active_song_id_ != presented_.song ||
+        official_songs_.contains(active_song_id_)) return;
+    if (local_chart_songs_.insert(active_song_id_).second &&
+        !write_song_ids(local_score_ids_path_, "local_score_song_ids", local_score_songs_, &local_chart_songs_)) {
+        local_chart_songs_.erase(active_song_id_);
+        protect_locked("local_score_registry_unavailable", true, false);
+    }
+}
+
+bool OnlineSyncIsolator::local_chart_locked(std::string_view song) const noexcept {
+    if (song.empty()) song = active_song_id_;
+    return local_chart_songs_.contains(song) ||
+           (!presented_.song.empty() && (song.empty() || song == presented_.song));
+}
+
+bool OnlineSyncIsolator::can_save_presented_chart_locked() const noexcept {
+    return current_.custom && !active_song_id_.empty() && presented_.song == active_song_id_ &&
+           (current_.difficulty < 0 || presented_.difficulty == current_.difficulty) &&
+           local_chart_songs_.contains(active_song_id_) && !official_songs_.contains(active_song_id_) &&
+           current_.policy == CustomSongScorePolicy::IsolatedNative &&
+           native_isolated_scores_hooked_;
+}
+
+void OnlineSyncIsolator::protect_locked(std::string_view reason, bool modified, bool authored) {
     if (current_.run_id && (current_.generated || current_.ended)) return;
     if (reason.empty()) reason = "mod_gameplay_mutation";
     reason = reason.substr(0, 160);
     if (session_reasons_.size() < 32) session_reasons_.emplace(reason);
     if (!current_.first_protection_us) current_.first_protection_us = protection_time_us();
+    if (modified && authored) {
+        if (chart_native_reasons_.size() < 32) chart_native_reasons_.emplace(reason);
+        current_.native = current_.official_sync = Destination::Blocked;
+        if (can_save_presented_chart_locked()) {
+            if (current_.reason.empty()) current_.reason = "isolated_native";
+            return;
+        }
+        // Song identity may not be bound yet during GameScene::init chart build; defer the
+        // modified/not_saved decision until begin_gameplay_session() binds the song.
+        // Fail-closed: should_force_result_not_saved() still returns true while unresolved.
+        if (active_song_id_.empty()) {
+            return;
+        }
+    }
     if (current_.reason.empty() || (modified && !current_.modified)) current_.reason = reason;
     current_.modified |= modified;
     current_.not_saved = true;
@@ -1049,16 +1131,28 @@ void OnlineSyncIsolator::reset_session_locked(void* scene) {
     active_song_id_.clear();
     last_result_song_id_.clear();
     session_reasons_.clear();
+    chart_native_reasons_.clear();
+    presented_ = {};
     pre_run_score_snapshot_.clear();
     pre_run_snapshot_song_id_.clear();
     pre_run_snapshot_active_ = false;
-    if (reflect_isolation_latched_) protect_locked("engine_reflect:latched", true);
-    if (scene && preparing_scene_ == scene && !preparing_reasons_.empty()) {
-        current_.first_protection_us = preparing_since_;
-        for (const auto& reason : preparing_reasons_) protect_locked(reason, true);
+    if (reflect_isolation_latched_) protect_locked("engine_reflect:latched", true, false);
+    if (scene && preparing_scene_ == scene) {
+        presented_ = std::move(preparing_presentation_);
+        if (!preparing_reasons_.empty() || !preparing_chart_native_reasons_.empty()) {
+            current_.first_protection_us = preparing_since_;
+        }
+        for (const auto& reason : preparing_reasons_) protect_locked(reason, true, false);
+        for (const auto& reason : preparing_chart_native_reasons_) {
+            if (session_reasons_.size() < 32) session_reasons_.emplace(reason);
+            if (chart_native_reasons_.size() < 32) chart_native_reasons_.emplace(reason);
+            current_.native = current_.official_sync = Destination::Blocked;
+        }
     }
     preparing_scene_ = nullptr;
     preparing_reasons_.clear();
+    preparing_chart_native_reasons_.clear();
+    preparing_presentation_ = {};
     preparing_since_ = 0;
 }
 
@@ -1070,6 +1164,8 @@ void OnlineSyncIsolator::begin_gameplay_session_for_scene(void* scene) {
         if (preparing_scene_ != scene) {
             preparing_scene_ = scene;
             preparing_reasons_.clear();
+            preparing_chart_native_reasons_.clear();
+            preparing_presentation_ = {};
             preparing_since_ = 0;
         }
         return;
@@ -1086,12 +1182,16 @@ void OnlineSyncIsolator::begin_gameplay_session(std::string_view song_id, void* 
     last_result_song_id_ = active_song_id_;
     current_.song_id = active_song_id_;
     current_.policy = custom_song_policy_;
-    current_.custom = protected_songs_.contains(active_song_id_);
+    current_.custom = protected_songs_.contains(active_song_id_) && !official_songs_.contains(active_song_id_);
+    remember_local_chart_locked();
+    if (!chart_native_reasons_.empty() && !can_save_presented_chart_locked()) {
+        protect_locked(*chart_native_reasons_.begin(), true, false);
+    }
     if (!current_.custom) return;
     current_.native = current_.official_sync = Destination::Blocked;
     current_.first_protection_us = current_.first_protection_us ? current_.first_protection_us : protection_time_us();
     if (current_.policy != CustomSongScorePolicy::IsolatedNative || !native_isolated_scores_hooked_) {
-        protect_locked("protected_custom_song", false);
+        protect_locked("protected_custom_song", false, false);
         return;
     }
     if (current_.reason.empty()) current_.reason = "isolated_native";
@@ -1130,6 +1230,8 @@ std::optional<ResultReceipt> OnlineSyncIsolator::claim_result(
     if (!id || current_.run_id != id || current_.generated || current_.ended ||
         current_.song_id != song || current_.difficulty != difficulty) return {};
     if (revision && revision < current_.chart_revision) return {};
+    if (!chart_native_reasons_.empty() && !can_save_presented_chart_locked())
+        protect_locked("unresolved_chart_presentation", true);
     current_.generated = true;
     if (revision) current_.chart_revision = revision;
     if (current_.reason.empty()) current_.reason = "unmodified";
@@ -1179,6 +1281,8 @@ void OnlineSyncIsolator::end_gameplay_session(const void* expected_scene) {
             if (preparing_scene_ == expected_scene) {
                 preparing_scene_ = nullptr;
                 preparing_reasons_.clear();
+                preparing_chart_native_reasons_.clear();
+                preparing_presentation_ = {};
             }
             return;
         }
@@ -1231,35 +1335,60 @@ bool OnlineSyncIsolator::protect_write(const void* scene, uint64_t run, std::str
         (scene && session_scene_ != scene) || (run && run != current_.run_id) ||
         current_.generated || current_.ended) return false;
     current_.isolation_ready = true;
-    protect_locked(reason, true);
+    const auto& owner = core::current_owner();
+    // During the source callback the presenter releases its previous
+    // visual targets and stages the next chart before returning success.
+    // Defer those writes until the same instance confirms the source.
+    if (is_chart_presenter() && !presented_.owner && active_song_id_.empty())
+        presented_.owner = owner->instance_id;
+    protect_locked(reason, true, is_chart_presenter() && owner->instance_id == presented_.owner);
     return true;
 }
 
 void OnlineSyncIsolator::mark_session_modified(std::string_view reason) {
     std::lock_guard lock(mutex_);
-    protect_locked(reason, true);
+    protect_locked(reason, true, false);
 }
 
 bool OnlineSyncIsolator::protect_build(std::string_view reason) {
+    return protect_build_impl(reason, is_chart_presenter());
+}
+
+bool OnlineSyncIsolator::protect_chart_feature(std::string_view reason) {
+    return protect_build_impl(reason, !core::current_owner() || is_chart_presenter());
+}
+
+bool OnlineSyncIsolator::protect_build_impl(std::string_view reason, bool authored) {
     if (!result_isolation_ready(runtime_status())) return false;
     std::lock_guard lock(mutex_);
     if (sandbox_mode_ != ARK_SANDBOX_OFFLINE ||
         (!preparing_scene_ && (!session_scene_ || current_.generated || current_.ended))) return false;
-    latch_build_locked(reason);
+    latch_build_locked(reason, authored);
     return true;
 }
 
 void OnlineSyncIsolator::latch_chart_not_saved(std::string_view reason) {
     std::lock_guard lock(mutex_);
-    latch_build_locked(reason);
+    latch_build_locked(reason, is_chart_presenter());
 }
 
-void OnlineSyncIsolator::latch_build_locked(std::string_view reason) {
+void OnlineSyncIsolator::latch_chart_feature(std::string_view reason) {
+    std::lock_guard lock(mutex_);
+    latch_build_locked(reason, !core::current_owner() || is_chart_presenter());
+}
+
+void OnlineSyncIsolator::latch_build_locked(std::string_view reason, bool authored) {
     if (preparing_scene_) {
         if (!preparing_since_) preparing_since_ = protection_time_us();
-        if (preparing_reasons_.size() < 32) preparing_reasons_.emplace(reason.substr(0, 160));
+        if (authored) {
+            if (preparing_chart_native_reasons_.size() < 32) {
+                preparing_chart_native_reasons_.emplace(reason.substr(0, 160));
+            }
+        } else if (preparing_reasons_.size() < 32) {
+            preparing_reasons_.emplace(reason.substr(0, 160));
+        }
     } else {
-        protect_locked(reason, true);
+        protect_locked(reason, true, authored);
     }
 }
 
@@ -1269,7 +1398,7 @@ void OnlineSyncIsolator::set_force_not_saved(bool force) {
 
 bool OnlineSyncIsolator::is_session_modified() const {
     std::lock_guard lock(mutex_);
-    return current_.modified;
+    return current_.modified || (!chart_native_reasons_.empty() && !can_save_presented_chart_locked());
 }
 
 bool OnlineSyncIsolator::is_force_not_saved() const {
@@ -1289,13 +1418,15 @@ bool OnlineSyncIsolator::should_force_result_not_saved(std::string_view song, co
     std::lock_guard lock(mutex_);
     if (scene && session_scene_ != scene) return false;
     if (current_.not_saved || reflect_isolation_latched_) return true;
+    if (!chart_native_reasons_.empty() && !can_save_presented_chart_locked()) return true;
     const auto policy = current_.custom ? current_.policy : custom_song_policy_;
     return custom_locked(song) && (policy != CustomSongScorePolicy::IsolatedNative || !native_isolated_scores_hooked_);
 }
 
 bool OnlineSyncIsolator::is_gameplay_modified_not_saved(std::string_view) const {
     std::lock_guard lock(mutex_);
-    return current_.modified || reflect_isolation_latched_;
+    return current_.modified || reflect_isolation_latched_ ||
+           (!chart_native_reasons_.empty() && !can_save_presented_chart_locked());
 }
 
 bool OnlineSyncIsolator::should_isolate_native_scores(std::string_view song_id) const {
@@ -1309,7 +1440,8 @@ bool OnlineSyncIsolator::should_isolate_native_scores(std::string_view song_id) 
 
 bool OnlineSyncIsolator::block_native_write(std::string_view song_id) const {
     std::lock_guard lock(mutex_);
-    return (current_.modified && (song_id.empty() || active_song_id_.empty() || song_id == active_song_id_)) ||
+    const bool modified = current_.modified || (!chart_native_reasons_.empty() && !can_save_presented_chart_locked());
+    return (modified && (song_id.empty() || active_song_id_.empty() || song_id == active_song_id_)) ||
            custom_locked(song_id) || reflect_isolation_latched_;
 }
 
@@ -1343,7 +1475,8 @@ bool OnlineSyncIsolator::should_block_online_submit(std::string_view song_id,
         return false;
     }
     std::lock_guard lock(mutex_);
-    if (current_.modified || reflect_isolation_latched_ || network_mode_ == ARK_NET_MODE_OFFLINE) return true;
+    if (local_chart_locked(song_id) || current_.modified || reflect_isolation_latched_ ||
+        network_mode_ == ARK_NET_MODE_OFFLINE) return true;
     if (network_mode_ == ARK_NET_MODE_COMMUNITY && community_policy_.active)
         return custom_locked(song_id) && !community_policy_.allow_custom_song_scores;
     if (custom_partner_active_.load(std::memory_order_acquire)) return true;
@@ -1354,7 +1487,8 @@ bool OnlineSyncIsolator::should_block_online_submit(std::string_view song_id,
 bool OnlineSyncIsolator::should_block_http_score_upload(std::string_view target_url,
                                                         std::string_view song_id) const {
     std::lock_guard lock(mutex_);
-    if (current_.modified || reflect_isolation_latched_ || network_mode_ == ARK_NET_MODE_OFFLINE) return true;
+    if (local_chart_locked(song_id) || current_.modified || reflect_isolation_latched_ ||
+        network_mode_ == ARK_NET_MODE_OFFLINE) return true;
     const bool custom = custom_locked(song_id);
     if (network_mode_ == ARK_NET_MODE_COMMUNITY && community_policy_.active &&
         !target_url.empty() && !is_official_server_url(target_url) &&
@@ -1411,7 +1545,7 @@ bool OnlineSyncIsolator::should_exclude_from_cloud_sync(std::string_view song_id
     if (song_id.empty()) return false;
     std::lock_guard lock(mutex_);
     const auto net_mode = network_mode_.load(std::memory_order_acquire);
-    if (reflect_isolation_latched_ || (current_.modified && song_id == active_song_id_)) {
+    if (local_chart_locked(song_id) || reflect_isolation_latched_ || (current_.modified && song_id == active_song_id_)) {
         return true;
     }
     if (!custom_locked(song_id)) return false;

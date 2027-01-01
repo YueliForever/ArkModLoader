@@ -29,6 +29,7 @@ required_binding_keys:
   - symbol:Gfx::shader_cache_find
   - symbol:Gfx::shader_cache_instance
   - symbol:Gfx::shader_create
+  - symbol:Gfx::shader_state_create
   - symbol:Gfx::shader_refresh
   - symbol:Gfx::shader_set_float
   - symbol:Gfx::shader_set_int
@@ -42,6 +43,7 @@ required_binding_keys:
   - symbol:Gfx::track_info_mask
   - symbol:Gfx::ui_group_opacity
   - symbol:Gfx::video_factory
+  - symbol:Sprite3D::create(modelPath)
   - symbol:cocos2d::Director::getInstance
   - symbol:cocos2d::Ref::release
   - symbol:cocos2d::Ref::retain

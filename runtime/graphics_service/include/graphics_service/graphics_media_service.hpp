@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -47,6 +48,7 @@ struct VideoBackgroundSessionState {
     std::string owner_mod_id;
     int32_t offset_ms = 0;
     double last_target_ms = 0.0;
+    double next_drift_check_ms = 0.0;
     float playback_rate = 1.0f;
     bool paused = false;
     bool visible = true;
@@ -161,6 +163,10 @@ public:
     [[nodiscard]] VideoBackgroundSessionState inspect_video_background() const;
     using VideoSyncObserverFn = std::function<void(const VideoBackgroundSessionState&)>;
     void set_video_sync_observer_for_test(VideoSyncObserverFn fn);
+    bool compute_video_fit_for_test(ArkNodeHandle vh, ArkNodeHandle parent,
+                                    float& out_x, float& out_y, float& out_scale) {
+        return compute_video_fit(vh, parent, out_x, out_y, out_scale);
+    }
     bool set_hud_visible(bool visible);
     bool set_health_visible(bool visible);
     bool set_track_visible(bool visible);
@@ -181,6 +187,8 @@ public:
     void dispatch_render_passes(ArkRenderPassStage stage, float dt);
 
     void on_gameplay_exit();
+    std::shared_ptr<void> retain_note_model(std::string_view path);
+    std::shared_ptr<void> retain_note_texture(std::string_view path);
 
 private:
     struct RenderPassEntry {
@@ -217,6 +225,7 @@ private:
     uintptr_t shader_refresh_addr_ = 0;
     uintptr_t director_inst_addr_ = 0;
     uintptr_t tex_cache_get_addr_ = 0;
+    uintptr_t sprite3d_create_file_addr_ = 0;
     uintptr_t tex_cache_load_addr_ = 0;
     uintptr_t screen_fx_host_create_addr_ = 0;
     uintptr_t ref_retain_addr_ = 0;
@@ -228,6 +237,7 @@ private:
     void* create_video_layer(std::string_view resource_id, int32_t offset_ms);
     ArkNodeHandle mount_video_node(std::string_view mod_id, ArkNodeHandle parent,
                                    std::string_view resource_id, int32_t offset_ms, int z_order);
+    bool compute_video_fit(ArkNodeHandle vh, ArkNodeHandle parent, float& out_x, float& out_y, float& out_scale);
     uintptr_t track_display_hide_addr_ = 0;
     uintptr_t track_display_show_addr_ = 0;
     uintptr_t track_info_mask_addr_ = 0;
@@ -243,6 +253,12 @@ private:
     std::vector<RenderPassEntry> render_passes_;
     uint64_t next_pass_handle_ = 1;
     VideoBackgroundSessionState video_bg_{};
+    float video_fit_cs_w_ = 0.0f;
+    float video_fit_cs_h_ = 0.0f;
+    float video_fit_pos_x_ = 0.0f;
+    float video_fit_pos_y_ = 0.0f;
+    float video_fit_scale_ = 1.0f;
+    uint16_t video_fit_mask_ = 0;
     VideoSyncObserverFn test_video_sync_observer_;
     core::ServiceInstanceSlot<GraphicsMediaService>::Guard active_guard_;
 };

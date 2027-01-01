@@ -23,7 +23,7 @@ extern "C" {
 
 #define ARK_GRAPHICS_POST_API_MOD_ID "ark"
 #define ARK_GRAPHICS_POST_API_NAME "graphics_post"
-#define ARK_GRAPHICS_POST_API_VERSION 0x00010002u
+#define ARK_GRAPHICS_POST_API_VERSION 0x00010003u
 #define ARK_GRAPHICS_POST_CAP_TEXT_RASTER 0x0001u
 #define ARK_GRAPHICS_POST_CAP_CUSTOM_SHADER 0x0002u
 #define ARK_GRAPHICS_POST_CAP_BLEND_FUNC 0x0004u
@@ -65,6 +65,7 @@ extern "C" {
 #define ARK_RICH_TEXT_FLAG_PARSE_TMP 0x0001u
 #define ARK_RICH_TEXT_FLAG_WORD_WRAP 0x0002u
 #define ARK_RICH_TEXT_FLAG_BOLD 0x0004u
+#define ARK_RICH_TEXT_FLAG_INTRINSIC_SIZE 0x0010u
 #define ARK_RICH_TEXT_FLAG_ITALIC 0x0008u
 
 typedef enum ArkGraphicsPostStatus {
@@ -182,6 +183,7 @@ typedef struct ArkGraphicsPostAPI {
     ArkGraphicsPostStatus (*set_node_grab_pass_enabled)(const ArkModContext* ctx, uint64_t handle, bool enabled);
     uint64_t (*get_renderer_generation)(void);
     ArkGraphicsPostStatus (*set_node_order)(const ArkModContext* ctx, uint64_t handle, int32_t local_z, float global_z, uint32_t camera_mask);
+    ArkGraphicsPostStatus (*post_attach_with_filters)(const ArkModContext* ctx, uint64_t scene_h, int32_t z_order, uint32_t requested_mask, const char* depth_fragment, const char* flow_fragment, const char* temporal_fragment, uint32_t* out_supported_mask, uint64_t* out_pass_id);
 } ArkGraphicsPostAPI;
 
 #ifdef __cplusplus

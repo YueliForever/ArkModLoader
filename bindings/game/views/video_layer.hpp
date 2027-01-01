@@ -158,9 +158,15 @@ struct VideoLayer {
         if (std::isfinite(length) && length > 0) seconds = std::min(seconds, length);
         if (paused && (first || !was_paused)) pause(node);
         bool reposition = force_seek || (first && seconds > 0.0f);
-        if (!reposition && check_drift && !paused) {
+        if (!reposition && check_drift && !paused && seconds > 0.0f) {
             const auto actual = current(node);
-            reposition = std::isfinite(actual) && std::fabs(actual - seconds) > 0.12f;
+            // Android reports the extractor's next input PTS, often several
+            // hundred ms ahead of presentation. Seeking to the previous sync
+            // frame for that normal lead stalls both decode and rendering.
+            const float drift = actual - seconds;
+            reposition = std::isfinite(actual) && actual >= 0.0f &&
+                         (set_rate ? std::fabs(drift) > 0.12f
+                                   : (drift < -0.35f || drift > 0.8f));
         }
         if (reposition) {
             seek(node, seconds);

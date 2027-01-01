@@ -690,7 +690,8 @@ ArkNoteGroupRenderStatus ScNoteGroupAdapter::sample_and_push(const ark_scenecont
                 (reset || active_changed || (changed_mask & kDropRateMask) != 0u)) {
                 // ArcFormula.cs falls back to global DropRate only when DropRateSC is NaN;
                 // finite zero and negative values are explicit overrides.
-                dst.drop_rate = e.has_aff_drop_rate ? e.aff_drop_rate : val(IN_DROPRATE, global_drop_rate);
+                const float raw_dr = e.has_aff_drop_rate ? e.aff_drop_rate : val(IN_DROPRATE, global_drop_rate);
+                dst.drop_rate = std::isfinite(raw_dr) ? raw_dr : global_drop_rate;
             }
         }
 

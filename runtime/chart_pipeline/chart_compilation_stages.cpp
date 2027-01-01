@@ -496,6 +496,9 @@ void ChartCompilationService::dispatch_logic_post_build(void* logic_chart,
         core::OwnerScope scope(h.activation);
         if (!scope.entered() || (h.activation && !h.activation->permits(ARK_CAP_CUSTOM_CHART))) continue;
         if (h.native_fn) {
+            // Host callbacks may be installed for the entire process but
+            // dormant on normal plays. Do not latch a write if we skip it.
+            if (h.should_run && !h.should_run(h.user_data)) continue;
             if (!protect_chart_build("chart_pipeline_post_build")) continue;
             h.native_fn(logic_chart, ast_chart, parse_mode, h.user_data);
         } else if (h.lua_fn) {
@@ -595,8 +598,9 @@ void ChartCompilationService::dispatch_logic_post_build(void* logic_chart,
 
     if (sandbox_mode_.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE &&
         active_extended_chart_rules().extended_arc_rules) {
-        if (chart_view.sky_input_flip() == 0) {
-            if (protect_chart_build("chart_pipeline_extended_arc_rules")) chart_view.set_sky_input_flip(1);
+        if (chart_view.sky_input_flip() == 0 && isolator_ &&
+            isolator_->protect_chart_feature("chart_pipeline_extended_arc_rules")) {
+            chart_view.set_sky_input_flip(1);
         }
     }
 

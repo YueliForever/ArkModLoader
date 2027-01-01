@@ -360,8 +360,25 @@ runtime::RuntimeHostConfig make_android_runtime_config(
         [](const char* proc_name) -> void* {
             if (!proc_name) return nullptr;
 #if defined(__ANDROID__)
+            auto open_sys_lib = [](const char* soname) -> void* {
+                void* h = dlopen(soname, RTLD_NOW | RTLD_NOLOAD);
+                if (!h) h = dlopen(soname, RTLD_NOW | RTLD_LOCAL);
+                return h;
+            };
+            static void* gles_handle = open_sys_lib("libGLESv2.so");
+            static void* egl_handle = open_sys_lib("libEGL.so");
+            if (gles_handle) {
+                if (void* p = dlsym(gles_handle, proc_name)) return p;
+            }
             using EglGetProcFn = void* (*)(const char*);
-            static EglGetProcFn egl_get_proc = reinterpret_cast<EglGetProcFn>(dlsym(RTLD_DEFAULT, "eglGetProcAddress"));
+            static EglGetProcFn egl_get_proc = []() -> EglGetProcFn {
+                if (egl_handle) {
+                    if (void* p = dlsym(egl_handle, "eglGetProcAddress")) {
+                        return reinterpret_cast<EglGetProcFn>(p);
+                    }
+                }
+                return reinterpret_cast<EglGetProcFn>(dlsym(RTLD_DEFAULT, "eglGetProcAddress"));
+            }();
             if (egl_get_proc) {
                 if (void* p = egl_get_proc(proc_name)) return p;
             }

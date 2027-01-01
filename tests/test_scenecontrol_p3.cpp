@@ -129,8 +129,18 @@ struct P3UiApiHarness {
 void test_p3_rect_transform_multi_resolution() {
     using namespace ark_scenecontrol_ext;
 
-    // 1. 16:9 (1280x720 -> canvas_scale = 720/1080 = 2/3)
-    const auto vp169 = ScViewportMetrics::make_16_by_9(1280.0f, 720.0f);
+    // Check the two stock Unity scalers, then exercise an explicit height-matched descriptor.
+    auto vp169 = ScViewportMetrics::make_16_by_9(1280.0f, 720.0f);
+    ARK_CHECK(near_f(compute_canvas_scale(vp169), 1280.0f / 2048.0f));
+    ARK_CHECK(near_f(compute_hud_scale(vp169), 1.0f));
+    ARK_CHECK(near_f(background_perspective_scale(vp169, 0), 1.0f));
+    ARK_CHECK(near_f(background_perspective_scale(vp169, 900), 0.5785f, 0.001f));
+    ARK_CHECK(near_f(background_perspective_scale(ScViewportMetrics::make_16_by_9(2560, 1440), 900),
+                     background_perspective_scale(vp169, 900)));
+    ARK_CHECK(background_perspective_scale(vp169, -2000) == 0);
+    vp169.reference_width = 1920;
+    vp169.reference_height = 1080;
+    vp169.match_width_or_height = 1;
     ARK_CHECK(near_f(compute_canvas_scale(vp169), 720.0f / 1080.0f));
 
     ScRectTransformInput centered{};
@@ -157,7 +167,12 @@ void test_p3_rect_transform_multi_resolution() {
     ARK_CHECK(near_f(out.world_top, 350.0f));
 
     // 2. 4:3 tablet (1024x768 -> height-matched scale = 768/1080) with top-left anchor & pivot (0, 1)
-    const auto vp43 = ScViewportMetrics::make_4_by_3(1024.0f, 768.0f);
+    auto vp43 = ScViewportMetrics::make_4_by_3(1024.0f, 768.0f);
+    ARK_CHECK(near_f(compute_canvas_scale(vp43), 0.5f));
+    ARK_CHECK(near_f(compute_hud_scale(vp43), std::sqrt(0.8f * 768.0f / 720.0f)));
+    vp43.reference_width = 1920;
+    vp43.reference_height = 1080;
+    vp43.match_width_or_height = 1;
     const float sc43 = 768.0f / 1080.0f;
     ARK_CHECK(near_f(compute_canvas_scale(vp43), sc43));
 
@@ -242,12 +257,160 @@ void test_p3_rect_transform_multi_resolution() {
     ARK_CHECK(near_f(wt.pos_z, -400.0f));
     ARK_CHECK(near_f(wt.rot_x, 15.0f));
     ARK_CHECK(near_f(wt.rot_y, -20.0f));
-    ARK_CHECK(near_f(wt.rot_z, 30.0f));
+    ARK_CHECK(near_f(wt.rot_z, -30.0f));
+
+    // Gameplay.unity: WorldCanvasRealign mirrors X and Z relative to the note space.
+    resolve_world_space_transform(2.5f, 3, -4, 15, 20, -30, 1, 1, 1, wt, true);
+    ARK_CHECK(near_f(wt.pos_x, 250) && near_f(wt.pos_z, 400));
+    ARK_CHECK(near_f(wt.rot_x, -15) && near_f(wt.rot_y, -20) && near_f(wt.rot_z, 30));
 }
 
 // -----------------------------------------------------------------------------
 // P3-3b: Pure C++20 TMP rich-text subset parser & UTF-8 boundary-safe truncation
 // -----------------------------------------------------------------------------
+void test_p3_rich_hud_widget_and_plain_restore() {
+    using namespace ark::runtime;
+    using namespace ark_scenecontrol;
+    using namespace ark_scenecontrol_ext;
+    files::ScopedTempDir dir("sc_native_label");
+    files::write_text_file(dir / "init.lua", R"(
+        Scene.difficultyText.text = TextChannel.create()
+            :addKey(0, "A<b>B</b>", "cn")
+            :addKey(1000, "plain", "cn")
+    )");
+    ScLuaCompileOptions opts{};
+    opts.scenecontrol_dir = dir.path().string();
+    auto result = ScenecontrolLuaCompiler::compile(opts);
+    ARK_CHECK(result.ok);
+    struct NativeBridge final : CocosBridge {
+        using CocosBridge::CocosBridge;
+        bool has_native_cocos_nodes() const noexcept override { return true; }
+    };
+    auto ops = std::make_unique<MockNodeOps>();
+    auto* label = ops->alloc_node("diff");
+    label->text = "original";
+    label->anchor = {1, 0.5f};
+    label->size = {140, 47.22f};
+    auto* scene = ops->alloc_node("scene");
+    NativeBridge bridge(std::move(ops));
+    P3UiApiHarness ui(&bridge);
+    ui.table.raw_node_of = [](uint64_t h) { return P3UiApiHarness::s_bridge->raw_node_of(h); };
+    ui.table.inspect_node = [](void* raw, ArkUiNodeInfo* out) {
+        auto* n = static_cast<MockNode*>(raw);
+        out->width = n->size.x;
+        out->height = n->size.y;
+        out->anchor_x = n->anchor.x;
+        out->anchor_y = n->anchor.y;
+        return true;
+    };
+    P3TestOnlineSyncIsolator isolator;
+    isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    isolator.begin_gameplay_session("native_label", scene);
+    isolator.bind_result_run(scene, 999u, 77u, 2, 1u);
+    GameplayVisualsServiceConfig config{};
+    config.isolator = &isolator;
+    config.cocos_bridge = &bridge;
+    GameplayVisualsService visuals(config);
+    GameplayVisualsService::MockCameraBinding camera{};
+    camera.scene = scene;
+    camera.run_id = 999u;
+    visuals.set_mock_camera_binding_for_test(camera);
+    visuals.set_mock_native_targets_for_test({
+        {ARK_VISUAL_TARGET_SCENE, bridge.wrap_borrowed_node(scene, scene)},
+        {ARK_VISUAL_TARGET_DIFFICULTY, bridge.wrap_borrowed_node(label, scene)},
+    });
+    GraphicsPostService post(&bridge, nullptr, &isolator, nullptr, nullptr);
+    P3DummyModCtx dummy{};
+    ScLayerRuntime rt;
+    rt.bind_host_apis(reinterpret_cast<const ArkModContext*>(&dummy), &visuals.api_table(), &post.api_table(), &ui.table);
+    ARK_CHECK(rt.bind_graph(&result.graph, ScViewportMetrics::make_16_by_9(2560, 1440)));
+    ARK_CHECK(rt.attach_to_scene());
+    ScContext frame{};
+    ARK_CHECK(result.graph.sample(frame) && rt.update_frame(&result.graph, true));
+    ARK_CHECK(label->text.empty() && label->children.size() == 1);
+    const auto* root = label->children.front();
+    ARK_CHECK(root->visible && root->children.size() >= 2);
+    ARK_CHECK(root->children[0]->children.size() == 1);
+    const auto* a = root->children[0]->children.front();
+    ARK_CHECK(a->text == "A" && near_f(a->scale.x, 30.0f / 24.0f));
+    frame.timing = 1500;
+    ARK_CHECK(result.graph.sample(frame) && rt.update_frame(&result.graph, false));
+    ARK_CHECK(label->text == "plain" && !root->visible);
+    rt.teardown();
+    ARK_CHECK(post.managed_handle_count() == 0 && label->text == "original");
+}
+
+void test_p3_native_rich_text_runs() {
+    using namespace ark_scenecontrol_ext;
+    struct Node {
+        std::string text, face;
+        uint32_t rgba = 0;
+        float x = 0, y = 0, size = 0, skew = 0, width = 0;
+        bool visible = false;
+    };
+    static std::array<Node, 32> nodes;
+    static unsigned created, destroyed;
+    nodes = {};
+    created = destroyed = 0;
+    ArkGraphicsPostAPI gfx{};
+    gfx.create_textured_sprite = [](const ArkModContext*, uint64_t, const char*, const ArkSpriteCreateDesc*, uint64_t* out) {
+        *out = ++created;
+        return ARK_GRAPHICS_POST_OK;
+    };
+    gfx.rasterize_rich_text_to_sprite = [](const ArkModContext*, uint64_t h, const ArkRichTextDesc* d,
+                                          uint32_t* w, uint32_t* height) {
+        auto& node = nodes.at(h);
+        node.text.assign(d->text_utf8, d->text_len);
+        node.face = d->font_vfs_path;
+        node.rgba = d->base_rgba;
+        node.size = d->font_size;
+        if (w) *w = static_cast<uint32_t>(node.text.size() * d->font_size / 2);
+        if (height) *height = static_cast<uint32_t>(d->font_size);
+        return ARK_GRAPHICS_POST_OK;
+    };
+    gfx.set_node_order = [](const ArkModContext*, uint64_t, int32_t, float, uint32_t) { return ARK_GRAPHICS_POST_OK; };
+    gfx.destroy_node = [](const ArkModContext*, uint64_t) { ++destroyed; return ARK_GRAPHICS_POST_OK; };
+    gfx.set_handle_color = [](const ArkModContext*, uint64_t, uint8_t, uint8_t, uint8_t) { return ARK_GRAPHICS_POST_OK; };
+    ArkUiTreeAPI ui{};
+    ui.set_handle_visible = [](uint64_t h, bool v) { nodes.at(h).visible = v; return true; };
+    ui.set_handle_position = [](uint64_t h, float x, float y) { nodes.at(h).x = x; nodes.at(h).y = y; return true; };
+    ui.set_handle_opacity = [](uint64_t, uint8_t) { return true; };
+    ui.set_handle_skew = [](uint64_t h, float x, float) { nodes.at(h).skew = x; return true; };
+    ui.size_handle_sprite = [](uint64_t h, float w, float) { nodes.at(h).width = w; return true; };
+
+    ScTextLayout layout;
+    ArkRichTextDesc d{};
+    d.struct_size = sizeof(d);
+    d.base_rgba = 0xffffff80u;
+    d.font_vfs_path = "regular";
+    d.font_size = 20;
+    d.max_width = 100;
+    d.max_height = 160;
+    d.flags = ARK_RICH_TEXT_FLAG_WORD_WRAP;
+    d.h_align = ARK_RICH_TEXT_ALIGN_CENTER;
+    const auto draw = [&](std::string_view s) {
+        d.text_utf8 = s.data();
+        d.text_len = s.size();
+        return layout.draw(nullptr, gfx, ui, 0, d, 2, 0, 1, "bold");
+    };
+    constexpr auto sample = "A<color=#FF0000><size=150%><i><b><u>BC</u></b></i></size></color><br><s>D</s>";
+    ARK_CHECK(draw(sample));
+    ARK_CHECK(nodes[0].text.empty() && layout.labels.size() == 3 && layout.rules.size() == 2);
+    ARK_CHECK(nodes[1].text == "A" && nodes[1].face == "regular" && nodes[1].x == 30);
+    ARK_CHECK(nodes[2].text == "BC" && nodes[2].face == "bold" && nodes[2].size == 30);
+    ARK_CHECK(nodes[2].skew != 0 && nodes[2].rgba == 0xff000080u);
+    ARK_CHECK(nodes[3].text == "D" && nodes[3].y < nodes[1].y && nodes[3].x == 45);
+    ARK_CHECK(nodes[4].width == 30 && nodes[5].width == 10);
+    ARK_CHECK(draw("plain") && nodes[0].text == "plain");
+    for (unsigned i = 1; i <= created; ++i) ARK_CHECK(!nodes[i].visible);
+    ARK_CHECK(draw(sample) && created == 5);
+    d.max_width = 32;
+    ARK_CHECK(draw("abc def") && nodes[1].text == "abc" && nodes[2].text == "def");
+    ARK_CHECK(nodes[1].y > nodes[2].y && !nodes[3].visible && nodes[2].skew == 0);
+    layout.release(nullptr, gfx);
+    ARK_CHECK(created == destroyed && layout.labels.empty() && layout.rules.empty());
+}
+
 void test_p3_tmp_rich_text_parser_edge_cases() {
     using namespace ark_scenecontrol_ext;
 
@@ -959,6 +1122,8 @@ void test_p3_layer_tree_set_parent_cycle_uv_and_120hz_zero_alloc_steady_frame() 
         "bg_spr.textureScaleX = Channel.constant(2)\n"
         "local badge = Scene.createImage('badge.png', 'exclusion', 'overlay')\n"
         "badge:setParent(bg_spr)\n"
+        "bg_spr.active = Channel.keyframe():addKey(0, 1):addKey(5999, 1):addKey(6000, 0):addKey(6999, 0):addKey(7000, 1)\n"
+        "badge.colorA = Channel.keyframe():addKey(0, 255):addKey(6000, 255):addKey(8000, 200, 'l')\n"
         "badge.rectW = Channel.constant(200)\n"
         "badge.rectH = Channel.constant(80)\n"
         "local lyric = Scene.createText('default', 44, 1.2, 'middlecenter', 'overlay')\n"
@@ -1063,8 +1228,7 @@ void test_p3_layer_tree_set_parent_cycle_uv_and_120hz_zero_alloc_steady_frame() 
 
     // Attach to scene & verify initial warm-up frame
     ARK_CHECK(layer_rt.attach_to_scene());
-    ARK_CHECK(!layer_rt.set_parent(idx_img, static_cast<int32_t>(idx_canvas)));
-    ARK_CHECK(post.managed_handle_count() == 4u);
+    ARK_CHECK(post.managed_handle_count() == 3u); // streamed image waits for the first sample
     ScLayerRuntime::NodeInspection canvas_info{};
     ARK_CHECK(layer_rt.inspect_node(idx_canvas, canvas_info));
     ARK_CHECK(ops->as_mock(bridge.raw_node_of(canvas_info.node_handle))->texture.empty());
@@ -1074,6 +1238,8 @@ void test_p3_layer_tree_set_parent_cycle_uv_and_120hz_zero_alloc_steady_frame() 
     sc_ctx.timing = 0.0;
     ARK_CHECK(compiled.graph.sample(sc_ctx));
     ARK_CHECK(layer_rt.update_frame(&compiled.graph, true));
+    ARK_CHECK(!layer_rt.set_parent(idx_img, static_cast<int32_t>(idx_canvas)));
+    ARK_CHECK(post.managed_handle_count() == 4u);
     ARK_CHECK(layer_rt.text_rasterize_calls() == 1u);
     ARK_CHECK(post.total_text_rasterizations() == 1u);
 
@@ -1117,21 +1283,65 @@ void test_p3_layer_tree_set_parent_cycle_uv_and_120hz_zero_alloc_steady_frame() 
     ARK_CHECK(post.total_text_rasterizations() == svc_rasters_before_steady + 1u);
     ARK_CHECK(layer_rt.inspect_node(idx_spr, spr_info));
     const auto* sorted = ops->as_mock(bridge.raw_node_of(spr_info.node_handle));
-    ARK_CHECK(sorted && sorted->z_order == 9 && sorted->camera_mask == 8);
-    ARK_CHECK(near_f(sorted->global_z, -100.0f + 9e-4f, 1e-5f));
-    ARK_CHECK(near_f(combo_node->pos.y, 540.0f + 620.0f * 720.0f / 1080.0f));
+    // bg_spr was created with renderLayer='overlay', so .layer='Background' changes its
+    // sorting layer inside Overlay (camera_mask=1) without dropping behind notes (camera_mask=8).
+    ARK_CHECK(sorted && sorted->z_order == 9 && sorted->camera_mask == 1);
+    ARK_CHECK(near_f(sorted->global_z, 10.0f + 9e-4f));
+    ARK_CHECK(near_f(combo_node->pos.y, 540.0f + 620.0f * 1280.0f / 2048.0f));
 
     ScLayerRuntime::NodeInspection txt_info{};
     ARK_CHECK(layer_rt.inspect_node(idx_text, txt_info));
     const auto bmp = post.last_rasterized_bitmap(txt_info.node_handle);
     ARK_CHECK(bmp.has_value() && bmp->width > 0 && bmp->height > 0 && !bmp->rgba.empty());
 
-    // Teardown: destroys all 4 self-created nodes in reverse order and restores native combo baseline!
+    // A streamed child with constant local activity remains resident while its
+    // parent is inactive. Restoring the parent must re-enable that same sprite.
+    ArkNodeHandle resident = 0;
+    for (double t : {5600.0, 6500.0, 7500.0}) {
+        sc_ctx.timing = t;
+        ARK_CHECK(compiled.graph.sample(sc_ctx));
+        ARK_CHECK(layer_rt.update_frame(&compiled.graph, false));
+        ScLayerRuntime::NodeInspection info{};
+        ARK_CHECK(layer_rt.inspect_node(idx_img, info));
+        if (!resident) resident = info.node_handle;
+        ARK_CHECK(resident != 0 && resident == info.node_handle);
+        const auto* sprite = ops->as_mock(bridge.raw_node_of(resident));
+        ARK_CHECK(sprite && sprite->visible == (t != 6500.0));
+    }
+
+    // All handles and native target overrides must be released.
     layer_rt.teardown();
     ARK_CHECK(!layer_rt.is_attached());
     ARK_CHECK(post.managed_handle_count() == 0u);
     ARK_CHECK(visuals.hosted_target_count() == 0u);
     ARK_CHECK(near_f(combo_node->pos.x, 640.0f) && near_f(combo_node->pos.y, 540.0f));
+
+    // Simulate repeated native combo losses and hits with a constant color
+    // channel. No graph revision occurs between consecutive losses.
+    std::filesystem::create_directories(temp_dir, ec);
+    {
+        std::ofstream ofs(temp_dir + "/init.lua", std::ios::binary);
+        ofs << "Scene.combo.colorA = Channel.keyframe():addKey(0, 0):addKey(999, 0):addKey(1000, 255)";
+    }
+    auto color_graph = ScenecontrolLuaCompiler::compile(copts);
+    std::filesystem::remove_all(temp_dir, ec);
+    ARK_CHECK(color_graph.ok);
+    ScLayerRuntime color_rt;
+    color_rt.bind_host_apis(ctx, &visuals.api_table(), &post.api_table(), &ui_harness.table);
+    ARK_CHECK(color_rt.bind_graph(&color_graph.graph, ScViewportMetrics::make_16_by_9()));
+    ARK_CHECK(color_rt.attach_to_scene());
+    for (int frame = 0; frame < 12; ++frame) {
+        sc_ctx.timing = frame * 100;
+        combo_node->visible = frame % 2 == 0;
+        combo_node->opacity = 255;
+        if (frame != 0) combo_node->pos.y -= 35;
+        ARK_CHECK(color_graph.graph.sample(sc_ctx));
+        ARK_CHECK(color_rt.update_frame(&color_graph.graph, frame == 0));
+        ARK_CHECK(near_f(combo_node->pos.y, 540.0f));
+        ARK_CHECK(combo_node->opacity == (frame < 10 ? 0u : 255u));
+        ARK_CHECK(combo_node->visible == (frame % 2 == 0));
+    }
+    color_rt.teardown();
 }
 
 // -----------------------------------------------------------------------------
@@ -1320,7 +1530,7 @@ void test_p3_fix14_layout_invalidation_and_text_wrap_dirty() {
         return static_cast<MockNode*>(bridge.raw_node_of(h));
     };
 
-    // Frame 0 (t=0, 16:9 -> cscale = 720/1080 = 2/3): parent width=400 -> child_img at local x=400, size=80x40
+    // The empty container has no texture. Its local origin is the logical canvas pivot.
     ScContext sc_ctx{};
     s_jacket_queries = s_plane_queries = 0;
     sc_ctx.timing = 0.0;
@@ -1328,39 +1538,39 @@ void test_p3_fix14_layout_invalidation_and_text_wrap_dirty() {
     ARK_CHECK(layer_rt.update_frame(&compiled.graph, true));
     ARK_CHECK(s_jacket_queries == 1u); // Shared across j1 & j2!
     ARK_CHECK(s_plane_queries == 1u);  // Shared across cam_panel & cam_panel2!
-    const float sc169 = 720.0f / 1080.0f;
-    ARK_CHECK(near_f(node_of(h_child)->pos.x, 600.0f * sc169));
+    const float sc169 = 1280.0f / 2048.0f;
+    ARK_CHECK(near_f(node_of(h_child)->pos.x, 300.0f * sc169));
     ARK_CHECK(near_f(node_of(h_child)->size.x, 120.0f * sc169));
     ARK_CHECK(near_f(node_of(h_j1)->pos.x, 160.0f));
-    ARK_CHECK(near_f(node_of(h_js)->pos.x, 80.0f + 10.0f * sc169));
+    ARK_CHECK(near_f(node_of(h_js)->pos.x, 10.0f * 160.0f / 201.0f));
     const float cam1_x0 = node_of(h_cam1)->pos.x;
     const float cam_child_x0 = node_of(h_cam_child)->pos.x;
     ARK_CHECK(layer_rt.text_rasterize_calls() == 1u && post.total_text_rasterizations() == 1u);
 
-    // 1. Parent width changes (600 -> 300 at t=1000ms), child channels UNCHANGED -> child moves 400 -> 200!
+    // 1. Parent width changes (600 -> 300 at t=1000ms), child channels UNCHANGED -> child local offset halves.
     sc_ctx.timing = 1000.0;
     ARK_CHECK(compiled.graph.sample(sc_ctx));
     ARK_CHECK(layer_rt.update_frame(&compiled.graph, false));
-    ARK_CHECK(near_f(node_of(h_child)->pos.x, 300.0f * sc169));
+    ARK_CHECK(near_f(node_of(h_child)->pos.x, 150.0f * sc169));
 
-    // 2. Parent pure translation (tx: 0 -> 150 at t=2000ms, width stays 300) -> parent moves, child stays local 200 (NO double translation!)
+    // 2. Parent pure translation (tx: 0 -> 150 at t=2000ms, width stays 300) -> parent moves, child keeps its local offset.
     const float canvas_x_before = node_of(h_canvas)->pos.x;
     sc_ctx.timing = 2000.0;
     ARK_CHECK(compiled.graph.sample(sc_ctx));
     ARK_CHECK(layer_rt.update_frame(&compiled.graph, false));
     ARK_CHECK(std::fabs(node_of(h_canvas)->pos.x - canvas_x_before) > 10.0f);
-    ARK_CHECK(near_f(node_of(h_child)->pos.x, 300.0f * sc169));
+    ARK_CHECK(near_f(node_of(h_child)->pos.x, 150.0f * sc169));
 
     // 3. Viewport changes 16:9 (1280x720) -> 4:3 (1024x768), child channels UNCHANGED -> position & size update!
-    const float sc43 = 768.0f / 1080.0f;
+    const float sc43 = 1024.0f / 2048.0f;
     layer_rt.set_viewport(ScViewportMetrics::make_4_by_3(1024.0f, 768.0f));
     ARK_CHECK(layer_rt.update_frame(&compiled.graph, false));
-    ARK_CHECK(near_f(node_of(h_child)->pos.x, 300.0f * sc43));
+    ARK_CHECK(near_f(node_of(h_child)->pos.x, 150.0f * sc43));
     ARK_CHECK(near_f(node_of(h_child)->size.x, 120.0f * sc43));
     // Restore 16:9 before testing Jacket & Camera independently
     layer_rt.set_viewport(ScViewportMetrics::make_16_by_9(1280.0f, 720.0f));
     ARK_CHECK(layer_rt.update_frame(&compiled.graph, false));
-    ARK_CHECK(near_f(node_of(h_child)->pos.x, 300.0f * sc169));
+    ARK_CHECK(near_f(node_of(h_child)->pos.x, 150.0f * sc169));
 
     // 4. Jacket bounds: moving jacket does NOT double-translate child; resizing jacket (160 -> 240) moves child 160 -> 240!
     jacket_node->pos = {260.0f, 520.0f};
@@ -1753,6 +1963,7 @@ void test_p3_canvas_separation_clone_anchor_track_skin_and_plain_label_z() {
                 Scene.worldCanvas.translationX = Channel.constant(1.5)
                 Scene.worldCanvas.alpha = Channel.constant(180)
                 local spr = Scene.createSprite("test.png", "default", "default")
+                spr.setParent(Scene.worldCanvas)
                 local t2 = Scene.track:copy()
                 t2:setTrackSprite("custom_hd_track.png")
                 t2.scaleX = Channel.constant(2.0)
@@ -1787,7 +1998,7 @@ void test_p3_canvas_separation_clone_anchor_track_skin_and_plain_label_z() {
             auto* track_clone_raw = static_cast<MockNode*>(live_bridge.raw_node_of(track_clone_h));
             ARK_CHECK(canvas_raw != nullptr && img_raw != nullptr && track_clone_raw != nullptr);
 
-            // Separated worldCanvas container inherits parent camera_mask (4) and becomes parent of default world self-nodes,
+            // The explicit worldCanvas parent inherits the world camera mask (4),
             // while native live_scene_n anchor remains untouched!
             ARK_CHECK(canvas_raw->parent == live_scene_n);
             ARK_CHECK(canvas_raw->camera_mask == 4u);
@@ -1871,10 +2082,503 @@ void test_p3_canvas_separation_clone_anchor_track_skin_and_plain_label_z() {
     }
 }
 
+void test_p3_faithful_arccreate_render_layer_and_sorting_layer_separation() {
+    using namespace ark_scenecontrol_ext;
+
+    // 1. parse_sc_render_layer matches ArcCreate Scene.GetLayer(string)
+    bool known = false;
+    ARK_CHECK(parse_sc_render_layer("background", &known) == ScRenderLayer::Background && known);
+    ARK_CHECK(parse_sc_render_layer("Background", &known) == ScRenderLayer::Background && known);
+    ARK_CHECK(parse_sc_render_layer("notes", &known) == ScRenderLayer::Notes && known);
+    ARK_CHECK(parse_sc_render_layer("overlay", &known) == ScRenderLayer::Overlay && known);
+    ARK_CHECK(parse_sc_render_layer("default", &known) == ScRenderLayer::Overlay && known);
+    ARK_CHECK(parse_sc_render_layer("topmost", &known) == ScRenderLayer::Overlay && !known);
+
+    // 2. Descriptor parsing separates render_layer from initial_layer (sorting layer)
+    ScControllerDescriptor desc{};
+    ARK_CHECK(parse_controller_descriptor("sprite.bg_art.png,default,background,0.5,0.5", desc));
+    ARK_CHECK(desc.render_layer == ScRenderLayer::Background);
+    ARK_CHECK(desc.initial_layer == ScSortLayer::Default);
+
+    ARK_CHECK(parse_controller_descriptor("text.default,40,1.0,middlecenter,notes", desc));
+    ARK_CHECK(desc.render_layer == ScRenderLayer::Notes);
+    ARK_CHECK(desc.initial_layer == ScSortLayer::Default);
+
+    // 3. Screen-space renderLayer strictly governs camera mask (never kicked onto 3D USER2=4!)
+    const ScSortLayer all_sorts[] = {
+        ScSortLayer::Default, ScSortLayer::Background, ScSortLayer::Track,
+        ScSortLayer::Foreground, ScSortLayer::UI, ScSortLayer::Effect, ScSortLayer::Topmost,
+    };
+    for (ScSortLayer sl : all_sorts) {
+        ARK_CHECK(camera_mask_for_layer(ScRenderSpace::Screen, ScRenderLayer::Background, sl) == 8u);
+        ARK_CHECK(camera_mask_for_layer(ScRenderSpace::Screen, ScRenderLayer::Notes, sl) == 1u);
+        ARK_CHECK(camera_mask_for_layer(ScRenderSpace::Screen, ScRenderLayer::Overlay, sl) == 1u);
+        // World/Camera space ALWAYS stays on 3D USER2 (4u), never kicked to 2D ortho USER3 (8u)!
+        ARK_CHECK(camera_mask_for_layer(ScRenderSpace::World, ScRenderLayer::Background, sl) == 4u);
+        ARK_CHECK(camera_mask_for_layer(ScRenderSpace::World, ScRenderLayer::Notes, sl) == 4u);
+        ARK_CHECK(camera_mask_for_layer(ScRenderSpace::World, ScRenderLayer::Overlay, sl) == 4u);
+    }
+
+    // 4. Strict GlobalZOrder monotonicity matching ArcCreate TagManager.asset (Default..Topmost)
+    //    and non-overlapping separation across renderLayers & native note queues [-1000010, +25].
+    for (size_t i = 0; i + 1 < std::size(all_sorts); ++i) {
+        ARK_CHECK(global_z_for_layer(ScRenderSpace::Screen, ScRenderLayer::Background, all_sorts[i], 32767) <
+                  global_z_for_layer(ScRenderSpace::Screen, ScRenderLayer::Background, all_sorts[i + 1], -32768));
+        ARK_CHECK(global_z_for_layer(ScRenderSpace::Screen, ScRenderLayer::Notes, all_sorts[i], 32767) <
+                  global_z_for_layer(ScRenderSpace::Screen, ScRenderLayer::Notes, all_sorts[i + 1], -32768));
+        ARK_CHECK(global_z_for_layer(ScRenderSpace::Screen, ScRenderLayer::Overlay, all_sorts[i], 32767) <
+                  global_z_for_layer(ScRenderSpace::Screen, ScRenderLayer::Overlay, all_sorts[i + 1], -32768));
+        ARK_CHECK(global_z_for_layer(ScRenderSpace::World, ScRenderLayer::Background, all_sorts[i], 32767) <
+                  global_z_for_layer(ScRenderSpace::World, ScRenderLayer::Background, all_sorts[i + 1], -32768));
+        ARK_CHECK(global_z_for_layer(ScRenderSpace::World, ScRenderLayer::Notes, all_sorts[i], 32767) <
+                  global_z_for_layer(ScRenderSpace::World, ScRenderLayer::Notes, all_sorts[i + 1], -32768));
+        ARK_CHECK(global_z_for_layer(ScRenderSpace::World, ScRenderLayer::Overlay, all_sorts[i], 32767) <
+                  global_z_for_layer(ScRenderSpace::World, ScRenderLayer::Overlay, all_sorts[i + 1], -32768));
+    }
+    // Background camera sprites always render strictly above stock BG (0.0f)
+    ARK_CHECK(global_z_for_layer(ScRenderSpace::Screen, ScRenderLayer::Background, ScSortLayer::Default, -32768) > 0.0f);
+    // Screen Notes sits strictly below Screen Overlay; Screen Overlay Default+0 == exact 0.0f (GrabPass legal)
+    ARK_CHECK(global_z_for_layer(ScRenderSpace::Screen, ScRenderLayer::Notes, ScSortLayer::Topmost, 32767) <
+              global_z_for_layer(ScRenderSpace::Screen, ScRenderLayer::Overlay, ScSortLayer::Default, -32768));
+    ARK_CHECK(global_z_for_layer(ScRenderSpace::Screen, ScRenderLayer::Overlay, ScSortLayer::Default, 0) == 0.0f);
+
+    // World space NEVER slices into native Track/Hold/Tap/ArcTap/ArcCap/Arc/LaneFlash queue [-1000010, +25]
+    for (ScRenderLayer rl : {ScRenderLayer::Background, ScRenderLayer::Notes, ScRenderLayer::Overlay}) {
+        for (ScSortLayer sl : all_sorts) {
+            for (int32_t s : {-32768, 0, 32767}) {
+                const float gz = global_z_for_layer(ScRenderSpace::World, rl, sl, s);
+                ARK_CHECK(gz < -1000010.0f || gz > 25.0f);
+            }
+        }
+    }
+    // taishou/grid.lua pattern: WorldCanvas + renderLayer='background' renders strictly behind Hold (-1000003) & Tap (-1000002)
+    ARK_CHECK(global_z_for_layer(ScRenderSpace::World, ScRenderLayer::Background, ScSortLayer::Topmost, 32767) < -1000010.0f);
+}
+
+void test_p3_track_pose_delta_and_clone_sort_ulp_order() {
+    using namespace ark::runtime;
+    using namespace ark_scenecontrol;
+    using namespace ark_scenecontrol_ext;
+
+    // 1. Hz regression: Scene.track with Position enabled (rest pos/rot, scaleX = 2 * 1.7896)
+    //    MUST emit ARK_VISUAL_TARGET_STATE_POSE_DELTA and leave POS/ROT untouched!
+    {
+        const std::string track_pose_json = R"([
+          {"Type":"versioning","Properties":[0]},
+          {"Type":"channel.const","Properties":[1]},
+          {"Type":"channel.const","Properties":[0]},
+          {"Type":"channel.const","Properties":[53.5]},
+          {"Type":"channel.const","Properties":[270]},
+          {"Type":"channel.const","Properties":[3.5792]},
+          {"Type":"channel.const","Properties":[255]},
+          {"Type":"channel.string.key","Properties":["0,Track"]},
+          {"Type":"track","Properties":[null,1,true,2,2,3,4,2,2,5,1,1,false,6,6,6,6,2,2,2,false,7,2,6,false,2,2,1,1,false,6,6,6,6,6,6,null]}
+        ])";
+        ScGraph g;
+        std::string err;
+        ARK_CHECK(ScGraph::parse_sc_json(track_pose_json, &g, &err));
+
+        struct Sink {
+            ArkNativeTargetState last{};
+            bool applied = false;
+        } sink{};
+        ArkGameplayVisualsAPI vapi{};
+        vapi.struct_size = static_cast<uint32_t>(sizeof(vapi));
+        vapi.api_version = ARK_GAMEPLAY_VISUALS_API_VERSION;
+        vapi.attach_native_visual_target = +[](const ArkModContext*, ArkNativeVisualTargetId id, const char*, uint32_t,
+                                               ArkNativeVisualTargetHandle* out) -> ArkGameplayVisualsStatus {
+            out->target_id = id;
+            out->node_handle = 10u;
+            return ARK_GAMEPLAY_VISUALS_OK;
+        };
+        vapi.release_native_visual_targets = +[](const ArkModContext*) -> ArkGameplayVisualsStatus {
+            return ARK_GAMEPLAY_VISUALS_OK;
+        };
+        vapi.apply_native_target_state = +[](const ArkModContext* c, const ArkNativeVisualTargetHandle*,
+                                             const ArkNativeTargetState* st) -> ArkGameplayVisualsStatus {
+            auto* s = const_cast<Sink*>(reinterpret_cast<const Sink*>(c));
+            s->last = *st;
+            s->applied = true;
+            return ARK_GAMEPLAY_VISUALS_OK;
+        };
+
+        ScLayerRuntime rt;
+        rt.bind_host_apis(reinterpret_cast<const ArkModContext*>(&sink), &vapi, nullptr, nullptr);
+        ARK_CHECK(rt.bind_graph(&g));
+        ARK_CHECK(rt.attach_to_scene());
+        ScContext sc_ctx{};
+        ARK_CHECK(g.sample(sc_ctx));
+        ARK_CHECK(rt.update_frame(&g, true));
+        ARK_CHECK(sink.applied);
+        ARK_CHECK((sink.last.state_mask & ARK_VISUAL_TARGET_STATE_POSE_DELTA) != 0u);
+        ARK_CHECK((sink.last.state_mask & (ARK_VISUAL_TARGET_STATE_POS_X | ARK_VISUAL_TARGET_STATE_POS_Y |
+                                           ARK_VISUAL_TARGET_STATE_POS_Z | ARK_VISUAL_TARGET_STATE_ROT_X |
+                                           ARK_VISUAL_TARGET_STATE_ROT_Y | ARK_VISUAL_TARGET_STATE_ROT_Z)) == 0u);
+        ARK_CHECK((sink.last.state_mask & ARK_VISUAL_TARGET_STATE_SCALE_X) != 0u);
+        ARK_CHECK(near_f(sink.last.scale_x, 2.0f, 1e-3f));
+        rt.reset_all();
+    }
+
+    // 2. grode regression: Scene.track clones ($track) with sort = -1, 0, 1, 2 on Track layer
+    //    MUST map to strictly ordered IEEE-754 representable globalZ values around -1000007.0f
+    //    and strictly below divlines (-1000006.0f), emitting GLOBAL_Z without LOCAL_Z!
+    {
+        const std::string clone_sort_json = R"([
+          {"Type":"versioning","Properties":[0]},
+          {"Type":"channel.const","Properties":[1]},
+          {"Type":"channel.const","Properties":[0]},
+          {"Type":"channel.const","Properties":[-1]},
+          {"Type":"channel.const","Properties":[2]},
+          {"Type":"channel.const","Properties":[255]},
+          {"Type":"channel.string.key","Properties":["0,Track"]},
+          {"Type":"channel.string.key","Properties":["0,Foreground"]},
+          {"Type":"track","Properties":[null,1,false,2,2,2,2,2,2,1,1,1,false,5,5,5,5,2,2,2,true,6,2,5,false,2,2,1,1,false,5,5,5,5,5,5,null]},
+          {"Type":"$track","Properties":[null,1,false,2,2,2,2,2,2,1,1,1,false,5,5,5,5,2,2,2,true,6,3,5,false,2,2,1,1,false,5,5,5,5,5,5,null]},
+          {"Type":"$track","Properties":[null,1,false,2,2,2,2,2,2,1,1,1,false,5,5,5,5,2,2,2,true,6,1,5,false,2,2,1,1,false,5,5,5,5,5,5,null]},
+          {"Type":"$track","Properties":[null,1,false,2,2,2,2,2,2,1,1,1,false,5,5,5,5,2,2,2,true,6,4,5,false,2,2,1,1,false,5,5,5,5,5,5,null]},
+          {"Type":"$track","Properties":[null,1,false,2,2,2,2,2,2,1,1,1,false,5,5,5,5,2,2,2,true,7,2,5,false,2,2,1,1,false,5,5,5,5,5,5,null]}
+        ])";
+        ScGraph g;
+        std::string err;
+        ARK_CHECK(ScGraph::parse_sc_json(clone_sort_json, &g, &err));
+
+        struct MultiSink {
+            uint64_t next_h = 100u;
+            std::unordered_map<uint64_t, ArkNativeTargetState> states;
+        } msink{};
+        ArkGameplayVisualsAPI vapi{};
+        vapi.struct_size = static_cast<uint32_t>(sizeof(vapi));
+        vapi.api_version = ARK_GAMEPLAY_VISUALS_API_VERSION;
+        vapi.attach_native_visual_target = +[](const ArkModContext* c, ArkNativeVisualTargetId id, const char*, uint32_t,
+                                               ArkNativeVisualTargetHandle* out) -> ArkGameplayVisualsStatus {
+            auto* s = const_cast<MultiSink*>(reinterpret_cast<const MultiSink*>(c));
+            out->target_id = id;
+            out->node_handle = s->next_h++;
+            return ARK_GAMEPLAY_VISUALS_OK;
+        };
+        vapi.release_native_visual_targets = +[](const ArkModContext*) -> ArkGameplayVisualsStatus {
+            return ARK_GAMEPLAY_VISUALS_OK;
+        };
+        vapi.apply_native_target_state = +[](const ArkModContext* c, const ArkNativeVisualTargetHandle* h,
+                                             const ArkNativeTargetState* st) -> ArkGameplayVisualsStatus {
+            auto* s = const_cast<MultiSink*>(reinterpret_cast<const MultiSink*>(c));
+            s->states[h->node_handle] = *st;
+            return ARK_GAMEPLAY_VISUALS_OK;
+        };
+
+        ScLayerRuntime rt;
+        rt.bind_host_apis(reinterpret_cast<const ArkModContext*>(&msink), &vapi, nullptr, nullptr);
+        ARK_CHECK(rt.bind_graph(&g));
+        ARK_CHECK(rt.attach_to_scene());
+        ScContext sc_ctx{};
+        ARK_CHECK(g.sample(sc_ctx));
+        ARK_CHECK(rt.update_frame(&g, true));
+        ARK_CHECK(msink.states.size() == 5u);
+
+        const auto& s_base = msink.states[100u]; // sort 0
+        const auto& s_neg1 = msink.states[101u]; // sort -1
+        const auto& s_pos1 = msink.states[102u]; // sort 1
+        const auto& s_pos2 = msink.states[103u]; // sort 2
+        const auto& s_fg   = msink.states[104u]; // Foreground, sort 0
+
+        for (const auto* st : {&s_base, &s_neg1, &s_pos1, &s_pos2, &s_fg}) {
+            ARK_CHECK((st->state_mask & ARK_VISUAL_TARGET_STATE_GLOBAL_Z) != 0u);
+            ARK_CHECK((st->state_mask & ARK_VISUAL_TARGET_STATE_LOCAL_Z) == 0u);
+        }
+        ARK_CHECK(s_neg1.global_z < s_base.global_z);
+        ARK_CHECK(s_base.global_z == -1000007.0f);
+        ARK_CHECK(s_base.global_z < s_pos1.global_z);
+        ARK_CHECK(s_pos1.global_z < s_pos2.global_z);
+        ARK_CHECK(s_pos2.global_z < -1000006.0f); // Strictly behind divlines/critlines/Hold/Tap!
+        ARK_CHECK(s_fg.global_z > 25.0f);        // Foreground sits above notes!
+        rt.reset_all();
+    }
+}
+
+void test_p3_c0pyf0x_non_cascade_pivot_reparented_clones_and_world_overlay_plane() {
+    using namespace ark::runtime;
+    using namespace ark_scenecontrol;
+    using namespace ark_scenecontrol_ext;
+
+    // Covers all c0pyf0x Taiko minigame & split-track fixes end-to-end:
+    //  1. SelfSprite/SelfImage do NOT cascade opacity/color (alpha=0 parent does not hide children),
+    //     while SelfCanvas keeps cascade_opacity == true.
+    //  2. World children of SelfSprite receive parent pivot offset (w*px, h*py).
+    //  3. Sprite with customParent referencing tg.0 resolves to World space (camera_mask == 4).
+    //  4. Cloned $critline1 and $divline12 reparented under TrackPentiment.png (1024x256, pivot 0.5,0)
+    //     reparent via ui_api.reparent_node, get +512 pivot offset, rest-scale normalization,
+    //     strictly higher IEEE-754 global_z than TrackPentiment.png (< -1000010), and hide with parent.
+    //  5. Mixed canvas.false (scaleZ=0, taiko/background.jpg + taiko/scroller.png) + World+Overlay
+    //     Taiko notes mount canvas.false on screen_overlay_plane_handle_ (USER2=4, scale_z=1.0)
+    //     for unified global_z ordering: TrackPentiment < $divline12 < -1000010 < background < scroller < note!
+    ScLuaCompileOptions lopts{};
+    lopts.init_lua_source = R"lua(
+        local c = Scene.createCanvas(false)
+        c:setParent(Scene.hud)
+        c.scaleZ = Channel.constant(0)
+        c.layer = "UI"
+        c.sort = Channel.constant(0)
+
+        local bg = Scene.createSprite("taiko/background.jpg", "default", "notes", xy(0.5, 0.5))
+        bg:setParent(c)
+        bg.layer = "UI"
+        bg.sort = Channel.constant(1)
+
+        local scroller = Scene.createSprite("taiko/scroller.png", "default", "overlay", xy(0.5, 0.5))
+        scroller:setParent(c)
+        scroller.layer = "UI"
+        scroller.sort = Channel.constant(2)
+
+        local judge = Scene.createSprite("taiko/judgement_center.png", "default", "overlay", xy(0.5, 0.5))
+        judge:setParent(Scene.worldCanvas)
+        judge.colorA = Channel.constant(0)
+        judge.layer = "UI"
+        judge.sort = Channel.constant(10)
+
+        local note = Scene.createSprite("taiko/note_don_big.png", "default", "overlay", xy(0.5, 0.5))
+        note:setParent(judge)
+        note.translationX = Channel.constant(0)
+        note.translationY = Channel.constant(0)
+        note.colorA = Channel.constant(255)
+        note.layer = "UI"
+        note.sort = Channel.constant(1000)
+
+        local track_spr = Scene.createSprite("TrackPentiment.png", "default", "background", xy(0.5, 0))
+        track_spr:setParent(Scene.worldCanvas)
+        track_spr.layer = "Track"
+        track_spr.sort = Channel.constant(0)
+
+        local div = Scene.divideLine12:copy()
+        div:setParent(track_spr)
+        div.translationX = Channel.constant(5.1)
+        div.translationY = Channel.constant(0)
+        div.translationZ = Channel.constant(0.01)
+        div.scaleX = Channel.constant(1)
+        div.scaleY = Channel.constant(12.43724)
+        div.layer = "Track"
+        div.sort = Channel.constant(0)
+
+        local crit = Scene.criticalLine1:copy()
+        crit:setParent(track_spr)
+        crit.translationX = Channel.constant(0)
+        crit.translationY = Channel.constant(0.88275)
+        crit.translationZ = Channel.constant(0)
+        crit.scaleX = Channel.constant(1024)
+        crit.scaleY = Channel.constant(-0.0625)
+        crit.layer = "Track"
+        crit.sort = Channel.constant(0)
+
+        local tg0 = Scene.getNoteGroup(0)
+        tg0.translationX = Channel.constant(1.75)
+        tg0.colorA = Channel.constant(0)
+        local tg_spr = Scene.createSprite("tg_marker.png", "default", "notes", xy(0.5, 0.5))
+        tg_spr:setParent(tg0)
+    )lua";
+    auto compiled = ScenecontrolLuaCompiler::compile(lopts);
+    ARK_CHECK(compiled.ok);
+    ScGraph& g = compiled.graph;
+
+    const auto bindings_ptr = std::make_shared<bindings::ResolvedBindings>(bindings::ResolvedBindings::baseline());
+    const auto& b = *bindings_ptr;
+
+    auto ops_owned = std::make_unique<MockNodeOps>();
+    MockNodeOps* ops = ops_owned.get();
+    CocosBridge bridge(std::move(ops_owned));
+    P3TestOnlineSyncIsolator isolator;
+    isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    int fake_scene = 93;
+    isolator.begin_gameplay_session("test_p3_c0pyf0x", &fake_scene);
+    isolator.bind_result_run(&fake_scene, 930u, 93u, 2, 1u);
+
+    MockNode* scene_n = ops->alloc_node("GameScene");
+    MockNode* hud_n = ops->alloc_node("HUD");
+    MockNode* divline_n = ops->alloc_node("divline12");
+    divline_n->scale = {1.0f, 1.0f};
+    MockNode* critline_n = ops->alloc_node("critline1");
+    critline_n->scale = {1.0f, 1.0f};
+    ops->add_child(scene_n, hud_n, 0);
+    ops->add_child(scene_n, divline_n, 1);
+    ops->add_child(scene_n, critline_n, 2);
+
+    const ArkNodeHandle scene_h = bridge.wrap_borrowed_node(scene_n, &fake_scene);
+    const ArkNodeHandle hud_h = bridge.wrap_borrowed_node(hud_n, &fake_scene);
+    const ArkNodeHandle divline_h = bridge.wrap_borrowed_node(divline_n, &fake_scene);
+    const ArkNodeHandle critline_h = bridge.wrap_borrowed_node(critline_n, &fake_scene);
+
+    // Give specific textures realistic pixel dimensions for pivot-offset assertions.
+    ops->on_set_sprite_texture = nullptr;
+    struct alignas(16) P3CamBuf {
+        std::array<uint8_t, 2048> bytes{};
+        void* ptr() noexcept { return bytes.data(); }
+        void init(const bindings::ResolvedBindings& rb) {
+            bytes.fill(0);
+            const bindings::CocosCameraView cv(ptr(), rb);
+            cv.set_field_of_view(50.0f);
+            cv.set_aspect_ratio(16.0f / 9.0f);
+            cv.set_near_plane(10.0f);
+            cv.set_far_plane(10000.0f);
+            cv.set_position_3d_or_field(bindings::RawVec3{0.0f, 900.0f, 900.0f});
+            cv.set_rotation_quat(bindings::RawQuat{0.0f, 0.0f, 0.0f, 1.0f});
+        }
+    } cam_buf;
+    cam_buf.init(b);
+
+    GameplayVisualsServiceConfig vcfg{};
+    vcfg.isolator = &isolator;
+    vcfg.cocos_bridge = &bridge;
+    GameplayVisualsService visuals(vcfg);
+    visuals.set_bindings(bindings_ptr);
+    GameplayVisualsService::MockCameraBinding mock{};
+    mock.ground_camera = cam_buf.ptr();
+    mock.scene = &fake_scene;
+    mock.run_id = 930u;
+    visuals.set_mock_camera_binding_for_test(mock);
+    visuals.set_mock_native_targets_for_test({
+        {ARK_VISUAL_TARGET_SCENE, scene_h},
+        {ARK_VISUAL_TARGET_SCREEN_CANVAS, scene_h},
+        {ARK_VISUAL_TARGET_WORLD_CANVAS, scene_h},
+        {ARK_VISUAL_TARGET_HUD, hud_h},
+        {ARK_VISUAL_TARGET_DIVLINE_12, divline_h},
+        {ARK_VISUAL_TARGET_CRITLINE_1, critline_h},
+    });
+
+    GraphicsPostService post(&bridge, nullptr, &isolator, nullptr, nullptr);
+    P3UiApiHarness ui(&bridge);
+    ui.table.raw_node_of = [](uint64_t h) -> void* {
+        return P3UiApiHarness::s_bridge ? P3UiApiHarness::s_bridge->raw_node_of(h) : nullptr;
+    };
+    ui.table.inspect_node = [](void* raw, ArkUiNodeInfo* out) -> bool {
+        if (!raw || !out) return false;
+        const auto* mn = static_cast<const MockNode*>(raw);
+        std::memset(out, 0, sizeof(*out));
+        out->node_ptr = raw;
+        if (mn->texture.find("judgement_center.png") != std::string::npos) {
+            out->width = 160.0f;
+            out->height = 160.0f;
+        } else if (mn->texture.find("TrackPentiment.png") != std::string::npos) {
+            out->width = 1024.0f;
+            out->height = 256.0f;
+        } else {
+            out->width = mn->size.x;
+            out->height = mn->size.y;
+        }
+        out->scale_x = mn->scale.x;
+        out->scale_y = mn->scale.y;
+        return true;
+    };
+    static MockNodeOps* s_ops = nullptr;
+    s_ops = ops;
+    ui.table.reparent_node = [](void* child, void* new_parent, int z) -> bool {
+        if (!s_ops || !child || !new_parent) return false;
+        auto* c = static_cast<MockNode*>(child);
+        auto* p = static_cast<MockNode*>(new_parent);
+        if (c->parent) {
+            auto& ch = c->parent->children;
+            ch.erase(std::remove(ch.begin(), ch.end(), c), ch.end());
+        }
+        c->parent = p;
+        c->z_order = z;
+        p->children.push_back(c);
+        s_ops->parent_map[child] = new_parent;
+        return true;
+    };
+
+    P3DummyModCtx dummy{};
+    const auto* ctx = reinterpret_cast<const ArkModContext*>(&dummy);
+    ScLayerRuntime rt;
+    rt.bind_host_apis(ctx, &visuals.api_table(), &post.api_table(), &ui.table);
+    ARK_CHECK(rt.bind_graph(&g, ScViewportMetrics::make_16_by_9(1280.0f, 720.0f)));
+    ARK_CHECK(rt.attach_to_scene());
+
+    ScContext sc_ctx{};
+    sc_ctx.timing = 0.0;
+    ARK_CHECK(g.sample(sc_ctx));
+    ARK_CHECK(rt.update_frame(&g, true));
+
+    auto inspect_by_type = [&](std::string_view needle) -> ScLayerRuntime::NodeInspection {
+        for (size_t i = 0; i < rt.node_count(); ++i) {
+            ScLayerRuntime::NodeInspection ni{};
+            if (rt.inspect_node(i, ni) && g.node_type(ni.graph_node_id).find(needle) != std::string_view::npos) {
+                return ni;
+            }
+        }
+        return {};
+    };
+    auto raw_of = [&](uint64_t h) -> MockNode* {
+        return static_cast<MockNode*>(bridge.raw_node_of(h));
+    };
+
+    const auto ni_canvas   = inspect_by_type("canvas.false");
+    const auto ni_bg       = inspect_by_type("taiko/background.jpg");
+    const auto ni_scroller = inspect_by_type("taiko/scroller.png");
+    const auto ni_judge    = inspect_by_type("taiko/judgement_center.png");
+    const auto ni_note     = inspect_by_type("taiko/note_don_big.png");
+    const auto ni_track    = inspect_by_type("TrackPentiment.png");
+    const auto ni_div      = inspect_by_type("$divline12");
+    const auto ni_crit     = inspect_by_type("$critline1");
+    const auto ni_tg_spr   = inspect_by_type("tg_marker.png");
+
+    ARK_CHECK(ni_canvas.node_handle && ni_bg.node_handle && ni_scroller.node_handle);
+    ARK_CHECK(ni_judge.node_handle && ni_note.node_handle && ni_track.node_handle);
+    ARK_CHECK(ni_div.node_handle && ni_crit.node_handle && ni_tg_spr.node_handle);
+
+    auto* canvas_raw   = raw_of(ni_canvas.node_handle);
+    auto* bg_raw       = raw_of(ni_bg.node_handle);
+    auto* scroller_raw = raw_of(ni_scroller.node_handle);
+    auto* judge_raw    = raw_of(ni_judge.node_handle);
+    auto* note_raw     = raw_of(ni_note.node_handle);
+    auto* track_raw    = raw_of(ni_track.node_handle);
+    auto* div_raw      = raw_of(ni_div.node_handle);
+    auto* crit_raw     = raw_of(ni_crit.node_handle);
+
+    // 1. Non-cascading SelfSprite (alpha=0 parent does NOT cascade to child!) vs cascading SelfCanvas
+    ARK_CHECK(canvas_raw->cascade_opacity);
+    ARK_CHECK(!judge_raw->cascade_opacity && !judge_raw->cascade_color);
+    ARK_CHECK(judge_raw->opacity == 0u && note_raw->opacity == 255u);
+
+    // 2. World child pivot offset (+80, +80 from 160x160 pivot=(0.5,0.5) parent)
+    ARK_CHECK(near_f(note_raw->pos.x, 80.0f) && near_f(note_raw->pos.y, 80.0f));
+
+    // 3. Sprite parented to tg.0 resolves to World space (camera_mask == 4)
+    ARK_CHECK(ni_tg_spr.camera_mask == 4u);
+    auto* group_node = raw_of(ni_tg_spr.node_handle)->parent;
+    ARK_CHECK(group_node && near_f(group_node->pos.x, -175.0f) && group_node->opacity == 255u);
+
+    // 4. Cloned $divline12 and $critline1 reparented under TrackPentiment.png with +512 pivot offset,
+    //    rest-scale normalization, and strictly greater IEEE-754 global_z than TrackPentiment!
+    ARK_CHECK(div_raw->parent == track_raw);
+    ARK_CHECK(crit_raw->parent == track_raw);
+    ARK_CHECK(near_f(div_raw->pos.x, 510.0f + 512.0f, 1e-1f) && near_f(div_raw->pos.y, 0.0f, 1e-1f));
+    ARK_CHECK(near_f(crit_raw->pos.x, 512.0f, 1e-1f) && near_f(crit_raw->pos.y, 88.275f, 1e-1f));
+    ARK_CHECK(near_f(crit_raw->scale.x, 1024.0f / 239.0f, 1e-2f));
+    ARK_CHECK(near_f(crit_raw->scale.y, -0.0625f / 3.7f, 1e-3f));
+    ARK_CHECK(ni_track.global_z < ni_div.global_z && ni_div.global_z < -1000010.0f);
+    ARK_CHECK(ni_track.global_z < ni_crit.global_z && ni_crit.global_z < -1000010.0f);
+
+    // 5. Unified 3D camera-plane sorting: canvas.false mounts on USER2 (4) with scale_z clamped to 1.0,
+    //    and strict global_z order: TrackPentiment < $divline12 < -1000010 < bg < scroller < note!
+    ARK_CHECK(canvas_raw->camera_mask == 4u && near_f(canvas_raw->scale_z, 1.0f));
+    ARK_CHECK(bg_raw->camera_mask == 4u && scroller_raw->camera_mask == 4u && note_raw->camera_mask == 4u);
+    ARK_CHECK(ni_div.global_z < -1000010.0f);
+    ARK_CHECK(ni_bg.global_z > 25.0f);
+    ARK_CHECK(ni_bg.global_z < ni_scroller.global_z);
+    ARK_CHECK(ni_scroller.global_z < ni_note.global_z);
+
+    // 6. Clean teardown leaves zero leaked managed handles!
+    rt.teardown();
+    ARK_CHECK(post.managed_handle_count() == 0u);
+    s_ops = nullptr;
+}
+
+ARK_REGISTER_TEST(scenecontrol_p3, test_p3_c0pyf0x_non_cascade_pivot_reparented_clones_and_world_overlay_plane);
+ARK_REGISTER_TEST(scenecontrol_p3, test_p3_track_pose_delta_and_clone_sort_ulp_order);
+ARK_REGISTER_TEST(scenecontrol_p3, test_p3_faithful_arccreate_render_layer_and_sorting_layer_separation);
 ARK_REGISTER_TEST(scenecontrol_p3, test_p3_canvas_separation_clone_anchor_track_skin_and_plain_label_z);
 ARK_REGISTER_TEST(scenecontrol_p3, test_p3_delayed_target_track_uniforms_and_retry);
 ARK_REGISTER_TEST(scenecontrol_p3, test_p3_track_resolves_road_sprite_without_mock_target_map);
 ARK_REGISTER_TEST(scenecontrol_p3, test_p3_rect_transform_multi_resolution);
+ARK_REGISTER_TEST(scenecontrol_p3, test_p3_rich_hud_widget_and_plain_restore);
+ARK_REGISTER_TEST(scenecontrol_p3, test_p3_native_rich_text_runs);
 ARK_REGISTER_TEST(scenecontrol_p3, test_p3_tmp_rich_text_parser_edge_cases);
 ARK_REGISTER_TEST(scenecontrol_p3, test_p3_blend_modes_tiering_fbfetch_grabpass_and_degradation);
 ARK_REGISTER_TEST(scenecontrol_p3, test_p3_native_targets_35_baseline_and_zero_residue_restore);

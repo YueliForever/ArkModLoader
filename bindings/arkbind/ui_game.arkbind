@@ -88,6 +88,7 @@ constants targets StorySeams guarded {
 
 constants targets GraphicsMediaSignatures {
     symbol kGLProgramCreate "Gfx::shader_create";
+    symbol kGLProgramStateCreate "Gfx::shader_state_create";
     symbol kShaderRegister "Gfx::shader_register";
     symbol kShaderCacheInstance "Gfx::shader_cache_instance";
     symbol kShaderCacheFind "Gfx::shader_cache_find";
@@ -117,6 +118,8 @@ constants targets GraphicsMediaSignatures {
     size_t kSpriteGetBlendFuncSlot = 180;
     size_t kSpriteBlendFuncOffset = 0x304;
     size_t kSpriteTextureOffset = 0x310;
+    size_t kSprite3DMeshesOffset = 0x2F8;
+    size_t kSpriteTrianglesOffset = 0x468;
     size_t kSpriteQuadOffset = 0x3DC;
     size_t kSpriteOpacityModifyRgbOffset = 0x488;
     size_t kSpriteFlippedXOffset = 0x489;

@@ -13,9 +13,9 @@
 
 namespace ark_scenecontrol {
 
-inline constexpr size_t kDefaultScLuaMemoryLimitBytes = 8u * 1024u * 1024u;
-inline constexpr uint64_t kDefaultScLuaInstructionLimit = 5000000u;
-inline constexpr size_t kDefaultScLuaMaxModuleBytes = 2u * 1024u * 1024u;
+inline constexpr size_t kDefaultScLuaMemoryLimitBytes = 128u * 1024u * 1024u;
+inline constexpr uint64_t kDefaultScLuaInstructionLimit = 200000000u;
+inline constexpr size_t kDefaultScLuaMaxModuleBytes = 16u * 1024u * 1024u;
 
 struct ScLuaLogEntry {
     enum class Level : uint8_t {

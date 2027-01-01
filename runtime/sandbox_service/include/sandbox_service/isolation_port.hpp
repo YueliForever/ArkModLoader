@@ -178,6 +178,10 @@ public:
     virtual bool protect_build(std::string_view reason) = 0;
     virtual void mark_session_modified(std::string_view reason) = 0;
     virtual void latch_chart_not_saved(std::string_view reason) = 0;
+    // Called by the host compiler only. A mod cannot select its score policy here.
+    virtual void bind_presented_chart(std::string_view, int32_t) {}
+    virtual void latch_chart_feature(std::string_view reason) { latch_chart_not_saved(reason); }
+    virtual bool protect_chart_feature(std::string_view reason) { return protect_build(reason); }
     virtual void set_force_not_saved(bool force) = 0;
     [[nodiscard]] virtual bool is_session_modified() const = 0;
     void set_playfield_controlled(bool active) noexcept {

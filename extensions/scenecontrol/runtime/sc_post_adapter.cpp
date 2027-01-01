@@ -1,4 +1,5 @@
 #include "sc_post_adapter.hpp"
+#include "sc_lens_filters.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -137,10 +138,10 @@ void prepare_color_grading(uint32_t overrides, const std::array<float, 31>& valu
 
 const char* unsupported_reason_for_bit(uint32_t bit) noexcept {
     if (bit == ARK_POST_EFFECT_DEPTH_OF_FIELD) {
-        return "gameplay camera depth attachment is unavailable";
+        return "graphics backend does not accept a depth filter";
     }
     if (bit == ARK_POST_EFFECT_MOTION_BLUR) {
-        return "gameplay camera motion-vector attachment is unavailable";
+        return "graphics backend does not accept temporal filters";
     }
     return "post effect unsupported by active graphics backend";
 }
@@ -265,7 +266,13 @@ bool ScPostProcessAdapter::attach_to_scene(uint64_t scene_handle, int32_t z_orde
 
     uint32_t sup = 0u;
     uint64_t pid = 0u;
-    const auto st = post_api_->post_attach(ctx_, target_scene, z_order, requested_mask_, &sup, &pid);
+    const bool wants_filters = (requested_mask_ & (ARK_POST_EFFECT_DEPTH_OF_FIELD | ARK_POST_EFFECT_MOTION_BLUR)) != 0;
+    const bool filters = wants_filters && ARK_API_HAS_FIELD(post_api_, ArkGraphicsPostAPI, post_attach_with_filters)
+                         && post_api_->post_attach_with_filters;
+    const auto st = filters
+        ? post_api_->post_attach_with_filters(ctx_, target_scene, z_order, requested_mask_,
+                                               lens::depth, lens::flow, lens::temporal, &sup, &pid)
+        : post_api_->post_attach(ctx_, target_scene, z_order, requested_mask_, &sup, &pid);
     supported_mask_ = sup & requested_mask_;
     record_unsupported_diagnostics();
     if (st != ARK_GRAPHICS_POST_OK || pid == 0u) {
@@ -430,15 +437,18 @@ void ScPostProcessAdapter::rebuild_state_from_effects(uint32_t allowed_mask, boo
     // 8 & 9. Optional DepthOfField / MotionBlur (populated only when host explicitly supports them)
     if (mask & ARK_POST_EFFECT_DEPTH_OF_FIELD) {
         const auto& e = effects_[4];
-        next.dof[0] = std::fmax(read_param(e.overrides, e.values, 0, 0, 10.0f), 0.001f);
-        next.dof[1] = std::fmax(read_param(e.overrides, e.values, 1, 1, 5.6f), 0.05f);
+        // Legacy DepthOfFieldController writes focusDistance.overrideState
+        // twice and never overrides the stack aperture. The aperture channel
+        // must still occupy its original serialized position.
+        next.dof[0] = std::fmax(read_param(e.overrides, e.values, 1, 0, 10.0f), 0.1f);
+        next.dof[1] = 5.6f;
         next.dof[2] = std::fmax(read_param(e.overrides, e.values, 2, 2, 50.0f), 0.0f);
         if (next.dof[2] <= 0.0f) mask &= ~ARK_POST_EFFECT_DEPTH_OF_FIELD;
     }
     if (mask & ARK_POST_EFFECT_MOTION_BLUR) {
         const auto& e = effects_[7];
         next.motion_blur[0] = bounded(read_param(e.overrides, e.values, 0, 0, 270.0f), 0.0f, 360.0f);
-        next.motion_blur[1] = bounded(read_param(e.overrides, e.values, 1, 1, 10.0f), 4.0f, 32.0f);
+        next.motion_blur[1] = std::trunc(bounded(read_param(e.overrides, e.values, 1, 1, 10.0f), 4.0f, 32.0f));
         if (next.motion_blur[0] <= 0.0f) mask &= ~ARK_POST_EFFECT_MOTION_BLUR;
     }
 

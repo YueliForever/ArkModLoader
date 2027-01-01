@@ -31,6 +31,7 @@ class IHookArbitrationPort;
 class ISandboxIsolationPort;
 class IUiBridgePort;
 struct PlayResultInfo;
+struct RuntimeSceneEvent;
 struct SongSelectRuntimeState;
 struct SongLaunchCandidate;
 struct LaunchRecord;
@@ -212,7 +213,7 @@ public:
     [[nodiscard]] bool is_scene_active() const override;
 
     /* Independent Results scene lifecycle (NormalGameResultScene / Course / World) */
-    void attach_results_scene(void* scene_ptr, ArkNodeHandle root_handle, uint64_t generation = 0);
+    void attach_results_scene(const RuntimeSceneEvent& event);
     void detach_results_scene(void* scene_ptr, uint64_t generation = 0);
     [[nodiscard]] bool is_results_active() const;
     [[nodiscard]] ArkNodeHandle results_root_handle() const;

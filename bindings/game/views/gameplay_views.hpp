@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -48,6 +49,15 @@ public:
     void set_touch_lane(int32_t v) const noexcept { write<int32_t>(gl().note_pos_touch_lane_offset, v); }
     [[nodiscard]] float sky_touch() const noexcept { return read<float>(gl().note_pos_sky_touch_offset); }
     void set_sky_touch(float v) const noexcept { write<float>(gl().note_pos_sky_touch_offset, v); }
+
+    // Native float ground positions use the full four-lane span. Sky X
+    // uses a two-lane span even though both are stored in the same field.
+    [[nodiscard]] static constexpr float ground_u(float authored_lane) noexcept {
+        return (authored_lane - 0.5f) * 0.25f;
+    }
+    [[nodiscard]] float ground_touch_lane() const noexcept {
+        return lane_mode() == 0 ? lane() * 4.0f + 1.5f : static_cast<float>(touch_lane());
+    }
 
 private:
     [[nodiscard]] const ResolvedBindings::GameplayLayout& gl() const noexcept { return bindings().gameplay; }
@@ -127,8 +137,15 @@ public:
         const auto off = gl().render_arc_head_node_offset;
         return CocosNodeView(off ? read<void*>(off) : nullptr, bindings());
     }
-    [[nodiscard]] CocosNodeView arctap_model() const noexcept {
-        return CocosNodeView(read<void*>(gl().render_arctap_model_offset), bindings());
+    [[nodiscard]] bool arctap_supports_side() const noexcept {
+        return gl().render_arctap_variant_offset && gl().render_arctap_sfx_offset &&
+               read<int32_t>(gl().render_arctap_variant_offset) != 1; // special model
+    }
+    [[nodiscard]] bool arctap_sfx() const noexcept {
+        return gl().render_arctap_sfx_offset && read<uint8_t>(gl().render_arctap_sfx_offset) != 0;
+    }
+    [[nodiscard]] CocosSprite3DView arctap_model() const noexcept {
+        return CocosSprite3DView(read<void*>(gl().render_arctap_model_offset), bindings());
     }
     [[nodiscard]] CocosNodeView arc_cap_sprite() const noexcept {
         const auto off = gl().render_arc_cap_sprite_offset;
@@ -337,10 +354,10 @@ public:
         detail::write_mem<uint8_t>(b + index * judge_point_stride(), gl().logic_long_note_judge_pt_judged_offset, v);
     }
 
-    [[nodiscard]] bool try_on_held_vcall(int64_t touch_id, int32_t time_ms) const {
-        auto fn = vslot<void (*)(void*, int64_t, int32_t)>(gl().logic_long_note_on_held_slot);
+    [[nodiscard]] bool try_on_held_vcall(void* touch, int32_t time_ms) const {
+        auto fn = vslot<void (*)(void*, void*, int32_t)>(gl().logic_long_note_on_held_slot);
         if (!fn) return false;
-        fn(ptr_, touch_id, time_ms);
+        fn(ptr_, touch, time_ms);
         return true;
     }
 };
@@ -443,6 +460,31 @@ public:
     [[nodiscard]] void* parent_arc() const noexcept {
         const auto off = gl().logic_arctap_parent_arc_offset;
         return off ? read<void*>(off) : nullptr;
+    }
+
+    // Native ArcTap X is relative to its carrier. Interpolation on an
+    // instantaneous arc can produce NaN for all three coordinates.
+    [[nodiscard]] std::optional<RawVec2> local_center() const noexcept {
+        const auto pos = world_pos();
+        RawVec2 center{pos.x, pos.y};
+        if (!std::isfinite(center.x) || !std::isfinite(center.y)) {
+            const LogicArcNoteView arc(parent_arc(), bindings());
+            if (!arc || arc.start_time_ms() != arc.end_time_ms()) return std::nullopt;
+            if (!std::isfinite(center.x)) center.x = 0.0f;
+            if (!std::isfinite(center.y)) center.y = 100.0f + 450.0f * arc.start_y_factor();
+            if (!std::isfinite(center.y)) return std::nullopt;
+        }
+        return center;
+    }
+
+    [[nodiscard]] std::optional<RawVec2> judge_center() const noexcept {
+        const LogicArcNoteView arc(parent_arc(), bindings());
+        if (!arc || !arc.start_pos()) return std::nullopt;
+        auto center = local_center();
+        if (!center) return std::nullopt;
+        center->x += std::trunc(850.0f * arc.start_pos().sky_touch() - 425.0f);
+        if (!std::isfinite(center->x)) return std::nullopt;
+        return center;
     }
 };
 

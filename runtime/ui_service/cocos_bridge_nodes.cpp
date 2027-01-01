@@ -796,7 +796,7 @@ bool CocosBridge::set_text(ArkNodeHandle h, std::string_view text) {
     return ops_->set_text(ptr, text);
 }
 
-bool CocosBridge::set_font(ArkNodeHandle h, std::string_view font_path) {
+bool CocosBridge::set_font(ArkNodeHandle h, std::string_view font_path, float raster_size) {
     if (!ops_ || font_path.empty()) return false;
     void* ptr = nullptr;
     {
@@ -805,7 +805,7 @@ bool CocosBridge::set_font(ArkNodeHandle h, std::string_view font_path) {
         if (!s) return false;
         ptr = s->native_ptr;
     }
-    return ops_->set_font(ptr, font_path);
+    return ops_->set_font(ptr, font_path, raster_size);
 }
 
 std::optional<std::string> CocosBridge::get_text(ArkNodeHandle h) const {

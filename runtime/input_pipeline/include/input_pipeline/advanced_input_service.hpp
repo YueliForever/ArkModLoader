@@ -23,6 +23,7 @@
 namespace ark::runtime {
 
 class IChartPipelinePort;
+class InputJudgeExtService;
 class IGameplayPort;
 class ISandboxIsolationPort;
 
@@ -284,6 +285,9 @@ private:
     void evaluate_dynamic_areas(void* game_model, int32_t now_ms,
                                 const std::vector<ArkActiveFingerSample>& fingers);
     void tick_autoplay(void* game_model, int32_t now_ms);
+    friend class InputJudgeExtService;
+    void drive_autoplay_notes(void* game_model, int32_t now_ms, int32_t target_delta, int32_t hit_window_ms,
+                              const InputJudgeExtService* group_filter);
     void tick_replay_playback(void* game_model, int32_t now_ms);
     void resync_replay_cursors_locked(int32_t target_ms);
     void refresh_gameplay_input_suppression_locked() noexcept {

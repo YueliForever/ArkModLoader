@@ -61,7 +61,7 @@ ArkModLoader 在 **`ops`（网络运维）扩展组** 中提供两个**完全可
 ### 1. 编译期裁剪开关
 
 ```powershell
-# 全量构建（默认包含 presentation + play + ops 全部 8 个第一方扩展）
+# 全量构建（默认包含 presentation + play + ops 全部 9 个第一方扩展）
 cmake --preset android-arm64
 cmake --build --preset android-arm64
 
@@ -200,22 +200,22 @@ python tools/patcher/ark_patcher.py build-bridge-dex --with-updater --out build/
 
 # 2. 打包发布清单与 Ed25519 签名（--copy-artifacts 会把全部可发布文件复制到 dist/artifacts/）
 python tools/release_packager.py build `
-  --version 4.0.0-alpha-2 `
+  --version 4.0.0-alpha-3 `
   --channel alpha `
-  --notes "ArkModLoader 4.0.0-alpha-2 自定义搭档生态、Spine 动态立绘与焦点栈触控更新" `
-  --base-url https://releases.example.org/v4.0.0-alpha-2 `
+  --notes "ArkModLoader 4.0.0-alpha-3 场控富文本、后处理、变换判定与本地计分" `
+  --base-url https://releases.example.org/v4.0.0-alpha-3 `
   --android-build-dir build/release-android `
   --ios-build-dir build/ios-arm64-cross `
   --bridge-dex build/ark_platform_bridge.dex `
-  --out-dir ./dist/v4.0.0-alpha-2 `
+  --out-dir ./dist/v4.0.0-alpha-3 `
   --key ./release_keys/community-release-v1.priv.json `
   --copy-artifacts
 
 # 3. 本地自检清单签名与所有产物 SHA-256
 python tools/release_packager.py verify `
-  ./dist/v4.0.0-alpha-2/release-manifest.json `
+  ./dist/v4.0.0-alpha-3/release-manifest.json `
   --pubkey ./release_keys/community-release-v1.pub.json `
-  --artifacts-dir ./dist/v4.0.0-alpha-2/artifacts
+  --artifacts-dir ./dist/v4.0.0-alpha-3/artifacts
 ```
 
 ::: tip 一键全流程脚本（`tools/package_release.py`）
@@ -223,15 +223,15 @@ python tools/release_packager.py verify `
 
 ```powershell
 python tools/package_release.py `
-  --version 4.0.0-alpha-2 `
+  --version 4.0.0-alpha-3 `
   --channel alpha `
   --android-build-dir build/android-arm64 `
   --ios-standalone-dir build/ios-arm64-standalone `
   --ios-monolithic-dir build/ios-arm64-cross `
-  --out-dir Others/4.0.0-alpha-2
+  --out-dir Others/4.0.0-alpha-3
 ```
 
-脚本会在 `Others/4.0.0-alpha-2/release/` 输出平铺 GitHub Releases 产物与签名清单，在 `Others/4.0.0-alpha-2/updater/` 输出可直接同步至静态 Web 服务器的 `release-manifest.json` + `.sig` + `artifacts/` 目录（若额外传入 `--source-apk` / `--source-ipa`，还会输出品牌 `AMLoader` 安装包）。
+脚本会在 `Others/4.0.0-alpha-3/release/` 输出平铺 GitHub Releases 产物与签名清单，在 `Others/4.0.0-alpha-3/updater/` 输出可直接同步至静态 Web 服务器的 `release-manifest.json` + `.sig` + `artifacts/` 目录（若额外传入 `--source-apk` / `--source-ipa`，还会输出品牌 `AMLoader` 安装包）。
 :::
 
 仅更新加载器内核时，将本次发布的加载器文件单独放进传给 `--android-build-dir` 或 `--ios-build-dir` 的目录。已有社区自更新能力的 Android 母包继续使用现有 Bridge DEX，生成清单时省略 `--bridge-dex`。
@@ -247,15 +247,15 @@ python tools/package_release.py `
 
 #### 方案 A：GitHub Releases（零成本推荐）
 
-1. 将 `--base-url` 设为 `https://github.com/<owner>/<repo>/releases/download/v4.0.0-alpha-2` 重新执行 `build`。
-2. 创建 Tag `v4.0.0-alpha-2` 的 GitHub Release，上传 `release-manifest.json`、`release-manifest.json.sig` 以及 `dist/v4.0.0-alpha-2/artifacts/` 下的全部 `.so` / `.dylib` / `.dex` / `.amod`。
+1. 将 `--base-url` 设为 `https://github.com/<owner>/<repo>/releases/download/v4.0.0-alpha-3` 重新执行 `build`。
+2. 创建 Tag `v4.0.0-alpha-3` 的 GitHub Release，上传 `release-manifest.json`、`release-manifest.json.sig` 以及 `dist/v4.0.0-alpha-3/artifacts/` 下的全部 `.so` / `.dylib` / `.dex` / `.amod`。
 3. 将测试版标为预发布。客户端 `manifest_url` 使用该 Tag 下的清单地址。
-   `https://github.com/<owner>/<repo>/releases/download/v4.0.0-alpha-2/release-manifest.json`
+   `https://github.com/<owner>/<repo>/releases/download/v4.0.0-alpha-3/release-manifest.json`
    GitHub 的 `latest` 路径只选择正式发布。
 
 #### 方案 B：自托管 Nginx / Caddy / 对象存储（R2 / S3 / OSS）
 
-将 `release-manifest.json`、`release-manifest.json.sig` 与 `artifacts/*` 上传至静态站点目录 `/var/www/ark-releases/v4.0.0-alpha-2/`，同时保留软链 `/var/www/ark-releases/latest/` 指向最新版本。
+将 `release-manifest.json`、`release-manifest.json.sig` 与 `artifacts/*` 上传至静态站点目录 `/var/www/ark-releases/v4.0.0-alpha-3/`，同时保留软链 `/var/www/ark-releases/latest/` 指向最新版本。
 
 Nginx 参考配置：
 

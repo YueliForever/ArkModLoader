@@ -87,6 +87,8 @@ ActivationOwner::ActivationOwner(const ModManifest& m, Backend kind, uint64_t ep
       memory_limit_mib(kind == Backend::Lua ? m.lua_memory_limit_mib :
                        kind == Backend::Wasm ? m.wasm_memory_limit_mib : 0),
       experimental_apis(m.allows_experimental_apis()),
+      chart_presenter(role == Authority::FirstParty && kind == Backend::Native &&
+                      m.extension_group == "presentation"),
       package_(std::move(package)), lua_budget_(m.lua_memory_limit_mib), wasm_budget_(m.wasm_memory_limit_mib) {}
 
 std::shared_ptr<ResourceBudgetLedger> ActivationOwner::budget_shared() const {

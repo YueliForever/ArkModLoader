@@ -425,6 +425,18 @@ void NotePipelineService::handle_native_render_update(StockNoteKind kind,
         } else {
             orig(render_note, time_ms);
         }
+    } else if (orig && group_render_ && kind == StockNoteKind::Hold && group_render_->has_active_session()) {
+        const bindings::LogicNoteView note(rview.logic_note(), b);
+        if (const auto clipped = group_render_->hold_depths_for_render(note.raw())) {
+            const int32_t start = note.progress_z(), end = note.end_progress_z();
+            note.set_progress_z((*clipped)[0]);
+            note.set_end_progress_z((*clipped)[1]);
+            orig(render_note, time_ms);
+            note.set_progress_z(start);
+            note.set_end_progress_z(end);
+        } else {
+            orig(render_note, time_ms);
+        }
     } else if (orig) {
         orig(render_note, time_ms);
     }
@@ -1237,7 +1249,10 @@ void NotePipelineService::on_scene_exit_visuals(void* scene) noexcept {
 }
 
 void NotePipelineService::on_track_layer_visit_begin(void* track_layer, uint32_t camera_mask) noexcept {
-    if (group_render_) group_render_->on_track_layer_visit_begin(track_layer, camera_mask);
+    if (group_render_) {
+        group_render_->on_track_layer_visit_begin(track_layer, camera_mask);
+        group_render_->expire_arc_caps(track_layer, vtables_);
+    }
 }
 
 void NotePipelineService::visit_displaced_notes(void* track_layer, void* renderer, const float* parent_transform,
@@ -1247,6 +1262,7 @@ void NotePipelineService::visit_displaced_notes(void* track_layer, void* rendere
     // Each supplemental visit needs both the native position update and our group transform.
     if (!render_hook_handles_[0] || !group_render_->has_visit_hook(StockNoteKind::Tap)) types.logic_tap = 0;
     if (!render_hook_handles_[1] || !group_render_->has_visit_hook(StockNoteKind::Hold)) types.logic_hold = 0;
+    if (!render_hook_handles_[2] || !group_render_->has_visit_hook(StockNoteKind::Arc)) types.logic_arc = 0;
     group_render_->visit_displaced_notes(track_layer, renderer, parent_transform, parent_flags, camera_mask,
                                          types, native_floor_position_);
 }
@@ -1275,6 +1291,10 @@ bool NotePipelineService::resolve_arc_palette_rgb(const void* logic_arc,
                                                   bool& out_has_low) const noexcept {
     return group_render_ && group_render_->resolve_arc_palette_rgb(
         logic_arc, out_high_rgb, out_low_rgb, out_has_high, out_has_low);
+}
+
+bool NotePipelineService::owns_group_angle(int32_t timing_group_idx) const noexcept {
+    return group_render_ && group_render_->has_active_angle_for_group(timing_group_idx);
 }
 
 void NotePipelineService::bind_depth_clip_backend(NoteDepthClipBackend backend) {

@@ -776,59 +776,61 @@ std::string CocosBridge::acquire_texture_ref_locked(std::string_view mod_id,
     const uint64_t delta = (estimated_bytes > existing_bytes) ? (estimated_bytes - existing_bytes) : 0;
 
     if (delta > 0) {
-        if (enforce_texture_budget_locked(delta) > 0) {
+        const auto& caller = core::current_owner();
+        const bool exempt = caller && caller->budget().is_unbounded();
+        if (enforce_texture_budget_locked(delta, key) > 0) {
             out_need_purge = true;
         }
-        uint64_t total_after_evict = 0;
-        for (const auto& [_, e] : tracked_textures_) total_after_evict += e.estimated_bytes;
-        const bool over_global = texture_budget_bytes_ > 0 && (total_after_evict + delta > texture_budget_bytes_);
-        if (over_global) {
-            ++texture_rejections_;
-            ++mod_texture_rejections_[std::string(mod_id)];
-            if (const auto& caller = core::current_owner()) {
-                (void)caller->budget().record_violation(core::BudgetRejectCode::TextureLimit, 1);
+        if (!exempt) {
+            uint64_t total_after_evict = 0;
+            for (const auto& [_, e] : tracked_textures_) total_after_evict += e.estimated_bytes;
+            const bool over_global = texture_budget_bytes_ > 0 && (total_after_evict + delta > texture_budget_bytes_);
+            if (over_global) {
+                ++texture_rejections_;
+                ++mod_texture_rejections_[std::string(mod_id)];
+                if (caller) {
+                    (void)caller->budget().record_violation(core::BudgetRejectCode::TextureLimit, 1);
+                }
+                if (out_rejected) *out_rejected = true;
+                return {};
             }
-            if (out_rejected) *out_rejected = true;
-            return {};
         }
-        if (const auto& caller = core::current_owner()) {
-            auto reserve_mod_texture = [&]() -> bool {
-                return caller->budget().try_reserve(core::BudgetBucket::TextureBytes, delta) ==
-                       core::BudgetRejectCode::Ok;
-            };
-            bool reserved = reserve_mod_texture();
-            if (!reserved) {
-                // Reclaim LRU unreferenced (active_refs == 0) textures owned by this mod before
-                // rejecting (e.g. one-shot WebView transition freeze-frame snapshots).
+        if (caller) {
+            // A failed reservation counts as a violation and repeated failures
+            // pause all resources for the owner. Recycle idle entries before
+            // attempting the single, authoritative reservation.
+            constexpr auto bucket = core::BudgetBucket::TextureBytes;
+            auto& ledger = caller->budget();
+            if (!exempt) {
+                const auto& global = core::GlobalResourceBudget::instance().counter(bucket);
+                const auto needs_space = [delta](uint64_t used, uint64_t limit) {
+                    return limit && delta <= limit && used > limit - delta;
+                };
                 uint32_t mod_evicted = 0;
-                while (!reserved) {
+                while (needs_space(ledger.current(bucket), ledger.limit(bucket)) ||
+                       needs_space(global.current.load(std::memory_order_relaxed),
+                                   global.limit.load(std::memory_order_relaxed))) {
                     auto victim = tracked_textures_.end();
                     for (auto it = tracked_textures_.begin(); it != tracked_textures_.end(); ++it) {
-                        if (it->second.active_refs != 0) continue;
-                        if (it->second.owner != caller) continue;
-                        if (it->second.budget_reserved_bytes == 0) continue;
-                        if (victim == tracked_textures_.end()) {
-                            victim = it;
-                        } else if (victim->second.is_atlas != it->second.is_atlas) {
-                            if (!it->second.is_atlas) victim = it;
-                        } else if (it->second.last_use_seq < victim->second.last_use_seq) {
-                            victim = it;
-                        }
+                        const auto& e = it->second;
+                        if (e.active_refs || e.owner != caller || !e.budget_reserved_bytes || it->first == key) continue;
+                        if (victim == tracked_textures_.end() ||
+                            (victim->second.is_atlas != e.is_atlas ? !e.is_atlas :
+                             e.last_use_seq < victim->second.last_use_seq)) victim = it;
                     }
                     if (victim == tracked_textures_.end()) break;
                     erase_tracked_texture_locked(victim);
                     ++texture_evictions_;
                     ++mod_evicted;
                     out_need_purge = true;
-                    reserved = reserve_mod_texture();
                 }
                 if (mod_evicted > 0) ++texture_gc_runs_;
-                if (!reserved) {
-                    ++texture_rejections_;
-                    ++mod_texture_rejections_[std::string(mod_id)];
-                    if (out_rejected) *out_rejected = true;
-                    return {};
-                }
+            }
+            if (ledger.try_reserve(bucket, delta) != core::BudgetRejectCode::Ok) {
+                ++texture_rejections_;
+                ++mod_texture_rejections_[std::string(mod_id)];
+                if (out_rejected) *out_rejected = true;
+                return {};
             }
         }
     }
@@ -873,7 +875,7 @@ void CocosBridge::release_texture_ref_locked(const std::string& texture_key) {
     }
 }
 
-uint32_t CocosBridge::enforce_texture_budget_locked(uint64_t extra_bytes) {
+uint32_t CocosBridge::enforce_texture_budget_locked(uint64_t extra_bytes, std::string_view protected_key) {
     if (texture_budget_bytes_ == 0) return 0;
     uint64_t total = extra_bytes;
     for (const auto& [_, e] : tracked_textures_) total += e.estimated_bytes;
@@ -881,7 +883,7 @@ uint32_t CocosBridge::enforce_texture_budget_locked(uint64_t extra_bytes) {
     while (total > texture_budget_bytes_) {
         auto victim = tracked_textures_.end();
         for (auto it = tracked_textures_.begin(); it != tracked_textures_.end(); ++it) {
-            if (it->second.active_refs != 0) continue;
+            if (it->second.active_refs != 0 || it->first == protected_key) continue;
             if (victim == tracked_textures_.end()) {
                 victim = it;
             } else if (victim->second.is_atlas != it->second.is_atlas) {

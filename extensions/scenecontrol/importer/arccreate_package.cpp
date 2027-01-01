@@ -819,7 +819,7 @@ ArcCreateImportResult ArcCreatePackageImporter::import_package(
         int32_t song_side = 0;
         std::string song_title = identifier;
         std::string song_artist = "Unknown";
-        double song_bpm_base = 120.0;
+        double song_bpm_base = 100.0;
         std::string song_bpm_text = "120";
         int32_t song_preview_start = 0;
         int32_t song_preview_end = 0;
@@ -1080,8 +1080,9 @@ ArcCreateImportResult ArcCreatePackageImporter::import_package(
                 }
                 has_const = true;
             }
-            double bpm_val = 120.0;
-            if (!parse_double_strict(yaml_text(&chart, "baseBpm", "120"), bpm_val) ||
+            // ArcCreate Values.BaseBpm defaults to 100 when baseBpm is omitted in arcproj.
+            double bpm_val = 100.0;
+            if (!parse_double_strict(yaml_text(&chart, "baseBpm", "100"), bpm_val) ||
                 bpm_val <= 0.0 || bpm_val > 100000.0) {
                 lerr = "Invalid baseBpm in chart: " + *chart_rel;
                 level_ok = false;
@@ -1133,7 +1134,7 @@ ArcCreateImportResult ArcCreatePackageImporter::import_package(
 
             const std::string title = yaml_text(&chart, "title", identifier);
             const std::string artist = yaml_text(&chart, "composer", "Unknown");
-            const std::string bpm_text = yaml_text(&chart, "bpmText", yaml_text(&chart, "baseBpm", "120"));
+            const std::string bpm_text = yaml_text(&chart, "bpmText", yaml_text(&chart, "baseBpm", "100"));
 
             if (imported.difficulties.empty()) {
                 song_title = title;

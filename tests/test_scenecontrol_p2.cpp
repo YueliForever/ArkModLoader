@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "ark/core/activation.hpp"
 #include "ark/core/fs_utf8.hpp"
 #include "ark/core/loader.hpp"
 #include "ark/core/loader_facets.hpp"
@@ -129,7 +130,7 @@ struct SyntheticCameraControllerBuf {
 };
 
 struct SyntheticNodeBuf {
-    alignas(16) std::array<uint8_t, 0x400> bytes{};
+    alignas(16) std::array<uint8_t, 0x600> bytes{};
 
     void* ptr() noexcept { return bytes.data(); }
 
@@ -910,6 +911,12 @@ void test_sc_fix_displaced_ground_notes() {
     auto layout = std::make_shared<bindings::ResolvedBindings>(bindings::ResolvedBindings::baseline());
     layout->verified_layout = true;
     layout->profile_id = "android-arm64-831159a0";
+    // Populate profile-backed offsets (default 0 in synthetic baseline) matching android-arm64-831159a0.
+    layout->gameplay.arc_segment_start_position_offset = 756;
+    layout->gameplay.arc_segment_end_position_offset = 768;
+    layout->gameplay.logic_note_initial_z_offset = 56;
+    layout->gameplay.render_arc_cap_sprite_offset = 720;
+    layout->gameplay.sprite_quad_offset = 988;
     const auto& b = *layout;
     const auto& gl = b.gameplay;
     alignas(16) std::array<uint8_t, 0x800> scene{}, game{}, chart{}, timeline{};
@@ -1042,6 +1049,34 @@ void test_sc_fix_displaced_ground_notes() {
     ARK_CHECK(nv.progress_z() == -22000 && nv.end_progress_z() == -23000);
     draw(true);
     ARK_CHECK(result.visits == 2);
+
+    nv.set_progress_z(-12000);
+    nv.set_end_progress_z(-24000);
+    const auto clipped = svc.hold_depths_for_render(note.ptr());
+    ARK_CHECK(clipped && (*clipped)[0] == -12000 && (*clipped)[1] == -20000);
+    ARK_CHECK(nv.progress_z() == -12000 && nv.end_progress_z() == -24000);
+    state.flags |= ARK_NOTE_GROUP_STATE_STATIC_FLAGS;
+    state.static_flags = ARK_NOTE_GROUP_STATIC_NO_CLIP;
+    ARK_CHECK(svc.set_group_render_state(ctx, session, 0u, &state) == ARK_NOTE_GROUP_OK);
+    ARK_CHECK(!svc.hold_depths_for_render(note.ptr()));
+    state.static_flags = 0;
+    ARK_CHECK(svc.set_group_render_state(ctx, session, 0u, &state) == ARK_NOTE_GROUP_OK);
+
+    // A detached cap must expire even after the arc's native update stops.
+    SyntheticNodeBuf cap;
+    cap.init_default(b);
+    bindings::CocosNodeView cap_node(cap.ptr(), b);
+    cap_node.set_visible_field(true);
+    write_mem<void*>(render.ptr(), gl.render_arc_cap_sprite_offset, cap.ptr());
+    types.logic_arc = types.logic_hold;
+    types.render_arc = types.render_hold;
+    nv.set_start_time_ms(0);
+    nv.set_end_time_ms(2000);
+    svc.expire_arc_caps(&track, types);
+    ARK_CHECK(cap_node.visible_field());
+    bindings::GameTimelineView(timeline.data(), b).set_raw_audio_ms(2121);
+    svc.expire_arc_caps(&track, types);
+    ARK_CHECK(!cap_node.visible_field());
 
     result.kind = StockNoteKind::Tap;
     nv.set_progress_z(-500);
@@ -1698,6 +1733,1224 @@ void test_p2_c11_and_cpp20_sdk_consumer_verification() {
     std::filesystem::remove_all(root, ec);
 }
 
+// -----------------------------------------------------------------------------
+// Regression: ArcHead un-shearing, nested RenderArcTapNote rigid travel,
+//             detached ArcCap sync/restore, displaced LogicArcNote replay,
+//             has_active_angle_for_group, and Lua DropRate CtxDropRate default
+// -----------------------------------------------------------------------------
+void test_p2_arc_head_unshear_nested_arctap_arccap_sync_and_displaced_arc() {
+    using namespace ark::runtime;
+    using namespace ark_scenecontrol;
+    using namespace ark_scenecontrol_ext;
+
+    auto layout = std::make_shared<bindings::ResolvedBindings>(bindings::ResolvedBindings::baseline());
+    layout->verified_layout = true;
+    layout->profile_id = "android-arm64-831159a0";
+    // Populate profile-backed offsets (default 0 in synthetic baseline) matching android-arm64-831159a0.
+    layout->gameplay.arc_segment_start_position_offset = 756;
+    layout->gameplay.arc_segment_end_position_offset = 768;
+    layout->gameplay.logic_note_initial_z_offset = 56;
+    layout->gameplay.render_arc_cap_sprite_offset = 720;
+    layout->gameplay.sprite_quad_offset = 988;
+    const auto& b = *layout;
+    const auto& gl = b.gameplay;
+
+    alignas(16) std::array<uint8_t, 0x800> scene{}, game{}, chart{}, timeline{};
+    int track = 0, timing = 0, position = 0, logic_arc_vt = 0;
+
+    TestOnlineSyncIsolator isolator;
+    isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    isolator.begin_gameplay_session("p2_arc_regressions", scene.data());
+    isolator.bind_result_run(scene.data(), 701u, 71u, 2, 1u);
+
+    NoteGroupRenderServiceConfig cfg{};
+    cfg.isolator = &isolator;
+    NoteGroupRenderService svc(cfg);
+    svc.set_bindings(layout);
+    svc.set_active_run_context(scene.data(), 701u);
+
+    DummyModCtx dummy{};
+    const auto* ctx = reinterpret_cast<const ArkModContext*>(&dummy);
+    uint64_t sid = 0;
+    ARK_CHECK(svc.begin_group_session(ctx, 2u, &sid) == ARK_NOTE_GROUP_OK);
+
+    // 1. Nested RenderArcTapNote rigid travel + ArcHead un-shearing under angleY=45, angleX=20, drop_rate=-0.5
+    {
+        ArkNoteGroupRenderState st{};
+        st.struct_size = sizeof(st);
+        identity_mat16(st.matrix);
+        identity_mat16(st.individual);
+        st.color[0] = st.color[1] = st.color[2] = st.color[3] = 1.0f;
+        st.visible = 1u;
+        st.flags = ARK_NOTE_GROUP_STATE_ANGLE | ARK_NOTE_GROUP_STATE_DROPRATE;
+        st.angle_x = 20.0f;
+        st.angle_y = 45.0f;
+        st.drop_rate = -0.5f; // Negative drop rate -> bowtie trigger on uncompensated ArcHead!
+        ARK_CHECK(svc.set_group_render_state(ctx, sid, 1u, &st) == ARK_NOTE_GROUP_OK);
+        ARK_CHECK(svc.has_active_angle_for_group(1));
+        ARK_CHECK(!svc.has_active_angle_for_group(0));
+
+        SyntheticLogicNoteBuf logic_arc, logic_arctap;
+        bindings::LogicNoteView(logic_arc.ptr(), b).set_timing_group_idx(1);
+        bindings::LogicNoteView(logic_arc.ptr(), b).set_progress_z(-400);
+        bindings::LogicArcNoteView(logic_arc.ptr(), b).set_start_y_factor(1.0f);
+
+        bindings::LogicNoteView(logic_arctap.ptr(), b).set_timing_group_idx(1);
+        bindings::LogicNoteView(logic_arctap.ptr(), b).set_progress_z(-600);
+
+        struct SyntheticSpriteBuf {
+            alignas(16) std::array<uint8_t, 0x500> bytes{};
+            void* ptr() noexcept { return bytes.data(); }
+            void init_default(const bindings::ResolvedBindings& b) noexcept {
+                bytes.fill(0);
+                const bindings::CocosNodeView nv(ptr(), b);
+                nv.set_visible_field(true);
+                nv.set_real_opacity_field(255);
+                nv.set_displayed_opacity_field(255);
+                nv.set_real_color_field(bindings::RawColor3B{255, 255, 255});
+                nv.set_displayed_color_field(bindings::RawColor3B{255, 255, 255});
+            }
+        };
+        SyntheticNodeBuf render_arc, render_arctap, arc_seg;
+        SyntheticSpriteBuf left_head, right_head;
+        render_arc.init_default(b);
+        render_arctap.init_default(b);
+        arc_seg.init_default(b);
+        left_head.init_default(b);
+        right_head.init_default(b);
+
+        bindings::CocosNodeView(render_arc.ptr(), b).set_position_3d_or_field({100.0f, 0.0f, -400.0f});
+        bindings::CocosNodeView(render_arctap.ptr(), b).set_position_3d_or_field({0.0f, 550.0f, -200.0f});
+
+        void* la_ptr = logic_arc.ptr();
+        void* lat_ptr = logic_arctap.ptr();
+        std::memcpy(render_arc.bytes.data() + gl.render_note_logic_note_offset, &la_ptr, sizeof(void*));
+        std::memcpy(render_arctap.bytes.data() + gl.render_note_logic_note_offset, &lat_ptr, sizeof(void*));
+        std::memcpy(arc_seg.bytes.data() + gl.arc_segment_logic_note_offset, &la_ptr, sizeof(void*));
+        void* lh_ptr = left_head.ptr();
+        void* rh_ptr = right_head.ptr();
+        std::memcpy(arc_seg.bytes.data() + gl.arc_segment_left_head_offset, &lh_ptr, sizeof(void*));
+        std::memcpy(arc_seg.bytes.data() + gl.arc_segment_right_head_offset, &rh_ptr, sizeof(void*));
+
+        const bindings::RawVec3 seg_start{0.0f, 550.0f, -200.0f};
+        const bindings::RawVec3 seg_end{0.0f, 550.0f, -500.0f};
+        std::memcpy(arc_seg.bytes.data() + gl.arc_segment_start_position_offset, &seg_start, sizeof(seg_start));
+        std::memcpy(arc_seg.bytes.data() + gl.arc_segment_end_position_offset, &seg_end, sizeof(seg_end));
+
+        struct QuadV { float x, y, z; uint8_t r, g, b, a; float u, v; };
+        QuadV orig_q[4] = {
+            {-50.0f, 550.0f, -200.0f, 255, 255, 255, 255, 0, 0},
+            { 50.0f, 550.0f, -200.0f, 255, 255, 255, 255, 1, 0},
+            {  0.0f, 535.0f, -140.0f, 255, 255, 255, 255, 0.5f, 1}, // Tip at z1 + 60!
+            {  0.0f, 535.0f, -140.0f, 255, 255, 255, 255, 0.5f, 1},
+        };
+        std::memcpy(bindings::CocosSpriteView(left_head.ptr(), b).quad_ptr(), orig_q, sizeof(orig_q));
+        std::memcpy(bindings::CocosSpriteView(right_head.ptr(), b).quad_ptr(), orig_q, sizeof(orig_q));
+
+        struct Obs {
+            NoteGroupRenderService* svc = nullptr;
+            const bindings::ResolvedBindings* b = nullptr;
+            void* render_arctap = nullptr;
+            void* arc_seg = nullptr;
+            void* left_head = nullptr;
+            float arctap_mat[16]{};
+            bool arctap_visited = false;
+            bool seg_visited = false;
+            float tip_after_skew[3]{};
+            float base_after_skew[3]{};
+            float skew_col2[3]{};
+        };
+        Obs obs{};
+        obs.svc = &svc;
+        obs.b = &b;
+        obs.render_arctap = render_arctap.ptr();
+        obs.arc_seg = arc_seg.ptr();
+        obs.left_head = left_head.ptr();
+
+        auto child_arctap_orig = +[](void*, void* ud, const float* m, uint32_t, uint16_t) {
+            auto* o = static_cast<Obs*>(ud);
+            std::memcpy(o->arctap_mat, m, sizeof(o->arctap_mat));
+            o->arctap_visited = true;
+        };
+        auto child_seg_orig = +[](void*, void* ud, const float*, uint32_t, uint16_t) {
+            auto* o = static_cast<Obs*>(ud);
+            QuadV q[4]{};
+            std::memcpy(q, bindings::CocosSpriteView(o->left_head, *o->b).quad_ptr(), sizeof(q));
+            // Apply parent's skew column (kx, ky, kz) to base v[0] and modified tip v[2]:
+            const float kx = o->skew_col2[0], ky = o->skew_col2[1], kz = o->skew_col2[2];
+            o->base_after_skew[0] = q[0].x + kx * q[0].z;
+            o->base_after_skew[1] = q[0].y + ky * q[0].z;
+            o->base_after_skew[2] = kz * q[0].z;
+            o->tip_after_skew[0] = q[2].x + kx * q[2].z;
+            o->tip_after_skew[1] = q[2].y + ky * q[2].z;
+            o->tip_after_skew[2] = kz * q[2].z;
+            o->seg_visited = true;
+        };
+        static auto s_child_arctap_orig = child_arctap_orig;
+        static auto s_child_seg_orig = child_seg_orig;
+        auto parent_arc_orig = +[](void*, void* ud, const float* m, uint32_t flags, uint16_t mask) {
+            auto* o = static_cast<Obs*>(ud);
+            o->skew_col2[0] = m[8];
+            o->skew_col2[1] = m[9];
+            o->skew_col2[2] = m[10];
+            o->svc->handle_arc_segment_visit(o->arc_seg, ud, m, flags, mask, s_child_seg_orig);
+            o->svc->handle_render_note_visit(StockNoteKind::ArcTap, o->render_arctap, ud, m, flags, mask, s_child_arctap_orig);
+        };
+
+        float id[16];
+        identity_mat16(id);
+        svc.on_track_layer_visit_begin(&track, 0x04u);
+        svc.handle_render_note_visit(StockNoteKind::Arc, render_arc.ptr(), &obs, id, 0u, 0x04u, parent_arc_orig);
+        svc.on_track_layer_visit_end(&track);
+
+        ARK_CHECK(obs.seg_visited && obs.arctap_visited);
+        // Nested RenderArcTapNote Z-column MUST remain rigid (0, 0, 1) (zero Z-shear, zero double-DropRate!)
+        ARK_CHECK(near_f(obs.arctap_mat[8], 0.0f, 1e-4f));
+        ARK_CHECK(near_f(obs.arctap_mat[9], 0.0f, 1e-4f));
+        ARK_CHECK(near_f(obs.arctap_mat[10], 1.0f, 1e-4f));
+        // ArcTap center (0, 550, -200) under obs.arctap_mat lands at exact skewed position for z_tap = -600:
+        const float expected_x = 100.0f + (-600.0f) * obs.skew_col2[0];
+        const float expected_y = 550.0f + (-600.0f) * obs.skew_col2[1];
+        const float expected_z = (-600.0f) * obs.skew_col2[2];
+        ARK_CHECK(near_f(obs.arctap_mat[12] + 0.0f, expected_x, 1e-2f));
+        ARK_CHECK(near_f(obs.arctap_mat[13] + 550.0f, expected_y, 1e-2f));
+        ARK_CHECK(near_f(obs.arctap_mat[14] + (-200.0f), expected_z, 1e-2f));
+
+        // A zero-duration carrier omits the native node translation. The
+        // model offset must be cancelled in the child's own axes after a
+        // negative scale, not through the already-transformed parent.
+        SyntheticNodeBuf tap_mesh;
+        tap_mesh.init_default(b);
+        void* mesh_ptr = tap_mesh.ptr();
+        std::memcpy(render_arctap.bytes.data() + gl.render_arctap_model_offset, &mesh_ptr, sizeof(mesh_ptr));
+        std::memcpy(logic_arctap.bytes.data() + gl.logic_arctap_parent_arc_offset, &la_ptr, sizeof(la_ptr));
+        bindings::LogicArcTapNoteView(lat_ptr, b).set_world_pos({NAN, NAN, NAN});
+        bindings::CocosNodeView(render_arctap.ptr(), b).set_position_3d_or_field({0, 0, -200});
+        bindings::CocosNodeView(mesh_ptr, b).set_position_3d_or_field({212, 5, -60});
+        st.flags |= ARK_NOTE_GROUP_STATE_INDIVIDUAL;
+        st.individual[0] = -1.0f;
+        st.individual[5] = 0.5f;
+        ARK_CHECK(svc.set_group_render_state(ctx, sid, 1u, &st) == ARK_NOTE_GROUP_OK);
+        auto mesh_obs = obs;
+        mesh_obs.arctap_visited = false;
+        svc.on_track_layer_visit_begin(&track, 0x04u);
+        svc.handle_render_note_visit(StockNoteKind::Arc, render_arc.ptr(), &mesh_obs, id, 0u, 0x04u, parent_arc_orig);
+        svc.on_track_layer_visit_end(&track);
+        ARK_CHECK(mesh_obs.arctap_visited);
+        ARK_CHECK(near_f(mesh_obs.arctap_mat[12] - 212, expected_x, 1e-2f));
+        ARK_CHECK(near_f(mesh_obs.arctap_mat[13] + 2.5f, expected_y, 1e-2f));
+        ARK_CHECK(near_f(mesh_obs.arctap_mat[14] - 260, expected_z, 1e-2f));
+        st.flags &= ~ARK_NOTE_GROUP_STATE_INDIVIDUAL;
+        identity_mat16(st.individual);
+        mesh_ptr = nullptr;
+        std::memcpy(render_arctap.bytes.data() + gl.render_arctap_model_offset, &mesh_ptr, sizeof(mesh_ptr));
+        bindings::CocosNodeView(render_arctap.ptr(), b).set_position_3d_or_field({0, 550, -200});
+
+        // Un-sheared ArcHead tip MUST sit at exact rigid offset (+50, -15, +60) from base (NO bowtie inversion!)
+        ARK_CHECK(near_f(obs.tip_after_skew[0] - obs.base_after_skew[0], 50.0f, 1e-2f));
+        ARK_CHECK(near_f(obs.tip_after_skew[1] - obs.base_after_skew[1], -15.0f, 1e-2f));
+        ARK_CHECK(near_f(obs.tip_after_skew[2] - obs.base_after_skew[2], 60.0f, 1e-2f));
+
+        // Post-visit quad MUST be bit-for-bit restored!
+        QuadV post_q[4]{};
+        std::memcpy(post_q, bindings::CocosSpriteView(left_head.ptr(), b).quad_ptr(), sizeof(post_q));
+        ARK_CHECK(std::memcmp(post_q, orig_q, sizeof(orig_q)) == 0);
+
+        // At singular kz == 0 (drop_rate = 0.0), ArcHead MUST be temporarily hidden (no div-by-zero) and restored!
+        st.drop_rate = 0.0f;
+        ARK_CHECK(svc.set_group_render_state(ctx, sid, 1u, &st) == ARK_NOTE_GROUP_OK);
+        static bool s_head_vis_during_zero = true;
+        auto check_zero_seg = +[](void* self, void* ud, const float*, uint32_t, uint16_t) {
+            const auto* o = static_cast<const Obs*>(ud);
+            s_head_vis_during_zero = bindings::ArcMeshSegmentView(self, *o->b).left_head().visible_field();
+        };
+        static auto s_check_zero_seg = check_zero_seg;
+        auto parent_zero_orig = +[](void*, void* ud, const float* m, uint32_t flags, uint16_t mask) {
+            auto* o = static_cast<Obs*>(ud);
+            o->svc->handle_arc_segment_visit(o->arc_seg, ud, m, flags, mask, s_check_zero_seg);
+        };
+        svc.on_track_layer_visit_begin(&track, 0x04u);
+        svc.handle_render_note_visit(StockNoteKind::Arc, render_arc.ptr(), &obs, id, 0u, 0x04u, parent_zero_orig);
+        svc.on_track_layer_visit_end(&track);
+        ARK_CHECK(!s_head_vis_during_zero);
+        ARK_CHECK(bindings::CocosNodeView(left_head.ptr(), b).visible_field());
+    }
+
+    // 2. Detached ArcCap sync across TrackLayer::visit & 100% restoration on visit_end
+    //    AND displaced LogicArcNote replay in visit_displaced_notes!
+    {
+        SyntheticLogicNoteBuf logic_arc;
+        SyntheticNodeBuf render_arc, cap_node;
+        render_arc.init_default(b);
+        cap_node.init_default(b);
+        std::array<void*, 180> arc_slots{};
+        NotePipelineVTables types{};
+        types.logic_arc = reinterpret_cast<uintptr_t>(&logic_arc_vt);
+        types.render_arc = reinterpret_cast<uintptr_t>(arc_slots.data());
+
+        const bindings::LogicNoteView nv(logic_arc.ptr(), b);
+        const bindings::RenderNoteView rv(render_arc.ptr(), b);
+        const bindings::CocosNodeView cv(cap_node.ptr(), b);
+        nv.set_vtable_ptr(types.logic_arc);
+        rv.set_vtable_ptr(types.render_arc);
+        nv.set_timing_group_idx(1);
+        nv.set_render_note(render_arc.ptr());
+        nv.set_timing_event(&timing);
+        nv.set_start_time_ms(500);
+        nv.set_end_time_ms(2000);
+        nv.set_progress_z(-14000);
+        nv.set_end_progress_z(-16000);
+        using bindings::detail::write_mem;
+        write_mem<void*>(logic_arc.ptr(), gl.logic_note_start_pos_offset, &position);
+        write_mem<std::array<int32_t, 2>>(logic_arc.ptr(), gl.logic_note_initial_z_offset, {-12000, -14000});
+        write_mem<void*>(render_arc.ptr(), gl.render_note_logic_note_offset, logic_arc.ptr());
+        write_mem<void*>(render_arc.ptr(), gl.render_arc_cap_sprite_offset, cap_node.ptr());
+        cv.set_position_3d_or_field({100.0f, 300.0f, 0.0f});
+        cv.set_scale_x_or_field(1.0f); cv.set_scale_y_or_field(1.0f); cv.set_scale_z_or_field(1.0f);
+        cv.set_rotation_3d_or_field({0.0f, 0.0f, 0.0f});
+        int fake_orig_sh = 1, fake_clip_sh = 2;
+        cv.set_gl_program_state(&fake_orig_sh);
+        svc.set_depth_clip_program_state_for_test(&fake_clip_sh);
+        const float clip_plane[4]{0.0f, 0.0f, 1.0f, 10000.0f};
+        ARK_CHECK(svc.set_note_depth_clip(ctx, sid, ARK_NOTE_DEPTH_CLIP_ARC_CAP, clip_plane) == ARK_NOTE_GROUP_OK);
+
+        void* all_notes[] = {logic_arc.ptr()};
+        void* timings[] = {&timing, &timing};
+        write_mem<void*>(scene.data(), gl.game_scene_track_layer_offset, &track);
+        write_mem<void*>(scene.data(), gl.game_scene_game_model_offset, game.data());
+        write_mem<void*>(game.data(), gl.game_logic_chart_offset, chart.data());
+        write_mem<void*>(game.data(), gl.game_timeline_offset, timeline.data());
+        write_mem<void**>(chart.data(), gl.logic_chart_all_notes_begin_offset, all_notes);
+        write_mem<void**>(chart.data(), gl.logic_chart_all_notes_end_offset, all_notes + 1);
+        write_mem<void**>(chart.data(), gl.logic_chart_timing_vecs_begin_offset, timings);
+        write_mem<void**>(chart.data(), gl.logic_chart_timing_vecs_end_offset, timings + 2);
+        bindings::GameTimelineView(timeline.data(), b).set_raw_audio_ms(1000);
+
+        ArkNoteGroupRenderState st{};
+        st.struct_size = sizeof(st);
+        ARK_CHECK(build_cocos_notegroup_matrix(2.0, 1.5, 0.5, 0.0, 0.0, 0.0, 2.0, 2.0, 2.0, nullptr, st.matrix));
+        identity_mat16(st.individual);
+        st.color[0] = 0.5f; st.color[1] = 0.25f; st.color[2] = 1.0f; st.color[3] = 0.5f;
+        st.visible = 1u;
+        st.drop_rate = 0.5f;
+        st.flags = ARK_NOTE_GROUP_STATE_MATRIX | ARK_NOTE_GROUP_STATE_COLOR | ARK_NOTE_GROUP_STATE_DROPRATE;
+        ARK_CHECK(svc.set_group_render_state(ctx, sid, 1u, &st) == ARK_NOTE_GROUP_OK);
+
+        static int s_arc_replays = 0;
+        s_arc_replays = 0;
+        arc_slots[gl.render_note_update_slot] = reinterpret_cast<void*>(+[](void*, int32_t) {});
+        arc_slots[gl.track_layer_visit_slot] = reinterpret_cast<void*>(+[](void*, void*, const float*, uint32_t, uint16_t) {
+            ++s_arc_replays;
+        });
+
+        float id[16];
+        identity_mat16(id);
+        int fake_renderer = 1;
+        svc.on_track_layer_visit_begin(&track, 0x04u);
+        svc.sync_arc_caps_begin(&track, types);
+        // Active ArcCap MUST be transformed by GroupMatrix (scale 2 + translate (-200, 150, 50)), tinted, & depth-clipped!
+        ARK_CHECK(near_f(cv.position_field().x, 100.0f * 2.0f - 200.0f, 1e-2f));
+        ARK_CHECK(near_f(cv.position_field().y, 300.0f * 2.0f + 150.0f, 1e-2f));
+        ARK_CHECK(near_f(cv.position_z_field(), 50.0f, 1e-2f));
+        ARK_CHECK(near_f(cv.scale_x(), 2.0f, 1e-3f) && near_f(cv.scale_y(), 2.0f, 1e-3f));
+        ARK_CHECK(cv.displayed_opacity_field() == 128u);
+        ARK_CHECK(cv.gl_program_state() == &fake_clip_sh);
+
+        // Displaced LogicArcNote (raw z=-12000, visual -12000*1.0 + 50... wait: depth_mult=2*0.5=1.0 -> adjust dr=0.25)
+        svc.visit_displaced_notes(&track, &fake_renderer, id, 0u, 0x04u, types,
+                                  +[](const void*, int32_t, int32_t) { return 2000.0f; });
+        svc.on_track_layer_visit_end(&track);
+
+        // Post-visit: ArcCap MUST be 100% restored to original state!
+        ARK_CHECK(near_f(cv.position_field().x, 100.0f, 1e-2f));
+        ARK_CHECK(near_f(cv.position_field().y, 300.0f, 1e-2f));
+        ARK_CHECK(near_f(cv.position_z_field(), 0.0f, 1e-2f));
+        ARK_CHECK(near_f(cv.scale_x(), 1.0f, 1e-3f));
+        ARK_CHECK(cv.displayed_opacity_field() == 255u);
+        ARK_CHECK(cv.gl_program_state() == &fake_orig_sh);
+
+        // Slowed LogicArcNote (depth_multiplier = 0.5 -> visual z = -7000) MUST be replayed by visit_displaced_notes!
+        identity_mat16(st.matrix);
+        st.flags = ARK_NOTE_GROUP_STATE_DROPRATE;
+        st.drop_rate = 0.5f;
+        ARK_CHECK(svc.set_group_render_state(ctx, sid, 1u, &st) == ARK_NOTE_GROUP_OK);
+        s_arc_replays = 0;
+        svc.on_track_layer_visit_begin(&track, 0x04u);
+        svc.visit_displaced_notes(&track, &fake_renderer, id, 0u, 0x04u, types,
+                                  +[](const void*, int32_t, int32_t) { return 2000.0f; });
+        svc.on_track_layer_visit_end(&track);
+        ARK_CHECK(s_arc_replays == 1);
+    }
+
+    // 3. Lua compiler DropRate default MUST be CtxDropRate (150.0), NOT 0.0f!
+    {
+        const std::string tmp_dir = "build/test_tmp_p2_droprate_default";
+        std::error_code ec;
+        std::filesystem::remove_all(tmp_dir, ec);
+        std::filesystem::create_directories(tmp_dir, ec);
+        {
+            std::ofstream ofs(tmp_dir + "/init.lua", std::ios::binary);
+            ofs << "local ng = Scene.getNoteGroup(1)\n"
+                   "ng.dropRate = ng.dropRate * 1.0\n";
+        }
+        ScLuaCompileOptions opts{};
+        opts.scenecontrol_dir = tmp_dir;
+        auto res = ScenecontrolLuaCompiler::compile(opts);
+        std::filesystem::remove_all(tmp_dir, ec);
+        ARK_CHECK(res.ok);
+
+        ScContext sc_ctx{};
+        sc_ctx.timing = 0.0;
+        sc_ctx.drop_rate = 150.0;
+        ARK_CHECK(res.graph.sample(sc_ctx));
+        ScNoteGroupAdapter adapter;
+        adapter.bind_host_api(ctx, &svc.api_table());
+        adapter.prepare(nullptr, &res.graph, 2u, false);
+        ARK_CHECK(adapter.sample_and_push(&res.graph, true, false, 150.0f) == ARK_NOTE_GROUP_OK);
+        const auto* g1 = svc.inspect_group_state(1u);
+        ARK_CHECK(g1 != nullptr);
+        ARK_CHECK(near_f(g1->drop_rate, 1.0f, 1e-3f)); // 150 / 150 == 1.0 (NOT 0.0!)
+        adapter.end_session();
+    }
+}
+
+void test_p2_opacity_preservation_no_double_tint_and_arccap_container_hook() {
+    using namespace ark::runtime;
+    using namespace ark_scenecontrol_ext;
+
+    auto layout = std::make_shared<bindings::ResolvedBindings>(bindings::ResolvedBindings::baseline());
+    layout->verified_layout = true;
+    layout->profile_id = "android-arm64-bddf7389";
+    layout->gameplay.render_arc_cap_sprite_offset = 720;
+    layout->gameplay.track_layer_arc_caps_container_offset = 840;
+    layout->gameplay.arc_segment_left_head_offset = 736;
+    layout->gameplay.arc_segment_right_head_offset = 744;
+    const auto& b = *layout;
+    const auto& gl = b.gameplay;
+
+    TestOnlineSyncIsolator isolator;
+    isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    alignas(16) std::array<uint8_t, 0x800> scene{}, track{}, game{}, chart{}, timeline{};
+    isolator.begin_gameplay_session("test_p2_opacity_and_cap_hook", scene.data());
+    isolator.bind_result_run(scene.data(), 700u, 7u, 2, 1u);
+
+    NoteGroupRenderServiceConfig cfg{};
+    cfg.isolator = &isolator;
+    NoteGroupRenderService svc(cfg);
+    svc.set_bindings(layout);
+    svc.set_active_run_context(scene.data(), 700u);
+
+    DummyModCtx dummy{};
+    const auto* ctx = reinterpret_cast<const ArkModContext*>(&dummy);
+    uint64_t sid = 0;
+    ARK_CHECK(svc.begin_group_session(ctx, 4u, &sid) == ARK_NOTE_GROUP_OK);
+
+    // Build a realistic Cocos2d-x cascade vtable for test nodes:
+    // updateDisplayedOpacity / updateDisplayedColor compute _displayed = _real * parent / 255
+    // and propagate to registered child pointers without mutating child _realOpacity/_realColor.
+    struct CascadeMeta {
+        std::vector<void*> children;
+        uint8_t last_quad_opacity = 255;
+        bindings::RawColor3B last_quad_color{255, 255, 255};
+    };
+    static std::unordered_map<void*, CascadeMeta>* s_meta = nullptr;
+    static const bindings::ResolvedBindings* s_b = nullptr;
+    std::unordered_map<void*, CascadeMeta> meta_map;
+    s_meta = &meta_map;
+    s_b = &b;
+
+    static void (*s_update_disp_op)(void*, uint8_t) = [](void* self, uint8_t parent_op) {
+        const bindings::CocosNodeView nv(self, *s_b);
+        const uint8_t disp = static_cast<uint8_t>(
+            (static_cast<uint32_t>(nv.real_opacity_field()) * parent_op) / 255u);
+        nv.set_displayed_opacity_field(disp);
+        auto it = s_meta->find(self);
+        if (it != s_meta->end()) {
+            it->second.last_quad_opacity = disp;
+            if (nv.cascade_opacity_field()) {
+                for (void* ch : it->second.children) s_update_disp_op(ch, disp);
+            }
+        }
+    };
+    static void (*s_update_disp_col)(void*, const bindings::RawColor3B&) =
+        [](void* self, const bindings::RawColor3B& parent_col) {
+            const bindings::CocosNodeView nv(self, *s_b);
+            const auto real = nv.real_color_field();
+            const bindings::RawColor3B disp{
+                static_cast<uint8_t>((static_cast<uint32_t>(real.r) * parent_col.r) / 255u),
+                static_cast<uint8_t>((static_cast<uint32_t>(real.g) * parent_col.g) / 255u),
+                static_cast<uint8_t>((static_cast<uint32_t>(real.b) * parent_col.b) / 255u),
+            };
+            nv.set_displayed_color_field(disp);
+            auto it = s_meta->find(self);
+            if (it != s_meta->end()) {
+                it->second.last_quad_color = disp;
+                if (nv.cascade_color_field()) {
+                    for (void* ch : it->second.children) s_update_disp_col(ch, disp);
+                }
+            }
+        };
+
+    std::array<void*, 182> cascade_vt_storage{};
+    void** cascade_vt = cascade_vt_storage.data() + 2;
+    cascade_vt[b.cocos_node.update_displayed_opacity_slot] = reinterpret_cast<void*>(s_update_disp_op);
+    cascade_vt[b.cocos_node.update_displayed_color_slot] = reinterpret_cast<void*>(s_update_disp_col);
+
+    auto init_cascade_node = [&](SyntheticNodeBuf& buf, bool casc_op, bool casc_col, uint8_t real_op, uint8_t disp_op) {
+        buf.init_default(b);
+        const bindings::CocosNodeView nv(buf.ptr(), b);
+        nv.set_vtable_ptr(reinterpret_cast<uintptr_t>(cascade_vt));
+        nv.set_real_opacity_field(real_op);
+        nv.set_displayed_opacity_field(disp_op);
+        nv.set_real_color_field({255, 255, 255});
+        nv.set_displayed_color_field({255, 255, 255});
+        bindings::detail::write_mem<uint8_t>(buf.ptr(), b.cocos_node.cascade_opacity_offset, casc_op ? 1u : 0u);
+        bindings::detail::write_mem<uint8_t>(buf.ptr(), b.cocos_node.cascade_color_offset, casc_col ? 1u : 0u);
+        meta_map[buf.ptr()] = CascadeMeta{};
+    };
+
+    // 1. WORLDINVADER regression: ArcPalette alpha (0xD9 = 217) on solid arc whose ArcMeshSegment
+    //    cascades opacity=75 to left_face/right_face/left_head/right_head. Over 20 frames,
+    //    _realOpacity MUST stay 255 and rendered quad alpha MUST stay round(75 * 217/255) = 64 (zero decay!).
+    //    Also verify left_head/right_head receive depth-clip shader under ARK_NOTE_DEPTH_CLIP_ARC!
+    {
+        const ArkArcColorEntry pal{0, 0x0CD4D4D9u, 0x0CD4D4D9u,
+                                   ARK_ARC_COLOR_FLAG_HAS_HIGH | ARK_ARC_COLOR_FLAG_HAS_LOW | ARK_ARC_COLOR_FLAG_HAS_ALPHA};
+        ARK_CHECK(svc.set_arc_palette(ctx, sid, &pal, 1u) == ARK_NOTE_GROUP_OK);
+        int orig_sh = 11, clip_sh = 22;
+        svc.set_depth_clip_program_state_for_test(&clip_sh);
+        const float plane[4]{0.0f, 0.0f, 1.0f, 10000.0f};
+        ARK_CHECK(svc.set_note_depth_clip(ctx, sid, ARK_NOTE_DEPTH_CLIP_ARC, plane) == ARK_NOTE_GROUP_OK);
+
+        SyntheticColorStateBuf cs;
+        bindings::LogicColorView(cs.ptr(), b).set_color_id(0);
+        svc.record_arc_color_state(cs.ptr(), 0);
+        SyntheticLogicNoteBuf logic_arc;
+        bindings::LogicNoteView(logic_arc.ptr(), b).set_timing_group_idx(0);
+        void* cs_ptr = cs.ptr();
+        std::memcpy(logic_arc.bytes.data() + gl.logic_arc_color_state_offset, &cs_ptr, sizeof(cs_ptr));
+
+        SyntheticNodeBuf seg, lface, rface, lhead, rhead;
+        init_cascade_node(seg, true, true, 75, 75);
+        init_cascade_node(lface, false, false, 255, 75);
+        init_cascade_node(rface, false, false, 255, 75);
+        init_cascade_node(lhead, false, false, 255, 75);
+        init_cascade_node(rhead, false, false, 255, 75);
+        bindings::CocosNodeView(lface.ptr(), b).set_gl_program_state(&orig_sh);
+        bindings::CocosNodeView(rface.ptr(), b).set_gl_program_state(&orig_sh);
+        bindings::CocosNodeView(lhead.ptr(), b).set_gl_program_state(&orig_sh);
+        bindings::CocosNodeView(rhead.ptr(), b).set_gl_program_state(&orig_sh);
+        using bindings::detail::write_mem;
+        write_mem<void*>(seg.ptr(), gl.arc_segment_left_face_offset, lface.ptr());
+        write_mem<void*>(seg.ptr(), gl.arc_segment_right_face_offset, rface.ptr());
+        write_mem<void*>(seg.ptr(), gl.arc_segment_left_head_offset, lhead.ptr());
+        write_mem<void*>(seg.ptr(), gl.arc_segment_right_head_offset, rhead.ptr());
+        write_mem<void*>(seg.ptr(), gl.arc_segment_logic_note_offset, logic_arc.ptr());
+
+        struct Obs { uint8_t face_op = 0; void* lh_sh = nullptr; void* rh_sh = nullptr; };
+        static Obs s_obs{};
+        float id[16];
+        identity_mat16(id);
+        for (int frame = 0; frame < 20; ++frame) {
+            // Simulate RenderArcNote::update cascading segment opacity=75 onto faces before visit
+            s_update_disp_op(lface.ptr(), 75);
+            s_update_disp_op(rface.ptr(), 75);
+            s_update_disp_op(lhead.ptr(), 75);
+            s_update_disp_op(rhead.ptr(), 75);
+            s_obs = {};
+            svc.on_track_layer_visit_begin(track.data(), 0x04u);
+            svc.handle_arc_segment_visit(
+                seg.ptr(), nullptr, id, 0u, 0x04u,
+                +[](void* self, void*, const float*, uint32_t, uint16_t) {
+                    const bindings::ArcMeshSegmentView sv(self, *s_b);
+                    s_obs.face_op = (*s_meta)[sv.left_face().raw()].last_quad_opacity;
+                    s_obs.lh_sh = sv.left_head().gl_program_state();
+                    s_obs.rh_sh = sv.right_head().gl_program_state();
+                });
+            svc.on_track_layer_visit_end(track.data());
+            ARK_CHECK(s_obs.face_op == 64u);
+            ARK_CHECK(s_obs.lh_sh == &clip_sh && s_obs.rh_sh == &clip_sh);
+            ARK_CHECK(bindings::CocosNodeView(lface.ptr(), b).real_opacity_field() == 255u);
+            ARK_CHECK(bindings::CocosNodeView(lface.ptr(), b).displayed_opacity_field() == 75u);
+            ARK_CHECK(bindings::CocosNodeView(lhead.ptr(), b).gl_program_state() == &orig_sh);
+        }
+        ARK_CHECK(svc.set_arc_palette(ctx, sid, nullptr, 0u) == ARK_NOTE_GROUP_OK);
+        ARK_CHECK(svc.set_note_depth_clip(ctx, sid, ARK_NOTE_DEPTH_CLIP_NONE, nullptr) == ARK_NOTE_GROUP_OK);
+    }
+
+    // 2. grode / zundaisuke regression: cascaded RenderArcNote -> arc_body -> ArcMeshSegment -> left_face
+    //    under group color (64, 255, 255, 128) MUST apply tint ONCE (not squared/cubed!) and preserve
+    //    _realOpacity == 255 & _realColor == (255,255,255) across 10 frames!
+    {
+        ArkNoteGroupRenderState st{};
+        st.struct_size = sizeof(st);
+        st.flags = ARK_NOTE_GROUP_STATE_COLOR | ARK_NOTE_GROUP_STATE_VISIBILITY;
+        st.visible = 1u;
+        st.color[0] = 64.0f / 255.0f;
+        st.color[1] = 1.0f;
+        st.color[2] = 1.0f;
+        st.color[3] = 0.5f;
+        ARK_CHECK(svc.set_group_render_state(ctx, sid, 1u, &st) == ARK_NOTE_GROUP_OK);
+
+        SyntheticLogicNoteBuf logic_arc;
+        bindings::LogicNoteView(logic_arc.ptr(), b).set_timing_group_idx(1);
+        SyntheticNodeBuf render_arc, arc_body, seg, lface;
+        init_cascade_node(render_arc, true, true, 255, 255);
+        init_cascade_node(arc_body, true, true, 255, 255);
+        init_cascade_node(seg, true, true, 122, 122);
+        init_cascade_node(lface, false, false, 255, 122);
+        meta_map[render_arc.ptr()].children = {arc_body.ptr()};
+        meta_map[arc_body.ptr()].children = {seg.ptr()};
+        meta_map[seg.ptr()].children = {lface.ptr()};
+
+        using bindings::detail::write_mem;
+        write_mem<void*>(render_arc.ptr(), gl.render_note_logic_note_offset, logic_arc.ptr());
+        write_mem<void*>(render_arc.ptr(), gl.render_arc_body_node_offset, arc_body.ptr());
+        write_mem<void*>(seg.ptr(), gl.arc_segment_left_face_offset, lface.ptr());
+        write_mem<void*>(seg.ptr(), gl.arc_segment_logic_note_offset, logic_arc.ptr());
+
+        struct CascObs { uint8_t r = 0, g = 0, bl = 0, a = 0; };
+        static CascObs s_cobs{};
+        static void* s_seg_ptr = nullptr;
+        static NoteGroupRenderService* s_svc_ptr = nullptr;
+        s_seg_ptr = seg.ptr();
+        s_svc_ptr = &svc;
+
+        float id[16];
+        identity_mat16(id);
+        for (int frame = 0; frame < 10; ++frame) {
+            s_cobs = {};
+            svc.on_track_layer_visit_begin(track.data(), 0x04u);
+            svc.handle_render_note_visit(
+                StockNoteKind::Arc, render_arc.ptr(), nullptr, id, 0u, 0x04u,
+                +[](void*, void* r, const float* m, uint32_t f, uint16_t cm) {
+                    s_svc_ptr->handle_arc_segment_visit(
+                        s_seg_ptr, r, m, f, cm,
+                        +[](void* self, void*, const float*, uint32_t, uint16_t) {
+                            const bindings::ArcMeshSegmentView sv(self, *s_b);
+                            const auto& cm_meta = (*s_meta)[sv.left_face().raw()];
+                            s_cobs.r = cm_meta.last_quad_color.r;
+                            s_cobs.g = cm_meta.last_quad_color.g;
+                            s_cobs.bl = cm_meta.last_quad_color.b;
+                            s_cobs.a = cm_meta.last_quad_opacity;
+                        });
+                });
+            svc.on_track_layer_visit_end(track.data());
+            // Exact single-applied tint: r=64 (NOT 16 or 4!), a=round(122*128/255)=61 (NOT 30 or 15!)
+            ARK_CHECK(s_cobs.r == 64u && s_cobs.g == 255u && s_cobs.bl == 255u);
+            ARK_CHECK(s_cobs.a >= 60u && s_cobs.a <= 62u);
+            ARK_CHECK(bindings::CocosNodeView(lface.ptr(), b).real_opacity_field() == 255u);
+            ARK_CHECK(bindings::CocosNodeView(lface.ptr(), b).displayed_opacity_field() == 122u);
+            ARK_CHECK(bindings::CocosNodeView(lface.ptr(), b).real_color_field().r == 255u);
+        }
+    }
+
+    // Deferred drawing must see the tinted, premultiplied vertices, even after
+    // the inline quad and its owning node have been restored.
+    {
+        using bindings::detail::write_mem;
+        SyntheticLogicNoteBuf trace;
+        bindings::LogicNoteView(trace.ptr(), b).set_timing_group_idx(1);
+        write_mem<uint8_t>(trace.ptr(), gl.logic_arc_void_type_offset, 1);
+        SyntheticNodeBuf seg, face;
+        seg.init_default(b);
+        face.init_default(b);
+        write_mem<void*>(seg.ptr(), gl.arc_segment_logic_note_offset, trace.ptr());
+        write_mem<void*>(seg.ptr(), gl.arc_segment_left_face_offset, face.ptr());
+        const bindings::CocosSpriteView sprite(face.ptr(), b);
+        sprite.set_real_color_field({145, 120, 170});
+        sprite.set_displayed_color_field({145, 120, 170});
+        sprite.set_triangle_vertices(sprite.quad_ptr());
+        write_mem<int32_t>(face.ptr(), b.cocos_sprite.triangles_offset + 2 * sizeof(void*), 4);
+        write_mem<uint8_t>(face.ptr(), b.cocos_sprite.opacity_modify_rgb_offset, 1);
+        bindings::RawSpriteQuad quad{};
+        for (auto& v : quad) v = {0, 0, 0, 72, 60, 85, 128, 0, 1};
+        std::memcpy(sprite.quad_ptr(), quad.data(), sizeof(quad));
+        static const bindings::RawQuadVert* pending;
+        pending = nullptr;
+        float id[16];
+        identity_mat16(id);
+        svc.on_track_layer_visit_begin(track.data(), 0x04u);
+        svc.handle_arc_segment_visit(seg.ptr(), nullptr, id, 0u, 0x04u,
+            +[](void* s, void*, const float*, uint32_t, uint16_t) {
+                const auto child = bindings::ArcMeshSegmentView(s, *s_b).left_face();
+                pending = bindings::detail::read_mem<const bindings::RawQuadVert*>(
+                    child.raw(), s_b->cocos_sprite.triangles_offset);
+            });
+        svc.on_track_layer_visit_end(track.data());
+        ARK_CHECK(sprite.uses_inline_quad() && pending && pending != sprite.quad_ptr());
+        ARK_CHECK(std::memcmp(sprite.quad_ptr(), quad.data(), sizeof(quad)) == 0);
+        ARK_CHECK(pending[0].r == 32 && pending[0].g == 128 && pending[0].b == 128);
+        ARK_CHECK(pending[3].a == 128 && pending[3].v == 1.0f);
+    }
+
+    // Side overrides borrow all meshes of the correct model, then restore the
+    // original. Two notes drawn in the same pass need distinct commands.
+    {
+        using bindings::detail::write_mem;
+        SyntheticLogicNoteBuf logic;
+        bindings::LogicNoteView(logic.ptr(), b).set_timing_group_idx(0);
+        SyntheticNodeBuf render, model;
+        render.init_default(b);
+        model.init_default(b);
+        write_mem<void*>(render.ptr(), gl.render_note_logic_note_offset, logic.ptr());
+        write_mem<void*>(render.ptr(), gl.render_arctap_model_offset, model.ptr());
+        const auto vt = reinterpret_cast<uintptr_t>(cascade_vt);
+        const bindings::CocosSprite3DView stock(model.ptr(), b);
+        stock.set_vtable_ptr(vt);
+        void* original[] = {logic.ptr()};
+        stock.set_meshes({original, original + 1, original + 1});
+        std::array<std::array<void*, 2>, 4> meshes{};
+        std::vector<std::string> files;
+        NoteDepthClipBackend backend{};
+        backend.retain_note_model = [&](std::string_view path) -> std::shared_ptr<void> {
+            auto donor = std::make_shared<SyntheticNodeBuf>();
+            auto& set = meshes.at(files.size());
+            files.emplace_back(path);
+            const bindings::CocosSprite3DView v(donor->ptr(), b);
+            v.set_vtable_ptr(vt);
+            v.set_meshes({set.data(), set.data()+2, set.data()+2});
+            return donor;
+        };
+        svc.bind_depth_clip_backend(std::move(backend));
+        float id[16];
+        identity_mat16(id);
+        ArkNoteGroupRenderState st{};
+        st.struct_size = sizeof(st);
+        st.flags = ARK_NOTE_GROUP_STATE_STATIC_FLAGS;
+        for (int pass = 0; pass < 2; ++pass) {
+            svc.on_track_layer_visit_begin(track.data(), 0x04u);
+            for (int k = 0; k < 4; ++k) {
+                st.static_flags = k < 2 ? ARK_NOTE_GROUP_STATIC_CONFLICT : ARK_NOTE_GROUP_STATIC_LIGHT;
+                ARK_CHECK(svc.set_group_render_state(ctx, sid, 0, &st) == ARK_NOTE_GROUP_OK);
+                write_mem<uint8_t>(render.ptr(), gl.render_arctap_sfx_offset, k >= 2);
+                void** drawn = nullptr;
+                svc.handle_render_note_visit(StockNoteKind::ArcTap, render.ptr(), &drawn, id, 0, 4,
+                    +[](void* self, void* result, const float*, uint32_t, uint16_t) {
+                        const auto model = bindings::RenderNoteView(self, *s_b).arctap_model();
+                        *static_cast<void***>(result) = model.meshes().begin;
+                    });
+                ARK_CHECK(drawn == meshes[k].data());
+                ARK_CHECK(stock.meshes().begin == original);
+            }
+            svc.on_track_layer_visit_end(track.data());
+        }
+        ARK_CHECK(files.size() == 4 && files[0] == "models/tap_d.obj" && files[2] == "models/sfx_l.obj");
+        svc.bind_depth_clip_backend({});
+    }
+
+    // 3. ArcCap visit hook on TrackLayer::arc_caps_container:
+    //    Runs AFTER TrackLayer::prepare_render() and BEFORE arc_caps_container draws!
+    {
+        int logic_arc_vt = 0, render_arc_vt = 0;
+        NotePipelineVTables types{};
+        types.logic_arc = reinterpret_cast<uintptr_t>(&logic_arc_vt);
+        types.render_arc = reinterpret_cast<uintptr_t>(&render_arc_vt);
+
+        SyntheticNodeBuf caps_container;
+        caps_container.init_default(b);
+        std::array<void*, 182> caps_vt_storage{};
+        void** caps_orig_vt = caps_vt_storage.data() + 2;
+
+        struct CapHookObs {
+            int calls = 0;
+            bool hidden_group_vis = true;
+            bool void_trace_vis = true;
+            float active_x = 0.0f;
+            uint8_t active_op = 255;
+        };
+        static CapHookObs s_cap_obs{};
+        static void* s_cap_hidden = nullptr;
+        static void* s_cap_void = nullptr;
+        static void* s_cap_active = nullptr;
+        caps_orig_vt[b.cocos_node.visit_slot] = reinterpret_cast<void*>(
+            +[](void*, void*, const float*, uint32_t, uint16_t) {
+                ++s_cap_obs.calls;
+                s_cap_obs.hidden_group_vis = bindings::CocosNodeView(s_cap_hidden, *s_b).visible_field();
+                s_cap_obs.void_trace_vis = bindings::CocosNodeView(s_cap_void, *s_b).visible_field();
+                s_cap_obs.active_x = bindings::CocosNodeView(s_cap_active, *s_b).position_field().x;
+                s_cap_obs.active_op = (*s_meta)[s_cap_active].last_quad_opacity;
+            });
+        bindings::CocosNodeView(caps_container.ptr(), b).set_vtable_ptr(reinterpret_cast<uintptr_t>(caps_orig_vt));
+
+        SyntheticLogicNoteBuf la_hidden, la_void, la_active;
+        SyntheticNodeBuf ra_hidden, ra_void, ra_active;
+        SyntheticNodeBuf cap_hidden, cap_void, cap_active;
+        auto setup_arc = [&](SyntheticLogicNoteBuf& la, SyntheticNodeBuf& ra, SyntheticNodeBuf& cap,
+                             int32_t gid, uint8_t void_type) {
+            ra.init_default(b);
+            init_cascade_node(cap, false, false, 255, 200);
+            const bindings::LogicNoteView nv(la.ptr(), b);
+            const bindings::RenderNoteView rv(ra.ptr(), b);
+            nv.set_vtable_ptr(types.logic_arc);
+            rv.set_vtable_ptr(types.render_arc);
+            nv.set_timing_group_idx(gid);
+            nv.set_render_note(ra.ptr());
+            nv.set_start_time_ms(500);
+            nv.set_end_time_ms(2000);
+            bindings::detail::write_mem<uint8_t>(la.ptr(), gl.logic_arc_void_type_offset, void_type);
+            bindings::detail::write_mem<void*>(ra.ptr(), gl.render_note_logic_note_offset, la.ptr());
+            bindings::detail::write_mem<void*>(ra.ptr(), gl.render_arc_cap_sprite_offset, cap.ptr());
+        };
+        setup_arc(la_hidden, ra_hidden, cap_hidden, 2, 0);
+        setup_arc(la_void, ra_void, cap_void, 3, 1);
+        setup_arc(la_active, ra_active, cap_active, 3, 0);
+        s_cap_hidden = cap_hidden.ptr();
+        s_cap_void = cap_void.ptr();
+        s_cap_active = cap_active.ptr();
+
+        // Group 2: groupalpha=0 (hidden!); Group 3: translate +2 Unity X (-200 Cocos X), alpha=0.5
+        ArkNoteGroupRenderState st2{};
+        st2.struct_size = sizeof(st2);
+        st2.flags = ARK_NOTE_GROUP_STATE_COLOR | ARK_NOTE_GROUP_STATE_VISIBILITY;
+        st2.visible = 1u;
+        st2.color[0] = st2.color[1] = st2.color[2] = 1.0f;
+        st2.color[3] = 0.0f;
+        ARK_CHECK(svc.set_group_render_state(ctx, sid, 2u, &st2) == ARK_NOTE_GROUP_OK);
+
+        ArkNoteGroupRenderState st3{};
+        st3.struct_size = sizeof(st3);
+        st3.flags = ARK_NOTE_GROUP_STATE_MATRIX | ARK_NOTE_GROUP_STATE_COLOR | ARK_NOTE_GROUP_STATE_VISIBILITY;
+        st3.visible = 1u;
+        ARK_CHECK(build_cocos_notegroup_matrix(2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, nullptr, st3.matrix));
+        identity_mat16(st3.individual);
+        st3.color[0] = st3.color[1] = st3.color[2] = 1.0f;
+        st3.color[3] = 0.5f;
+        ARK_CHECK(svc.set_group_render_state(ctx, sid, 3u, &st3) == ARK_NOTE_GROUP_OK);
+
+        void* all_notes[] = {la_hidden.ptr(), la_void.ptr(), la_active.ptr()};
+        using bindings::detail::write_mem;
+        write_mem<void*>(track.data(), gl.track_layer_arc_caps_container_offset, caps_container.ptr());
+        write_mem<void*>(scene.data(), gl.game_scene_track_layer_offset, track.data());
+        write_mem<void*>(scene.data(), gl.game_scene_game_model_offset, game.data());
+        write_mem<void*>(game.data(), gl.game_logic_chart_offset, chart.data());
+        write_mem<void*>(game.data(), gl.game_timeline_offset, timeline.data());
+        write_mem<void**>(chart.data(), gl.logic_chart_all_notes_begin_offset, all_notes);
+        write_mem<void**>(chart.data(), gl.logic_chart_all_notes_end_offset, all_notes + 3);
+        bindings::GameTimelineView(timeline.data(), b).set_raw_audio_ms(1000);
+
+        float id[16];
+        identity_mat16(id);
+        s_cap_obs = {};
+        // Exact TrackLayer::visit sequence:
+        // 1. on_track_layer_visit_begin + sync_arc_caps_begin installs shadow vtable on arc_caps_container
+        svc.on_track_layer_visit_begin(track.data(), 0x04u);
+        svc.sync_arc_caps_begin(track.data(), types);
+        // 2. TrackLayer::prepare_render() sets ALL 3 caps visible and overwrites position!
+        bindings::CocosNodeView(cap_hidden.ptr(), b).set_visible_field(true);
+        bindings::CocosNodeView(cap_void.ptr(), b).set_visible_field(true);
+        bindings::CocosNodeView(cap_active.ptr(), b).set_visible_field(true);
+        bindings::CocosNodeView(cap_active.ptr(), b).set_position_3d_or_field({100.0f, 300.0f, 0.0f});
+        // 3. TrackLayer::visit invokes arc_caps_container->visit(...) through its vtable!
+        auto caps_visit = bindings::detail::vslot_fn<NoteGroupRenderService::VisitFn>(
+            caps_container.ptr(), b.cocos_node.visit_slot);
+        ARK_CHECK(caps_visit != nullptr);
+        caps_visit(caps_container.ptr(), nullptr, id, 0u, 0x04u);
+        svc.on_track_layer_visit_end(track.data());
+
+        // Inside arc_caps_container::visit: hidden-group & void-trace caps are HIDDEN, active cap is transformed & tinted!
+        ARK_CHECK(s_cap_obs.calls == 1);
+        ARK_CHECK(!s_cap_obs.hidden_group_vis);
+        ARK_CHECK(!s_cap_obs.void_trace_vis);
+        ARK_CHECK(near_f(s_cap_obs.active_x, -100.0f, 1e-2f));
+        ARK_CHECK(s_cap_obs.active_op == 100u);
+        // After visit: active cap position & _realOpacity == 255 / _displayedOpacity == 200 restored cleanly!
+        ARK_CHECK(near_f(bindings::CocosNodeView(cap_active.ptr(), b).position_field().x, 100.0f, 1e-2f));
+        ARK_CHECK(bindings::CocosNodeView(cap_active.ptr(), b).real_opacity_field() == 255u);
+        ARK_CHECK(bindings::CocosNodeView(cap_active.ptr(), b).displayed_opacity_field() == 200u);
+
+        // Native update can re-enable the same trace without replacing the chart.
+        svc.on_track_layer_visit_begin(track.data(), 0x04u);
+        svc.sync_arc_caps_begin(track.data(), types);
+        bindings::CocosNodeView(cap_void.ptr(), b).set_visible_field(true);
+        caps_visit(caps_container.ptr(), nullptr, id, 0u, 0x04u);
+        svc.on_track_layer_visit_end(track.data());
+        ARK_CHECK(s_cap_obs.calls == 2 && !s_cap_obs.void_trace_vis);
+        ARK_CHECK(!bindings::CocosNodeView(cap_void.ptr(), b).visible_field());
+
+        // Scene exit MUST restore arc_caps_container's original vtable pointer!
+        svc.on_scene_exit(scene.data());
+        ARK_CHECK(*reinterpret_cast<void***>(caps_container.ptr()) == caps_orig_vt);
+    }
+
+    s_meta = nullptr;
+    s_b = nullptr;
+}
+
+void test_p2_void_trace_scalez_score_save_retry_uaf_and_asmrz_perf() {
+    using namespace ark::runtime;
+    using namespace ark_scenecontrol_ext;
+
+    const auto bindings_ptr = std::make_shared<bindings::ResolvedBindings>(bindings::ResolvedBindings::baseline());
+    const auto& b = *bindings_ptr;
+    const auto& gl = b.gameplay;
+
+    // -------------------------------------------------------------------------
+    // 1. Plain gray void traces (void_type != 0) MUST NOT inherit red/blue ArcPalette RGB,
+    //    while solid arcs (void_type == 0) with the same color_state still resolve exact RGB.
+    // -------------------------------------------------------------------------
+    {
+        TestOnlineSyncIsolator isolator;
+        isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+        int fake_scene = 61;
+        isolator.begin_gameplay_session("test_void_trace", &fake_scene);
+        isolator.bind_result_run(&fake_scene, 610u, 61u, 2, 1u);
+
+        NoteGroupRenderServiceConfig ncfg{};
+        ncfg.isolator = &isolator;
+        NoteGroupRenderService ngr(ncfg);
+        ngr.set_bindings(bindings_ptr);
+        ngr.set_active_run_context(&fake_scene, 610u);
+
+        DummyModCtx dummy{};
+        const auto* ctx = reinterpret_cast<const ArkModContext*>(&dummy);
+        uint64_t sid = 0;
+        ARK_CHECK(ngr.begin_group_session(ctx, 2u, &sid) == ARK_NOTE_GROUP_OK);
+        const ArkArcColorEntry pal[2] = {
+            {0, 0x1090FFFFu, 0x054080FFu, ARK_ARC_COLOR_FLAG_HAS_HIGH | ARK_ARC_COLOR_FLAG_HAS_LOW},
+            {1, 0xFF2080FFu, 0x801040FFu, ARK_ARC_COLOR_FLAG_HAS_HIGH | ARK_ARC_COLOR_FLAG_HAS_LOW},
+        };
+        ARK_CHECK(ngr.set_arc_palette(ctx, sid, pal, 2u) == ARK_NOTE_GROUP_OK);
+
+        SyntheticColorStateBuf cs;
+        bindings::LogicColorView(cs.ptr(), b).set_color_id(1);
+        ngr.record_arc_color_state(cs.ptr(), 1);
+        void* cs_ptr = cs.ptr();
+
+        SyntheticLogicNoteBuf solid_arc, void_trace_1, void_trace_2;
+        std::memcpy(solid_arc.bytes.data() + gl.logic_arc_color_state_offset, &cs_ptr, sizeof(cs_ptr));
+        std::memcpy(void_trace_1.bytes.data() + gl.logic_arc_color_state_offset, &cs_ptr, sizeof(cs_ptr));
+        std::memcpy(void_trace_2.bytes.data() + gl.logic_arc_color_state_offset, &cs_ptr, sizeof(cs_ptr));
+        bindings::detail::write_mem<uint8_t>(solid_arc.ptr(), gl.logic_arc_void_type_offset, 0u);
+        bindings::detail::write_mem<uint8_t>(void_trace_1.ptr(), gl.logic_arc_void_type_offset, 1u);
+        bindings::detail::write_mem<uint8_t>(void_trace_2.ptr(), gl.logic_arc_void_type_offset, 2u);
+
+        uint32_t hi = 0, lo = 0;
+        bool has_hi = false, has_lo = false;
+        ARK_CHECK(ngr.resolve_arc_palette_rgb(solid_arc.ptr(), hi, lo, has_hi, has_lo));
+        ARK_CHECK(has_hi && has_lo && hi == (0xFFu | (0x20u << 8) | (0x80u << 16)));
+        ARK_CHECK(!ngr.resolve_arc_palette_rgb(void_trace_1.ptr(), hi, lo, has_hi, has_lo));
+        ARK_CHECK(!ngr.resolve_arc_palette_rgb(void_trace_2.ptr(), hi, lo, has_hi, has_lo));
+        ARK_CHECK(ngr.end_group_session(ctx, sid) == ARK_NOTE_GROUP_OK);
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. zundaisuke scaleZ=0.0001 regression + ASMRZ is_noop fast path:
+    //    GroupMatrix scaleZ/translationZ MUST NOT alter depth_multiplier / depth_offset
+    //    (only DropRate / FallDirection.z may), and identity/default group sets is_noop=true.
+    // -------------------------------------------------------------------------
+    {
+        TestOnlineSyncIsolator isolator;
+        isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+        int fake_scene = 62;
+        isolator.begin_gameplay_session("test_scalez_noop", &fake_scene);
+        isolator.bind_result_run(&fake_scene, 620u, 62u, 2, 1u);
+
+        NoteGroupRenderServiceConfig ncfg{};
+        ncfg.isolator = &isolator;
+        NoteGroupRenderService ngr(ncfg);
+        ngr.set_bindings(bindings_ptr);
+        ngr.set_active_run_context(&fake_scene, 620u);
+
+        DummyModCtx dummy{};
+        const auto* ctx = reinterpret_cast<const ArkModContext*>(&dummy);
+        uint64_t sid = 0;
+        ARK_CHECK(ngr.begin_group_session(ctx, 3u, &sid) == ARK_NOTE_GROUP_OK);
+
+        // Fresh default group must be marked is_noop == true
+        ARK_CHECK(ngr.inspect_group_state(0)->is_noop);
+
+        // Group 1: tiny scaleZ=0.0001 + translationZ=5.0 -> depth_multiplier stays 1.0, depth_offset stays 0.0!
+        ArkNoteGroupRenderState st_scalez{};
+        st_scalez.struct_size = sizeof(st_scalez);
+        st_scalez.flags = ARK_NOTE_GROUP_STATE_MATRIX | ARK_NOTE_GROUP_STATE_VISIBILITY;
+        st_scalez.visible = 1u;
+        ARK_CHECK(build_cocos_notegroup_matrix(0.0, 0.0, 5.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0001, nullptr, st_scalez.matrix));
+        identity_mat16(st_scalez.individual);
+        ARK_CHECK(ngr.set_group_render_state(ctx, sid, 1u, &st_scalez) == ARK_NOTE_GROUP_OK);
+        const auto* g1 = ngr.inspect_group_state(1u);
+        ARK_CHECK(g1 != nullptr && !g1->is_noop);
+        ARK_CHECK(near_f(g1->depth_multiplier, 1.0f));
+        ARK_CHECK(near_f(g1->depth_offset, 0.0f));
+
+        // Resetting group 1 back to identity/white/visible/default restores is_noop == true!
+        ArkNoteGroupRenderState st_reset{};
+        st_reset.struct_size = sizeof(st_reset);
+        st_reset.flags = ARK_NOTE_GROUP_STATE_MATRIX | ARK_NOTE_GROUP_STATE_COLOR | ARK_NOTE_GROUP_STATE_VISIBILITY;
+        st_reset.visible = 1u;
+        identity_mat16(st_reset.matrix);
+        identity_mat16(st_reset.individual);
+        st_reset.color[0] = st_reset.color[1] = st_reset.color[2] = st_reset.color[3] = 1.0f;
+        ARK_CHECK(ngr.set_group_render_state(ctx, sid, 1u, &st_reset) == ARK_NOTE_GROUP_OK);
+        ARK_CHECK(ngr.inspect_group_state(1u)->is_noop);
+
+        // Group 2: DropRate=0.5 DOES set depth_multiplier=0.5 and is_noop=false!
+        ArkNoteGroupRenderState st_drop{};
+        st_drop.struct_size = sizeof(st_drop);
+        st_drop.flags = ARK_NOTE_GROUP_STATE_DROPRATE;
+        st_drop.drop_rate = 0.5f;
+        ARK_CHECK(ngr.set_group_render_state(ctx, sid, 2u, &st_drop) == ARK_NOTE_GROUP_OK);
+        const auto* g2 = ngr.inspect_group_state(2u);
+        ARK_CHECK(g2 != nullptr && !g2->is_noop && near_f(g2->depth_multiplier, 0.5f));
+        ARK_CHECK(ngr.end_group_session(ctx, sid) == ARK_NOTE_GROUP_OK);
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Built-in ACE Scenecontrol (`ark.scenecontrol` + `chart_pipeline_extended_arc_rules`)
+    //    saves locally under IsolatedNative on registered custom songs with 100% official/st3
+    //    isolation, while official songs, unregistered songs, NotSaved policy, and 3rd-party
+    //    mods ALWAYS force NOT SAVED!
+    // -------------------------------------------------------------------------
+    {
+        auto make_owner = [](const char* mod_id) {
+            core::ModManifest m{};
+            m.id = mod_id;
+            m.manifest_version = 3;
+            m.extension_group = "presentation";
+            m.capabilities = ARK_CAP_CUSTOM_CHART | ARK_CAP_HUD_OVERLAY;
+            return core::issue_owner(m, core::Backend::Native, 0, {}, core::Authority::FirstParty);
+        };
+        auto sc_owner = make_owner("ark.scenecontrol");
+        auto cheat_owner = make_owner("mod.cheat");
+
+        TestOnlineSyncIsolator iso;
+        iso.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+        iso.set_official_song_ids({"sayonarahatsukoi"});
+        iso.set_custom_song_score_policy(CustomSongScorePolicy::IsolatedNative);
+        iso.set_native_isolated_scores_hooked_for_test(true);
+        const files::ScopedTempDir registry("ark_test_p2_chart_local_only");
+        const auto registry_path = (registry.path() / "local_score_song_ids.dat").generic_string();
+        iso.set_local_score_ids_path(registry_path);
+        ARK_CHECK(iso.register_protected_song("custom_ace_chart", /*keep_local_scores=*/true));
+
+        // (a) Registered custom song + IsolatedNative + ark.scenecontrol -> SAVED locally, ZERO st3/online!
+        int scene_custom = 1;
+        iso.begin_gameplay_session_for_scene(&scene_custom);
+        ARK_CHECK(iso.protect_chart_feature("chart_pipeline_extended_arc_rules"));
+        {
+            core::OwnerScope s(sc_owner);
+            ARK_CHECK(iso.protect_write(&scene_custom, 0, "input_judge_ext.stage_ignore_mirror"));
+            iso.bind_presented_chart("custom_ace_chart", 2);
+            ARK_CHECK(iso.protect_build("ark.scenecontrol.build"));
+        }
+        // Fail-closed before song identity is bound:
+        ARK_CHECK(iso.should_force_result_not_saved("", &scene_custom));
+        iso.begin_gameplay_session("custom_ace_chart", &scene_custom);
+        iso.bind_result_run(&scene_custom, 701u, 1u, 2, 1u);
+        {
+            core::OwnerScope s(sc_owner);
+            ARK_CHECK(iso.protect_write(&scene_custom, 701u, "note_group_render.state"));
+        }
+        ARK_CHECK(!iso.should_force_result_not_saved("custom_ace_chart", &scene_custom));
+        ARK_CHECK(!iso.is_session_modified());
+        ARK_CHECK(iso.block_native_write("custom_ace_chart"));
+        ARK_CHECK(iso.should_block_online_submit("custom_ace_chart"));
+        ARK_CHECK(iso.should_block_http_score_upload("https://arcapi.lowiro.com/coffee/12/score/song",
+                                                     "custom_ace_chart"));
+        ARK_CHECK(iso.should_exclude_from_cloud_sync("custom_ace_chart"));
+
+        // A community destination accepting custom scores and cloud saves
+        // must still not receive a local chart result.
+        iso.set_network_mode(ARK_NET_MODE_COMMUNITY,
+            CommunityIsolationPolicy{true, "test", "https://example.org", true, true, true});
+        ARK_CHECK(iso.should_block_online_submit("custom_ace_chart"));
+        ARK_CHECK(iso.should_block_http_score_upload("https://example.org/score", "custom_ace_chart"));
+        ARK_CHECK(iso.should_exclude_from_cloud_sync("custom_ace_chart"));
+        iso.set_network_mode(ARK_NET_MODE_OFFICIAL);
+
+        // A later registry update and a cold start must preserve the local
+        // exclusion without changing the policy for other custom songs.
+        ARK_CHECK(iso.register_protected_song("community_chart", true));
+        {
+            TestOnlineSyncIsolator reopened;
+            reopened.set_local_score_ids_path(registry_path);
+            reopened.set_network_mode(ARK_NET_MODE_COMMUNITY,
+                CommunityIsolationPolicy{true, "test", "https://example.org", true, true, true});
+            ARK_CHECK(reopened.should_exclude_from_cloud_sync("custom_ace_chart"));
+            ARK_CHECK(reopened.should_block_online_submit("custom_ace_chart"));
+            ARK_CHECK(reopened.should_block_http_score_upload("https://example.org/score", "custom_ace_chart"));
+            ARK_CHECK(!reopened.should_exclude_from_cloud_sync("community_chart"));
+            ARK_CHECK(!reopened.should_block_http_score_upload("https://example.org/score", "community_chart"));
+            reopened.set_official_song_ids({"custom_ace_chart"});
+            ARK_CHECK(!reopened.should_exclude_from_cloud_sync("custom_ace_chart"));
+        }
+
+        // Adding any 3rd-party gameplay write immediately taints the run to NOT SAVED!
+        {
+            core::OwnerScope s(cheat_owner);
+            ARK_CHECK(iso.protect_write(&scene_custom, 701u, "gameplay_modifier"));
+        }
+        ARK_CHECK(iso.should_force_result_not_saved("custom_ace_chart", &scene_custom));
+        ARK_CHECK(iso.is_session_modified());
+        iso.end_gameplay_session(&scene_custom);
+
+        // A user package with the exact same ID and declared permissions
+        // cannot opt in, even if it spoofs a chart compiler reason string.
+        core::ModManifest spoof{};
+        spoof.id = "ark.scenecontrol";
+        spoof.manifest_version = 3;
+        spoof.extension_group = "presentation";
+        spoof.capabilities = ARK_CAP_CUSTOM_CHART | ARK_CAP_HUD_OVERLAY;
+        auto bad = core::issue_owner(spoof, core::Backend::Native, 0, {}, core::Authority::User);
+        int scene_spoof = 5;
+        iso.begin_gameplay_session_for_scene(&scene_spoof);
+        {
+            core::OwnerScope s(bad);
+            ARK_CHECK(!bad->presents_charts());
+            iso.bind_presented_chart("custom_ace_chart", 2);
+            ARK_CHECK(iso.protect_build("chart_pipeline_extended_arc_rules"));
+        }
+        iso.begin_gameplay_session("custom_ace_chart", &scene_spoof);
+        ARK_CHECK(iso.should_force_result_not_saved("custom_ace_chart", &scene_spoof));
+        iso.end_gameplay_session(&scene_spoof);
+
+        // An installed conditional host callback is harmless until it runs.
+        int scene_cut = 6;
+        iso.begin_gameplay_session_for_scene(&scene_cut);
+        {
+            core::OwnerScope s(sc_owner);
+            iso.bind_presented_chart("custom_ace_chart", 2);
+        }
+        iso.begin_gameplay_session("custom_ace_chart", &scene_cut);
+        iso.bind_result_run(&scene_cut, 706u, 6u, 2, 1u);
+        {
+            ChartCompilationService chart(&iso);
+            chart.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+            alignas(16) std::array<uint8_t, 2048> fake_chart{};
+            struct Cutoff { bool enabled = false; int calls = 0; } cutoff;
+            auto handle = chart.register_native_logic_post_build(
+                "test_timing", -1,
+                [](void*, void*, uint32_t, void* ctx) { ++static_cast<Cutoff*>(ctx)->calls; },
+                &cutoff, [](void* ctx) { return static_cast<Cutoff*>(ctx)->enabled; });
+            ARK_CHECK(handle != 0);
+            chart.dispatch_logic_post_build(fake_chart.data(), nullptr, 0);
+            ARK_CHECK(cutoff.calls == 0 && !iso.should_force_result_not_saved("custom_ace_chart"));
+            cutoff.enabled = true;
+            chart.dispatch_logic_post_build(fake_chart.data(), nullptr, 0);
+            ARK_CHECK(cutoff.calls == 1 && iso.should_force_result_not_saved("custom_ace_chart"));
+            ARK_CHECK(chart.unregister_callback("test_timing", handle));
+        }
+        iso.end_gameplay_session(&scene_cut);
+
+        // (b) Official song with ark.scenecontrol -> MUST force NOT SAVED!
+        int scene_official = 2;
+        iso.begin_gameplay_session("sayonarahatsukoi", &scene_official);
+        iso.bind_result_run(&scene_official, 702u, 2u, 2, 1u);
+        {
+            core::OwnerScope s(sc_owner);
+            ARK_CHECK(iso.protect_write(&scene_official, 702u, "note_group_render.state"));
+        }
+        ARK_CHECK(iso.should_force_result_not_saved("sayonarahatsukoi", &scene_official));
+        ARK_CHECK(iso.is_session_modified());
+        iso.end_gameplay_session(&scene_official);
+
+        // (c) Unregistered song with ark.scenecontrol -> MUST force NOT SAVED!
+        int scene_unreg = 3;
+        iso.begin_gameplay_session("unregistered_chart", &scene_unreg);
+        iso.bind_result_run(&scene_unreg, 703u, 3u, 2, 1u);
+        {
+            core::OwnerScope s(sc_owner);
+            ARK_CHECK(iso.protect_write(&scene_unreg, 703u, "note_group_render.state"));
+        }
+        ARK_CHECK(iso.should_force_result_not_saved("unregistered_chart", &scene_unreg));
+        iso.end_gameplay_session(&scene_unreg);
+
+        // (d) Custom song under CustomSongScorePolicy::NotSaved -> MUST force NOT SAVED!
+        iso.set_custom_song_score_policy(CustomSongScorePolicy::NotSaved);
+        int scene_ns = 4;
+        iso.begin_gameplay_session("custom_ace_chart", &scene_ns);
+        iso.bind_result_run(&scene_ns, 704u, 4u, 2, 1u);
+        {
+            core::OwnerScope s(sc_owner);
+            ARK_CHECK(iso.protect_write(&scene_ns, 704u, "note_group_render.state"));
+        }
+        ARK_CHECK(iso.should_force_result_not_saved("custom_ace_chart", &scene_ns));
+        iso.end_gameplay_session(&scene_ns);
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Retry crash UAF regression: releasing camera control after outgoing GameScene
+    //    was destroyed or replaced by incoming GameScene MUST NOT dereference freed cameras!
+    // -------------------------------------------------------------------------
+    {
+        TestOnlineSyncIsolator iso;
+        iso.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+        int scene_a = 10, scene_b = 11;
+        iso.begin_gameplay_session("retry_uaf_test", &scene_a);
+        iso.bind_result_run(&scene_a, 801u, 10u, 2, 1u);
+
+        SyntheticCameraBuf cam_ag, cam_as, cam_bg, cam_bs;
+        cam_ag.init_default(b, 50.0f, 16.0f / 9.0f, 10.0f, 10000.0f, 0.0f, 900.0f, 900.0f);
+        cam_as.init_default(b, 50.0f, 16.0f / 9.0f, 10.0f, 10000.0f, 0.0f, 900.0f, 900.0f);
+        cam_bg.init_default(b, 50.0f, 16.0f / 9.0f, 10.0f, 10000.0f, 0.0f, 900.0f, 900.0f);
+        cam_bs.init_default(b, 50.0f, 16.0f / 9.0f, 10.0f, 10000.0f, 0.0f, 900.0f, 900.0f);
+        SyntheticCameraControllerBuf ctrl_a, ctrl_b;
+        ctrl_a.init(b, cam_ag.ptr(), cam_as.ptr(), 1u);
+        ctrl_b.init(b, cam_bg.ptr(), cam_bs.ptr(), 1u);
+
+        GameplayVisualsServiceConfig vcfg{};
+        vcfg.isolator = &iso;
+        GameplayVisualsService visuals(vcfg);
+        visuals.set_bindings(bindings_ptr);
+        GameplayVisualsService::MockCameraBinding mock_a{};
+        mock_a.camera_controller = ctrl_a.ptr();
+        mock_a.ground_camera = cam_ag.ptr();
+        mock_a.sky_camera = cam_as.ptr();
+        mock_a.scene = &scene_a;
+        mock_a.run_id = 801u;
+        visuals.set_mock_camera_binding_for_test(mock_a);
+
+        DummyModCtx dummy{};
+        const auto* ctx = reinterpret_cast<const ArkModContext*>(&dummy);
+        uint64_t lease = 0;
+        ARK_CHECK(visuals.acquire_camera_control(ctx, &lease) == ARK_GAMEPLAY_VISUALS_OK);
+        ArkCameraPose pose{};
+        pose.struct_size = sizeof(pose);
+        pose.flags = ARK_CAMERA_POSE_FLAG_POSITION | ARK_CAMERA_POSE_FLAG_ABSOLUTE_FOV;
+        pose.pos_x = 123.0f;
+        pose.fov_deg = 65.0f;
+        ARK_CHECK(visuals.set_camera_pose(ctx, lease, &pose) == ARK_GAMEPLAY_VISUALS_OK);
+
+        // Path A: Incoming Retry GameScene B replaces Scene A BEFORE lease is released;
+        // Scene A's cameras are poisoned with 0xDD to detect any UAF write!
+        cam_ag.bytes.fill(0xDDu);
+        cam_as.bytes.fill(0xDDu);
+        ctrl_a.bytes.fill(0xDDu);
+        GameplayVisualsService::MockCameraBinding mock_b = mock_a;
+        mock_b.camera_controller = ctrl_b.ptr();
+        mock_b.ground_camera = cam_bg.ptr();
+        mock_b.sky_camera = cam_bs.ptr();
+        mock_b.scene = &scene_b;
+        mock_b.run_id = 802u;
+        visuals.set_mock_camera_binding_for_test(mock_b);
+
+        ARK_CHECK(visuals.release_camera_control(ctx, lease) == ARK_GAMEPLAY_VISUALS_OK);
+        ARK_CHECK(!visuals.has_active_camera_lease());
+        for (uint8_t byte : cam_ag.bytes) ARK_CHECK(byte == 0xDDu);
+        for (uint8_t byte : cam_as.bytes) ARK_CHECK(byte == 0xDDu);
+        for (uint8_t byte : ctrl_a.bytes) ARK_CHECK(byte == 0xDDu);
+
+        // Path B: on_scene_exit(scene_b, /*destroyed=*/true) must NOT write to freed Scene B cameras!
+        iso.end_gameplay_session(&scene_a);
+        iso.begin_gameplay_session("retry_uaf_test", &scene_b);
+        iso.bind_result_run(&scene_b, 802u, 11u, 2, 1u);
+        uint64_t lease2 = 0;
+        ARK_CHECK(visuals.acquire_camera_control(ctx, &lease2) == ARK_GAMEPLAY_VISUALS_OK);
+        ARK_CHECK(visuals.set_camera_pose(ctx, lease2, &pose) == ARK_GAMEPLAY_VISUALS_OK);
+        cam_bg.bytes.fill(0xEEu);
+        cam_bs.bytes.fill(0xEEu);
+        ctrl_b.bytes.fill(0xEEu);
+        visuals.on_scene_exit(&scene_b, /*destroyed=*/true);
+        ARK_CHECK(!visuals.has_active_camera_lease());
+        for (uint8_t byte : cam_bg.bytes) ARK_CHECK(byte == 0xEEu);
+        for (uint8_t byte : cam_bs.bytes) ARK_CHECK(byte == 0xEEu);
+        for (uint8_t byte : ctrl_b.bytes) ARK_CHECK(byte == 0xEEu);
+    }
+}
+
+ARK_REGISTER_TEST(scenecontrol_p2, test_p2_void_trace_scalez_score_save_retry_uaf_and_asmrz_perf);
+ARK_REGISTER_TEST(scenecontrol_p2, test_p2_opacity_preservation_no_double_tint_and_arccap_container_hook);
+ARK_REGISTER_TEST(scenecontrol_p2, test_p2_arc_head_unshear_nested_arctap_arccap_sync_and_displaced_arc);
 ARK_REGISTER_TEST(scenecontrol_p2, test_p2_unity_cocos_camera_and_notegroup_math);
 ARK_REGISTER_TEST(scenecontrol_p2, test_p2_camera_motion_cursor_edge_cases);
 ARK_REGISTER_TEST(scenecontrol_p2, test_p2_online_sync_isolator_write_gates);

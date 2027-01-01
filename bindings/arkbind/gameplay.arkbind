@@ -220,6 +220,8 @@ layout GameplayLayout gameplay {
     size_t render_arc_body_node_offset offset GameplaySeams.RenderArcBodyNodeOffset;
     size_t render_arc_mesh_child_offset offset ChartCompilationSignatures.RenderArcMeshChildOffset;
     size_t render_arc_head_node_offset offset GameplaySeams.RenderArcHeadNodeOffset;
+    size_t render_arctap_variant_offset offset GameplaySeams.RenderArcTapVariantOffset;
+    size_t render_arctap_sfx_offset offset GameplaySeams.RenderArcTapSfxOffset;
     size_t render_arctap_model_offset offset GameplaySeams.RenderArcTapModelOffset;
     size_t render_arc_cap_sprite_offset offset GameplaySeams.RenderArcCapSpriteOffset;
     size_t render_arctap_ground_shadow_offset offset GameplaySeams.RenderArcTapGroundShadowOffset;
@@ -568,6 +570,8 @@ constants targets GameplaySeams {
     size_t kRenderHoldBodySpriteOffset = 0x2b8;
     size_t kRenderArcBodyNodeOffset = 0x2b8;
     size_t kRenderArcHeadNodeOffset = 0x2c0;
+    size_t kRenderArcTapVariantOffset = 0x2b0;
+    size_t kRenderArcTapSfxOffset = 0x2da;
     size_t kRenderArcTapModelOffset = 0x2c8;
     size_t kRenderArcCapSpriteOffset = 0x2d0;
     size_t kRenderArcTapGroundShadowOffset = 0x2d0;

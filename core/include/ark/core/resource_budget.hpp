@@ -233,6 +233,10 @@ public:
     void set_limit(BudgetBucket bucket, uint64_t limit) noexcept;
     [[nodiscard]] uint64_t limit(BudgetBucket bucket) const noexcept;
     void set_strike_thresholds(uint32_t throttle_strikes, uint32_t pause_strikes, uint32_t divisor = 4) noexcept;
+    void set_unbounded(bool unbounded) noexcept;
+    [[nodiscard]] bool is_unbounded() const noexcept {
+        return unbounded_.load(std::memory_order_acquire);
+    }
 
     // Atomically reserves against both per-instance and global ceilings.
     // Returns BudgetRejectCode::Ok on success; on failure increments strikes & returns structured code.
@@ -279,6 +283,7 @@ private:
     std::atomic<uint32_t> throttle_divisor_{4};
     std::atomic<uint64_t> frame_gate_counter_{0};
     std::atomic<int32_t> last_reject_{static_cast<int32_t>(BudgetRejectCode::Ok)};
+    std::atomic<bool> unbounded_{false};
 };
 
 // Default per-instance limits (user mods vs built-in manager)

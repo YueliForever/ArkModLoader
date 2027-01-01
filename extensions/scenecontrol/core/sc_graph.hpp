@@ -11,13 +11,13 @@ namespace ark_scenecontrol {
 
 inline constexpr uint32_t kInvalidNode = 0xFFFFFFFFu;
 
-// Limits enforced at load/compile time on untrusted .sc.json graphs.
-inline constexpr size_t kMaxScJsonBytes = 16u * 1024u * 1024u;
-inline constexpr size_t kMaxScNodes = 262144u;
-inline constexpr int kMaxScJsonDepth = 64;
-inline constexpr size_t kMaxScTotalTextBytes = 8u * 1024u * 1024u;
-inline constexpr size_t kMaxScSingleTextBytes = 1u * 1024u * 1024u;
-inline constexpr uint32_t kMaxScStackSlotsPerChannel = 64u;
+// Generous sanity bounds for .sc.json graphs (complex ACE charts rely on author optimization).
+inline constexpr size_t kMaxScJsonBytes = 128u * 1024u * 1024u;
+inline constexpr size_t kMaxScNodes = 2097152u;
+inline constexpr int kMaxScJsonDepth = 128;
+inline constexpr size_t kMaxScTotalTextBytes = 64u * 1024u * 1024u;
+inline constexpr size_t kMaxScSingleTextBytes = 8u * 1024u * 1024u;
+inline constexpr uint32_t kMaxScStackSlotsPerChannel = 256u;
 
 enum ScEnabledFeatures : uint32_t {
     SC_FEATURE_NONE = 0u,

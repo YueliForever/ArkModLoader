@@ -141,7 +141,7 @@ python tools/patcher/ark_patcher.py patch `
 
 > 关于两个可选网络层扩展（`ark.diagnostics` / `ark.updater`）的裁剪规则、客户端服务器设置及自建更新源/崩溃接收服务器教程，请参阅 [网络扩展：社区更新与崩溃诊断（含服务器搭建）](/guide/ops-extensions-and-server)。
 
-启动测试包后，可通过 logcat 查看加载器数据目录（`dir=`）与当前版本（`4.0.0-alpha-2`）：
+启动测试包后，可通过 logcat 查看加载器数据目录（`dir=`）与当前版本（`4.0.0-alpha-3`）：
 
 ```bash
 adb logcat -s "ArkModLoader/Bootstrap:I"
@@ -178,7 +178,7 @@ python3 tools/run_emulator_test_suite.py --platform ios --bundle-id gem.arc.aml 
 
 ArkModLoader 支持两种 iOS 构建方式，均自动设置 `LC_ID_DYLIB = @rpath/<filename>` 与严格导出符号白名单：
 - **默认单二进制聚合模式（`ARK_MONOLITHIC_BUNDLE=ON`，`ios-arm64` / `ios-arm64-cross` 默认启用）**：将选中的第一方扩展静态打包进单个 `libarkloader.dylib`，免越狱侧载只需重签 1 个动态库。
-- **独立动态库模式（配置时追加 `-DARK_MONOLITHIC_BUNDLE=OFF`）**：分别产出核心加载器 `libarkloader.dylib` 以及全部 8 个独立第一方扩展（`live_art`、`world`、`partners`、`story`、`modes`、`replay`、`diagnostics`、`updater`），供 ArkPatcher 便携图形打包器自由勾选。
+- **独立动态库模式（配置时追加 `-DARK_MONOLITHIC_BUNDLE=OFF`）**：分别产出核心加载器 `libarkloader.dylib` 以及全部 9 个独立第一方扩展（`live_art`、`world`、`partners`、`story`、`modes`、`replay`、`diagnostics`、`updater`），供 ArkPatcher 便携图形打包器自由勾选。
 
 ### 方式 A：macOS 原生编译（Xcode / AppleClang + Ninja）
 
@@ -217,7 +217,7 @@ cmake --build --preset ios-arm64-cross
 # 校验核心加载器（ARM64 MH_DYLIB、iOS 平台、@rpath/libarkloader.dylib、仅导出 _ark_get_host_api）
 python tools/patcher/ark_patcher.py verify-loader build/ios-arm64-cross/libarkloader.dylib
 
-# 若以 -DARK_MONOLITHIC_BUNDLE=OFF 构建独立扩展，可逐一校验 8 个独立第一方扩展
+# 若以 -DARK_MONOLITHIC_BUNDLE=OFF 构建独立扩展，可逐一校验 9 个独立第一方扩展
 foreach ($ext in @("live_art","world","partners","story","modes","replay","diagnostics","updater")) {
   python tools/patcher/ark_patcher.py verify-extension "build/ios-arm64-cross-release/libark_${ext}_ext.dylib"
 }
@@ -240,7 +240,7 @@ python tools/patcher/ark_patcher.py patch-ipa `
   --loader build/ios-arm64-cross/libarkloader.dylib `
   --app-name AMLoader `
   --app-icon tools/patcher/portable/ui/icon.png `
-  --out build/Arcaea-7.3.1-AMLoader-4.0.0-alpha-2-unsigned.ipa
+  --out build/Arcaea-7.3.1-AMLoader-4.0.0-alpha-3-unsigned.ipa
 
 # 可选：若以 -DARK_MONOLITHIC_BUNDLE=OFF 构建独立扩展，可按需传入 --mod-dylib（或在 ArkPatcher 便携版勾选）
 python tools/patcher/ark_patcher.py patch-ipa `
@@ -254,7 +254,7 @@ python tools/patcher/ark_patcher.py patch-ipa `
   --mod-dylib build/ios-arm64-cross-release/libark_replay_ext.dylib `
   --mod-dylib build/ios-arm64-cross-release/libark_diagnostics_ext.dylib `
   --mod-dylib build/ios-arm64-cross-release/libark_updater_ext.dylib `
-  --out build/Arcaea-7.3.1-AMLoader-4.0.0-alpha-2-standalone-unsigned.ipa
+  --out build/Arcaea-7.3.1-AMLoader-4.0.0-alpha-3-standalone-unsigned.ipa
 ```
 
 3. **重签与真机安装**：
@@ -276,7 +276,7 @@ python tools/patcher/ark_patcher.py patch-ipa `
 ```powershell
 # 一键生成 release/（GitHub Releases）、updater/（静态社区更新目录）、apk/ 与 ios/ 品牌包
 python tools/package_release.py `
-  --version 4.0.0-alpha-2 `
+  --version 4.0.0-alpha-3 `
   --channel alpha `
   --android-build-dir build/android-arm64 `
   --ios-standalone-dir build/ios-arm64-standalone `
@@ -285,7 +285,7 @@ python tools/package_release.py `
   --source-ipa <Arcaea-7.3.1-Original.ipa> `
   --app-name AMLoader `
   --app-icon tools/patcher/portable/ui/icon.png `
-  --out-dir Others/4.0.0-alpha-2
+  --out-dir Others/4.0.0-alpha-3
 ```
 
 - **默认品牌与隔离**：脚本默认使用 `--app-name AMLoader`、`--app-icon tools/patcher/portable/ui/icon.png`、Android `--package-name gem.arc.aml` 与 iOS `--bundle-id gem.arc.aml`，避免覆盖官方正版应用。

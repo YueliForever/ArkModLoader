@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -70,6 +71,7 @@ public:
         bool matrix_is_identity = true;
         bool individual_is_identity = true;
         bool color_is_white = true;
+        bool is_noop = true;
         float depth_multiplier = 1.0f;
         float depth_offset = 0.0f;
         bool sampled_floor = false;
@@ -110,7 +112,12 @@ public:
         const auto index = static_cast<size_t>(kind);
         return index < visit_hook_handles_.size() && visit_hook_handles_[index] != 0;
     }
+    [[nodiscard]] bool has_active_angle_for_group(int32_t group_id) const noexcept;
     [[nodiscard]] std::optional<int32_t> point_depth_for_render(void* logic_note) const noexcept;
+    [[nodiscard]] std::optional<std::array<int32_t, 2>> hold_depths_for_render(void* logic_note) const noexcept;
+    void sync_arc_caps_begin(void* track_layer, const NotePipelineVTables& types) noexcept;
+    void restore_arc_caps_end() noexcept;
+    void expire_arc_caps(void* track_layer, const NotePipelineVTables& types) noexcept;
     using FloorPositionFn = float (*)(const void*, int32_t, int32_t);
     void visit_displaced_notes(void* track_layer, void* renderer, const float* parent_transform,
                                uint32_t parent_flags, uint16_t camera_mask,
@@ -211,11 +218,27 @@ private:
     ArkNoteGroupRenderStatus authenticate(const ArkModContext* ctx,
                                           std::string_view& out_mod_id,
                                           core::OwnerToken& out_owner) const noexcept;
-    ArkNoteGroupRenderStatus enforce_offline_write(std::string_view reason, bool hot_path) noexcept;
+    ArkNoteGroupRenderStatus enforce_offline_write(std::string_view reason,
+                                                   bool hot_path,
+                                                   const core::OwnerToken& owner = {}) noexcept;
     void clear_session_state_locked() noexcept;
     void clear_staged_palette_locked() noexcept;
+    void ensure_arc_caps_container_hook(void* track_layer) noexcept;
+    void remove_arc_caps_container_hook() noexcept;
+    void sync_arc_caps_now(void* track_layer, const NotePipelineVTables& types) noexcept;
+    void handle_arc_caps_container_visit(void* container,
+                                         void* renderer,
+                                         const float* parent_transform,
+                                         uint32_t parent_flags,
+                                         uint16_t camera_mask) noexcept;
     [[nodiscard]] const ArkArcColorEntry* find_palette_entry(int32_t authored_id) const noexcept;
     [[nodiscard]] const ArkArcColorEntry* palette_for_arc(const void* logic_arc) const noexcept;
+
+    friend void hooked_arc_caps_container_visit_dispatch(void* container,
+                                                         void* renderer,
+                                                         const float* parent_transform,
+                                                         uint32_t parent_flags,
+                                                         uint16_t camera_mask) noexcept;
 
     NoteGroupRenderServiceConfig cfg_;
     bindings::BindingsHolder bindings_{};
@@ -235,9 +258,16 @@ private:
     std::string session_owner_mod_;
     core::OwnerToken session_owner_token_;
     void* active_scene_ = nullptr;
+    void* const* cap_chart_begin_ = nullptr;
+    size_t cap_chart_count_ = 0;
+    std::vector<uint32_t> arc_indices_;
+    void* const* displaced_chart_begin_ = nullptr;
+    size_t displaced_chart_count_ = 0;
+    std::vector<std::vector<uint32_t>> displaced_group_notes_;
     uint64_t active_run_id_ = 0;
     bool write_latched_ = false;
     uint64_t write_latched_run_id_ = 0;
+    core::OwnerToken write_latched_owner_;
 
     /* Pre-allocated contiguous render state (GL thread hot-path, zero allocs per frame) */
     std::vector<TimingGroupRenderState> groups_;
@@ -254,14 +284,54 @@ private:
     uint32_t depth_clip_mask_ = 0;
     std::array<float, 4> entrance_plane_{0.0f, 0.0f, 0.0f, 0.0f};
     NoteDepthClipBackend depth_clip_backend_{};
+    // Tap, hold and highlighted hold, indexed by Light / Conflict.
+    std::array<std::array<std::shared_ptr<void>, 3>, 2> note_textures_{};
+    bool note_textures_loaded_ = false;
+    // Mesh owns its queued command. Simultaneously visible notes need distinct meshes.
+    struct ArcTapModels {
+        std::vector<std::shared_ptr<void>> models;
+        size_t used = 0;
+        bool unavailable = false;
+    };
+    std::array<ArcTapModels, 4> arctap_models_{};
+    // Addresses in the draw queue remain valid as new quads are added.
+    std::deque<bindings::RawSpriteQuad> queued_quads_;
+    size_t used_quads_ = 0;
     void* depth_clip_program_state_ = nullptr;
     bool depth_clip_test_override_ = false;
     uint64_t reproject_epoch_ = 0;
 
     /* TrackLayer visit pass state (GL thread) */
+    struct SavedArcCapState {
+        void* cap = nullptr;
+        bindings::RawVec2 pos2{0.0f, 0.0f};
+        float pos_z = 0.0f;
+        bindings::RawVec3 rot3d{0.0f, 0.0f, 0.0f};
+        float scale_x = 1.0f;
+        float scale_y = 1.0f;
+        float scale_z = 1.0f;
+        bool transform_saved = false;
+        bindings::RawColor3B real_color{255, 255, 255};
+        uint8_t real_opacity = 255;
+        bindings::RawColor3B disp_color{255, 255, 255};
+        uint8_t disp_opacity = 255;
+        bool color_saved = false;
+        void* gl_program_state = nullptr;
+        bool shader_saved = false;
+        bool orig_vis = true;
+        bool vis_saved = false;
+    };
+
     bool in_track_layer_pass_ = false;
     bool collect_visits_ = false;
     std::vector<uintptr_t> visited_notes_;
+    std::vector<SavedArcCapState> saved_arc_caps_;
+    void* hooked_caps_container_ = nullptr;
+    void** caps_container_orig_vt_ = nullptr;
+    VisitFn caps_container_orig_visit_ = nullptr;
+    std::vector<void*> caps_container_shadow_vt_;
+    NotePipelineVTables cached_pipeline_vtables_{};
+    bool caps_synced_via_hook_ = false;
     uint32_t current_camera_mask_ = 0;
     void* active_track_layer_ = nullptr;
     float held_arc_x_sum_ = 0.0f;

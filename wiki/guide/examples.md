@@ -2,7 +2,7 @@
 
 仓库 `examples/` 目录保留了 **11 个示例 Mod**（含 3 个离线 WebView 示例、7 个 Lua 示例与 1 个 WebAssembly 示例 `ark.wasm_visualizer`），可用于测试加载器基础能力或作为编写 Lua / WebView / Wasm Mod 的代码参考。
 
-> 提示：这些示例 Mod 与加载器当前对应 `4.0.0-alpha-2`。其中 `examples/ark.chart_studio/`（**星曜曲库**）基于独立自定义 Cocos 场景 + 1:1 Cocos 对角水晶幕转场 + 离线 WebView 离屏预热与冻结帧交接构建；新增 `examples/ark.partner_studio/`（**搭档工坊**）与 `examples/ark.partner_skill_demo/`（**搭档技能示例**）完整演示自定义搭档、Spine 动态立绘与外部技能 Mod 绑定；`examples/ark.webview_demo/` 演示全部 WebView 模式；原 6 个 Lua 示例已全部升级至 `2.0.0` v2.x 示范范式（声明式 `mod.json` `settings`、统一 `ark.settings`、内嵌只读 `ark_stdlib`、`ark.node-ids`、`Safe Area`、`ark.ui.fields`、`Event v2`、`ark.dispatch` RPC 与 `.plist` 精灵图集）。
+> 提示：这些示例 Mod 与加载器当前对应 `4.0.0-alpha-3`。其中 `examples/ark.chart_studio/`（**星曜曲库**）基于独立自定义 Cocos 场景 + 1:1 Cocos 对角水晶幕转场 + 离线 WebView 离屏预热与冻结帧交接构建；新增 `examples/ark.partner_studio/`（**搭档工坊**）与 `examples/ark.partner_skill_demo/`（**搭档技能示例**）完整演示自定义搭档、Spine 动态立绘与外部技能 Mod 绑定；`examples/ark.webview_demo/` 演示全部 WebView 模式；原 6 个 Lua 示例已全部升级至 `2.0.0` v2.x 示范范式（声明式 `mod.json` `settings`、统一 `ark.settings`、内嵌只读 `ark_stdlib`、`ark.node-ids`、`Safe Area`、`ark.ui.fields`、`Event v2`、`ark.dispatch` RPC 与 `.plist` 精灵图集）。
 
 | 序号 | 目录名 | Mod ID | 类型 | 所需权限 | 沙箱模式 |
 | :-: | :--- | :--- | :-: | :--- | :---: |

@@ -4,7 +4,7 @@
 > Runtime reflection is also available directly inside Lua via `ark.registry.api_metadata([namespace], [stability])`.
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
-- **C-ABI Version**: `v2.2` (frozen) — `40` versioned tables, `745` C functions
+- **C-ABI Version**: `v2.2` (frozen) — `40` versioned tables, `746` C functions
 - **Lua SDK**: `50` namespaces (including root `ark`), `960` functions (`827` stable / `133` experimental / `0` deprecated), `17` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
@@ -37,7 +37,7 @@
 | `ArkInputJudgeExtAPI` | [`ark_input_judge_ext_api.h`](../sdk/c_api/ark_input_judge_ext_api.h) | `ark:input_judge_ext` | `1.0` | 10 |
 | `ArkUiTreeAPI` | [`ark_ui_tree_api.h`](../sdk/c_api/ark_ui_tree_api.h) | `ark:ui_tree` | `1.8` | 80 |
 | `ArkGraphicsMediaAPI` | [`ark_graphics_media_api.h`](../sdk/c_api/ark_graphics_media_api.h) | `ark:graphics_media` | `1.1` | 25 |
-| `ArkGraphicsPostAPI` | [`ark_graphics_post_api.h`](../sdk/c_api/ark_graphics_post_api.h) | `ark:graphics_post` | `1.2` | 29 |
+| `ArkGraphicsPostAPI` | [`ark_graphics_post_api.h`](../sdk/c_api/ark_graphics_post_api.h) | `ark:graphics_post` | `1.3` | 30 |
 | `ArkPlatformBridgeAPI` | [`ark_platform_bridge_api.h`](../sdk/c_api/ark_platform_bridge_api.h) | `ark:platform_bridge` | `1.7` | 28 |
 | `ArkWebViewAPI` | [`ark_webview_api.h`](../sdk/c_api/ark_webview_api.h) | `ark:webview` | `1.1` | 12 |
 | `ArkI18nThemeAPI` | [`ark_i18n_theme_api.h`](../sdk/c_api/ark_i18n_theme_api.h) | `ark:i18n_theme` | `1.0` | 11 |

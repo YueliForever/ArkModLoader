@@ -259,6 +259,11 @@ std::optional<std::string> normalize_live_song_json(std::string_view raw_json,
         sanitize_optional_string(dobj, "version");
         sanitize_optional_string(dobj, "artist");
         sanitize_optional_string(dobj, "bpm");
+        if (auto* dbb = find_field(dobj, "bpm_base")) {
+            if (!dbb->is_num() || !std::isfinite(std::get<double>(dbb->v)) || std::get<double>(dbb->v) <= 0.0) {
+                erase_field(dobj, "bpm_base");
+            }
+        }
         sanitize_localized_string_map(dobj, "title_localized", "", /*required=*/false);
     }
 
@@ -635,6 +640,12 @@ std::optional<std::string> validate_and_normalize_live_song_json(
                 continue;
             }
             seen_rc[rc] = true;
+            if (const auto* dbb = diffs[i].find("bpm_base")) {
+                if (!dbb->is_num() || !std::isfinite(dbb->as_num()) || dbb->as_num() <= 0.0) {
+                    push_issue(out_issues, "invalid_field", "song", expected_song_id, dpath + "/bpm_base",
+                               "difficulty bpm_base must be a positive finite number", op_index);
+                }
+            }
         }
     }
 

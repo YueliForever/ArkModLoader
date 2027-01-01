@@ -152,6 +152,7 @@ public:
                                                uint32_t& out_low_rgb,
                                                bool& out_has_high,
                                                bool& out_has_low) const noexcept override;
+    [[nodiscard]] bool owns_group_angle(int32_t timing_group_idx) const noexcept override;
     void bind_depth_clip_backend(NoteDepthClipBackend backend) override;
     void notify_depth_clip_renderer_recreated() noexcept override;
 

@@ -1,6 +1,6 @@
 # ArkModLoader Mod 作者入门
 
-> 提示：ArkModLoader 当前处于 `4.0.0-alpha-2` 版本（新增原生自定义搭档生态、Spine 动态立绘与搭档工坊工作台、全结算场景返回路由重定向、叠加层/模态焦点栈触控隔离，并延续可组合自定义场景/原版闸门转场、WebView 离屏预热截帧、并发流式下载与硬件加密凭据库、内置管理器英文支持），SDK 行为与部分边缘接口仍可能微调。Lua Mod 可直接 `require("ark_stdlib.*")` 复用 11 个内置只读标准库（`event_helpers` / `layout_presets` / `ui_components` / `theme_kit` / `practice_kit` / `text_edits` / `data` / `parser_kit` / `downloads` / `net_session`）；现代前端弹窗/配置/场景开发请参考 [WebView UI 开发指南](WEBVIEW_UI_GUIDE.md)；跨端高性能算力可优先选用纯解释态 [Wasm Mod](WASM_MODS.md)。
+> 提示：ArkModLoader 当前处于 `4.0.0-alpha-3` 版本。[场控扩展](../wiki/guide/scenecontrol.md)支持分段富文本、旧版后处理与本地计分。SDK 行为与部分边缘接口仍可能微调。Lua Mod 可直接 `require("ark_stdlib.*")` 复用 11 个内置只读标准库（`event_helpers` / `layout_presets` / `ui_components` / `theme_kit` / `practice_kit` / `text_edits` / `data` / `parser_kit` / `downloads` / `net_session`）；现代前端弹窗/配置/场景开发请参考 [WebView UI 开发指南](WEBVIEW_UI_GUIDE.md)；跨端高性能算力可优先选用纯解释态 [Wasm Mod](WASM_MODS.md)。
 
 使用 Lua 5.4 开发时，参见 [SDK 契约、LuaLS 配置与兼容示例](SDK_LUA_CONTRACTS.md)。其中说明可选扩展、权限、回调、选曲请求和逐局结果的判读方式。
 

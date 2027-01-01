@@ -223,8 +223,12 @@ AcNativeExportResult ArcCreateNativeAffExporter::export_native(const AcChartDocu
         props_by_group[tg.id] = &tg.props;
     }
 
-    std::vector<AcEvent> lowered_events;
-    lowered_events.reserve(doc.events.size());
+    struct LoweredEntry {
+        AcEvent ev;
+        int32_t orig_time_ms = 0;
+    };
+    std::vector<LoweredEntry> lowered_entries;
+    lowered_entries.reserve(doc.events.size());
 
     for (const auto& ev : doc.events) {
         if (ev.kind == AcEventKind::Include || ev.kind == AcEventKind::Fragment) {
@@ -341,7 +345,90 @@ AcNativeExportResult ArcCreateNativeAffExporter::export_native(const AcChartDocu
             }
         }
 
-        lowered_events.push_back(std::move(nev));
+        lowered_entries.push_back(LoweredEntry{std::move(nev), ev.time_ms});
+    }
+
+    // Deduplicate clamped t <= 0 timing points per group (keep the latest pre-clamp t <= 0 timing,
+    // matching ArcCreate TimingGroup.Timing.cs BisectRight(0) - 1) and ensure every active group
+    // begins with a valid t = 0 timing so native LogicChart::init never produces NaN/zero-duration slices.
+    struct GroupTimingZeroInfo {
+        size_t keep_index = std::numeric_limits<size_t>::max();
+        int32_t keep_orig_time = std::numeric_limits<int32_t>::min();
+        size_t zero_count = 0;
+        bool has_any_timing = false;
+        int32_t earliest_time = std::numeric_limits<int32_t>::max();
+        float earliest_bpm = 100.0f;
+        float earliest_beats = 4.0f;
+        bool has_any_event = false;
+    };
+    std::unordered_map<int32_t, GroupTimingZeroInfo> tz_info;
+    tz_info.reserve(doc.timing_groups.size() + 4u);
+    for (size_t i = 0; i < lowered_entries.size(); ++i) {
+        const auto& e = lowered_entries[i];
+        auto& info = tz_info[e.ev.timing_group];
+        info.has_any_event = true;
+        if (e.ev.kind == AcEventKind::Timing) {
+            if (!info.has_any_timing || e.orig_time_ms < info.earliest_time) {
+                info.has_any_timing = true;
+                info.earliest_time = e.orig_time_ms;
+                info.earliest_bpm = e.ev.bpm;
+                info.earliest_beats = (std::fabs(e.ev.bpm) > 1e-6f && std::fabs(e.ev.beats) <= 1e-6f)
+                                          ? 4.0f
+                                          : e.ev.beats;
+            }
+            if (e.ev.time_ms == 0) {
+                ++info.zero_count;
+                if (info.keep_index == std::numeric_limits<size_t>::max() ||
+                    e.orig_time_ms >= info.keep_orig_time) {
+                    info.keep_index = i;
+                    info.keep_orig_time = e.orig_time_ms;
+                }
+            }
+        }
+    }
+
+    float base_t0_bpm = 100.0f;
+    float base_t0_beats = 4.0f;
+    if (auto it0 = tz_info.find(0); it0 != tz_info.end()) {
+        if (it0->second.keep_index != std::numeric_limits<size_t>::max()) {
+            const auto& t0 = lowered_entries[it0->second.keep_index].ev;
+            base_t0_bpm = t0.bpm;
+            base_t0_beats = t0.beats;
+        } else if (it0->second.has_any_timing) {
+            base_t0_bpm = it0->second.earliest_bpm;
+            base_t0_beats = it0->second.earliest_beats;
+        }
+    }
+
+    std::vector<AcEvent> lowered_events;
+    lowered_events.reserve(lowered_entries.size() + tz_info.size());
+    for (const auto& [gid, info] : tz_info) {
+        if (info.has_any_event && info.zero_count == 0u) {
+            AcEvent synth{};
+            synth.kind = AcEventKind::Timing;
+            synth.timing_group = gid;
+            synth.time_ms = 0;
+            synth.bpm = info.has_any_timing ? info.earliest_bpm : base_t0_bpm;
+            synth.beats = info.has_any_timing ? info.earliest_beats : base_t0_beats;
+            if (std::fabs(synth.bpm) > 1e-6f && std::fabs(synth.beats) <= 1e-6f) {
+                synth.beats = 4.0f;
+            }
+            lowered_events.push_back(std::move(synth));
+            res.modified_for_native = true;
+            res.warnings.push_back("timing.missing_zero: synthesized timing(0) for group " +
+                                   std::to_string(gid));
+        }
+    }
+    for (size_t i = 0; i < lowered_entries.size(); ++i) {
+        auto& entry = lowered_entries[i];
+        if (entry.ev.kind == AcEventKind::Timing && entry.ev.time_ms == 0) {
+            const auto& info = tz_info[entry.ev.timing_group];
+            if (info.zero_count > 1u && info.keep_index != i) {
+                res.modified_for_native = true;
+                continue;
+            }
+        }
+        lowered_events.push_back(std::move(entry.ev));
     }
 
     // Serialize clean native runtime AFF

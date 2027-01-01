@@ -71,6 +71,8 @@ struct GraphicsPostHandleRecord {
     uint64_t grab_capture_count = 0;
     uint64_t blend_eq_apply_count = 0;
     uint64_t plain_label = kInvalidNodeHandle;
+    float plain_raster_size = 0.0f;
+    std::string plain_font;
     bool has_text_revision = false;
     uint64_t last_text_revision = 0;
     float text_max_width = 0, text_max_height = 0;
@@ -263,7 +265,10 @@ public:
                                       int32_t z_order,
                                       uint32_t requested_mask,
                                       uint32_t* out_supported_mask,
-                                      uint64_t* out_pass_id);
+                                      uint64_t* out_pass_id,
+                                      const char* depth_fragment = nullptr,
+                                      const char* flow_fragment = nullptr,
+                                      const char* temporal_fragment = nullptr);
     ArkGraphicsPostStatus post_update(const ArkModContext* ctx,
                                       uint64_t pass_id,
                                       const ArkPostProcessState* state,
@@ -285,6 +290,7 @@ public:
     /* Real NoteGroup depth-clip shader backend provided to NotePipelineModule */
     void* acquire_note_depth_clip_program_state(uint32_t clip_mask, const float entrance_plane[4]);
     [[nodiscard]] bool is_note_depth_clip_ready() const noexcept;
+    [[nodiscard]] static std::string_view note_depth_clip_vertex_source() noexcept;
     [[nodiscard]] DepthClipInspection inspect_depth_clip_state() const;
 
     /* Executes a registered post-processing pass on the GL thread (invoked by the hudZ-1 marker node
@@ -353,6 +359,7 @@ private:
     void init_exported_api_table();
     void probe_gl_capabilities_locked() noexcept;
     void* compile_native_program(std::string_view vert_src, std::string_view frag_src) const;
+    bool bind_native_program(void* node, void* program) const;
     void* upload_rgba_texture(const RichTextBitmap& bitmap, uint32_t wrap_mode) const;
     void apply_texture_wrap_mode(void* raw_sprite, uint32_t wrap_mode) const;
     void* load_texture_2d(std::string_view vfs_path) const;
@@ -366,6 +373,7 @@ private:
                                        std::vector<uint64_t>& out_nodes_to_remove);
     void release_gpu_resources_for_slot(PostPassGpuState& gpu, bool context_lost) const noexcept;
     void release_grab_gpu_locked(bool context_lost) noexcept;
+    uint32_t copy_depth_attachment(PostPassGpuState& gpu, int32_t source, const int32_t* viewport) const noexcept;
     bool ensure_post_gpu_initialized(PostPassGpuState& gpu) const noexcept;
     bool run_post_gpu_pass(PostPassSlot& slot) noexcept;
     void log(ArkLogLevel level, std::string_view msg) const;
@@ -381,6 +389,7 @@ private:
 
     uintptr_t shader_create_addr_ = 0;
     uintptr_t node_shader_state_addr_ = 0;
+    uintptr_t shader_state_create_addr_ = 0;
     uintptr_t shader_set_float_addr_ = 0;
     uintptr_t shader_set_vec2_addr_ = 0;
     uintptr_t shader_set_vec4_addr_ = 0;
@@ -423,6 +432,7 @@ private:
     mutable std::mutex mutex_;
     mutable bool write_latched_ = false;
     mutable uint64_t write_latched_run_id_ = 0;
+    mutable core::OwnerToken write_latched_owner_;
     std::shared_ptr<IRichTextRasterizer> rasterizer_;
     std::atomic<bool> platform_rasterizer_ready_{false};
     GlProcLoaderFn gl_proc_loader_;

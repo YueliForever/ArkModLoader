@@ -192,9 +192,9 @@ end, 50)
     },
     {
         "file": "lua-extensions.md",
-        "title": "Lua SDK：剧情、世界、搭档、段位与回放",
-        "intro": "由 5 个独立第一方 C-ABI 扩展通过 `ark:lua_bridge` 暴露的高级内容域：自定义剧情路线与 VN 命令钩子（`ark.story`）、离线自定义 World 章节与地图（`ark.world`）、自定义搭档与多态技能（`ark.partners`）、自定义段位与可组合修饰符（`ark.modes`）、自动回放录制与 Ghost 竞速（`ark.replay`）。",
-        "namespaces": ["story", "world", "partners", "modes", "replay"],
+        "title": "Lua SDK：场控、剧情、世界、搭档、段位与回放",
+        "intro": "由 6 个独立第一方 C-ABI 扩展通过 `ark:lua_bridge` 提供场控导入（`ark.scenecontrol`）、自定义剧情路线与 VN 命令钩子（`ark.story`）、离线自定义 World 章节与地图（`ark.world`）、自定义搭档与多态技能（`ark.partners`）、自定义段位与可组合修饰符（`ark.modes`）、自动回放录制与 Ghost 竞速（`ark.replay`）。",
+        "namespaces": ["scenecontrol", "story", "world", "partners", "modes", "replay"],
         "example": """```lua
 -- 注册离线自定义段位（需 ark.modes 扩展处于激活状态）
 if ark.modes and ark.get_sandbox_mode() == "offline" then
@@ -248,8 +248,8 @@ C_ABI_PAGE_GROUPS: List[Dict[str, Any]] = [
     },
     {
         "file": "c-abi-runtime.md",
-        "title": "C-ABI v2.2：运行时服务接口表 (16 表)",
-        "intro": "ArkModLoader 模块化运行时宿主通过 ModBus 导出的 16 张领域服务接口表，涵盖音频、时钟、玩法遥测、场景生命周期、选曲、3D 几何、谱面管线、曲库、输入管线、UI 树、图形媒体、平台桥接、离线 WebView UI（`ArkWebViewAPI`）、本地化/主题、综合运行时服务与沙箱网络。",
+        "title": "C-ABI v2.2：运行时服务接口表 (20 表)",
+        "intro": "ArkModLoader 模块化运行时宿主通过 ModBus 导出的 20 张领域服务接口表，涵盖音频、时钟、玩法遥测、场景生命周期、选曲、3D 几何、谱面管线、曲库、输入管线、UI 树、图形媒体、后处理、玩法视觉、音符组渲染、判定扩展、平台桥接、离线 WebView UI（`ArkWebViewAPI`）、本地化/主题、综合运行时服务与沙箱网络。",
         "domains": [
             "audio",
             "timing",
@@ -262,6 +262,10 @@ C_ABI_PAGE_GROUPS: List[Dict[str, Any]] = [
             "input_pipeline",
             "ui_tree",
             "graphics_media",
+            "graphics_post",
+            "gameplay_visuals",
+            "note_group_render",
+            "input_judge_ext",
             "platform_bridge",
             "webview",
             "i18n_theme",
@@ -271,9 +275,10 @@ C_ABI_PAGE_GROUPS: List[Dict[str, Any]] = [
     },
     {
         "file": "c-abi-extensions.md",
-        "title": "C-ABI v2.2：第一方扩展接口表 (7 表)",
-        "intro": "8 个独立第一方扩展中对外通过 ModBus 导出 C-ABI 服务的 7 张接口表（动态立绘、搭档技能、剧情/VN、段位修饰符、回放与 Ghost，以及可选运维网络组的诊断上报与社区自更新），第三方原生 Mod 可直接导入复用。",
+        "title": "C-ABI v2.2：第一方扩展接口表 (8 表)",
+        "intro": "9 个独立第一方扩展中对外通过 ModBus 导出 C-ABI 服务的 8 张接口表（场控、动态立绘、搭档技能、剧情/VN、段位修饰符、回放与 Ghost，以及可选运维网络组的诊断上报与社区自更新），第三方原生 Mod 可直接导入复用。",
         "domains": [
+            "scenecontrol",
             "live_art",
             "partners",
             "story_vn",

@@ -129,7 +129,7 @@ public:
                 if (ev.scene.name == "SongSelectScene" && ev.scene.scene) {
                     song_select_service_->attach_scene(ev.scene.scene, ev.scene.root, ev.scene.initialized, ev.scene.generation);
                 } else if (is_result_scene(ev.scene.name) && ev.scene.scene) {
-                    song_select_service_->attach_results_scene(ev.scene.scene, ev.scene.root, ev.scene.generation);
+                    song_select_service_->attach_results_scene(ev.scene);
                 } else if (ev.scene.name == "HiddenSongIntroLayer" || ev.scene.name == "FinaleSongIntroLayer") {
                     (void)song_select_service_->notify_intro_cutscene(ev.scene.name, ev.scene.root);
                 }

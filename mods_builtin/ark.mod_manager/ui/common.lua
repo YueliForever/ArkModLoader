@@ -21,7 +21,7 @@ function M.set_text(lbl, text)
     return ark.ui.set_text(lbl, l10n.t(text))
 end
 
-M.FALLBACK_VERSION     = "4.0.0-alpha-2"
+M.FALLBACK_VERSION     = "4.0.0-alpha-3"
 M.MOD_MODAL_ID         = "ark.mod_manager.modal"
 M.BTN_NORMAL_TEX       = "img/1080/ark_mod_manager/mod_manager_button.png"
 M.BTN_PRESSED_TEX      = "img/1080/ark_mod_manager/mod_manager_button_pressed.png"

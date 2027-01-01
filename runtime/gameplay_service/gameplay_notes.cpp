@@ -488,7 +488,7 @@ void GameplayContext::intercept_gameplay_touches(ArkTrackTouchPhase phase, int c
             hv.set_hold_touched_flag(1);
             if (first_activate) {
                 // Fire Hold SFX once via verified LogicHoldNote::onHeld slot and set held flags.
-                if (!hv.try_on_held_vcall(fid, cur_ms)) {
+                if (!hv.try_on_held_vcall(nullptr, cur_ms)) {
                     hv.set_held_flag0(1);
                     hv.set_held_flag1(1);
                 }

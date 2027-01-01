@@ -15,7 +15,7 @@ c_api:
     - ark_api.h
   mod_id: ark
   api_name: graphics_post
-  version: "1.2"
+  version: "1.3"
   doc: |-
     Import using `host->import_mod_api("ark", "graphics_post", ARK_GRAPHICS_POST_API_VERSION, &exp)`.
     Every write entry point requires an active `const ArkModContext* ctx` and enforces
@@ -30,7 +30,7 @@ c_api:
       value: "\"graphics_post\""
     - kind: macro
       name: ARK_GRAPHICS_POST_API_VERSION
-      value: "0x00010002u"
+      value: "0x00010003u"
     - kind: macro
       name: ARK_GRAPHICS_POST_CAP_TEXT_RASTER
       value: "0x0001u"
@@ -154,6 +154,9 @@ c_api:
     - kind: macro
       name: ARK_RICH_TEXT_FLAG_BOLD
       value: "0x0004u"
+    - kind: macro
+      name: ARK_RICH_TEXT_FLAG_INTRINSIC_SIZE
+      value: "0x0010u"
     - kind: macro
       name: ARK_RICH_TEXT_FLAG_ITALIC
       value: "0x0008u"
@@ -408,5 +411,8 @@ c_api:
         - name: set_node_order
           return_type: ArkGraphicsPostStatus
           params: "const ArkModContext* ctx, uint64_t handle, int32_t local_z, float global_z, uint32_t camera_mask"
+        - name: post_attach_with_filters
+          return_type: ArkGraphicsPostStatus
+          params: "const ArkModContext* ctx, uint64_t scene_h, int32_t z_order, uint32_t requested_mask, const char* depth_fragment, const char* flow_fragment, const char* temporal_fragment, uint32_t* out_supported_mask, uint64_t* out_pass_id"
 lua:
   namespaces: []

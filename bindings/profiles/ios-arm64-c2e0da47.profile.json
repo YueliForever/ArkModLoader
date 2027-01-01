@@ -518,6 +518,8 @@
     "GameplaySeams.RenderArcHeadNodeOffset": 640,
     "GameplaySeams.RenderArcTapGroundShadowOffset": 656,
     "GameplaySeams.RenderArcTapModelOffset": 648,
+    "GameplaySeams.RenderArcTapVariantOffset": 624,
+    "GameplaySeams.RenderArcTapSfxOffset": 0,
     "GameplaySeams.RenderHoldBodySpriteOffset": 632,
     "GameplaySeams.RenderNoteJudgeXOffset": 608,
     "GameplaySeams.RenderNoteJudgeYOffset": 612,
@@ -577,12 +579,14 @@
     "GraphicsMediaSignatures.ClippingStencilOffset": 608,
     "GraphicsMediaSignatures.ClippingStencilStateMgrOffset": 616,
     "GraphicsMediaSignatures.GameSceneScreenFxHostOffset": 920,
+    "GraphicsMediaSignatures.Sprite3DMeshesOffset": 696,
     "GraphicsMediaSignatures.SpriteBlendFuncOffset": 708,
     "GraphicsMediaSignatures.SpriteFlippedXOffset": 1097,
     "GraphicsMediaSignatures.SpriteFlippedYOffset": 1098,
     "GraphicsMediaSignatures.SpriteOpacityModifyRgbOffset": 1096,
     "GraphicsMediaSignatures.SpriteQuadOffset": 924,
     "GraphicsMediaSignatures.SpriteTextureOffset": 720,
+    "GraphicsMediaSignatures.SpriteTrianglesOffset": 1064,
     "GraphicsMediaSignatures.StencilMgrAlphaThresholdOffset": 0,
     "GraphicsMediaSignatures.StencilMgrInvertedOffset": 4,
     "GraphicsMediaSignatures.VideoLayerAllocSize": 1264,
@@ -975,6 +979,10 @@
     "Gfx::shader_set_vec4": {
       "rva": "0xcb7bd0",
       "bytes": "f4 4f be a9 fd 7b 01 a9 fd 43 00 91 f3 03 02 aa"
+    },
+    "Gfx::shader_state_create": {
+      "rva": "0xcb7200",
+      "bytes": "f4 4f be a9 fd 7b 01 a9 fd 43 00 91 f4 03 00 aa"
     },
     "Gfx::texture_cache_get": {
       "rva": "0xcf3d48",

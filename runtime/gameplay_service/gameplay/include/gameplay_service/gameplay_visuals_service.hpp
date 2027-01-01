@@ -122,7 +122,7 @@ public:
     static GameplayVisualsService* active_instance() noexcept;
 
     /* Lifecycle notifications */
-    void on_scene_exit(void* scene) noexcept;
+    void on_scene_exit(void* scene, bool destroyed = false) noexcept;
     void on_sandbox_mode_changed(ArkSandboxMode mode) noexcept;
     void mark_discontinuity() noexcept;
 
@@ -233,6 +233,7 @@ private:
     };
 
     struct DualCameraBaseline {
+        void* scene = nullptr;
         void* controller = nullptr;
         uint8_t auto_aim = 1;
         CameraBaseline ground{};
@@ -297,6 +298,8 @@ private:
         bool is_clone = false;
         bool deferred_video = false;
         bool is_track_target = false;
+        bool baked_jacket_background = false;
+        ArkNodeHandle companion = kInvalidNodeHandle;
         bool has_anchor_pos = false;
         float anchor_pos[3]{0.0f, 0.0f, 0.0f};
         bool has_authored_state = false;
@@ -320,12 +323,14 @@ private:
     ArkGameplayVisualsStatus authenticate(const ArkModContext* ctx,
                                           std::string_view& out_mod_id,
                                           core::OwnerToken& out_owner) const noexcept;
-    ArkGameplayVisualsStatus enforce_offline_write(std::string_view reason, bool hot_path) noexcept;
+    ArkGameplayVisualsStatus enforce_offline_write(std::string_view reason,
+                                                   bool hot_path,
+                                                   const core::OwnerToken& owner = {}) noexcept;
     void resolve_live_cameras(void*& out_ctrl, void*& out_ground, void*& out_sky) const noexcept;
     void capture_single_camera(void* camera, CameraBaseline& out) const noexcept;
     void restore_single_camera(const CameraBaseline& base) const noexcept;
     void capture_dual_baseline_locked() noexcept;
-    void restore_dual_baseline_locked() noexcept;
+    void restore_dual_baseline_locked(bool scene_alive = true) noexcept;
     void apply_cached_pose_to_cameras() noexcept;
     void apply_pose_to_single_camera(void* camera,
                                      const CameraBaseline& base,
@@ -362,6 +367,7 @@ private:
     core::OwnerToken lease_owner_token_;
     bool write_latched_ = false;
     uint64_t write_latched_run_id_ = 0;
+    core::OwnerToken write_latched_owner_;
 
     DualCameraBaseline baseline_{};
     ArkCameraPose cached_pose_{};

@@ -285,6 +285,10 @@ void RuntimeHost::load_first_party_extensions() {
         auto owner = core::issue_owner(manifest, core::Backend::Native,
             main_thread_ ? main_thread_->begin_mod_generation(manifest.id) : 0, {},
             core::Authority::FirstParty);
+        // A chart presenter streams its own scene graph and evicts expired assets.
+        if (owner && owner->presents_charts()) {
+            owner->budget().set_unbounded(true);
+        }
         CapabilitySnapshot::Registration registration(modules_.capability_snapshot().get());
         const bool initialized = [&] {
             core::OwnerScope scope(owner);

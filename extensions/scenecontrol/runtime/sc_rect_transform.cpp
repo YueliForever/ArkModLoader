@@ -17,12 +17,32 @@ inline float positive_or(float v, float fallback) noexcept {
 
 } // namespace
 
+float background_perspective_scale(const ScViewportMetrics& vp, float depth, float fov_offset) noexcept {
+    // Unity BackgroundCanvas is screen-space camera. Its plane spans the
+    // viewport height at z=0. Project the authored local depth before moving
+    // the child to the orthographic UI camera.
+    const float width = positive_or(vp.design_width, 1280.0f);
+    const float height = positive_or(vp.design_height, 720.0f);
+    const float aspect = std::clamp((16.0f * height / width - 9.0f) / 3.0f, 0.0f, 1.0f);
+    const float fov = std::clamp(50.0f + 15.0f * aspect + safe_finite(fov_offset, 0.0f), 1.0f, 179.0f);
+    const float distance = 0.5f * height / std::tan(fov * 0.00872664626f);
+    const float z = distance + safe_finite(depth, 0.0f) * compute_canvas_scale(vp);
+    return z > 0.001f ? distance / z : 0.0f;
+}
+
+float compute_hud_scale(const ScViewportMetrics& vp) noexcept {
+    // Gameplay.unity: HUD inherits Overlay's 1280 x 720 CanvasScaler (match = 0.5).
+    const float x = positive_or(vp.design_width, 1280.0f) / 1280.0f;
+    const float y = positive_or(vp.design_height, 720.0f) / 720.0f;
+    return std::sqrt(x * y);
+}
+
 float compute_canvas_scale(const ScViewportMetrics& vp) noexcept {
     const float dw = positive_or(vp.design_width, 1280.0f);
     const float dh = positive_or(vp.design_height, 720.0f);
-    const float rw = positive_or(vp.reference_width, 1920.0f);
-    const float rh = positive_or(vp.reference_height, 1080.0f);
-    const float match = std::clamp(safe_finite(vp.match_width_or_height, 1.0f), 0.0f, 1.0f);
+    const float rw = positive_or(vp.reference_width, 2048.0f);
+    const float rh = positive_or(vp.reference_height, 1536.0f);
+    const float match = std::clamp(safe_finite(vp.match_width_or_height, 0.0f), 0.0f, 1.0f);
 
     const float log_w = std::log2(dw / rw);
     const float log_h = std::log2(dh / rh);
@@ -174,14 +194,17 @@ void resolve_camera_canvas_rect(const ArkCameraPlane& plane,
 void resolve_world_space_transform(float tx, float ty, float tz,
                                    float rx, float ry, float rz,
                                    float sx, float sy, float sz,
-                                   ScWorldTransformResult& out) noexcept {
-    // Unity WorldSpace (+X right, 1m = 100 Cocos units) -> Cocos3D (-X mirrored).
-    out.pos_x = -safe_finite(tx, 0.0f) * 100.0f;
+                                   ScWorldTransformResult& out, bool world_canvas_axes) noexcept {
+    // Unity to Cocos reflects X. Gameplay.unity additionally applies (-1,1,-1)
+    // above WorldCanvas, so that subtree reflects Z instead. Conjugate each
+    // local rotation by the same basis. Cocos uses clockwise Euler Z.
+    const float sign = world_canvas_axes ? -1.0f : 1.0f;
+    out.pos_x = -sign * safe_finite(tx, 0.0f) * 100.0f;
     out.pos_y = safe_finite(ty, 0.0f) * 100.0f;
-    out.pos_z = safe_finite(tz, 0.0f) * 100.0f;
-    out.rot_x = safe_finite(rx, 0.0f);
+    out.pos_z = sign * safe_finite(tz, 0.0f) * 100.0f;
+    out.rot_x = sign * safe_finite(rx, 0.0f);
     out.rot_y = -safe_finite(ry, 0.0f);
-    out.rot_z = -safe_finite(rz, 0.0f);
+    out.rot_z = sign * safe_finite(rz, 0.0f);
     out.scale_x = safe_finite(sx, 1.0f);
     out.scale_y = safe_finite(sy, 1.0f);
     out.scale_z = safe_finite(sz, 1.0f);

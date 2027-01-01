@@ -367,7 +367,8 @@ void test_p15_2_ace_test_all_28_charts_6_layer_differential_acceptance() {
     for (const auto& entry : fs::recursive_directory_iterator(ace_root, ec)) {
         ARK_CHECK(!ec);
         if (!entry.is_regular_file(ec) || ec) continue;
-        if (has_path_segment(entry.path(), ".project_backup")) continue;
+        if (has_path_segment(entry.path(), ".project_backup") ||
+            has_path_segment(entry.path(), ".cringe_backup")) continue;
         if (entry.path().extension() == ".aff") {
             chart_paths.push_back(entry.path());
         }

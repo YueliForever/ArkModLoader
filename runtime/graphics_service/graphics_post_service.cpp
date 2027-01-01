@@ -87,6 +87,7 @@ constexpr uint32_t kGlFuncAdd = 0x8006u;
 constexpr uint32_t kGlBlendEquationRgb = 0x8009u;
 constexpr uint32_t kGlVersion = 0x1F02u;
 constexpr uint32_t kGlExtensions = 0x1F03u;
+constexpr uint32_t kGlVertexArrayBinding = 0x85B5u;
 
 [[nodiscard]] bool has_gl_extension_token(std::string_view extensions, std::string_view needle) noexcept {
     if (extensions.empty() || needle.empty()) return false;
@@ -119,8 +120,8 @@ constexpr const char* kNoteDepthClipVertSrc =
     "varying vec4 v_worldPos;\n"
     "#endif\n"
     "void main() {\n"
-    "    v_worldPos = CC_MVMatrix * a_position;\n"
-    "    gl_Position = CC_PMatrix * v_worldPos;\n"
+    "    v_worldPos = a_position;\n"
+    "    gl_Position = CC_PMatrix * a_position;\n"
     "    v_fragmentColor = a_color;\n"
     "    v_texCoord = a_texCoord;\n"
     "}\n";
@@ -201,11 +202,19 @@ struct Gles2Dispatch {
     void (*DrawArrays)(GlEnum mode, GlInt first, GlSizei count) = nullptr;
     const unsigned char* (*GetString)(GlEnum name) = nullptr;
     void (*BlendEquation)(GlEnum mode) = nullptr;
+    void (*GetShaderInfoLog)(GlUint shader, GlSizei maxLen, GlSizei* length, char* infoLog) = nullptr;
+    void (*GetProgramInfoLog)(GlUint prog, GlSizei maxLen, GlSizei* length, char* infoLog) = nullptr;
+    void (*BindVertexArray)(GlUint array) = nullptr;
+    void (*BlitFramebuffer)(GlInt, GlInt, GlInt, GlInt, GlInt, GlInt, GlInt, GlInt, GlUint, GlEnum) = nullptr;
 
-    [[nodiscard]] bool load(const GlProcLoaderFn& loader) noexcept {
-        if (!loader) return false;
+    [[nodiscard]] bool load(const GlProcLoaderFn& loader, const char** out_missing = nullptr) noexcept {
+        if (!loader) {
+            if (out_missing) *out_missing = "<null loader>";
+            return false;
+        }
         auto req = [&](auto& fn, const char* name) -> bool {
             fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(loader(name));
+            if (!fn && out_missing && !*out_missing) *out_missing = name;
             return fn != nullptr;
         };
         auto opt = [&](auto& fn, const char* name) {
@@ -259,7 +268,12 @@ struct Gles2Dispatch {
         ok = ok && req(CheckFramebufferStatus, "glCheckFramebufferStatus");
         ok = ok && req(DrawArrays, "glDrawArrays");
         opt(GetString, "glGetString");
+        opt(BlitFramebuffer, "glBlitFramebuffer");
         opt(BlendEquation, "glBlendEquation");
+        opt(GetShaderInfoLog, "glGetShaderInfoLog");
+        opt(GetProgramInfoLog, "glGetProgramInfoLog");
+        opt(BindVertexArray, "glBindVertexArray");
+        if (!BindVertexArray) opt(BindVertexArray, "glBindVertexArrayOES");
         return ok;
     }
 };
@@ -431,7 +445,11 @@ constexpr const char* kPostCompositeFragSrc =
     "    gl_FragColor = vec4(toGam(max(c.rgb, vec3(0.0))), c.a);\n"
     "}\n";
 
-GlUint compile_gl_shader(const Gles2Dispatch& gl, GlEnum type, const char* src) noexcept {
+GlUint compile_gl_shader(const Gles2Dispatch& gl,
+                         GlEnum type,
+                         const char* src,
+                         char* err_buf = nullptr,
+                         size_t err_cap = 0) noexcept {
     const GlUint s = gl.CreateShader(type);
     if (!s) return 0;
     gl.ShaderSource(s, 1, &src, nullptr);
@@ -439,16 +457,25 @@ GlUint compile_gl_shader(const Gles2Dispatch& gl, GlEnum type, const char* src) 
     GlInt ok = 0;
     gl.GetShaderiv(s, kGlCompileStatus, &ok);
     if (!ok) {
+        if (err_buf && err_cap > 1u && gl.GetShaderInfoLog) {
+            GlSizei len = 0;
+            gl.GetShaderInfoLog(s, static_cast<GlSizei>(err_cap - 1u), &len, err_buf);
+            err_buf[std::min<size_t>(static_cast<size_t>(std::max<GlSizei>(len, 0)), err_cap - 1u)] = '\0';
+        }
         gl.DeleteShader(s);
         return 0;
     }
     return s;
 }
 
-GlUint link_gl_program(const Gles2Dispatch& gl, const char* vert, const char* frag) noexcept {
-    const GlUint vs = compile_gl_shader(gl, kGlVertexShader, vert);
+GlUint link_gl_program(const Gles2Dispatch& gl,
+                       const char* vert,
+                       const char* frag,
+                       char* err_buf = nullptr,
+                       size_t err_cap = 0) noexcept {
+    const GlUint vs = compile_gl_shader(gl, kGlVertexShader, vert, err_buf, err_cap);
     if (!vs) return 0;
-    const GlUint fs = compile_gl_shader(gl, kGlFragmentShader, frag);
+    const GlUint fs = compile_gl_shader(gl, kGlFragmentShader, frag, err_buf, err_cap);
     if (!fs) {
         gl.DeleteShader(vs);
         return 0;
@@ -464,12 +491,19 @@ GlUint link_gl_program(const Gles2Dispatch& gl, const char* vert, const char* fr
     gl.LinkProgram(prog);
     GlInt linked = 0;
     gl.GetProgramiv(prog, kGlLinkStatus, &linked);
-    gl.DeleteShader(vs);
-    gl.DeleteShader(fs);
     if (!linked) {
+        if (err_buf && err_cap > 1u && gl.GetProgramInfoLog) {
+            GlSizei len = 0;
+            gl.GetProgramInfoLog(prog, static_cast<GlSizei>(err_cap - 1u), &len, err_buf);
+            err_buf[std::min<size_t>(static_cast<size_t>(std::max<GlSizei>(len, 0)), err_cap - 1u)] = '\0';
+        }
+        gl.DeleteShader(vs);
+        gl.DeleteShader(fs);
         gl.DeleteProgram(prog);
         return 0;
     }
+    gl.DeleteShader(vs);
+    gl.DeleteShader(fs);
     return prog;
 }
 
@@ -571,7 +605,9 @@ constexpr const char* kUvTransformVertSrc =
     "void main() {\n"
     "    gl_Position = CC_PMatrix * a_position;\n"
     "    v_fragmentColor = a_color;\n"
-    "    v_texCoord = a_texCoord * u_arkUvTransform.zw + u_arkUvTransform.xy;\n"
+    "    vec2 uv = vec2(a_texCoord.x, 1.0 - a_texCoord.y);\n"
+    "    uv = (uv + u_arkUvTransform.xy) * u_arkUvTransform.zw;\n"
+    "    v_texCoord = vec2(uv.x, 1.0 - uv.y);\n"
     "}\n";
 constexpr const char* kUvTransformFragSrc =
     "#ifdef GL_ES\n"
@@ -875,7 +911,27 @@ public:
 
 } // namespace
 
+// Optional fragment sources are owned by the attaching client. This service
+// only manages the shared quad, textures, targets and context lifetime.
+struct ScreenFilter {
+    std::string source;
+    GlUint program = 0;
+    GlInt pos = -1, uv = -1;
+    GlInt image = -1, aux = -1, viewport = -1, params = -1, has_aux = -1;
+};
+
+struct FilterTarget {
+    GlUint texture = 0;
+    int32_t width = 0, height = 0;
+};
+
 struct GraphicsPostService::PostPassGpuState {
+    ScreenFilter depth, flow, temporal;
+    FilterTarget filtered, velocity, previous, integrated, depth_copy;
+    GlUint depth_fbo = 0;
+    GlEnum depth_format = 0;
+    bool history_valid = false;
+    bool separate_targets = false;
     Gles2Dispatch gl{};
     bool gl_loaded = false;
     bool initialized = false;
@@ -1073,20 +1129,26 @@ ArkGraphicsPostStatus GraphicsPostService::check_write_gate(const ArkModContext*
     }
     if (!isolation_ || isolation_->sandbox_mode() != ARK_SANDBOX_OFFLINE) {
         write_latched_ = false;
+        write_latched_owner_.reset();
         return ARK_GRAPHICS_POST_OFFLINE_REQUIRED;
     }
     const uint64_t run_id = (gameplay_ && gameplay_->is_active()) ? gameplay_->run_snapshot().run_id : 0u;
-    if (hot_path && write_latched_ && write_latched_run_id_ == run_id) {
+    const core::OwnerToken& eff_owner = owner ? owner : core::current_owner();
+    if (hot_path && write_latched_ && write_latched_run_id_ == run_id &&
+        write_latched_owner_ == eff_owner) {
         if (out_mod_id) *out_mod_id = mod_id;
         return ARK_GRAPHICS_POST_OK;
     }
     void* scene_ptr = gameplay_ ? gameplay_->active_scene() : nullptr;
+    core::OwnerScope owner_scope(eff_owner);
     if (!isolation_->protect_write(scene_ptr, run_id, op)) {
         write_latched_ = false;
+        write_latched_owner_.reset();
         return ARK_GRAPHICS_POST_OFFLINE_REQUIRED;
     }
     write_latched_ = true;
     write_latched_run_id_ = run_id;
+    write_latched_owner_ = eff_owner;
     if (out_mod_id) *out_mod_id = mod_id;
     return ARK_GRAPHICS_POST_OK;
 }
@@ -1270,7 +1332,13 @@ void GraphicsPostService::init_exported_api_table() {
         set_handle_color_fn,
         set_node_grab_pass_fn,
         get_renderer_gen_fn,
-        set_node_order_fn);
+        set_node_order_fn,
+        [](const ArkModContext* ctx, uint64_t scene, int32_t order, uint32_t requested,
+           const char* depth, const char* flow, const char* temporal, uint32_t* mask, uint64_t* id) {
+            auto* svc = graphics_post_globals().c_abi_owner.load(std::memory_order_acquire);
+            return svc ? svc->post_attach(ctx, scene, order, requested, mask, id, depth, flow, temporal)
+                       : ARK_GRAPHICS_POST_UNAVAILABLE;
+        });
 }
 
 bool GraphicsPostService::bind_host(const core::IBinaryImage& image,
@@ -1287,6 +1355,7 @@ bool GraphicsPostService::bind_host(const core::IBinaryImage& image,
 
     shader_create_addr_     = v(G::kGLProgramCreate);
     node_shader_state_addr_ = v(G::kNodeShaderState);
+    shader_state_create_addr_ = v(G::kGLProgramStateCreate);
     shader_set_float_addr_  = v(G::kShaderSetFloat);
     shader_set_vec2_addr_   = v(G::kShaderSetVec2);
     shader_set_vec4_addr_   = v(G::kShaderSetVec4);
@@ -1394,7 +1463,7 @@ uint32_t GraphicsPostService::get_capabilities() const noexcept {
         caps |= ARK_GRAPHICS_POST_CAP_TEXT_RASTER;
     }
     if (ui_ && (!ui_->has_native_cocos_nodes() ||
-                (shader_create_addr_ && node_shader_state_addr_ && shader_set_vec4_addr_ &&
+                (shader_create_addr_ && shader_state_create_addr_ && node_shader_state_addr_ && shader_set_vec4_addr_ &&
                  ref_retain_addr_ && ref_release_addr_))) {
         caps |= ARK_GRAPHICS_POST_CAP_CUSTOM_SHADER;
     }
@@ -1435,6 +1504,17 @@ void* GraphicsPostService::compile_native_program(std::string_view vert_src, std
         reinterpret_cast<RefRetainFn>(ref_retain_addr_)(prog);
     }
     return prog;
+}
+
+bool GraphicsPostService::bind_native_program(void* node, void* program) const {
+    if (!node || !program || !shader_state_create_addr_ || !node_shader_state_addr_) return false;
+    // Node::setGLProgram uses the program-wide state cache. Uniforms belong to
+    // the sprite, so create an autoreleased state and let the node retain it.
+    using CreateState = void* (*)(void*);
+    void* state = reinterpret_cast<CreateState>(shader_state_create_addr_)(program);
+    if (!state) return false;
+    bindings::CocosNodeView(node, bindings_.get()).set_gl_program_state_vcall(state);
+    return reinterpret_cast<NodeShaderStateFn>(node_shader_state_addr_)(node) == state;
 }
 
 void* GraphicsPostService::load_texture_2d(std::string_view vfs_path) const {
@@ -1547,7 +1627,8 @@ ArkGraphicsPostStatus GraphicsPostService::create_textured_sprite(const ArkModCo
 
     {
         std::lock_guard lock(mutex_);
-        if (handles_.size() >= kMaxManagedNodesPerService) return ARK_GRAPHICS_POST_LIMIT_EXCEEDED;
+        const bool exempt = core::current_owner() && core::current_owner()->budget().is_unbounded();
+        if (!exempt && handles_.size() >= kMaxManagedNodesPerService) return ARK_GRAPHICS_POST_LIMIT_EXCEEDED;
     }
 
     const ArkSpriteCreateDesc d = desc ? *desc : ArkSpriteCreateDesc{
@@ -1943,7 +2024,8 @@ ArkGraphicsPostStatus GraphicsPostService::compile_custom_program(const ArkModCo
         std::lock_guard lock(mutex_);
         const std::string key_str(key);
         auto it = programs_.find(key_str);
-        if (it == programs_.end() && programs_.size() >= kMaxCustomPrograms) {
+        const bool exempt = core::current_owner() && core::current_owner()->budget().is_unbounded();
+        if (!exempt && it == programs_.end() && programs_.size() >= kMaxCustomPrograms) {
             release_native_ref(compiled);
             return ARK_GRAPHICS_POST_LIMIT_EXCEEDED;
         }
@@ -2029,8 +2111,7 @@ ArkGraphicsPostStatus GraphicsPostService::apply_program_to_handle(const ArkModC
         if (!native_prog || !node_shader_state_addr_) return ARK_GRAPHICS_POST_UNAVAILABLE;
         void* raw = ui_->raw_node_of(handle);
         if (!raw) return ARK_GRAPHICS_POST_NOT_FOUND;
-        if (!bindings::CocosNodeView(raw, bindings_.get()).try_set_gl_program(native_prog) ||
-            !reinterpret_cast<NodeShaderStateFn>(node_shader_state_addr_)(raw)) {
+        if (!bind_native_program(raw, native_prog)) {
             return ARK_GRAPHICS_POST_UNAVAILABLE;
         }
         if (shader_refresh_addr_) reinterpret_cast<ShaderRefreshFn>(shader_refresh_addr_)(native_prog);
@@ -2207,6 +2288,15 @@ ArkGraphicsPostStatus GraphicsPostService::rasterize_rich_text_to_sprite(const A
         if (desc->flags & ARK_RICH_TEXT_FLAG_PARSE_TMP) return ARK_GRAPHICS_POST_UNAVAILABLE;
         uint64_t label = kInvalidNodeHandle;
         float global_z = 0;
+        // Match the requested typeface in a private asset namespace. Keep
+        // atlas sizes discrete so animated sizing reuses the glyph cache.
+        std::string_view face = desc->font_vfs_path ? desc->font_vfs_path : "";
+        if (!face.ends_with(".ttf") && !face.ends_with(".otf")) {
+            face = {};
+        }
+        const float size = std::clamp(desc->font_size, 4.0f, 256.0f);
+        const float raster_size = size <= 16.0f ? 48.0f : size <= 32.0f ? 96.0f : 192.0f;
+        bool font_ready = false;
         {
             std::lock_guard lock(mutex_);
             const auto it = handles_.find(handle);
@@ -2214,29 +2304,57 @@ ArkGraphicsPostStatus GraphicsPostService::rasterize_rich_text_to_sprite(const A
                 !it->second.asset_vfs_path.empty()) return ARK_GRAPHICS_POST_UNAVAILABLE;
             label = it->second.plain_label;
             global_z = it->second.global_z;
+            font_ready = it->second.plain_raster_size == raster_size && it->second.plain_font == face;
         }
         const std::string_view text(desc->text_utf8 ? desc->text_utf8 : "", desc->text_len);
         const bool create = !label || !ui_->is_valid(label);
+        if (text.empty()) {
+            const float w = std::clamp(desc->max_width, 1.0f, 16384.0f);
+            const float h = std::clamp(desc->max_height, 1.0f, 16384.0f);
+            if (!ui_->set_content_size(handle, w, h) || (!create && !ui_->set_visible(label, false)))
+                return ARK_GRAPHICS_POST_UNAVAILABLE;
+            if (out_pixel_w) *out_pixel_w = static_cast<uint32_t>(w);
+            if (out_pixel_h) *out_pixel_h = static_cast<uint32_t>(h);
+            return ARK_GRAPHICS_POST_OK;
+        }
         if (create) label = ui_->create_label(mod_id, handle, text, 1.0f, 0);
         if (!label) return ARK_GRAPHICS_POST_UNAVAILABLE;
-        const float scale = std::clamp(desc->font_size, 4.0f, 256.0f) / 24.0f;
-        const float w = std::clamp(desc->max_width, 1.0f, 16384.0f);
-        const float h = std::clamp(desc->max_height, 1.0f, 16384.0f);
+        const bool sized = !face.empty() && ((!create && font_ready) || ui_->set_font(label, face, raster_size));
+        const float scale = size / (sized ? raster_size : 24.0f);
+        if (!ui_->set_text(label, text)) {
+            if (create) (void)ui_->remove_node(label);
+            return ARK_GRAPHICS_POST_UNAVAILABLE;
+        }
+        float w = std::clamp(desc->max_width, 1.0f, 16384.0f);
+        float h = std::clamp(desc->max_height, 1.0f, 16384.0f);
+        if (desc->flags & ARK_RICH_TEXT_FLAG_INTRINSIC_SIZE) {
+            if (const auto box = ui_->get_content_size(label); box && box->x > 0 && box->y > 0) {
+                w = std::clamp(box->x * scale, 1.0f, 16384.0f);
+                h = std::clamp(box->y * scale, 1.0f, 16384.0f);
+            }
+        }
         const float ax = desc->h_align == ARK_RICH_TEXT_ALIGN_RIGHT ? 1.0f :
                          desc->h_align == ARK_RICH_TEXT_ALIGN_CENTER ? 0.5f : 0.0f;
         const float ay = desc->v_align == ARK_RICH_TEXT_VALIGN_TOP ? 1.0f :
                          desc->v_align == ARK_RICH_TEXT_VALIGN_MIDDLE ? 0.5f : 0.0f;
         const uint32_t color = desc->base_rgba;
-        bool ok = ui_->set_text(label, text) && ui_->set_content_size(handle, w, h) &&
+        const auto camera_mask = ui_->get_camera_mask(handle).value_or(1u);
+        bool ok = ui_->set_visible(label, true) && ui_->set_content_size(handle, w, h) &&
                   ui_->set_scale(label, scale, scale) && ui_->set_anchor(label, ax, ay) &&
                   ui_->set_position(label, ax*w, ay*h) && ui_->set_global_z_order(label, global_z) &&
+                  ui_->set_camera_mask(label, camera_mask, true) &&
+                  ui_->set_opacity(label, static_cast<uint8_t>(color)) &&
                   ui_->set_color(label, {static_cast<uint8_t>(color >> 24), static_cast<uint8_t>(color >> 16),
                                          static_cast<uint8_t>(color >> 8)});
         if (ok) {
             std::lock_guard lock(mutex_);
             const auto it = handles_.find(handle);
             ok = it != handles_.end() && it->second.owner_mod_id == mod_id;
-            if (ok) it->second.plain_label = label;
+            if (ok) {
+                it->second.plain_label = label;
+                it->second.plain_raster_size = sized ? raster_size : 0.0f;
+                it->second.plain_font = face;
+            }
         }
         if (!ok) {
             if (create) (void)ui_->remove_node(label);
@@ -2426,6 +2544,11 @@ void GraphicsPostService::release_gpu_resources_for_slot(PostPassGpuState& gpu,
                                                          bool context_lost) const noexcept {
     if (!context_lost && gpu.gl_loaded) {
         const auto& gl = gpu.gl;
+        for (auto* f : {&gpu.depth, &gpu.flow, &gpu.temporal})
+            if (f->program) gl.DeleteProgram(f->program);
+        for (auto* t : {&gpu.filtered, &gpu.velocity, &gpu.previous, &gpu.integrated, &gpu.depth_copy})
+            if (t->texture) gl.DeleteTextures(1, &t->texture);
+        if (gpu.depth_fbo) gl.DeleteFramebuffers(1, &gpu.depth_fbo);
         if (gpu.comp_prog) gl.DeleteProgram(gpu.comp_prog);
         if (gpu.bloom_prog) gl.DeleteProgram(gpu.bloom_prog);
         if (gpu.vbo) gl.DeleteBuffers(1, &gpu.vbo);
@@ -2436,6 +2559,10 @@ void GraphicsPostService::release_gpu_resources_for_slot(PostPassGpuState& gpu,
             if (gpu.bloom_up[i]) gl.DeleteTextures(1, &gpu.bloom_up[i]);
         }
     }
+    gpu.depth.program = gpu.flow.program = gpu.temporal.program = 0;
+    gpu.filtered = gpu.velocity = gpu.previous = gpu.integrated = gpu.depth_copy = {};
+    gpu.depth_fbo = gpu.depth_format = 0;
+    gpu.history_valid = false;
     gpu.initialized = false;
     gpu.failed = false;
     gpu.context_lost = context_lost;
@@ -2479,15 +2606,37 @@ bool GraphicsPostService::ensure_post_gpu_initialized(PostPassGpuState& gpu) con
     if (gpu.initialized) return true;
     if (gpu.failed) return false;
     if (!gpu.gl_loaded) {
-        if (!gpu.gl.load(gl_proc_loader_)) {
+        const char* missing = nullptr;
+        if (!gpu.gl.load(gl_proc_loader_, &missing)) {
+            gpu.failed = true;
+            if (logger_) {
+                std::string msg = "Post-processing GLES2 proc load failed (missing: ";
+                msg += (missing ? missing : "unknown");
+                msg += ")";
+                logger_->log(ARK_LOG_ERROR, "GraphicsPost", msg);
+            }
             return false;
         }
         gpu.gl_loaded = true;
     }
     const auto& gl = gpu.gl;
-    gpu.comp_prog = link_gl_program(gl, kPostQuadVertSrc, kPostCompositeFragSrc);
-    gpu.bloom_prog = link_gl_program(gl, kPostQuadVertSrc, kPostBloomFragSrc);
+    char comp_err[512]{};
+    char bloom_err[512]{};
+    gpu.comp_prog = link_gl_program(gl, kPostQuadVertSrc, kPostCompositeFragSrc, comp_err, sizeof(comp_err));
+    gpu.bloom_prog = link_gl_program(gl, kPostQuadVertSrc, kPostBloomFragSrc, bloom_err, sizeof(bloom_err));
     if (!gpu.comp_prog || !gpu.bloom_prog) {
+        if (logger_) {
+            if (!gpu.comp_prog) {
+                std::string msg = "Post-processing composite shader link failed: ";
+                msg += comp_err[0] ? comp_err : "<no info log>";
+                logger_->log(ARK_LOG_ERROR, "GraphicsPost", msg);
+            }
+            if (!gpu.bloom_prog) {
+                std::string msg = "Post-processing bloom shader link failed: ";
+                msg += bloom_err[0] ? bloom_err : "<no info log>";
+                logger_->log(ARK_LOG_ERROR, "GraphicsPost", msg);
+            }
+        }
         release_gpu_resources_for_slot(gpu, /*context_lost=*/false);
         gpu.failed = true;
         return false;
@@ -2495,6 +2644,9 @@ bool GraphicsPostService::ensure_post_gpu_initialized(PostPassGpuState& gpu) con
     gl.GenBuffers(1, &gpu.vbo);
     gl.GenFramebuffers(1, &gpu.fbo);
     if (!gpu.vbo || !gpu.fbo) {
+        if (logger_) {
+            logger_->log(ARK_LOG_ERROR, "GraphicsPost", "Post-processing VBO/FBO allocation failed");
+        }
         release_gpu_resources_for_slot(gpu, /*context_lost=*/false);
         gpu.failed = true;
         return false;
@@ -2511,6 +2663,8 @@ bool GraphicsPostService::ensure_post_gpu_initialized(PostPassGpuState& gpu) con
     gl.BufferData(kGlArrayBuffer, static_cast<GlSizeiptr>(sizeof(kQuadVerts)), kQuadVerts, kGlStaticDraw);
     gl.BindBuffer(kGlArrayBuffer, static_cast<GlUint>(prev_vbo));
 
+    const auto* version = gl.GetString ? reinterpret_cast<const char*>(gl.GetString(kGlVersion)) : nullptr;
+    gpu.separate_targets = version && std::strstr(version, "OpenGL ES 3.");
     gpu.a_comp_pos = gl.GetAttribLocation(gpu.comp_prog, "a_position");
     gpu.a_comp_uv = gl.GetAttribLocation(gpu.comp_prog, "a_texCoord");
     if (gpu.a_comp_pos < 0) gpu.a_comp_pos = 0;
@@ -2542,9 +2696,65 @@ bool GraphicsPostService::ensure_post_gpu_initialized(PostPassGpuState& gpu) con
     gpu.u_bloom_src_tex = gl.GetUniformLocation(gpu.bloom_prog, "u_srcTex");
     gpu.u_bloom_lrg_tex = gl.GetUniformLocation(gpu.bloom_prog, "u_lrgTex");
 
+    for (auto* f : {&gpu.depth, &gpu.flow, &gpu.temporal}) {
+        if (f->source.empty()) continue;
+        char diagnostic[512]{};
+        f->program = link_gl_program(gl, kPostQuadVertSrc, f->source.c_str(), diagnostic, sizeof(diagnostic));
+        if (!f->program) {
+            log(ARK_LOG_WARN, std::string("Optional framebuffer filter unavailable: ") + diagnostic);
+            continue;
+        }
+        f->pos = gl.GetAttribLocation(f->program, "a_position");
+        f->uv = gl.GetAttribLocation(f->program, "a_texCoord");
+        f->image = gl.GetUniformLocation(f->program, "u_source");
+        f->aux = gl.GetUniformLocation(f->program, "u_aux");
+        f->has_aux = gl.GetUniformLocation(f->program, "u_hasAux");
+        f->viewport = gl.GetUniformLocation(f->program, "u_viewport");
+        f->params = gl.GetUniformLocation(f->program, "u_params");
+    }
     gpu.context_lost = false;
     gpu.initialized = true;
     return true;
+}
+
+// ES3 can blit a matching single-sample depth attachment into a texture.
+// A backend without a compatible attachment supplies an absent auxiliary input.
+uint32_t GraphicsPostService::copy_depth_attachment(PostPassGpuState& gpu, int32_t source,
+                                                     const int32_t* vp) const noexcept {
+    const auto& gl = gpu.gl;
+    if (!gpu.separate_targets || !gl.BlitFramebuffer) return 0;
+    GlInt depth = 0, stencil = 0, samples = 0;
+    gl.GetIntegerv(0x0D56u, &depth);   // DEPTH_BITS
+    gl.GetIntegerv(0x0D57u, &stencil); // STENCIL_BITS
+    gl.GetIntegerv(0x80A9u, &samples); // SAMPLES
+    if ((depth != 16 && depth != 24) || samples > 1) return 0;
+    const bool packed = depth == 24 && stencil == 8;
+    const GlEnum internal = packed ? 0x88F0u : depth == 16 ? 0x81A5u : 0x81A6u;
+    const GlEnum type = packed ? 0x84FAu : depth == 16 ? 0x1403u : 0x1405u;
+    auto& t = gpu.depth_copy;
+    if (!gpu.depth_fbo) gl.GenFramebuffers(1, &gpu.depth_fbo);
+    if (!t.texture) gl.GenTextures(1, &t.texture);
+    if (!gpu.depth_fbo || !t.texture) return 0;
+    if (t.width != vp[2] || t.height != vp[3] || internal != gpu.depth_format) {
+        gl.BindTexture(kGlTexture2D, t.texture);
+        gl.TexParameteri(kGlTexture2D, kGlTextureMinFilter, kGlNearest);
+        gl.TexParameteri(kGlTexture2D, kGlTextureMagFilter, kGlNearest);
+        gl.TexParameteri(kGlTexture2D, kGlTextureWrapS, kGlClampToEdge);
+        gl.TexParameteri(kGlTexture2D, kGlTextureWrapT, kGlClampToEdge);
+        gl.TexImage2D(kGlTexture2D, 0, internal, vp[2], vp[3], 0,
+                      packed ? 0x84F9u : 0x1902u, type, nullptr);
+        t.width = vp[2];
+        t.height = vp[3];
+        gpu.depth_format = internal;
+    }
+    constexpr GlEnum draw = 0x8CA9u, read = 0x8CA8u;
+    gl.BindFramebuffer(draw, gpu.depth_fbo);
+    gl.FramebufferTexture2D(draw, 0x8D00u, kGlTexture2D, t.texture, 0);
+    if (gl.CheckFramebufferStatus(draw) != kGlFramebufferComplete) return 0;
+    gl.BindFramebuffer(read, source);
+    gl.BlitFramebuffer(vp[0], vp[1], vp[0]+vp[2], vp[1]+vp[3],
+                       0, 0, vp[2], vp[3], 0x0100u, kGlNearest);
+    return t.texture;
 }
 
 bool GraphicsPostService::run_post_gpu_pass(PostPassSlot& slot) noexcept {
@@ -2560,6 +2770,7 @@ bool GraphicsPostService::run_post_gpu_pass(PostPassSlot& slot) noexcept {
     GlInt prev_tex0 = 0;
     GlInt prev_tex1 = 0;
     GlInt prev_vbo = 0;
+    GlInt prev_vao = 0;
     GlBoolean prev_color_mask[4]{kGlTrue, kGlTrue, kGlTrue, kGlTrue};
     gl.GetIntegerv(kGlViewport, prev_vp);
     const int32_t w = prev_vp[2];
@@ -2568,10 +2779,19 @@ bool GraphicsPostService::run_post_gpu_pass(PostPassSlot& slot) noexcept {
         return false;
     }
     gl.GetIntegerv(kGlFramebufferBinding, &prev_fbo);
+    GlInt prev_read = prev_fbo;
+    if (gpu.separate_targets) {
+        gl.GetIntegerv(0x8CAAu, &prev_read);
+        if (prev_read != prev_fbo) gl.BindFramebuffer(0x8CA8u, prev_fbo);
+    }
     gl.GetIntegerv(kGlCurrentProgram, &prev_prog);
     gl.GetIntegerv(kGlActiveTexture, &prev_active_tex);
     gl.GetIntegerv(kGlArrayBufferBinding, &prev_vbo);
     gl.GetBooleanv(kGlColorWritemask, prev_color_mask);
+    if (gl.BindVertexArray) {
+        gl.GetIntegerv(kGlVertexArrayBinding, &prev_vao);
+        if (prev_vao != 0) gl.BindVertexArray(0);
+    }
 
     const bool prev_blend = gl.IsEnabled(kGlBlend) != 0;
     const bool prev_scissor = gl.IsEnabled(kGlScissorTest) != 0;
@@ -2590,9 +2810,10 @@ bool GraphicsPostService::run_post_gpu_pass(PostPassSlot& slot) noexcept {
         GlInt enabled, buffer, size, type, normalized, stride;
         void* pointer;
     };
-    std::array<Attrib, 4> saved{};
+    std::array<Attrib, 10> saved{};
     size_t count = 0;
-    for (GlInt loc : {gpu.a_comp_pos, gpu.a_comp_uv, gpu.a_bloom_pos, gpu.a_bloom_uv}) {
+    for (GlInt loc : {gpu.a_comp_pos, gpu.a_comp_uv, gpu.a_bloom_pos, gpu.a_bloom_uv,
+                      gpu.depth.pos, gpu.depth.uv, gpu.flow.pos, gpu.flow.uv, gpu.temporal.pos, gpu.temporal.uv}) {
         if (loc < 0) continue;
         const auto idx = static_cast<GlUint>(loc);
         if (std::any_of(saved.begin(), saved.begin() + count,
@@ -2612,12 +2833,17 @@ bool GraphicsPostService::run_post_gpu_pass(PostPassSlot& slot) noexcept {
         for (size_t i = 0; i < count; ++i) {
             const auto& a = saved[i];
             gl.BindBuffer(kGlArrayBuffer, static_cast<GlUint>(a.buffer));
-            gl.VertexAttribPointer(a.index, a.size, static_cast<GlEnum>(a.type),
-                                   static_cast<GlBoolean>(a.normalized), a.stride, a.pointer);
+            if (a.size >= 1 && a.size <= 4 && a.type != 0) {
+                gl.VertexAttribPointer(a.index, a.size, static_cast<GlEnum>(a.type),
+                                       static_cast<GlBoolean>(a.normalized), a.stride, a.pointer);
+            }
             if (a.enabled) gl.EnableVertexAttribArray(a.index);
             else gl.DisableVertexAttribArray(a.index);
         }
         gl.BindBuffer(kGlArrayBuffer, static_cast<GlUint>(prev_vbo));
+        if (gl.BindVertexArray && prev_vao != 0) {
+            gl.BindVertexArray(static_cast<GlUint>(prev_vao));
+        }
         gl.ActiveTexture(kGlTexture1);
         gl.BindTexture(kGlTexture2D, static_cast<GlUint>(prev_tex1));
         gl.ActiveTexture(kGlTexture0);
@@ -2625,6 +2851,7 @@ bool GraphicsPostService::run_post_gpu_pass(PostPassSlot& slot) noexcept {
         gl.ActiveTexture(static_cast<GlEnum>(prev_active_tex));
         gl.UseProgram(static_cast<GlUint>(prev_prog));
         gl.BindFramebuffer(kGlFramebuffer, static_cast<GlUint>(prev_fbo));
+        if (gpu.separate_targets && prev_read != prev_fbo) gl.BindFramebuffer(0x8CA8u, prev_read);
         gl.Viewport(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3]);
         gl.ColorMask(prev_color_mask[0], prev_color_mask[1], prev_color_mask[2], prev_color_mask[3]);
         if (prev_blend) gl.Enable(kGlBlend); else gl.Disable(kGlBlend);
@@ -2663,7 +2890,54 @@ bool GraphicsPostService::run_post_gpu_pass(PostPassSlot& slot) noexcept {
 
     const ArkPostProcessState& st = slot.state;
     const uint32_t eff_mask = st.active_mask & slot.supported_mask;
-    GlUint bloom_final_tex = gpu.scene_tex;
+    // Keep raw frames separate from the filtered output. Reusing the
+    // composite for temporal input would feed trails back into the next frame.
+    GlUint scene = gpu.scene_tex;
+    const auto target = [&](FilterTarget& t, int tw, int th) {
+        return ensure_gl_rgba_texture(gl, t.texture, t.width, t.height, tw, th);
+    };
+    const auto filter = [&](const ScreenFilter& f, GlUint image, GlUint aux, const float* params,
+                            FilterTarget& dest, int tw, int th) {
+        if (!f.program || f.pos < 0 || f.uv < 0 || !target(dest, tw, th)) return false;
+        gl.BindFramebuffer(kGlFramebuffer, gpu.fbo);
+        gl.FramebufferTexture2D(kGlFramebuffer, kGlColorAttachment0, kGlTexture2D, dest.texture, 0);
+        if (gl.CheckFramebufferStatus(kGlFramebuffer) != kGlFramebufferComplete) return false;
+        gl.Viewport(0, 0, tw, th);
+        gl.UseProgram(f.program);
+        bind_quad_attribs(f.pos, f.uv);
+        gl.ActiveTexture(kGlTexture0);
+        gl.BindTexture(kGlTexture2D, image);
+        gl.Uniform1i(f.image, 0);
+        gl.ActiveTexture(kGlTexture1);
+        gl.BindTexture(kGlTexture2D, aux ? aux : image);
+        gl.Uniform1i(f.aux, 1);
+        gl.Uniform1i(f.has_aux, aux ? 1 : 0);
+        const float viewport[4]{float(w), float(h), 1.0f / float(w), 1.0f / float(h)};
+        gl.Uniform4fv(f.viewport, 1, viewport);
+        gl.Uniform4fv(f.params, 1, params);
+        gl.DrawArrays(kGlTriangleStrip, 0, 4);
+        return true;
+    };
+    if ((eff_mask & ARK_POST_EFFECT_DEPTH_OF_FIELD) && gpu.depth.program) {
+        const GlUint depth = copy_depth_attachment(gpu, prev_fbo, prev_vp);
+        if (filter(gpu.depth, scene, depth, st.dof, gpu.filtered, w, h))
+            scene = gpu.filtered.texture;
+    }
+    if ((eff_mask & ARK_POST_EFFECT_MOTION_BLUR) && gpu.flow.program && gpu.temporal.program) {
+        const bool continuous = gpu.history_valid && gpu.previous.width == w && gpu.previous.height == h;
+        if (continuous && filter(gpu.flow, gpu.scene_tex, gpu.previous.texture, st.motion_blur,
+                                 gpu.velocity, (w + 3) / 4, (h + 3) / 4) &&
+            filter(gpu.temporal, scene, gpu.velocity.texture, st.motion_blur, gpu.integrated, w, h)) {
+            scene = gpu.integrated.texture;
+        }
+        std::swap(gpu.previous.texture, gpu.scene_tex);
+        std::swap(gpu.previous.width, gpu.scene_w);
+        std::swap(gpu.previous.height, gpu.scene_h);
+        gpu.history_valid = true;
+    } else {
+        gpu.history_valid = false;
+    }
+    GlUint bloom_final_tex = scene;
     gpu.bloom_levels_last = 0;
 
     // 3. Optional 6-level Bloom FBO downsample + additive upsample pyramid
@@ -2706,7 +2980,7 @@ bool GraphicsPostService::run_post_gpu_pass(PostPassSlot& slot) noexcept {
             gl.Uniform1i(gpu.u_bloom_src_tex, 0);
             gl.Uniform1i(gpu.u_bloom_lrg_tex, 1);
 
-            GlUint prev_tex = gpu.scene_tex;
+            GlUint prev_tex = scene;
             int32_t prev_tw = w;
             int32_t prev_th = h;
             for (uint32_t i = 0; i < levels; ++i) {
@@ -2799,7 +3073,7 @@ bool GraphicsPostService::run_post_gpu_pass(PostPassSlot& slot) noexcept {
     gl.Uniform1f(gpu.u_comp_exposure, (eff_mask & ARK_POST_EFFECT_AUTO_EXPOSURE) ? st.exposure[0] : 1.0f);
 
     gl.ActiveTexture(kGlTexture0);
-    gl.BindTexture(kGlTexture2D, gpu.scene_tex);
+    gl.BindTexture(kGlTexture2D, scene);
     gl.Uniform1i(gpu.u_comp_scene_tex, 0);
 
     gl.ActiveTexture(kGlTexture1);
@@ -2818,7 +3092,10 @@ ArkGraphicsPostStatus GraphicsPostService::post_attach(const ArkModContext* ctx,
                                                        int32_t z_order,
                                                        uint32_t requested_mask,
                                                        uint32_t* out_supported_mask,
-                                                       uint64_t* out_pass_id) {
+                                                       uint64_t* out_pass_id,
+                                                       const char* depth_fragment,
+                                                       const char* flow_fragment,
+                                                       const char* temporal_fragment) {
     std::string_view mod_id;
     if (const auto st = check_write_gate(ctx, "post_attach", &mod_id); st != ARK_GRAPHICS_POST_OK) {
         return st;
@@ -2831,8 +3108,14 @@ ArkGraphicsPostStatus GraphicsPostService::post_attach(const ArkModContext* ctx,
     if (!ui_ || !ui_->is_valid(scene_h)) return ARK_GRAPHICS_POST_NOT_FOUND;
     if (!track_owner(mod_id)) return ARK_GRAPHICS_POST_UNAVAILABLE;
 
-    // Honestly report ONLY the 7 implemented core effects; DepthOfField & MotionBlur stay 0!
-    const uint32_t supported_mask = requested_mask & ARK_POST_EFFECT_CORE_7;
+    // Clients opt into depth and temporal stages by supplying their own
+    // filters. Old clients retain the original set of built-in effects.
+    const auto supplied = [](const char* s) { return s && *s && std::strlen(s) <= 32768u; };
+    uint32_t supported_mask = requested_mask & ARK_POST_EFFECT_CORE_7;
+    if ((requested_mask & ARK_POST_EFFECT_DEPTH_OF_FIELD) && supplied(depth_fragment))
+        supported_mask |= ARK_POST_EFFECT_DEPTH_OF_FIELD;
+    if ((requested_mask & ARK_POST_EFFECT_MOTION_BLUR) && supplied(flow_fragment) && supplied(temporal_fragment))
+        supported_mask |= ARK_POST_EFFECT_MOTION_BLUR;
     if (supported_mask == 0u) {
         return ARK_GRAPHICS_POST_UNSUPPORTED;
     }
@@ -2855,7 +3138,10 @@ ArkGraphicsPostStatus GraphicsPostService::post_attach(const ArkModContext* ctx,
     std::vector<void*> shadow_vt;
 
     if (ui_->has_native_cocos_nodes()) {
-        if (!node_create_addr_ || !renderer_render_addr_ || !gl_proc_loader_) return ARK_GRAPHICS_POST_UNAVAILABLE;
+        if (!node_create_addr_ || !renderer_render_addr_ || !gl_proc_loader_) {
+            log(ARK_LOG_WARN, "post_attach unavailable: missing native Node::create, Renderer::render, or GL loader");
+            return ARK_GRAPHICS_POST_UNAVAILABLE;
+        }
         void* raw_scene = ui_->raw_node_of(scene_h);
         void* owner_scene = ui_->owner_scene_of(scene_h);
         if (!raw_scene) return ARK_GRAPHICS_POST_NO_ACTIVE_SCENE;
@@ -2917,6 +3203,10 @@ ArkGraphicsPostStatus GraphicsPostService::post_attach(const ArkModContext* ctx,
         slot.z_order = effective_z;
         slot.requested_mask = requested_mask;
         slot.supported_mask = supported_mask;
+        slot.gpu = {};
+        slot.gpu.depth.source = (supported_mask & ARK_POST_EFFECT_DEPTH_OF_FIELD) ? depth_fragment : "";
+        slot.gpu.flow.source = (supported_mask & ARK_POST_EFFECT_MOTION_BLUR) ? flow_fragment : "";
+        slot.gpu.temporal.source = (supported_mask & ARK_POST_EFFECT_MOTION_BLUR) ? temporal_fragment : "";
         slot.state = {};
         slot.state.struct_size = static_cast<uint32_t>(sizeof(ArkPostProcessState));
         slot.grain_frame_counter = 0;
@@ -2924,7 +3214,6 @@ ArkGraphicsPostStatus GraphicsPostService::post_attach(const ArkModContext* ctx,
         slot.bypass_count = 0;
         slot.flush_count = 0;
         slot.recreate_count = 0;
-        slot.gpu = {};
         if (slot.marker_raw_node && slot.shadow_vtable_storage.size() > 2u) {
             *reinterpret_cast<void***>(slot.marker_raw_node) = slot.shadow_vtable_storage.data() + 2;
         }
@@ -2953,6 +3242,8 @@ ArkGraphicsPostStatus GraphicsPostService::post_update(const ArkModContext* ctx,
     for (auto& slot_ptr : post_passes_) {
         if (!slot_ptr || !slot_ptr->active || slot_ptr->pass_id != pass_id) continue;
         if (slot_ptr->owner_mod_id != mod_id) return ARK_GRAPHICS_POST_INVALID_ARG;
+        if (discontinuity || !(state->active_mask & ARK_POST_EFFECT_MOTION_BLUR))
+            slot_ptr->gpu.history_valid = false;
         slot_ptr->state = *state;
         slot_ptr->state.active_mask = state->active_mask & slot_ptr->supported_mask;
         if (discontinuity || (state->flags & ARK_POST_STATE_FLAG_RESET_GRAIN_SEED) != 0u) {
@@ -3309,6 +3600,10 @@ bool GraphicsPostService::is_note_depth_clip_ready() const noexcept {
     return true;
 }
 
+std::string_view GraphicsPostService::note_depth_clip_vertex_source() noexcept {
+    return kNoteDepthClipVertSrc;
+}
+
 DepthClipInspection GraphicsPostService::inspect_depth_clip_state() const {
     std::lock_guard lock(mutex_);
     DepthClipInspection out{};
@@ -3444,8 +3739,7 @@ void GraphicsPostService::notify_renderer_recreated() {
                     if (auto pit = programs_.find(rec.program_key);
                         pit != programs_.end() && pit->second.native_program) {
                         if (void* raw = ui_->raw_node_of(h)) {
-                            bound = bindings::CocosNodeView(raw, bindings_.get())
-                                        .try_set_gl_program(pit->second.native_program);
+                            bound = bind_native_program(raw, pit->second.native_program);
                         }
                     }
                 }
@@ -3474,6 +3768,7 @@ void GraphicsPostService::on_gameplay_exit() {
         std::lock_guard lock(mutex_);
         write_latched_ = false;
         write_latched_run_id_ = 0;
+        write_latched_owner_.reset();
         for (auto& slot_ptr : post_passes_) {
             if (slot_ptr && slot_ptr->active) {
                 destroy_post_pass_slot_locked(*slot_ptr, /*context_lost=*/false, nodes_to_remove);

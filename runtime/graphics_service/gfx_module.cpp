@@ -69,6 +69,12 @@ public:
 
         if (note_pipeline_ && gfx_post_service_) {
             NoteDepthClipBackend dc{};
+            dc.retain_note_model = [media = gfx_service_.get()](std::string_view path) {
+                return media->retain_note_model(path);
+            };
+            dc.retain_note_texture = [media = gfx_service_.get()](std::string_view path) {
+                return media->retain_note_texture(path);
+            };
             dc.ensure_program_state = [post = gfx_post_service_.get()](
                                           uint32_t mask, const float plane[4]) -> void* {
                 return post->acquire_note_depth_clip_program_state(mask, plane);

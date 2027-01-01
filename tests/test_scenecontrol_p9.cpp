@@ -372,7 +372,8 @@ void test_p9_3_ace_corpus_ambiguous_slots() {
         for (const auto& entry : std::filesystem::recursive_directory_iterator(ace_root)) {
             if (!entry.is_regular_file() || entry.path().extension() != ".aff") continue;
             const std::string pstr = entry.path().generic_string();
-            if (pstr.find(".project_backup") != std::string::npos) continue;
+            if (pstr.find(".project_backup") != std::string::npos ||
+                pstr.find(".cringe_backup") != std::string::npos) continue;
 
             const std::string raw = read_all_text(entry.path());
             AcAffParseOptions opts;

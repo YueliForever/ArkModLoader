@@ -1,6 +1,8 @@
 #include "song_select_service/detail/song_select_state.hpp"
 #include <algorithm>
+#include "game/targets.hpp"
 #include "game/views.hpp"
+#include "host/scene_events.hpp"
 #include "gameplay_service/gameplay_events.hpp"
 #include "gameplay_service/gameplay_port.hpp"
 #include "hook_service/hook_arbitration_port.hpp"
@@ -9,12 +11,29 @@
 
 namespace ark::runtime {
 
-void SongSelectService::attach_results_scene(void* scene_ptr, ArkNodeHandle root_handle, uint64_t generation) {
+namespace {
+
+bool plausible_result_object(const void* object) noexcept {
+    const auto address = reinterpret_cast<uintptr_t>(object);
+    return address >= 0x10000u && address % alignof(void*) == 0;
+}
+
+} // namespace
+
+void SongSelectService::attach_results_scene(const RuntimeSceneEvent& event) {
+    if (event.destroyed || !event.scene) return;
     std::optional<CompletedRunRecord> live_snap;
     const auto& b = state_->bindings.get();
-    if (scene_ptr && b.verified_layout && b.online_isolation.result_scene_holder_offset != 0) {
-        const bindings::ResultDataView data = bindings::ResultSceneView(scene_ptr, b).holder().data();
-        if (data) {
+    const auto& layout = b.online_isolation;
+    // Only NormalGameResultScene has this verified holder layout. Other results
+    // still own a root and use the completed run supplied by gameplay settlement.
+    const bool normal = event.name == bindings::CoreTargetNames::kNormalGameResultScene;
+    if (normal && b.verified_layout && plausible_result_object(event.scene) &&
+        layout.result_scene_holder_offset && layout.result_holder_data_offset &&
+        layout.result_data_song_id_offset && layout.result_data_not_saved_offset) {
+        const auto holder = bindings::ResultSceneView(event.scene, b).holder();
+        const auto data = plausible_result_object(holder.raw()) ? holder.data() : bindings::ResultDataView{};
+        if (plausible_result_object(data.raw())) {
             const auto sid = data.song_id_view();
             const int32_t diff = data.difficulty();
             const int32_t score = data.score();
@@ -37,12 +56,12 @@ void SongSelectService::attach_results_scene(void* scene_ptr, ArkNodeHandle root
                 rec.hp = static_cast<float>(std::max<int32_t>(0, hp));
                 rec.grade = compute_history_grade(rec.score);
                 rec.not_saved = data.not_saved() != 0;
-                const int32_t total_hits = rec.max_pure + rec.pure + rec.far + rec.lost;
+                const bool has_hits = rec.max_pure || rec.pure || rec.far || rec.lost;
                 if (!data.is_cleared()) {
                     rec.clear_lamp = ClearLamp::TrackLost;
-                } else if (total_hits > 0 && rec.lost == 0 && rec.far == 0) {
+                } else if (has_hits && rec.lost == 0 && rec.far == 0) {
                     rec.clear_lamp = ClearLamp::PureMemory;
-                } else if (total_hits > 0 && rec.lost == 0) {
+                } else if (has_hits && rec.lost == 0) {
                     rec.clear_lamp = ClearLamp::FullRecall;
                 } else if (data.is_survival_gauge()) {
                     rec.clear_lamp = ClearLamp::HardClear;
@@ -56,17 +75,14 @@ void SongSelectService::attach_results_scene(void* scene_ptr, ArkNodeHandle root
         }
     }
     std::lock_guard lock(state_->mutex);
-    const bool same_scene = state_->results.active_results_scene == scene_ptr &&
-                            state_->results.generation == generation && state_->results.results_root_handle == root_handle;
-    state_->results.generation = generation;
+    auto& results = state_->results;
+    const bool same_scene = results.active_results_scene == event.scene &&
+                            results.generation == event.generation && results.results_root_handle == event.root;
     if (!same_scene) ++state_->native.scene_seq;
-    state_->results.active_results_scene = scene_ptr;
-    state_->results.results_root_handle = root_handle;
-    if (live_snap) {
-        state_->results.active_results_snapshot = std::move(live_snap);
-    } else if (!same_scene) {
-        state_->results.active_results_snapshot.reset();
-    }
+    results.generation = event.generation;
+    results.active_results_scene = event.scene;
+    results.results_root_handle = event.root;
+    if (live_snap || !same_scene || !normal) results.active_results_snapshot = std::move(live_snap);
 }
 
 void SongSelectService::detach_results_scene(void* scene_ptr, uint64_t generation) {

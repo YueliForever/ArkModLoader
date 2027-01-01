@@ -182,6 +182,9 @@ c_api:
       name: ARK_VISUAL_TARGET_STATE_ANCHORED_OFFSET
       value: "0x10000u"
     - kind: macro
+      name: ARK_VISUAL_TARGET_STATE_POSE_DELTA
+      value: "0x20000u"
+    - kind: macro
       name: ARK_VISUAL_TARGET_FLAG_AUTHORS_PAUSE
       value: "0x0001u"
     - kind: macro

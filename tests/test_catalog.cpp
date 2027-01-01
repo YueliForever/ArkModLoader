@@ -33,6 +33,7 @@
 #include "chart_service/live_catalog_internal.hpp"
 #include "cocos312/game_string.hpp"
 #include "game/catalog_tree_adapter.hpp"
+#include "game/embedded_profile_source.hpp"
 #include "game/targets.hpp"
 #include "game/views/game_system_views.hpp"
 #include "host/main_thread_dispatcher.hpp"
@@ -1636,6 +1637,81 @@ void test_native_launch_preview_and_confirmed_retry() {
     ARK_CHECK(songs.last_launched_session().song_id == "sayonarahatsukoi");
 }
 
+void test_result_scene_layout_dispatch() {
+    using namespace ark::bindings;
+    using namespace ark::runtime;
+    // Exercise the real iOS profile. A dummy unverified layout skips the read
+    // entirely and would hide the crash at the first Course result.
+    DummyBinaryImage image("e0598f23b9ad36739b2f86feeeea682a", "Arc-mobile");
+    const auto loaded = core::BindingProfileLoader::load_for_target(
+        "ios-arm64", "arm64", image.build_id(), {}, nullptr, &arcaea_embedded_profile_source());
+    ARK_CHECK(loaded.exact_build_match && loaded.profile);
+    image.set_binding_profile(loaded.profile);
+    const auto b = ResolvedBindings::from_image(image);
+    ARK_CHECK(b && b->verified_layout);
+    const auto& layout = b->online_isolation;
+    core::RttiResolver resolver(image);
+    WritableVTableHookBackend hooks;
+    core::NativeHookRegistry registry(&image, &hooks);
+    std::vector<void*> table(b->song_select.expected_slots, reinterpret_cast<void*>(+[]() {}));
+    SongSelectService service(image, resolver, registry);
+    ARK_CHECK(service.install_on_vtable(table.data(), table.size()));
+
+    PlayResultInfo settled{};
+    settled.song_id = "settled";
+    settled.score = 9123456;
+    service.notify_play_result(settled);
+    alignas(16) std::array<uint8_t, 1024> scene{};
+    alignas(16) std::array<uint8_t, 128> holder{};
+    alignas(16) std::array<uint8_t, 256> data{};
+    using bindings::detail::write_mem;
+    write_mem<void*>(scene.data(), layout.result_scene_holder_offset, holder.data());
+    write_mem<void*>(holder.data(), layout.result_holder_data_offset, data.data());
+    write_mem(data.data(), layout.result_data_song_id_offset, GameStdString::make_borrowed("normal"));
+    write_mem<int32_t>(data.data(), ResultDataView::kScoreOffset, 9987654);
+    write_mem<int32_t>(data.data(), ResultDataView::kDifficultyOffset, 3);
+    write_mem<int32_t>(data.data(), ResultDataView::kHpOffset, 100);
+    write_mem<int32_t>(data.data(), ResultDataView::kMaxPureOffset, 400);
+
+    RuntimeSceneEvent ev{"NormalGameResultScene", scene.data(), 101};
+    ev.generation = 1;
+    service.attach_results_scene(ev);
+    const auto normal = service.last_completed_run();
+    ARK_CHECK(normal && normal->song_id == "normal" && normal->score == 9987654);
+    ARK_CHECK(normal->difficulty == 3 && normal->clear_lamp == ClearLamp::PureMemory);
+
+    // The same bytes are a convincing but unrelated record in all other
+    // layouts. Even a perfectly readable pointer chain must be ignored.
+    for (auto name : {"CourseGameResultScene", "WorldGameResultScene", "ParallelGameResultScene",
+                      "BeyondGameResultScene", "BreachedGameResultScene", "LinkPlayGameResultScene",
+                      "ParallelLinkPlayGameResultScene"}) {
+        ev.name = name;
+        ev.root++;
+        ev.generation++;
+        service.attach_results_scene(ev);
+        service.detach_results_scene(scene.data(), ev.generation - 1);
+        ARK_CHECK(service.is_results_active() && service.results_root_handle() == ev.root);
+        const auto run = service.last_completed_run();
+        ARK_CHECK(run && run->song_id == settled.song_id && run->score == settled.score);
+    }
+
+    // Invalid pointer values from a mismatched layout must never reach libc++.
+    write_mem<void*>(holder.data(), layout.result_holder_data_offset, reinterpret_cast<void*>(0x2de));
+    for (auto name : {"CourseGameResultScene", "NormalGameResultScene"}) {
+        ev.name = name;
+        ev.generation++;
+        service.attach_results_scene(ev);
+        const auto run = service.last_completed_run();
+        ARK_CHECK(run && run->song_id == settled.song_id);
+    }
+    write_mem<void*>(scene.data(), layout.result_scene_holder_offset, nullptr);
+    service.attach_results_scene(ev);
+    const auto missing = service.last_completed_run();
+    ARK_CHECK(missing && missing->song_id == settled.song_id);
+    service.detach_results_scene(scene.data(), ev.generation);
+    ARK_CHECK(!service.is_results_active());
+}
+
 void test_offline_play_launch_cutscene_and_independent_results() {
     using namespace ark::core;
     using namespace ark::bindings;
@@ -1708,7 +1784,7 @@ void test_offline_play_launch_cutscene_and_independent_results() {
 
     MockNode* res_node = fx.ops_raw->alloc_node("NormalGameResultScene");
     const ArkNodeHandle res_root = fx.bridge.register_scene_root(res_node, "NormalGameResultScene");
-    fx.ss_svc.attach_results_scene(res_node, res_root);
+    fx.ss_svc.attach_results_scene({"NormalGameResultScene", res_node, res_root});
     fx.lua->dispatch_scene_enter("NormalGameResultScene", res_root);
 
     ARK_CHECK(fx.lua->execute_script("mod_m25_play", 25, R"LUA(
@@ -2907,6 +2983,7 @@ ARK_REGISTER_TEST(audio_catalog, test_launch_cancellation_and_synchronous_entry)
 ARK_REGISTER_TEST(audio_catalog, test_launch_request_attribution_and_reentry);
 ARK_REGISTER_TEST(audio_catalog, test_launch_and_blank_carrier_do_not_share_entry);
 ARK_REGISTER_TEST(audio_catalog, test_native_launch_preview_and_confirmed_retry);
+ARK_REGISTER_TEST(audio_catalog, test_result_scene_layout_dispatch);
 ARK_REGISTER_TEST(audio_catalog, test_offline_play_launch_cutscene_and_independent_results);
 ARK_REGISTER_TEST(audio_catalog, test_catalog_pack_order_and_ownership);
 ARK_REGISTER_TEST(audio_catalog, test_native_pack_position);

@@ -425,6 +425,9 @@ void GameplayContext::capture_arc_mesh_start(void* render) {
     const bindings::RenderNoteView view(render, b);
     void* logic = view.logic_note();
     if (!logic) return;
+    // Void traces are never clipped at the judgement plane; skipping them avoids hundreds of
+    // thousands of per-frame mutex locks on dense trace-art charts (e.g. 28k+ void arcs).
+    if (bindings::LogicArcNoteView(logic, b).void_type() != 0) return;
     const auto segments = arc_mesh_segments(view);
     if (segments.empty()) return;
     std::lock_guard lock(mutex_);

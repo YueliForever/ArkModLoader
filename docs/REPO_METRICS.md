@@ -24,11 +24,11 @@
 
 | Profile ID | Game Version | Symbols | VTable Slots | Struct Offsets | Code Patches |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `android-arm64-74c3213a` | `6.15.0` | 234 | 189 | 414 | 4 |
-| `android-arm64-831159a0` | `7.3.1` | 255 | 189 | 423 | 5 |
-| `android-arm64-bddf7389` | `7.3.1c` | 256 | 189 | 423 | 6 |
-| `ios-arm64-c2e0da47` | `6.15.0` | 234 | 189 | 414 | 4 |
-| `ios-arm64-e0598f23` | `7.3.1` | 298 | 189 | 423 | 5 |
+| `android-arm64-74c3213a` | `6.15.0` | 235 | 189 | 418 | 4 |
+| `android-arm64-831159a0` | `7.3.1` | 256 | 189 | 427 | 5 |
+| `android-arm64-bddf7389` | `7.3.1c` | 257 | 189 | 427 | 6 |
+| `ios-arm64-c2e0da47` | `6.15.0` | 235 | 189 | 418 | 4 |
+| `ios-arm64-e0598f23` | `7.3.1` | 299 | 189 | 427 | 5 |
 
 ## Vendored Third-Party Libraries (`third_party/SBOM.json`)
 
@@ -41,8 +41,8 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **477** across **42** suites
-- **Python tooling tests (`tools/test_tools_suite.py`)**: **40**
+- **Per-test CTest registrations**: **491** across **42** suites
+- **Python tooling tests (`tools/test_tools_suite.py`)**: **41**
 - **libFuzzer untrusted-input targets**: **8** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest, fuzz_sc_graph, fuzz_wasm_module`)
 
 | CTest Suite | Registered Tests |
@@ -51,7 +51,7 @@
 | `a12_catalog` | 6 |
 | `a15_closure` | 6 |
 | `api_extensions` | 21 |
-| `audio_catalog` | 40 |
+| `audio_catalog` | 41 |
 | `backup_restore` | 8 |
 | `binding_profiles` | 17 |
 | `configuration` | 8 |
@@ -73,9 +73,9 @@
 | `scenecontrol_p13` | 3 |
 | `scenecontrol_p14` | 3 |
 | `scenecontrol_p15` | 2 |
-| `scenecontrol_p2` | 10 |
-| `scenecontrol_p3` | 10 |
-| `scenecontrol_p4` | 8 |
+| `scenecontrol_p2` | 13 |
+| `scenecontrol_p3` | 15 |
+| `scenecontrol_p4` | 11 |
 | `scenecontrol_p5` | 7 |
 | `scenecontrol_p6` | 3 |
 | `scenecontrol_p7` | 3 |
@@ -83,7 +83,7 @@
 | `scenecontrol_p9` | 4 |
 | `sdk_audit` | 8 |
 | `sdk_contracts` | 15 |
-| `ui_ipc` | 24 |
+| `ui_ipc` | 26 |
 | `wasm_host` | 8 |
 | `webview` | 13 |
 | `wp210` | 10 |

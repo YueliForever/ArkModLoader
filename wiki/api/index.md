@@ -1,21 +1,27 @@
 # 双端 SDK API 总览与约定
 
-ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（34 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.2 / C++20 头文件**与本 Wiki 文档。
+ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（39 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.2 / C++20 头文件**与本 Wiki 文档。
 
-::: warning Alpha 测试版说明（`4.0.0-alpha-2`）
-以下统计反映仓库 `4.0.0-alpha-2` IDL 中的基线定义；部分接口（尤其是新增扩展域与 `experimental` 接口）的实际运行表现仍可能随反馈微调。
-- **Lua SDK（`loader_api 1.2.0`）**：49 个命名空间、949 个函数、17 个根常量（另附内置只读 `ark_stdlib` 11 模块）
-- **原生 C-ABI（`v2.2`，严格兼容 `v2.0`）**：32 份头文件、35 张接口表、656 个 C 函数、51 个枚举
+::: warning Alpha 测试版说明（`4.0.0-alpha-3`）
+以下统计反映仓库 `4.0.0-alpha-3` IDL 中的基线定义；部分接口（尤其是新增扩展域与 `experimental` 接口）的实际运行表现仍可能随反馈微调。
+- **Lua SDK（`loader_api 1.2.0`）**：50 个命名空间、960 个函数、17 个根常量（另附内置只读 `ark_stdlib` 11 模块）
+- **原生 C-ABI（`v2.2`，严格兼容 `v2.0`）**：37 份头文件、40 张接口表、746 个 C 函数、59 个枚举
 - **领域事件目录**：23 个跨 C++ / C ModBus / Lua 事件
 :::
 
 ---
 
+### 4.0.0-alpha-3 场控扩展与通用图形接口
+
+- [场控扩展](/guide/scenecontrol)通过 [`ark.scenecontrol`](/api/lua-extensions) 和 [`ArkScenecontrolAPI`](/api/c-abi-extensions) 提供导入与编译能力。谱面脚本在独立环境中执行。
+- [`ArkGraphicsPostAPI`](/api/c-abi-runtime) v1.3 追加 `post_attach_with_filters` 和标签原生尺寸测量。调用方应先检查表大小与函数指针。旧版宿主保留七项基础效果。
+- [运行时接口表](/api/c-abi-runtime)补充玩法视觉、音符组渲染和判定扩展的接口说明。
+
 ### 4.0.0-alpha-2 原生自定义搭档生态、Spine 动态立绘、返回路由与触控焦点栈重构
 
 - **原生自定义搭档与搭档工坊（`ark.partners.*` / `ArkPartnerSkillAPI`）**：新增离线持久化 `PartnerStore`、原生 `char/characters.json` 合并与 `150..199` 槽位注入（`CommunityMode::{initCharacter,setOwnedCharacters,setCharacterSkillId,updateCharacterUi}` + `CommunityMode.offline_partner_ui`，离线/社区服均不锁定）、原版空壳技能描述注册与开局横幅语音、主菜单/选角/全部 8 类结算场景创建期一次到位立绘变换、头像裁剪 VFS 缓存即时热更新、多热区互动与 `.arkpartner.zip` 归档；新增配套参考 Mod `examples/ark.partner_studio/` 与 `examples/ark.partner_skill_demo/`。
 - **原生 Spine 动态立绘运行时（`ark.live_art.*` / `ArkLiveArtAPI`）**：新增 `spine::SkeletonAnimation` 绑定与运行时托管，支持 Spine 骨骼立绘与静态/Flipbook/Sprite3D 统一管理。
-- **返回路由全结算适配与焦点栈触控路由重构（`SceneLifecycleService` / `TouchRouterService`）**：新增 `TransitionShutter::onEnter` VTable 回退重定向与全部 8 类 `*GameResultScene` 规范映射，退歌/结算返回无缝直达自定义场景；引入单调焦点序列 `focus_seq_` 修复原生叠加层遮蔽底层热区与暂停页打开练习模式面板后触控/滑条/返回键锁死的问题；Lua SDK 扩充至 **49 命名空间 / 949 函数**，C-ABI v2.2 扩充至 **35 表 / 656 函数 / 51 枚举**，宿主机注册单测增至 **383** 项。
+- **返回路由全结算适配与焦点栈触控路由重构（`SceneLifecycleService` / `TouchRouterService`）**：新增 `TransitionShutter::onEnter` VTable 回退重定向与全部 8 类 `*GameResultScene` 规范映射，退歌/结算返回无缝直达自定义场景；引入单调焦点序列 `focus_seq_` 修复原生叠加层遮蔽底层热区与暂停页打开练习模式面板后触控/滑条/返回键锁死的问题；Lua SDK 扩充至 **50 命名空间 / 960 函数**，C-ABI v2.2 扩充至 **40 表 / 746 函数 / 59 枚举**，宿主机注册单测增至 **383** 项。
 
 ### 4.0.0-alpha-1 可组合自定义场景与转场、并发流式下载与加密会话、多语言管理器及架构加固
 
@@ -23,11 +29,11 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（34 个契约域）统一�
 - **WebView 离屏预热与冻结帧交接（`ark.webview.*`）**：Android 与 iOS（`WKWebView`）统一支持 `hidden = true` 离屏预热、非破坏性显隐 `set_visible` 与异步截帧/释放 `capture` / `release_snapshot`，配合 `overlay_root()` 消除切场闪黑与底图穿帮；星曜曲库（`ark.chart_studio`）率先迁移至独立自定义场景 + 1:1 Cocos 对角水晶幕转场。
 - **并发流式下载、硬件加密凭据与会话标准库（`ark.net.*` + `ark_stdlib.{downloads,net_session}`）**：`ark.net.download` 支持多任务并发流式下载（至 1 GiB、按目标路径互斥锁、自动重试、进度/ETA/取消与 SHA-256 校验）；新增 `ark.net.credential.{set,get,delete,has,list}`（Android Keystore AES-256-GCM / iOS Keychain）及 `ark_stdlib.downloads`、`ark_stdlib.net_session` 两个内置只读模块（`ark_stdlib` 增至 **11 模块**）。
 - **内置 Mod 管理器（v1.3.0）与设置页英文支持**：`I18nThemeService` 扩充英文 UI 键识别，`ark.mod_manager`（CocosUI + WebView 面板）、`SettingsUiInjector` 与 `WebSettingsRenderer` 均支持简体中文 / 繁体中文 / 英文自动跟随游戏内语言实时切换。
-- **音频单一控制、C-ABI 扩展与内核治理**：`FmodAudioService` 全面停止全部活跃 BGM 槽位（消除主菜单双槽 BGM 叠加与退场静音）并支持 `play_sfx_file` 被原版驱逐后自动重载；新增 `ArkAudioAPI`、`ArkTimingAPI`、`ArkSceneAPI`、`ArkSongSelectAPI` 4 张运行时 C-ABI 表（C-ABI v2.2 共 **35 表 / 604 函数**），落地统一域归属、四层资源预算、单写者持久化与只读脱敏诊断视图（`ark.registry.diagnostics_snapshot`），宿主机注册单测增至 **371** 项。
+- **音频单一控制、C-ABI 扩展与内核治理**：`FmodAudioService` 全面停止全部活跃 BGM 槽位（消除主菜单双槽 BGM 叠加与退场静音）并支持 `play_sfx_file` 被原版驱逐后自动重载；新增 `ArkAudioAPI`、`ArkTimingAPI`、`ArkSceneAPI`、`ArkSongSelectAPI` 4 张运行时 C-ABI 表（C-ABI v2.2 共 **40 表 / 604 函数**），落地统一域归属、四层资源预算、单写者持久化与只读脱敏诊断视图（`ark.registry.diagnostics_snapshot`），宿主机注册单测增至 **371** 项。
 
 ### 3.2.0-beta 原生离线 WebView UI 子系统、曲库/音频/触控 SDK 扩展与星曜曲库 (`ark.chart_studio` v1.3.0)
 
-- **内核离线 WebView 子系统（`ark.webview` / `ArkWebViewAPI` v1.0）**：新增双端零联网系统原生 WebView 引擎（Android `WebView` + iOS `WKWebView`、`ark-mod://` / `https://ark-mod.invalid/` 虚拟路由与严格 `connect-src 'none'` CSP、受控 `/_ark/vfs/` 媒体白名单优先探测 `cb/active/`、4 MiB 载荷上限与显式错误回包、`window.arkWeb` 异步 JSON-RPC 桥、`ark:revealed` 显示同步事件、iOS 动态 `AVAudioSession` 混音共存与 `--ark-safe-*` 安全区注入、打歌自动隐藏与崩溃回退）；[`ArkWebViewAPI`](/api/c-abi-runtime#arkwebviewapi) 纳入运行时服务表（12 表），C-ABI v2.2 共 **31 张表 / 528 个 C 函数**，Lua SDK 增至 **49 命名空间 / 846 函数**。详见 [离线 WebView UI 前端开发](/guide/webview-ui)。
+- **内核离线 WebView 子系统（`ark.webview` / `ArkWebViewAPI` v1.0）**：新增双端零联网系统原生 WebView 引擎（Android `WebView` + iOS `WKWebView`、`ark-mod://` / `https://ark-mod.invalid/` 虚拟路由与严格 `connect-src 'none'` CSP、受控 `/_ark/vfs/` 媒体白名单优先探测 `cb/active/`、4 MiB 载荷上限与显式错误回包、`window.arkWeb` 异步 JSON-RPC 桥、`ark:revealed` 显示同步事件、iOS 动态 `AVAudioSession` 混音共存与 `--ark-safe-*` 安全区注入、打歌自动隐藏与崩溃回退）；[`ArkWebViewAPI`](/api/c-abi-runtime#arkwebviewapi) 纳入运行时服务表（12 表），C-ABI v2.2 共 **31 张表 / 528 个 C 函数**，Lua SDK 增至 **50 命名空间 / 846 函数**。详见 [离线 WebView UI 前端开发](/guide/webview-ui)。
 - **曲库隐藏/排序、BGM 接管、节点触控拦截与资产修补**：新增 `ark.catalog.{set_pack_hidden,is_pack_hidden,list_hidden_packs,set_pack_order,get_pack_order,get_difficulty_unlocks}`（含 `SongDatabase` 启动延迟恢复队列化挂载）、`ark.audio.{acquire_bgm_control,release_bgm_control,stop_all_bgm}`（同步修复 iOS 静态 FMOD `play_bgm()` 静音）、`ark.ui.{set_font,tap_node,intercept_node_tap,remove_node_interceptor}`、`ark.history.list_native_bests` 与 `ark.platform.{copy_import_file,store_patch_file}`（`storage.data_dir()` 导入路径扩展）。
 - **内置管理器（v1.2.1）、声明式设置与桌面预览**：内置 `ark.mod_manager` 与 `SettingsUiInjector` 默认保持经典原生 CocosUI，同时在工具箱提供一键切换至浅紫/深紫原生风格离线 WebView 现代界面与 `WebSettingsRenderer`；新增 `ark preview-web` 桌面离线预览服务器与 `ark dev --watch` Web 资源热同步。
 - **星曜曲库 (`ark.chart_studio` v1.3.0) 纯 WebView 现代音游工坊**：移除旧 CocosUI 绘制，全量采用离线 WebView 双层曲包画廊 → 曲目舞台，支持自定义分区标签、长按悬浮栏与 FLIP 拖放排序同步原版、Arcaea 7.3 `INS` 与全 Side/锁定标识、缺失难度自动跨曲跳转至排序首曲（空难度禁用）、单曲/多包智能导入预览、可调音量晶莹音效 + FMOD 试听进度条以及小屏横屏/灵动岛安全区适配；宿主机 CTest 增至 **276/276**。
@@ -77,7 +83,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（34 个契约域）统一�
 
 - **Mod Manager v1.2.1、中文字体与本地化**：`I18nThemeService` 实时探测游戏简/繁体中文语言并同步切换内置管理器与原生配置弹窗文案；`HotReloadManager` 自动原位升级内置管理器，并利用完整 30,890 字形 `L2-Semibold.ttf` 覆写游戏全部 CJK 字体路径消除繁体缺字；默认隐藏无配置项的第一方扩展。
 - **核心稳定性与性能**：`SongListLayer` 单元格池越界防护（修复自制曲实时导入闪退）、`VirtualFileSystem` 目录懒索引与正负解析缓存、空白沙盒退出 FMOD 句柄双层守卫与 `AnomalyHookService` ABI 修正。
-- **ArkPatcher Windows 便携图形打包器**：支持导入本地 Release ZIP / 目录与 GitHub Release 同步，可视化勾选 8 个第一方扩展中的任意子集，以及 Android `--no-assets` 打包选项。
+- **ArkPatcher Windows 便携图形打包器**：支持导入本地 Release ZIP / 目录与 GitHub Release 同步，可视化勾选 9 个第一方扩展中的任意子集，以及 Android `--no-assets` 打包选项。
 
 ### 2.6.0-alpha Android `0400` 只读私有 DCL 与 iOS `CS_DEBUGGED` 自适应
 
@@ -165,7 +171,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（34 个契约域）统一�
 | [曲库、谱面与自定义音符](/api/lua-charts-notes) | `ark.catalog`, `ark.charts`, `ark.aff`, `ark.chart_pipeline`, `ark.notes`, `ark.song_select`, `ark.unlocks` | 自制曲注册、AFF AST 读写、4 阶段谱面编译钩子、自定义音符、选曲视图控制 |
 | [UI、WebView、图形特效与立绘](/api/lua-ui-graphics) | `ark.ui`, `ark.webview`, `ark.ui.csb`, `ark.ui.tree`, `ark.gfx`, `ark.fx`, `ark.live_art`, `ark.theme`, `ark.i18n` | Cocos2d-x 节点与 DrawNode、原生离线 WebView 前端与 JSON-RPC、CSB 补丁、GLSL 着色器、Tween 动效、动态立绘、主题与 `.mo` 本地化 |
 | [音频、VFS 与存储设置](/api/lua-audio-storage) | `ark.audio`, `ark.vfs`, `ark.storage`, `ark.settings`, `ark.history`, `ark.profile` | FMOD 音频与 SFX 解析器、VFS 挂载、每 Mod 存储、统一 Mod/原生配置页、离线历史与档案 |
-| [剧情、世界、搭档、段位与回放](/api/lua-extensions) | `ark.story`, `ark.world`, `ark.partners`, `ark.modes`, `ark.replay` | 由独立第一方扩展提供的剧情/VN、离线 World、搭档技能、段位/修饰符与回放接口 |
+| [场控、剧情、世界、搭档、段位与回放](/api/lua-extensions) | `ark.scenecontrol`, `ark.story`, `ark.world`, `ark.partners`, `ark.modes`, `ark.replay` | 独立第一方扩展提供的场控、剧情/VN、离线 World、搭档技能、段位/修饰符与回放接口 |
 | [平台、网络、更新诊断、IPC 与管理器](/api/lua-system-net) | `ark.platform`, `ark.net`, `ark.diagnostics`, `ark.updater`, `ark.ipc`, `ark.manager` | Android/iOS 弹窗/表单/SAF/ZIP、沙箱 HTTP/下载/社区服路由、诊断日志与自更新、本地回环 IPC、管理器接口 |
 
 ### 原生 C-ABI v2.2 & C++20 SDK
@@ -174,8 +180,8 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（34 个契约域）统一�
 | :--- | :--- |
 | [C-ABI v2.2 与 C++20 指南](/api/c-abi-overview) | 三导出入口、`HostClient`、`import_api<T>`、RAII 订阅、`ArkValue` 封送与二进制事件解包 |
 | [宿主内核接口表 (12 表)](/api/c-abi-host) | `ArkHostAPI`、`ArkShadowVTableAPI`、`ArkDispatchAPI`、`ArkEventV2API`、`ArkHostVfsAPI`、`ArkHostLifecycleAPI`、`ArkHostHookAPI`、`ArkHostBindingAPI`、`ArkHostBindingMetaAPI`、`ArkHostLuaBridgeAPI`、`ArkHostJsonAPI`、`ArkCapabilitiesAPI` |
-| [运行时服务接口表 (16 表)](/api/c-abi-runtime) | `ArkAudioAPI`、`ArkTimingAPI`、`ArkGameplayAPI`、`ArkSceneAPI`、`ArkSongSelectAPI`、`ArkGeometryAPI`、`ArkChartPipelineAPI`、`ArkLiveCatalogAPI`、`ArkInputPipelineAPI`、`ArkUiTreeAPI`、`ArkGraphicsMediaAPI`、`ArkPlatformBridgeAPI`、`ArkWebViewAPI`、`ArkI18nThemeAPI`、`ArkRuntimeServicesAPI`、`ArkNetAPI` |
-| [第一方扩展接口表 (7 表)](/api/c-abi-extensions) | `ArkLiveArtAPI`、`ArkPartnerSkillAPI`、`ArkStoryVnAPI`、`ArkModesAPI`、`ArkReplayAPI`、`ArkDiagnosticsAPI`、`ArkUpdaterAPI` |
+| [运行时服务接口表 (20 表)](/api/c-abi-runtime) | `ArkAudioAPI`、`ArkTimingAPI`、`ArkGameplayAPI`、`ArkSceneAPI`、`ArkSongSelectAPI`、`ArkGeometryAPI`、`ArkChartPipelineAPI`、`ArkLiveCatalogAPI`、`ArkInputPipelineAPI`、`ArkUiTreeAPI`、`ArkGraphicsMediaAPI`、`ArkGraphicsPostAPI`、`ArkGameplayVisualsAPI`、`ArkNoteGroupRenderAPI`、`ArkInputJudgeExtAPI`、`ArkPlatformBridgeAPI`、`ArkWebViewAPI`、`ArkI18nThemeAPI`、`ArkRuntimeServicesAPI`、`ArkNetAPI` |
+| [第一方扩展接口表 (8 表)](/api/c-abi-extensions) | `ArkScenecontrolAPI`、`ArkLiveArtAPI`、`ArkPartnerSkillAPI`、`ArkStoryVnAPI`、`ArkModesAPI`、`ArkReplayAPI`、`ArkDiagnosticsAPI`、`ArkUpdaterAPI` |
 | [领域事件目录 (23 事件)](/api/events-catalog) | 全部跨 C++ / C ModBus / Lua 事件的频率、线程要求与数据结构 |
 
 ---
@@ -199,7 +205,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（34 个契约域）统一�
 ### 4. 运行时能力探测示例
 
 ```lua
-local ver = ark.get_version()         -- "4.0.0-alpha-2"
+local ver = ark.get_version()         -- "4.0.0-alpha-3"
 local bid = ark.get_build_id()
 local mode = ark.get_sandbox_mode()   -- "standard" 或 "offline"
 

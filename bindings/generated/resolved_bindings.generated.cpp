@@ -193,6 +193,8 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.cocos_sprite.set_texture_rect_slot = slot("GraphicsMediaSignatures.SpriteSetTextureRectSlot", GraphicsMediaSignatures::kSpriteSetTextureRectSlot);
     b.cocos_sprite.set_blend_func_slot = slot("GraphicsMediaSignatures.SpriteSetBlendFuncSlot", GraphicsMediaSignatures::kSpriteSetBlendFuncSlot);
     b.cocos_sprite.get_blend_func_slot = slot("GraphicsMediaSignatures.SpriteGetBlendFuncSlot", GraphicsMediaSignatures::kSpriteGetBlendFuncSlot);
+    b.cocos_sprite.triangles_offset = off("GraphicsMediaSignatures.SpriteTrianglesOffset", GraphicsMediaSignatures::kSpriteTrianglesOffset);
+    b.cocos_sprite.sprite3d_meshes_offset = off("GraphicsMediaSignatures.Sprite3DMeshesOffset", GraphicsMediaSignatures::kSprite3DMeshesOffset);
     b.cocos_sprite.opacity_modify_rgb_offset = off("GraphicsMediaSignatures.SpriteOpacityModifyRgbOffset", GraphicsMediaSignatures::kSpriteOpacityModifyRgbOffset);
     b.cocos_sprite.flipped_x_offset = off("GraphicsMediaSignatures.SpriteFlippedXOffset", GraphicsMediaSignatures::kSpriteFlippedXOffset);
     b.cocos_sprite.flipped_y_offset = off("GraphicsMediaSignatures.SpriteFlippedYOffset", GraphicsMediaSignatures::kSpriteFlippedYOffset);
@@ -497,6 +499,8 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.gameplay.render_arc_body_node_offset = off("GameplaySeams.RenderArcBodyNodeOffset", GameplaySeams::kRenderArcBodyNodeOffset);
     b.gameplay.render_arc_mesh_child_offset = off("ChartCompilationSignatures.RenderArcMeshChildOffset", ChartCompilationSignatures::kRenderArcMeshChildOffset);
     b.gameplay.render_arc_head_node_offset = off("GameplaySeams.RenderArcHeadNodeOffset", GameplaySeams::kRenderArcHeadNodeOffset);
+    b.gameplay.render_arctap_variant_offset = off("GameplaySeams.RenderArcTapVariantOffset", GameplaySeams::kRenderArcTapVariantOffset);
+    b.gameplay.render_arctap_sfx_offset = off("GameplaySeams.RenderArcTapSfxOffset", GameplaySeams::kRenderArcTapSfxOffset);
     b.gameplay.render_arctap_model_offset = off("GameplaySeams.RenderArcTapModelOffset", GameplaySeams::kRenderArcTapModelOffset);
     b.gameplay.render_arc_cap_sprite_offset = off("GameplaySeams.RenderArcCapSpriteOffset", GameplaySeams::kRenderArcCapSpriteOffset);
     b.gameplay.render_arctap_ground_shadow_offset = off("GameplaySeams.RenderArcTapGroundShadowOffset", GameplaySeams::kRenderArcTapGroundShadowOffset);

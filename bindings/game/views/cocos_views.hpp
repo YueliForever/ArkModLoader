@@ -107,6 +107,30 @@ public:
             set_transform_dirty_bits(0x31u);
         }
     }
+    void set_scale_x_or_field(float s) const {
+        if (auto fn = vslot<void (*)(void*, float)>(layout().set_scale_x_slot)) {
+            fn(ptr_, s);
+        } else if (ptr_) {
+            write<float>(layout().scale_x_offset, s);
+            set_transform_dirty_bits(0x31u);
+        }
+    }
+    void set_scale_y_or_field(float s) const {
+        if (auto fn = vslot<void (*)(void*, float)>(layout().set_scale_y_slot)) {
+            fn(ptr_, s);
+        } else if (ptr_) {
+            write<float>(layout().scale_y_offset, s);
+            set_transform_dirty_bits(0x31u);
+        }
+    }
+    void set_scale_z_or_field(float s) const {
+        if (auto fn = vslot<void (*)(void*, float)>(layout().set_scale_z_slot)) {
+            fn(ptr_, s);
+        } else if (ptr_) {
+            write<float>(layout().scale_z_offset, s);
+            set_transform_dirty_bits(0x31u);
+        }
+    }
     [[nodiscard]] bool visible_field() const noexcept { return read<uint8_t>(layout().visible_offset) != 0; }
     void set_visible_field(bool v) const noexcept { write<uint8_t>(layout().visible_offset, v ? 1u : 0u); }
     [[nodiscard]] bool ignore_anchor_point_field() const noexcept {
@@ -516,6 +540,9 @@ public:
     [[nodiscard]] float text_font_size_field() const noexcept {
         return read<float>(wlayout().text_font_size_offset);
     }
+    void set_text_font_size_field(float size) const noexcept {
+        write<float>(wlayout().text_font_size_offset, size);
+    }
     [[nodiscard]] void* text_label_renderer() const noexcept {
         return read<void*>(wlayout().text_label_renderer_offset);
     }
@@ -755,11 +782,53 @@ public:
 #include "generated/views/CocosTouchView.generated.hpp"
 };
 
+struct RawQuadVert {
+    float x, y, z;
+    uint8_t r, g, b, a;
+    float u, v;
+};
+using RawSpriteQuad = std::array<RawQuadVert, 4>;
+static_assert(sizeof(RawQuadVert) == 24, "V3F_C4B_T2F vertex stride");
+
+class CocosSprite3DView : public CocosNodeView {
+public:
+    using CocosNodeView::CocosNodeView;
+    struct MeshVector {
+        void** begin;
+        void** end;
+        void** capacity;
+        [[nodiscard]] bool valid() const noexcept {
+            const auto start = reinterpret_cast<uintptr_t>(begin);
+            const auto stop = reinterpret_cast<uintptr_t>(end);
+            return start && stop > start && stop <= reinterpret_cast<uintptr_t>(capacity) &&
+                   (stop - start) % sizeof(void*) == 0 && (stop - start) <= 16 * sizeof(void*);
+        }
+    };
+    [[nodiscard]] MeshVector meshes() const noexcept {
+        const auto off = bindings().cocos_sprite.sprite3d_meshes_offset;
+        return off ? read<MeshVector>(off) : MeshVector{};
+    }
+    void set_meshes(const MeshVector& meshes) const noexcept {
+        const auto off = bindings().cocos_sprite.sprite3d_meshes_offset;
+        if (off) write(off, meshes);
+    }
+};
+
 class CocosSpriteView : public CocosNodeView {
 public:
     using CocosNodeView::CocosNodeView;
 
     [[nodiscard]] void* quad_ptr() const noexcept { return at<uint8_t>(bindings().gameplay.sprite_quad_offset); }
+    // Sprite::draw borrows PolygonInfo::_triangles.verts. Only redirect ordinary quads.
+    [[nodiscard]] bool uses_inline_quad() const noexcept {
+        const auto off = slayout().triangles_offset;
+        return ptr_ && off && bindings().gameplay.sprite_quad_offset &&
+               read<void*>(off) == quad_ptr() && read<int32_t>(off + 2 * sizeof(void*)) == 4;
+    }
+    void set_triangle_vertices(void* vertices) const noexcept {
+        const auto off = slayout().triangles_offset;
+        if (off) write(off, vertices);
+    }
     [[nodiscard]] RawBlendFunc blend_func() const noexcept {
         const auto off = bindings().gameplay.sprite_blend_func_offset;
         return off ? read<RawBlendFunc>(off) : RawBlendFunc{};

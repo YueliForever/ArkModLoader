@@ -1,4 +1,5 @@
 #include "sc_lua_compiler.hpp"
+#include "../core/sc_builtin_text.hpp"
 
 #include <algorithm>
 #include <array>
@@ -43,6 +44,7 @@ constexpr const char* kMtTxtChan = "ark.sc.tchan";
 constexpr const char* kMtTrigger = "ark.sc.trig";
 constexpr const char* kMtCtrl = "ark.sc.ctrl";
 constexpr const char* kMtScene = "ark.sc.scene";
+constexpr const char* kMtPost = "ark.sc.post";
 constexpr const char* kMtContext = "ark.sc.context";
 constexpr const char* kMtChanBuilder = "ark.sc.chan_builder";
 constexpr const char* kMtStrBuilder = "ark.sc.str_builder";
@@ -283,7 +285,49 @@ enum CtrlModBits : uint32_t {
     kCM_Track     = 1u << 8,
 };
 
+// Legacy ArcCreate post-processing controller property order, last present
+// before e81a5c91. Keep the flags separate from channel assignment.
+struct PostSchema {
+    const char* type;
+    std::array<std::string_view, 19> overrides;
+    std::array<std::string_view, 31> values;
+    std::array<float, 31> defaults;
+    std::string_view option{};
+};
+constexpr PostSchema kPostSchemas[] = {
+    {"autoExposure", {"filtering","minluminance","maxluminance","keyvalue","speedup","speeddown"},
+     {"filteringfrom","filteringto","minluminance","maxluminance","keyvalue","speedup","speeddown"},
+     {50,95,0,0,1,2,1}, "eyeadaptation"},
+    {"bloom", {"intensity","threshold","softknee","clamp","diffusion","anamorphicratio","color"},
+     {"intensity","threshold","softknee","clamp","diffusion","anamorphicratio",
+      "colorr","colorg","colorb","colora","colorh","colors","colorv"},
+     {0,1,0.5f,65472,7,0,1,1,1,1,0,1,1}, "fastmode"},
+    {"chromaticAberration", {"intensity"}, {"intensity"}, {0}, "fastmode"},
+    {"colorGrading", {"temperature","tint","colorfilter","hueshift","saturation","brightness","contrast",
+      "mixerredoutredin","mixerredoutbluein","mixerredoutgreenin","mixergreenoutredin","mixergreenoutbluein",
+      "mixergreenoutgreenin","mixerblueoutredin","mixerblueoutbluein","mixerblueoutgreenin","lift","gamma","gain"},
+     {"temperature","tint","colorr","colorg","colorb","colora","colorh","colors","colorv","contrast",
+      "mixerredoutredin","mixerredoutbluein","mixerredoutgreenin","mixergreenoutredin","mixergreenoutbluein",
+      "mixergreenoutgreenin","mixerblueoutredin","mixerblueoutbluein","mixerblueoutgreenin",
+      "liftx","lifty","liftz","liftw","gammax","gammay","gammaz","gammaw","gainx","gainy","gainz","gainw"},
+     {0,0,255,255,255,255,0,0,0,0,100,0,0,0,0,100,0,100,0,1,1,1,0,1,1,1,0,1,1,1,0}},
+    {"depthOfField", {"focusdistance","aperture","focallength"},
+     {"focusdistance","aperture","focallength"}, {10,10.1f,158}},
+    {"grain", {"intensity","size","lumcontrib"}, {"intensity","size","lumcontrib"}, {0,1,0.8f}, "colored"},
+    {"lensDistortion", {"intensity","intensityx","intensityy","centerx","centery","scale"},
+     {"intensity","intensityx","intensityy","centerx","centery","scale"}, {0,1,1,0,0,1}},
+    {"motionBlur", {"shutterangle","samplecount"}, {"shutterangle","samplecount"}, {270,10}},
+    {"vignette", {"color","center","intensity","smoothness","roundness"},
+     {"colorr","colorg","colorb","colora","colorh","colors","colorv","centerx","centery","intensity","smoothness","roundness"},
+     {0,0,0,255,0,1,1,0.5f,0.5f,0,0.2f,1}, "rounded"},
+};
+
 struct IrController {
+    const PostSchema* post = nullptr;
+    std::vector<uint32_t> post_channels;
+    bool post_enabled = false;
+    uint32_t post_overrides = 0;
+    int32_t post_option = 0;
     std::string serialized_type;
     bool is_persistent = true;
     bool default_active = true;
@@ -459,6 +503,37 @@ struct CompilerEnv {
         }
     }
 
+    void apply_prefab_rest_position(IrController& c) {
+        struct Entry { const char* key; float v[9]; };
+        static constexpr Entry kRest[] = {
+            {"track", {0.0f, 0.0f, 53.5f, 270.0f, 0.0f, 0.0f, 1.7896f, 1.0f, 1.0f}},
+            {"videobg", {0.0f, -568.32f, -1.0f, 0.0f, 0.0f, 0.0f, 160.0f, 160.0f, 100.0f}},
+            {"divline01", {-4.76f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.5587685f, 12.43724f, 1.0f}},
+            {"divline12", {2.38f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.5587685f, 12.43724f, 1.0f}},
+            {"divline23", {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.5587685f, 12.43724f, 1.0f}},
+            {"divline34", {-2.38f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.5587685f, 12.43724f, 1.0f}},
+            {"divline45", {4.76f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.5587685f, 12.43724f, 1.0f}},
+            {"info", {0.0f, -16.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.5f, 0.5f, 1.0f}},
+            {"pause", {-118.0f, -23.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f}},
+            {"title", {185.0f, -190.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f}},
+            {"composer", {185.0f, -320.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f}},
+            {"jacket", {17.0f, 67.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f}},
+            {"score", {180.0f, 110.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f}},
+            {"diffBg", {0.0f, 67.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f}},
+            {"jacketBg", {-300.0f, 124.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f}},
+            {"scoreTitle", {185.0f, 145.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f}},
+        };
+        if (c.serialized_type.empty() || c.serialized_type.front() == '$') return;
+        for (const auto& e : kRest) {
+            if (c.serialized_type != e.key) continue;
+            c.tx = make_const(e.v[0]); c.ty = make_const(e.v[1]); c.tz = make_const(e.v[2]);
+            c.rx = make_const(e.v[3]); c.ry = make_const(e.v[4]); c.rz = make_const(e.v[5]);
+            c.sx = make_const(e.v[6]); c.sy = make_const(e.v[7]); c.sz = make_const(e.v[8]);
+            if (std::string_view(e.key) == "videobg") c.layer_str = make_str_const("Background");
+            break;
+        }
+    }
+
     void init_ctrl_defaults(IrController& c, float default_font_size = 40.0f, float default_line_spacing = 1.0f,
                             std::string default_text = {}) {
         c.active = make_const(c.default_active ? 1.0f : 0.0f);
@@ -467,6 +542,7 @@ struct CompilerEnv {
             c.rx = make_const(0.0f); c.ry = make_const(0.0f); c.rz = make_const(0.0f);
             c.sx = make_const(1.0f); c.sy = make_const(1.0f); c.sz = make_const(1.0f);
         }
+        apply_prefab_rest_position(c);
         if (c.mod_bits & kCM_Color) {
             c.cr = make_const(255.0f); c.cg = make_const(255.0f);
             c.cb = make_const(255.0f); c.ca = make_const(255.0f);
@@ -488,7 +564,8 @@ struct CompilerEnv {
             c.scale_ind_x = make_const(1.0f); c.scale_ind_y = make_const(1.0f); c.scale_ind_z = make_const(1.0f);
             c.judge_size_x = make_const(1.0f); c.judge_size_y = make_const(1.0f);
             c.judge_off_x = make_const(0.0f); c.judge_off_y = make_const(0.0f); c.judge_off_z = make_const(0.0f);
-            c.drop_rate = make_const(0.0f);
+            // Match ArcCreate GroupProperties.DropRateSC fallback: default to global DropRate.
+            c.drop_rate = make_val_op(IrValChan::Kind::CtxDropRate);
         }
         if (c.mod_bits & kCM_Camera) {
             c.fov = make_const(0.0f);
@@ -523,7 +600,16 @@ struct CompilerEnv {
         c.is_persistent = true;
         c.default_active = def_active;
         c.mod_bits = mods;
-        init_ctrl_defaults(c, 40.0f, 1.0f, std::move(def_text));
+        init_ctrl_defaults(c, builtin_text(key).size, 0.0f, std::move(def_text));
+        // Sprite children use the built-in RectTransform even if no rect
+        // property has been animated. Match the exported Unity prefabs.
+        if (key == "jacket") {
+            c.rect_w = c.rect_h = make_const(201.0f);
+            c.pivot_x = c.pivot_y = make_const(0.0f);
+        } else if (key == "bg") {
+            c.rect_w = make_const(2048.0f);
+            c.rect_h = make_const(1536.0f);
+        }
         ctrls.push_back(std::move(c));
         const uint32_t cid = static_cast<uint32_t>(ctrls.size() - 1);
         builtin_ctrls.emplace(key, cid);
@@ -1029,6 +1115,18 @@ struct CompilerEnv {
             const IrController& c = ctrls[cid];
             ScUnitSpec spec;
             spec.type = c.serialized_type;
+            if (c.post) {
+                spec.properties.push_back(ScUnitProp::boolean(c.post_enabled));
+                for (size_t i = 0; i < c.post->overrides.size() && !c.post->overrides[i].empty(); ++i)
+                    spec.properties.push_back(ScUnitProp::boolean((c.post_overrides & (1u << i)) != 0));
+                for (auto channel : c.post_channels)
+                    spec.properties.push_back(ScUnitProp::ref(emit_val(emit_val, channel)));
+                if (c.post->option == "eyeadaptation") spec.properties.push_back(ScUnitProp::number(c.post_option));
+                else if (!c.post->option.empty() && c.post->option != "colored")
+                    spec.properties.push_back(ScUnitProp::boolean(c.post_option != 0));
+                out[static_cast<size_t>(uid)] = std::move(spec);
+                return uid;
+            }
             spec.properties.push_back(c.custom_parent == kInvalidNode
                                           ? ScUnitProp::null_prop()
                                           : ScUnitProp::ref(self(self, c.custom_parent)));
@@ -2659,6 +2757,74 @@ uint32_t get_builtin_by_key(CompilerEnv* env, const std::string& k) {
     return kInvalidNode;
 }
 
+int post_index(lua_State* L) {
+    auto* env = get_env(L);
+    const std::string key = to_lower_ascii(luaL_checkstring(L, 2));
+    for (const auto& schema : kPostSchemas) {
+        if (key != to_lower_ascii(schema.type)) continue;
+        for (uint32_t i = 0; i < env->ctrls.size(); ++i) {
+            if (env->ctrls[i].post == &schema) {
+                push_handle(L, i, kMtCtrl);
+                return 1;
+            }
+        }
+        IrController c;
+        c.serialized_type = schema.type;
+        c.post = &schema;
+        c.post_option = schema.option == "colored";
+        for (size_t i = 0; i < schema.values.size() && !schema.values[i].empty(); ++i)
+            c.post_channels.push_back(env->make_const(schema.defaults[i]));
+        const auto cid = static_cast<uint32_t>(env->ctrls.size());
+        env->ctrls.push_back(std::move(c));
+        env->add_referenced_ctrl(cid);
+        push_handle(L, cid, kMtCtrl);
+        return 1;
+    }
+    return 0;
+}
+
+int post_enable(lua_State* L) {
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtCtrl, 1, &base);
+    auto* env = get_env(L);
+    if (!ud || ud->id >= env->ctrls.size() || !env->ctrls[ud->id].post) return 0;
+    auto& c = env->ctrls[ud->id];
+    c.post_enabled = true;
+    const auto enable = [&](const char* raw) {
+        if (!raw) return;
+        auto key = to_lower_ascii(raw);
+        if (key == "constrast") key = "contrast";
+        if (key.empty()) return;
+        for (size_t i = 0; i < c.post->overrides.size(); ++i) {
+            if (c.post->overrides[i] != key) continue;
+            c.post_overrides |= (1u << i);
+            if (c.serialized_type == "depthOfField" && i <= 1) c.post_overrides |= 3u;
+        }
+    };
+    if (lua_istable(L, base)) {
+        const auto n = std::min<size_t>(lua_rawlen(L, base), 128u);
+        for (size_t i = 1; i <= n; ++i) {
+            lua_rawgeti(L, base, static_cast<lua_Integer>(i));
+            enable(lua_tostring(L, -1));
+            lua_pop(L, 1);
+        }
+    } else {
+        for (int i = base; i <= lua_gettop(L); ++i) enable(lua_tostring(L, i));
+    }
+    return 0;
+}
+
+int post_option(lua_State* L) {
+    int base = 2;
+    auto* ud = resolve_bound_self<HandleUd>(L, kMtCtrl, 1, &base);
+    auto* env = get_env(L);
+    if (!ud || ud->id >= env->ctrls.size() || !env->ctrls[ud->id].post) return 0;
+    auto& c = env->ctrls[ud->id];
+    c.post_option = c.post->option == "eyeadaptation" ? int(lua_tointeger(L, base)) : int(lua_toboolean(L, base));
+    push_bound_self_for_return(L, base);
+    return 1;
+}
+
 int ctrl_index(lua_State* L) {
     auto* env = get_env(L);
     auto* ud = static_cast<HandleUd*>(luaL_checkudata(L, 1, kMtCtrl));
@@ -2666,6 +2832,25 @@ int ctrl_index(lua_State* L) {
     const auto& c = env->ctrls[ud->id];
     const std::string k = to_lower_ascii(luaL_checkstring(L, 2));
 
+    if (c.post) {
+        if (k == "enableeffect") return push_bound_method(L, post_enable);
+        const std::string_view name(k);
+        if (!c.post->option.empty() && name.starts_with("set") && name.substr(3) == c.post->option)
+            return push_bound_method(L, post_option);
+        const bool def = name.starts_with("default");
+        const auto field = def ? name.substr(7) : name;
+        if (def && !field.empty() && field == c.post->option) {
+            lua_pushboolean(L, field == "colored");
+            return 1;
+        }
+        for (size_t i = 0; i < c.post_channels.size(); ++i) {
+            if (field != c.post->values[i]) continue;
+            if (def) lua_pushnumber(L, c.post->defaults[i]);
+            else push_handle(L, c.post_channels[i], kMtValChan);
+            return 1;
+        }
+        return 0;
+    }
     if (k == "copy") return push_bound_method(L, ctrl_copy);
     if (k == "setparent") return push_bound_method(L, ctrl_set_parent);
     if (k == "copyallchannelsfrom") return push_bound_method(L, ctrl_copy_all_from);
@@ -2790,6 +2975,15 @@ int ctrl_newindex(lua_State* L) {
     }
 
     auto& c = env->ctrls[ud->id];
+    if (c.post) {
+        for (size_t i = 0; i < c.post_channels.size(); ++i) {
+            if (k == c.post->values[i]) {
+                c.post_channels[i] = coerce_val_chan(L, 3, env);
+                break;
+            }
+        }
+        return 0;
+    }
     auto set_v = [&](uint32_t& dst, bool& en_flag) {
         dst = coerce_val_chan(L, 3, env);
         en_flag = true;
@@ -3261,6 +3455,7 @@ void setup_sandbox_vm(lua_State* L, CompilerEnv* env) {
     static const luaL_Reg kTxtChanMt[] = {{"__index", tchan_index}, {"__concat", tchan_concat}, {nullptr, nullptr}};
     static const luaL_Reg kTrigMt[] = {{"__index", trig_index}, {nullptr, nullptr}};
     static const luaL_Reg kCtrlMt[] = {{"__index", ctrl_index}, {"__newindex", ctrl_newindex}, {nullptr, nullptr}};
+    static const luaL_Reg kPostMt[] = {{"__index", post_index}, {nullptr, nullptr}};
     static const luaL_Reg kSceneMt[] = {{"__index", scene_index}, {nullptr, nullptr}};
     static const luaL_Reg kCtxMt[] = {{"__index", context_index}, {"__newindex", context_newindex}, {nullptr, nullptr}};
     static const luaL_Reg kChanBMt[] = {{"__index", chan_builder_index}, {nullptr, nullptr}};
@@ -3280,6 +3475,7 @@ void setup_sandbox_vm(lua_State* L, CompilerEnv* env) {
     register_metatable(L, kMtTrigger, kTrigMt);
     register_metatable(L, kMtCtrl, kCtrlMt);
     register_metatable(L, kMtScene, kSceneMt);
+    register_metatable(L, kMtPost, kPostMt);
     register_metatable(L, kMtContext, kCtxMt);
     register_metatable(L, kMtChanBuilder, kChanBMt);
     register_metatable(L, kMtStrBuilder, kStrBMt);
@@ -3313,6 +3509,7 @@ void setup_sandbox_vm(lua_State* L, CompilerEnv* env) {
     push_singleton("Trigger", kMtTrigBuilder);
     push_singleton("TriggerChannel", kMtTrigChanBuilder);
     push_singleton("Scene", kMtScene);
+    push_singleton("PostProcessing", kMtPost);
     push_singleton("Context", kMtContext);
 
     // Arm instruction-limit watchdog hook.

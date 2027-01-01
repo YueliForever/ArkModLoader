@@ -112,7 +112,10 @@ void* hooked_touch_move_active(void* game_model) {
         }
     }
     auto next = load_next<TouchMoveActiveFn>(input_hook_state().next_touch_move);
-    void* result = next ? next(game_model) : nullptr;
+    auto* judge = InputJudgeExtService::active_instance();
+    void* result = judge && judge->has_active_session() && judge->can_stage_tap_lanes()
+                       ? judge->on_touch_move_active(game_model, next)
+                       : (next ? next(game_model) : nullptr);
     if (auto* svc = input_hook_state().instance.load(std::memory_order_acquire)) {
         svc->on_touch_move_active(game_model);
     }
@@ -1468,7 +1471,7 @@ void AdvancedInputService::evaluate_dynamic_areas(void* game_model, int32_t now_
             const uint8_t prev_touched = ln.hold_touched_flag();
             ln.set_hold_touched_flag(1);
             if (prev_touched == 0 && installed_) {
-                (void)ln.try_on_held_vcall(0, now_ms);
+                (void)ln.try_on_held_vcall(nullptr, now_ms);
             }
         }
         // Authoritatively drive LogicLongNoteBase held flags through ContinuousUpdate (0xCEA488),
@@ -1518,7 +1521,11 @@ void AdvancedInputService::tick_autoplay(void* game_model, int32_t now_ms) {
     }
 
     // now_ms advance already reflects playback rate; widen tolerance dynamically on high rates or frame drops.
-    const int32_t hit_window_ms = compute_autoplay_window_ms(tick_dt_ms, 1.0f);
+    drive_autoplay_notes(game_model, now_ms, target_delta, compute_autoplay_window_ms(tick_dt_ms, 1.0f), nullptr);
+}
+
+void AdvancedInputService::drive_autoplay_notes(void* game_model, int32_t now_ms, int32_t target_delta,
+                                                int32_t hit_window_ms, const InputJudgeExtService* group_filter) {
     const int32_t tail_grace_ms = std::max<int32_t>(16, hit_window_ms);
 
     const auto& b = bindings_.get();
@@ -1528,7 +1535,7 @@ void AdvancedInputService::tick_autoplay(void* game_model, int32_t now_ms) {
     auto** end = gm.notes_end();
     if (!begin || !end || end <= begin) return;
     const size_t count = static_cast<size_t>(end - begin);
-    if (count > 20000u) return;
+    if (count > 65536u) return;
 
     // Require GameplayContext RTTI note classification to avoid corrupting LogicCameraControl /
     // LogicSceneControl entries in GameModel->notes (offset +0x5c collides with SceneControl::type!).
@@ -1540,6 +1547,8 @@ void AdvancedInputService::tick_autoplay(void* game_model, int32_t now_ms) {
     for (size_t i = 0; i < count; ++i) {
         void* note = begin[i];
         if (!note) continue;
+        const auto gid = static_cast<uint32_t>(bindings::LogicNoteView(note, b).timing_group_idx());
+        if (group_filter && (!group_filter->is_group_autoplay(gid) || group_filter->is_group_no_input(gid))) continue;
         const NoteKind kind = gameplay_->classify_note(note);
         if (kind == NoteKind::Unknown) continue;
 
@@ -1577,7 +1586,7 @@ void AdvancedInputService::tick_autoplay(void* game_model, int32_t now_ms) {
                 // RenderHoldNote::update clamps the head at Z=0 (judgement line) only once hold_touched_flag != 0.
                 lnv.set_hold_touched_flag(1);
                 if (prev_touched == 0 && installed_) {
-                    (void)lnv.try_on_held_vcall(0, now_ms);
+                    (void)lnv.try_on_held_vcall(nullptr, now_ms);
                 }
                 lnv.set_held_flag0(1);
                 lnv.set_held_flag1(1);
@@ -1587,7 +1596,7 @@ void AdvancedInputService::tick_autoplay(void* game_model, int32_t now_ms) {
         } else if (kind == NoteKind::Arc) {
             const bindings::LogicArcNoteView aview(note, b);
             const auto grp = aview.arc_group();
-            if (grp) all_arc_groups.insert(grp.raw());
+            if (!group_filter && grp) all_arc_groups.insert(grp.raw());
 
             const bool is_slam = (end_ms <= start_ms);
             const int32_t active_start = start_ms + target_delta - 10;
@@ -1606,9 +1615,10 @@ void AdvancedInputService::tick_autoplay(void* game_model, int32_t now_ms) {
                         (void)rn.try_enable_arc_clip_vcall();
                     }
                 }
-                aview.clear_color_red_tint();
+                if (!group_filter) aview.clear_color_red_tint();
                 // Drive the shared LogicArcGroup so all connected segments light up as one unified chain.
-                if (grp) {
+                // A chart's autoplay group must never claim the manual player's color lock.
+                if (!group_filter && grp) {
                     active_arc_groups.insert(grp.raw());
                     grp.set_lock_flag0(1);
                     grp.set_lock_flag2(1);
@@ -1835,7 +1845,7 @@ void AdvancedInputService::tick_replay_playback(void* game_model, int32_t now_ms
                 const uint8_t prev_touched = lnv.hold_touched_flag();
                 lnv.set_hold_touched_flag(1);
                 if (prev_touched == 0 && installed_) {
-                    (void)lnv.try_on_held_vcall(0, now_ms);
+                    (void)lnv.try_on_held_vcall(nullptr, now_ms);
                 }
                 lnv.set_held_flag0(1);
                 lnv.set_held_flag1(1);

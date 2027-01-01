@@ -78,6 +78,12 @@ public:
     const std::vector<std::string> capability_ids;
     const uint32_t memory_limit_mib;
     const bool experimental_apis;
+    // Issued only to a verified native presentation extension. A package
+    // name or a Lua permission alone cannot grant this role.
+    const bool chart_presenter;
+    [[nodiscard]] bool presents_charts() const noexcept {
+        return chart_presenter && permits(ARK_CAP_CUSTOM_CHART | ARK_CAP_HUD_OVERLAY);
+    }
 
     bool active() const noexcept {
         return !(calls_.load(std::memory_order_acquire) & closed) &&

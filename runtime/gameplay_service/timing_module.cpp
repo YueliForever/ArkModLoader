@@ -66,7 +66,12 @@ public:
                     auto* self = static_cast<TimingModule*>(ud);
                     if (self && self->timing_) self->timing_->apply_note_cutoff_to_logic_chart(logic_chart);
                 },
-                this);
+                this, [](void* ud) {
+                    const auto* self = static_cast<TimingModule*>(ud);
+                    return self && self->timing_ &&
+                           (self->timing_->note_hide_before_ms() != INT32_MIN ||
+                            self->timing_->note_hide_after_ms() != INT32_MAX);
+                });
             if (post_build_handle_) post_build_owner_ = charts;
         }
         if (auto* notes = deps().note_pipeline) {
